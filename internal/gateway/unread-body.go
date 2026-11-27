@@ -9,22 +9,25 @@ import (
 	"time"
 )
 
-// unreadDrain is how long the server waits, after a handler that answered
-// without reading all of its request's body has ended, for the rest of that
-// body before it closes the connection. A client that sends its whole body
-// sends what is left within it, so the answer is not lost to a reset; one that
-// stopped sending gives back its connection and goroutine.
+// unreadDrain is how long net/http may read what is left of a request's body
+// that its handler did not read to the end. A client that sends its whole body
+// sends the rest within it, and keeps its connection; one that stopped sending
+// gets the answer when it passes, with Connection: close, and gives back its
+// connection and goroutine.
 const unreadDrain = time.Second
 
-// unreadBody follows whether a request's body was read to its end, so an
-// answer to a request whose body was not closes the connection (closeUnread,
-// drainUnread). Without it net/http reads what is left of the body, up to
-// 256 KiB, before it writes the answer and again after, with no deadline: an
-// S3 PutObject to a bucket that does not exist, which is answered before its
-// body is read, waited on a client that had stopped for as long as the client
-// kept the connection (SQ-320). It is the one tracker of a request's body: S3
-// asks it (RequestBodyUnread) whether the client may still be sending. It is a
-// field of call, so following a body allocates nothing.
+// unreadBody follows whether a request's body was read to its end, so that the
+// read net/http makes of the rest has a deadline (boundUnread). net/http reads
+// up to 256 KiB of what a handler left, looking for the end of the body, when
+// the answer's head is first written and, for a body it did not ask a 100
+// Continue for, again after the answer, with no deadline of its own: an S3
+// PutObject to a bucket that does not exist, which is answered before its body
+// is read, waited on a client that had stopped for as long as the client kept
+// the connection (SQ-320). That same read finds the last chunk of an HTTP
+// chunked body after an xml document, so no decoder has to read past what it
+// decodes for its connection to be kept. It is the one tracker of a request's
+// body: S3 asks it (RequestBodyUnread) whether the client may still be sending.
+// It is a field of call, so following a body allocates nothing.
 //
 // Read runs on whatever goroutine reads the body, and remains on the one that
 // writes the answer, so its state is atomic.
@@ -36,7 +39,7 @@ type unreadBody struct {
 	// timedOut is whether a read passed the connection's read deadline: the
 	// body's idle timeout (protocol.ErrBodyIdle), which leaves the deadline in
 	// the past. Any other failure, a gzip, json or xml body that does not
-	// decode or a client that went away, leaves the deadline to drainUnread.
+	// decode or a client that went away, leaves the deadline to boundUnread.
 	timedOut atomic.Bool
 }
 
@@ -52,7 +55,7 @@ func (b *unreadBody) Read(p []byte) (int, error) {
 		b.timedOut.Store(true)
 	default:
 		// More of the body is to come, or the read failed with the deadline
-		// still drainUnread's to set.
+		// still boundUnread's to set.
 	}
 
 	return n, err
@@ -62,12 +65,11 @@ func (b *unreadBody) Close() error {
 	return b.src.Close()
 }
 
-// follow makes b follow r's body, for an HTTP/1.x request. On HTTP/2 net/http
-// turns a handler's Connection: close into a GOAWAY that ends every stream on
-// the connection, and an unread HTTP/2 body ends with its stream, not the
-// connection, so an HTTP/2 body is not followed. Nor is one of length zero,
-// which HTTP/2 gives a request that has no body. A chunked body states no
-// length (-1) and is followed.
+// follow makes b follow r's body, for an HTTP/1.x request. An unread HTTP/2
+// body ends with its stream, not the connection, and net/http does not wait
+// for it, so an HTTP/2 body is not followed. Nor is one of length zero, which
+// HTTP/2 gives a request that has no body. A chunked body states no length
+// (-1) and is followed.
 func (b *unreadBody) follow(r *http.Request) {
 	if r.Body == nil || r.Body == http.NoBody || r.ProtoMajor >= 2 || r.ContentLength == 0 {
 		return
@@ -90,42 +92,31 @@ func (w *statusWriter) RequestBodyUnread() bool {
 	return w.body.remains()
 }
 
-// closeUnread marks an answer that starts while its request's body remains
-// unread to close the connection, so net/http does not read the rest of the
-// body, with no deadline, before it writes the answer.
-func (w *statusWriter) closeUnread() {
-	if w.body.remains() {
-		w.Header().Set("Connection", "close")
-	}
-}
-
-// drainUnread runs when the handler has ended, by returning, panicking or
-// calling runtime.Goexit, after the request's charge is given back. For a body
-// that remains unread, it closes the connection after the answer (when nothing
-// was written yet) and bounds the read net/http makes of the rest of the body
-// by unreadDrain. It is the one owner of the read deadline from here on: the
-// body's meter cleared its own (BodyMeter.IdleBy) when the charge was given
-// back, which is why it runs after. A body whose read timed out keeps the
-// deadline it timed out under, which is past: the meter's idle timeout ends
-// the connection at once, with no further unreadDrain.
+// boundUnread sets the read deadline unreadDrain ahead when the request's body
+// remains unread, so the read net/http makes of the rest is bounded: the rest
+// arrives within it and the connection is kept, or it does not and net/http
+// sends the answer with Connection: close and closes the connection after it.
 //
-// With more than 256 KiB of a stated length left, net/http reads none of it:
-// it half-closes the connection at once and closes it 500 ms later
-// (rstAvoidanceDelay), so the deadline is not reached.
-func (w *statusWriter) drainUnread(rw http.ResponseWriter) {
-	if !w.body.remains() {
+// It is the one owner of that deadline, and runs twice. First when the answer
+// starts (WriteHeader, Write or Flush), because an answer flushed before its
+// handler ends has net/http read the rest there and then. Then last, when the
+// handler has ended by returning, panicking or calling runtime.Goexit, after
+// the request's charge is given back: the body's meter clears its own deadline
+// then (BodyMeter.IdleBy), and an answer held until the handler ends is
+// written after this. No handler reads its body once its answer has started,
+// and when net/http reads the rest to its end it clears the deadline itself
+// before it watches the connection for the client going away.
+//
+// A body whose read timed out keeps the deadline it timed out under, which is
+// past, so the connection closes at once with no further unreadDrain. With
+// more than 256 KiB of a stated length left, net/http reads none of it: it
+// half-closes the connection at once and closes it 500 ms later
+// (rstAvoidanceDelay), and the deadline is not reached. A taken connection, or
+// a writer that has no deadline, has nothing for net/http to read.
+func (w *statusWriter) boundUnread() {
+	if !w.body.remains() || w.body.timedOut.Load() {
 		return
 	}
 
-	if w.status == 0 {
-		w.Header().Set("Connection", "close")
-	}
-
-	if w.body.timedOut.Load() {
-		return
-	}
-
-	// A hijacked connection, or a writer that has no deadline, has nothing
-	// for net/http to read.
-	_ = http.NewResponseController(rw).SetReadDeadline(time.Now().Add(unreadDrain))
+	_ = http.NewResponseController(w.ResponseWriter).SetReadDeadline(time.Now().Add(unreadDrain))
 }

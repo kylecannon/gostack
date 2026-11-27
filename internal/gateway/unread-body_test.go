@@ -98,6 +98,30 @@ func Test_Gateway_AnswerBeforeTheBody(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, status)
 	})
 
+	// SQ-549: a client that waits for 100 Continue before it sends its body,
+	// which an early answer never asks for, gets the answer at once and the
+	// connection back within about a second. net/http reads for the body after
+	// it has sent the answer, and with no deadline that read waited on a
+	// client that would never send.
+	t.Run("an Expect: 100-continue body never asked for", func(t *testing.T) {
+		conn, reader := dial(t)
+
+		sent := time.Now()
+
+		_, err := conn.Write([]byte(head("Expect: 100-continue\r\n")))
+		require.NoError(t, err)
+
+		status, closes := answer(t, conn, reader)
+		assert.Equal(t, http.StatusBadRequest, status)
+		assert.True(t, closes, "the answer closes the connection")
+		assert.Less(t, time.Since(sent), 500*time.Millisecond, "the answer is sent at once")
+
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(1500*time.Millisecond)))
+
+		_, err = reader.ReadByte()
+		assert.ErrorIs(t, err, io.EOF, "the server closes the connection")
+	})
+
 	t.Run("a handler that reads its body keeps the connection", func(t *testing.T) {
 		conn, reader := dial(t)
 

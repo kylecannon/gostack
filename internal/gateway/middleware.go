@@ -366,10 +366,10 @@ func (g *Gateway) recoverPanic(next http.Handler) http.Handler {
 
 		// Last, on every way out: give back the charge, whose meter clears
 		// its read deadline, then set the one the rest of an unread body is
-		// read under (drainUnread).
+		// read under (boundUnread).
 		defer func() {
 			state.charge.Release()
-			sw.drainUnread(w)
+			sw.boundUnread()
 		}()
 
 		defer func() {
@@ -518,7 +518,7 @@ func (w *statusWriter) WriteHeader(code int) {
 	// A 1xx response is informational and does not end the header phase.
 	if w.status == 0 && code >= http.StatusOK {
 		w.status = code
-		w.closeUnread()
+		w.boundUnread()
 	}
 
 	w.ResponseWriter.WriteHeader(code)
@@ -548,7 +548,7 @@ func (w *statusWriter) NoteStatus(code int) {
 func (w *statusWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
-		w.closeUnread()
+		w.boundUnread()
 	}
 
 	return w.ResponseWriter.Write(p) //nolint:wrapcheck // io.Writer: the error of the Write it delegates to.
@@ -558,7 +558,7 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 func (w *statusWriter) Flush() {
 	if w.status == 0 {
 		w.status = http.StatusOK
-		w.closeUnread()
+		w.boundUnread()
 	}
 
 	_ = http.NewResponseController(w.ResponseWriter).Flush()

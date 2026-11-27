@@ -263,10 +263,6 @@ func (d *Decoder) leave(end xml.EndElement) {
 
 	d.stack = d.stack[:len(d.stack)-1]
 	d.attrs = nil
-
-	if len(d.stack) == 0 {
-		d.limit.drain()
-	}
 }
 
 // text reads the character data of the current element up to its end tag,

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -122,18 +124,19 @@ func httpChunked(body string, size int) string {
 	return b.String()
 }
 
-const lastHTTPChunk = len("0\r\n\r\n")
+const (
+	lastHTTPChunk = len("0\r\n\r\n")
 
-// TestAStreamedPutObjectKeepsTheConnection is SQ-320. The gateway closes the
-// connection after an answer whose request body was not read to its end
-// (gateway.unreadBody), so S3 must read a PutObject's body to its end, the
-// framing after the last aws-chunked chunk included, or every streamed upload
-// would cost the client a new connection. Each body below is over 64 KiB, in
-// several chunks, and is sent without its last bytes (the CRLF that ends an
-// aws-chunked body, or the last chunk of an HTTP chunked one): S3 must not
-// answer until they arrive, and then answers 200 without Connection: close,
-// and a GET of the object is served on the same connection. A decoder that
-// stopped at the last payload byte would answer early, closing the connection.
+	// headerChunked frames a request body HTTP chunked.
+	headerChunked = "Transfer-Encoding: chunked"
+)
+
+// TestAStreamedPutObjectKeepsTheConnection is SQ-320. A streamed PutObject
+// keeps its connection. Each body below is over 64 KiB, in several chunks, and
+// is sent without its last bytes (the CRLF that ends an aws-chunked body, or
+// the last chunk of an HTTP chunked one): S3 must not answer until they
+// arrive, and then answers 200 without Connection: close, and a GET of the
+// object is served on the same connection.
 func TestAStreamedPutObjectKeepsTheConnection(t *testing.T) {
 	srv := startEdgeServer(t, nil)
 
@@ -167,7 +170,7 @@ func TestAStreamedPutObjectKeepsTheConnection(t *testing.T) {
 		"Content-Encoding: aws-chunked", "X-Amz-Content-Sha256: STREAMING-UNSIGNED-PAYLOAD-TRAILER", decoded,
 	}
 	withTrailer := append([]string{"X-Amz-Trailer: x-amz-checksum-crc32"}, unsigned...)
-	chunked := "Transfer-Encoding: chunked"
+	chunked := headerChunked
 
 	const lastCRLF = len("\r\n")
 
@@ -218,15 +221,16 @@ func TestAStreamedPutObjectKeepsTheConnection(t *testing.T) {
 
 // TestAChunkedBodyKeepsTheConnection is SQ-549. S3's xml reader stops at the
 // root element's end tag, and the form reader at the boundary after the file,
-// and an HTTP chunked body still has its last chunk after them: unless the
-// reader reads its body to the end, the gateway sees a body that was not, and
-// the answer to a CompleteMultipartUpload, a DeleteObjects or a PostObject
-// closes the connection. Each body is sent without its last chunk; S3 must
+// and an HTTP chunked body still has its last chunk after them. net/http reads
+// that chunk before it writes the answer, under the gateway's one-second
+// deadline (gateway.unreadBody), so no reader has to read past what it decodes
+// for the answer to a CompleteMultipartUpload, a DeleteObjects or a PostObject
+// to keep its connection. Each body is sent without its last chunk; S3 must
 // wait for it, answer without Connection: close, and serve the next request on
 // the same connection.
 func TestAChunkedBodyKeepsTheConnection(t *testing.T) {
 	srv := startEdgeServer(t, nil)
-	chunked := []string{"Transfer-Encoding: chunked"}
+	chunked := []string{headerChunked}
 	uploadID := regexp.MustCompile(`<UploadId>([^<]+)</UploadId>`)
 
 	for _, tt := range []struct {
@@ -302,6 +306,65 @@ func TestAChunkedBodyKeepsTheConnection(t *testing.T) {
 			status, _, got = c.answer()
 			assert.Equal(t, http.StatusOK, status, "the next request is served on the same connection: %s", got)
 		})
+	}
+}
+
+// TestAnXMLBodyThatStopsAfterItsDocument is SQ-549. A client that sends a whole
+// xml document and then nothing more, short of the length its body states or
+// without the last chunk of a chunked body, gets its answer about a second
+// later with Connection: close, and the server closes the connection: net/http
+// reads what is left of the body under the gateway's one-second deadline
+// (gateway.unreadBody), not under none. It holds with the in-flight bound off,
+// where no meter reads the body, and on, where a chunked body's meter sets an
+// idle deadline of its own.
+func TestAnXMLBodyThatStopsAfterItsDocument(t *testing.T) {
+	srv := startEdgeServer(t, nil)
+
+	const (
+		doc    = "<Delete><Object><Key>gone</Key></Object><Quiet>true</Quiet></Delete>"
+		stated = 60_000
+	)
+
+	for _, bound := range []int64{0, protocol.DefaultInFlight} {
+		for _, tt := range []struct {
+			name   string
+			header []string
+			body   string
+			tail   int // the bytes never sent
+		}{
+			{"a stated length under 64 KiB", nil, doc + strings.Repeat(" ", stated-len(doc)), stated - len(doc)},
+			{"a chunked body", []string{headerChunked}, httpChunked(doc, 16), lastHTTPChunk},
+		} {
+			t.Run(fmt.Sprintf("%s, in-flight bound %d", tt.name, bound), func(t *testing.T) {
+				protocol.SetInFlight(bound)
+				t.Cleanup(func() { protocol.SetInFlight(0) })
+
+				c := dialRaw(t, srv)
+
+				c.write(http.MethodPut, bucketPath, nil, "", 0)
+				c.answer()
+
+				sent := time.Now()
+
+				c.write(http.MethodPost, bucketPath+"?delete", tt.header, tt.body, tt.tail)
+
+				require.NoError(t, c.conn.SetReadDeadline(sent.Add(3*time.Second)))
+
+				resp, err := http.ReadResponse(c.reader, nil)
+				require.NoError(t, err, "the answer arrives within 3 s")
+
+				got, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+
+				assert.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+				assert.True(t, resp.Close, "the answer closes the connection")
+
+				require.NoError(t, c.conn.SetReadDeadline(time.Now().Add(500*time.Millisecond)))
+
+				_, err = c.reader.ReadByte()
+				assert.ErrorIs(t, err, io.EOF, "the server closes the connection")
+			})
+		}
 	}
 }
 
