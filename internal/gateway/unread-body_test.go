@@ -32,6 +32,13 @@ func Test_Gateway_AnswerBeforeTheBody(t *testing.T) {
 
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, "early")
+
+		// An answer flushed before the handler ends, which goes on working.
+		if rc.Request.Header.Get("X-Flush") != "" {
+			_ = http.NewResponseController(w).Flush()
+
+			time.Sleep(2 * time.Second)
+		}
 	})
 
 	server := httptest.NewServer(newGateway(t, newSettings(), []service.Registration{early}).Handler())
@@ -120,6 +127,40 @@ func Test_Gateway_AnswerBeforeTheBody(t *testing.T) {
 
 		_, err = reader.ReadByte()
 		assert.ErrorIs(t, err, io.EOF, "the server closes the connection")
+	})
+
+	// SQ-549: an answer flushed while its handler goes on working has net/http
+	// read the rest of the body there and then, before the handler ends, so the
+	// read deadline is set when the answer starts, not only after the handler.
+	t.Run("an answer flushed early to a client that stopped", func(t *testing.T) {
+		conn, reader := dial(t)
+
+		sent := time.Now()
+
+		_, err := conn.Write([]byte(head("X-Flush: 1\r\n") + "{" + strings.Repeat(" ", 999)))
+		require.NoError(t, err)
+
+		require.NoError(t, conn.SetReadDeadline(sent.Add(1500*time.Millisecond)))
+
+		resp, err := http.ReadResponse(reader, nil)
+		require.NoError(t, err, "the head arrives within the window, before the handler ends")
+
+		defer func() { _ = resp.Body.Close() }()
+
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.True(t, resp.Close, "the answer closes the connection")
+	})
+
+	t.Run("an answer flushed early after the whole body keeps the connection", func(t *testing.T) {
+		conn, reader := dial(t)
+
+		for range 2 {
+			_, err := conn.Write([]byte(head("X-Flush: 1\r\n") + "{" + strings.Repeat(" ", stated-2) + "}"))
+			require.NoError(t, err)
+
+			_, closes := answer(t, conn, reader)
+			assert.False(t, closes, "the rest read at the flush keeps the connection past the window")
+		}
 	})
 
 	t.Run("a handler that reads its body keeps the connection", func(t *testing.T) {
