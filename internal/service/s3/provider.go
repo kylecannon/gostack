@@ -216,7 +216,6 @@ func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
 		rw := &responseWriter{
 			ResponseWriter: w, method: r.Method, http1: r.ProtoMajor == 1, http11: r.ProtoAtLeast(1, 1), inflight: &p.taken,
 		}
-		rw.trackBody(r)
 
 		// abort does nothing once finish has run; it ends a taken response whose
 		// handler panicked.
@@ -289,10 +288,9 @@ type responseWriter struct {
 	// raw is set once takeConn has the connection.
 	raw *takenConn
 
-	// inflight counts the taken responses, and body notes whether the request
-	// body was read to its end (see trackBody). Both belong to this response.
+	// inflight counts the taken responses. Whether the request body was read
+	// to its end is the gateway's to follow (bodyUnread).
 	inflight *inflight
-	body     trackedBody
 }
 
 func (w *responseWriter) WriteHeader(code int) {

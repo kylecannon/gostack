@@ -116,8 +116,18 @@ func (p *Provider) PostObject(ctx context.Context, in *s3api.PostObjectInput) (*
 		return nil, err
 	}
 
+	// What follows the file, which S3 ignores, is read to the end of the body,
+	// so the answer keeps its connection (gateway.unreadBody).
+	_, _ = io.CopyN(io.Discard, in.Body, formTailLimit)
+
 	return p.postOutput(form, bucket, key, out), nil
 }
+
+// formTailLimit is the most PostObject reads of a form after its file: the
+// closing boundary and an HTTP chunked body's last chunk, or fields S3 ignores.
+// It is net/http's own bound on what it reads of a body a handler left; a
+// longer tail closes the connection.
+const formTailLimit = 256 << 10
 
 // readForm reads the fields of a multipart form up to its file part, which it
 // returns unread; nil when the form has none. Names are in lower case, and a

@@ -174,6 +174,46 @@ func (t *tokenLimit) setStop() {
 	}
 }
 
+// drainLimit is the most drain reads past the root element's end tag: net/http's
+// own bound on what it reads of a body its handler left (maxPostHandlerReadBytes).
+const drainLimit = 256 << 10
+
+// drain reads the body to its end, up to drainLimit, once the root element has
+// closed, and drops what it reads: encoding/xml stops at the root's end tag, and
+// an HTTP chunked body still has its last chunk after it. A body read to its end
+// keeps its connection (gateway.unreadBody); one that is not closes it. Whatever
+// drain meets, a body that does not end or a read that fails, is not the
+// decoder's error: the element was read whole. Nothing is read through the
+// decoder after it.
+func (t *tokenLimit) drain() {
+	t.pos, t.fill, t.stop = 0, 0, 0
+
+	if t.err != nil {
+		return
+	}
+
+	empty := 0
+
+	for read := 0; read <= drainLimit && empty < maxEmptyReads; {
+		n, err := t.r.Read(t.buf)
+		if err != nil {
+			t.err = err
+
+			return
+		}
+
+		read += n
+
+		if n == 0 {
+			empty++
+		} else {
+			empty = 0
+		}
+	}
+
+	t.err = io.ErrNoProgress
+}
+
 // begin marks the start of the next token at offset, the xml.Decoder's
 // InputOffset. The byte at offset was delivered already when encoding/xml put
 // it back after the text before it. When the token's first two bytes are in
