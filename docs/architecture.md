@@ -525,8 +525,9 @@ How each piece is bounded, and why this way:
   comes late is answered when it comes, without `Connection: close`. The read
   runs inside the handler's first write, so the handler waits there for the
   body. A client that sends nothing for a second gets its answer then, with
-  `Connection: close`: net/http's own read fails at once on the past
-  deadline, and that failed read cancels the request's context. The FIN goes
+  `Connection: close`. The gateway's read that timed out has cancelled the
+  request's context, inside that first write, and net/http's own read of the
+  rest fails at once on the past deadline. The FIN goes
   with the answer, and the connection is closed 500 ms later
   (`closeWriteAndWait`). That second is the cost, against an answer at once.
 
