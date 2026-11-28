@@ -148,4 +148,35 @@ func Test_Gateway_UnreadBodyDeadline(t *testing.T) {
 
 		closedWithin(t, conn, reader, http.StatusBadRequest, 400*time.Millisecond)
 	})
+
+	// SQ-549: the gateway reads up to 256 KiB of what a handler left, so a
+	// body sent whole with exactly that much left keeps its connection, where
+	// net/http alone, which reads only less than 256 KiB, would close it.
+	// So does a gzip body sent whole that does not decode: the rest is read
+	// as sent, below the decoding.
+	for name, raw := range map[string]string{
+		"exactly 256 KiB left": "X-Unread: 1\r\nContent-Length: 262144\r\n\r\n{" + strings.Repeat(" ", 262142) + "}",
+		"a gzip body sent whole that does not decode": "Content-Encoding: gzip\r\nContent-Length: 1000\r\n\r\n" +
+			strings.Repeat("x", 1000),
+	} {
+		t.Run(name+" keeps the connection", func(t *testing.T) {
+			conn, reader := send(t, head+raw)
+
+			for i := range 2 {
+				require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+
+				resp, err := http.ReadResponse(reader, nil)
+				require.NoError(t, err, "answer %d arrives", i)
+
+				_, _ = io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+
+				assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+				assert.False(t, resp.Close, "answer %d keeps the connection", i)
+
+				_, err = conn.Write([]byte(head + raw))
+				require.NoError(t, err)
+			}
+		})
+	}
 }

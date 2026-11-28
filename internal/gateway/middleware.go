@@ -239,7 +239,7 @@ func (g *Gateway) decodeContent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") && r.Body != nil && r.Body != http.NoBody &&
 			!g.rawBody(r) {
-			r.Body = &gzipBody{src: r.Body}
+			r.Body = &gzipBody{src: r.Body, stated: r.ContentLength}
 			r.Header.Set("Content-Encoding", "identity")
 			r.Header.Del("Content-Length")
 			r.ContentLength = -1
@@ -276,6 +276,9 @@ type gzipBody struct {
 	src io.ReadCloser
 	zr  *gzip.Reader
 	err error
+
+	// stated is the length the request states for the body as sent, or -1.
+	stated int64
 }
 
 func (b *gzipBody) Read(p []byte) (int, error) {
@@ -360,16 +363,19 @@ func (g *Gateway) recoverPanic(next http.Handler) http.Handler {
 				}
 
 				state.charge.Meter(meter)
+				state.body.meter = meter
 				r.Body = meter
 			}
 		}
 
-		// Last, on every way out: give back the charge, whose meter clears
-		// its read deadline, then set the one the rest of an unread body is
-		// read under (boundUnread).
+		// Last, on every way out: give back the charge, then read the rest
+		// of a body the handler neither read nor answered (answerStarts).
 		defer func() {
 			state.charge.Release()
-			sw.boundUnread()
+
+			if sw.status == 0 {
+				sw.answerStarts()
+			}
 		}()
 
 		defer func() {
@@ -518,7 +524,7 @@ func (w *statusWriter) WriteHeader(code int) {
 	// A 1xx response is informational and does not end the header phase.
 	if w.status == 0 && code >= http.StatusOK {
 		w.status = code
-		w.boundUnread()
+		w.answerStarts()
 	}
 
 	w.ResponseWriter.WriteHeader(code)
@@ -548,7 +554,7 @@ func (w *statusWriter) NoteStatus(code int) {
 func (w *statusWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
-		w.boundUnread()
+		w.answerStarts()
 	}
 
 	return w.ResponseWriter.Write(p) //nolint:wrapcheck // io.Writer: the error of the Write it delegates to.
@@ -558,7 +564,7 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 func (w *statusWriter) Flush() {
 	if w.status == 0 {
 		w.status = http.StatusOK
-		w.boundUnread()
+		w.answerStarts()
 	}
 
 	_ = http.NewResponseController(w.ResponseWriter).Flush()

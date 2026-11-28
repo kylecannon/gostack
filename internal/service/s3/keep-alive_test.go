@@ -396,3 +396,71 @@ func TestAnEarlyXMLErrorClosesTheConnection(t *testing.T) {
 
 	assert.ErrorIs(t, err, io.EOF, "the server closes the connection")
 }
+
+// TestASlowBodyToAMissingBucketKeepsTheConnection is SQ-549. A PutObject to a
+// bucket that does not exist is answered before its body is read; a client
+// that is still sending it, slowly but steadily, gets the answer once it has
+// sent the whole body, and keeps its connection for the next request.
+func TestASlowBodyToAMissingBucketKeepsTheConnection(t *testing.T) {
+	srv := startEdgeServer(t, nil)
+	c := dialRaw(t, srv)
+
+	const (
+		piece  = 10 << 10
+		pieces = 20 // 200 KiB at 50 KiB/s
+	)
+
+	body := strings.Repeat("x", piece*pieces)
+	c.write(http.MethodPut, "/missing-bucket/key", nil, body, len(body))
+
+	sent := make(chan time.Time, 1)
+
+	go func() {
+		for range pieces {
+			time.Sleep(200 * time.Millisecond)
+
+			_, err := io.WriteString(c.conn, body[:piece])
+			if err != nil {
+				break
+			}
+		}
+
+		sent <- time.Now()
+	}()
+
+	status, closes, got := c.answer()
+	answered := time.Now()
+
+	assert.Equal(t, http.StatusNotFound, status, got)
+	assert.Contains(t, got, "NoSuchBucket")
+	assert.False(t, closes, "the answer keeps the connection")
+	assert.False(t, answered.Before(<-sent), "the answer follows the whole body")
+
+	c.write(http.MethodPut, bucketPath, nil, "", 0)
+
+	status, _, got = c.answer()
+	assert.Equal(t, http.StatusOK, status, "the next request is served on the connection: %s", got)
+}
+
+// TestABodyReadBeforeItsAnswerKeepsTheConnection is SQ-549. S3 reads a
+// DeleteObjects body to its end to route it, before the gateway follows it; a
+// request to a bucket that does not exist is then answered at once, and the
+// connection is kept.
+func TestABodyReadBeforeItsAnswerKeepsTheConnection(t *testing.T) {
+	srv := startEdgeServer(t, nil)
+	c := dialRaw(t, srv)
+
+	doc := "<Delete><Object><Key>gone</Key></Object></Delete>"
+	body := doc + strings.Repeat(" ", 200-len(doc))
+
+	for range 2 {
+		sent := time.Now()
+
+		c.write(http.MethodPost, "/missing-bucket?delete", nil, body, 0)
+
+		status, closes, got := c.answer()
+		assert.Equal(t, http.StatusNotFound, status, got)
+		assert.False(t, closes, "the answer keeps the connection")
+		assert.Less(t, time.Since(sent), 500*time.Millisecond, "the answer is sent at once")
+	}
+}
