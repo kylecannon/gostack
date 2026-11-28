@@ -49,9 +49,7 @@ func Test_unreadBody_followsTheEndOfTheBody(t *testing.T) {
 			r.ContentLength = tt.giveLength
 
 			sw := &statusWriter{ResponseWriter: httptest.NewRecorder()}
-			body := &unreadBody{}
-			body.follow(r)
-			sw.body = body
+			sw.body.follow(r)
 
 			buf := make([]byte, tt.giveRead)
 
@@ -65,12 +63,12 @@ func Test_unreadBody_followsTheEndOfTheBody(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantUnread, sw.RequestBodyUnread())
-			assert.False(t, body.timedOut.Load())
+			assert.False(t, sw.body.is(bodyTimedOut))
 		})
 	}
 
 	t.Run("a request with no body has nothing unread", func(t *testing.T) {
-		sw := &statusWriter{ResponseWriter: httptest.NewRecorder(), body: &unreadBody{}}
+		sw := &statusWriter{ResponseWriter: httptest.NewRecorder()}
 		sw.body.follow(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/b/k", http.NoBody))
 
 		assert.False(t, sw.RequestBodyUnread())
@@ -80,7 +78,7 @@ func Test_unreadBody_followsTheEndOfTheBody(t *testing.T) {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/b/k", strings.NewReader("hello"))
 		r.ProtoMajor, r.ProtoMinor = 2, 0
 
-		sw := &statusWriter{ResponseWriter: httptest.NewRecorder(), body: &unreadBody{}}
+		sw := &statusWriter{ResponseWriter: httptest.NewRecorder()}
 		sw.body.follow(r)
 
 		assert.False(t, sw.RequestBodyUnread())
@@ -120,7 +118,7 @@ func Test_unreadBody_followsTheEndOfTheBody(t *testing.T) {
 
 			_, _ = r.Body.Read(make([]byte, 8))
 
-			assert.Equal(t, name == "deadline", body.timedOut.Load(), name)
+			assert.Equal(t, name == "deadline", body.is(bodyTimedOut), name)
 			assert.True(t, body.remains(), name)
 		}
 	})

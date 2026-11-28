@@ -45,7 +45,8 @@ type claim struct {
 type call struct {
 	rc     *request.Context
 	charge protocol.Charge
-	body   unreadBody
+	// sw is the call's status writer, in the same allocation.
+	sw statusWriter
 }
 
 // Record tells the recovery middleware which call r is, so that a panic is
@@ -340,8 +341,8 @@ func (g *Gateway) identify(header http.Header) {
 // the body or built as its request.Context.
 func (g *Gateway) recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		state := &call{}
-		sw := &statusWriter{ResponseWriter: w}
+		state := &call{sw: statusWriter{ResponseWriter: w}}
+		sw := &state.sw
 		returned := false
 
 		r = r.WithContext(protocol.WithCharge(context.WithValue(r.Context(), callKey{}, state), &state.charge))
@@ -354,8 +355,7 @@ func (g *Gateway) recoverPanic(next http.Handler) http.Handler {
 		if request.IsInternal(r.Context()) {
 			state.charge.ExemptDecode()
 		} else {
-			state.body.follow(r)
-			sw.body = &state.body
+			sw.body.follow(r)
 
 			if meter := meterBody(r); meter != nil {
 				if meter.Charges() {
@@ -363,7 +363,7 @@ func (g *Gateway) recoverPanic(next http.Handler) http.Handler {
 				}
 
 				state.charge.Meter(meter)
-				state.body.meter = meter
+				sw.body.meter = meter
 				r.Body = meter
 			}
 		}
@@ -498,8 +498,8 @@ type statusWriter struct {
 
 	status int
 
-	// body is the request's body, followed to its end, or nil.
-	body *unreadBody
+	// body follows the request's body to its end (unreadBody).
+	body unreadBody
 
 	// pending is the call serveAWS is serving, whose success marks state dirty,
 	// and whether it has been marked.

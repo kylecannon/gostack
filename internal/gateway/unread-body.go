@@ -41,7 +41,8 @@ var errReadAfterAnswer = errors.New("gateway: the request body was read after it
 // chunk of an HTTP chunked body after an xml document is read with it: no
 // decoder has to read past what it decodes. It is the one tracker of a
 // request's body: S3 asks it (RequestBodyUnread) whether the client may still
-// be sending. It is a field of call, so following a body allocates nothing.
+// be sending. It is a field of the status writer, itself one of call, so
+// following a body allocates nothing.
 //
 // It follows the body as sent, below any gzip decoding and below the meter,
 // so a body that does not decode is still read to its end. Read runs on
@@ -51,27 +52,35 @@ type unreadBody struct {
 	src    io.ReadCloser
 	length int64 // the stated length, or -1
 	read   atomic.Int64
-	ended  atomic.Bool
-	// asked is whether the body was read at all: a first read of a body sent
-	// with Expect: 100-continue asks the client for it.
-	asked    atomic.Bool
-	answered atomic.Bool
-	// timedOut is whether a read passed the connection's read deadline: the
-	// meter's idle timeout (protocol.ErrBodyIdle) or readTail's, which leave
-	// the deadline in the past. Any other failure, a gzip, json or xml body
-	// that does not decode or a client that went away, does not.
-	timedOut atomic.Bool
-	expect   bool
+	flags  atomic.Uint32 // bodyEnded and the rest, in one word
 
 	// meter is the body's meter, which gives the read deadline up to
 	// readTail when the answer starts.
 	meter *protocol.BodyMeter
 }
 
+// The flags of an unreadBody.
+const (
+	// bodyEnded is set once the body was read to its end.
+	bodyEnded uint32 = 1 << iota
+	// bodyAsked is set once the body was read at all: a first read of a body
+	// sent with Expect: 100-continue asks the client for it.
+	bodyAsked
+	// bodyAnswered is set once the answer has started.
+	bodyAnswered
+	// bodyTimedOut is set once a read passed the connection's read deadline:
+	// the meter's idle timeout (protocol.ErrBodyIdle) or readTail's, which
+	// leave the deadline in the past. Any other failure, a gzip, json or xml
+	// body that does not decode or a client that went away, does not set it.
+	bodyTimedOut
+	// bodyExpect is set for a body sent with Expect: 100-continue.
+	bodyExpect
+)
+
 // Read is the handler's read of the body, which fails once the answer has
 // started.
 func (b *unreadBody) Read(p []byte) (int, error) {
-	if b.answered.Load() {
+	if b.is(bodyAnswered) {
 		return 0, errReadAfterAnswer
 	}
 
@@ -82,9 +91,15 @@ func (b *unreadBody) Close() error {
 	return b.src.Close()
 }
 
+func (b *unreadBody) is(flag uint32) bool { return b.flags.Load()&flag != 0 }
+
+func (b *unreadBody) set(flag uint32) { b.flags.Or(flag) }
+
 // readSrc reads the body as sent, and notes how far it has been read.
 func (b *unreadBody) readSrc(p []byte) (int, error) {
-	b.asked.Store(true)
+	if !b.is(bodyAsked) {
+		b.set(bodyAsked)
+	}
 
 	n, err := b.src.Read(p)
 
@@ -92,9 +107,9 @@ func (b *unreadBody) readSrc(p []byte) (int, error) {
 
 	switch {
 	case errors.Is(err, io.EOF) || (b.length >= 0 && read >= b.length):
-		b.ended.Store(true)
+		b.set(bodyEnded)
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		b.timedOut.Store(true)
+		b.set(bodyTimedOut)
 	default:
 		// More of the body is to come, or the read failed with no deadline
 		// passed.
@@ -114,7 +129,9 @@ func (b *unreadBody) follow(r *http.Request) {
 		return
 	}
 
-	b.expect = r.ProtoAtLeast(1, 1) && strings.EqualFold(r.Header.Get("Expect"), "100-continue")
+	if r.ProtoAtLeast(1, 1) && strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
+		b.set(bodyExpect)
+	}
 
 	if gz, ok := r.Body.(*gzipBody); ok && gz.zr == nil && gz.err == nil {
 		b.src, b.length = gz.src, gz.stated
@@ -129,7 +146,7 @@ func (b *unreadBody) follow(r *http.Request) {
 
 // remains reports whether the request has a body that was not read to its end.
 func (b *unreadBody) remains() bool {
-	return b != nil && b.src != nil && !b.ended.Load()
+	return b != nil && b.src != nil && !b.is(bodyEnded)
 }
 
 // RequestBodyUnread reports whether the request's body was not read to its
@@ -148,15 +165,15 @@ func (w *statusWriter) RequestBodyUnread() bool {
 // response written through a connection the service took never comes here,
 // and its body is not read.
 func (w *statusWriter) answerStarts() {
-	b := w.body
-	if b == nil || b.src == nil || b.answered.Load() {
+	b := &w.body
+	if b.src == nil || b.is(bodyAnswered) {
 		return
 	}
 
-	b.answered.Store(true)
+	b.set(bodyAnswered)
 	b.meter.YieldDeadline()
 
-	if !b.ended.Load() && !b.timedOut.Load() {
+	if !b.is(bodyEnded) && !b.is(bodyTimedOut) {
 		b.readTail(http.NewResponseController(w.ResponseWriter))
 	}
 }
@@ -178,7 +195,7 @@ func (w *statusWriter) answerStarts() {
 // deadline it timed out under, which is past. A writer that has no deadline,
 // a test's recorder, is not read.
 func (b *unreadBody) readTail(rc *http.ResponseController) {
-	if (b.expect && !b.asked.Load()) || (b.length >= 0 && b.length-b.read.Load() > unreadMax) {
+	if (b.is(bodyExpect) && !b.is(bodyAsked)) || (b.length >= 0 && b.length-b.read.Load() > unreadMax) {
 		bound(rc)
 
 		return
@@ -187,9 +204,9 @@ func (b *unreadBody) readTail(rc *http.ResponseController) {
 	_, err := io.CopyN(io.Discard, tailReader{b: b, rc: rc}, unreadMax+1)
 
 	switch {
-	case b.ended.Load():
+	case b.is(bodyEnded):
 		_ = rc.SetReadDeadline(time.Time{})
-	case b.timedOut.Load(), errors.Is(err, http.ErrNotSupported):
+	case b.is(bodyTimedOut), errors.Is(err, http.ErrNotSupported):
 		// The window passed with nothing sent, and the deadline stays past;
 		// or the writer has no deadline, and nothing was read.
 	default:
