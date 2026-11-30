@@ -110,24 +110,28 @@ func Test_Gateway_AnswerBeforeTheBody(t *testing.T) {
 	// connection back within about a second. net/http reads for the body after
 	// it has sent the answer, and with no deadline that read waited on a
 	// client that would never send.
-	t.Run("an Expect: 100-continue body never asked for", func(t *testing.T) {
-		conn, reader := dial(t)
+	// The value is matched as a token, as net/http matches it to send the
+	// 100 Continue, so one that lists another expectation after it is one too.
+	for _, expect := range []string{"100-continue", "100-continue, x"} {
+		t.Run("an Expect: "+expect+" body never asked for", func(t *testing.T) {
+			conn, reader := dial(t)
 
-		sent := time.Now()
+			sent := time.Now()
 
-		_, err := conn.Write([]byte(head("Expect: 100-continue\r\n")))
-		require.NoError(t, err)
+			_, err := conn.Write([]byte(head("Expect: " + expect + "\r\n")))
+			require.NoError(t, err)
 
-		status, closes := answer(t, conn, reader)
-		assert.Equal(t, http.StatusBadRequest, status)
-		assert.True(t, closes, "the answer closes the connection")
-		assert.Less(t, time.Since(sent), 500*time.Millisecond, "the answer is sent at once")
+			status, closes := answer(t, conn, reader)
+			assert.Equal(t, http.StatusBadRequest, status)
+			assert.True(t, closes, "the answer closes the connection")
+			assert.Less(t, time.Since(sent), 500*time.Millisecond, "the answer is sent at once")
 
-		require.NoError(t, conn.SetReadDeadline(time.Now().Add(1500*time.Millisecond)))
+			require.NoError(t, conn.SetReadDeadline(time.Now().Add(1500*time.Millisecond)))
 
-		_, err = reader.ReadByte()
-		assert.ErrorIs(t, err, io.EOF, "the server closes the connection")
-	})
+			_, err = reader.ReadByte()
+			assert.ErrorIs(t, err, io.EOF, "the server closes the connection")
+		})
+	}
 
 	// SQ-549: an answer flushed while its handler goes on working has net/http
 	// read the rest of the body there and then, before the handler ends, so the

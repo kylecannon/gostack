@@ -141,7 +141,7 @@ func (b *unreadBody) follow(r *http.Request) {
 		return
 	}
 
-	if r.ProtoAtLeast(1, 1) && strings.EqualFold(r.Header.Get("Expect"), "100-continue") {
+	if r.ProtoAtLeast(1, 1) && expectsContinue(r.Header.Get("Expect")) {
 		b.set(bodyExpect)
 	}
 
@@ -158,6 +158,23 @@ func (b *unreadBody) follow(r *http.Request) {
 
 	b.src, b.length = r.Body, r.ContentLength
 	r.Body = b
+}
+
+// expectsContinue reports whether an Expect value asks for 100 Continue: it
+// holds the token 100-continue, in any case, between commas, spaces or tabs,
+// as net/http matches it (hasToken) to decide whether to send one.
+func expectsContinue(expect string) bool {
+	if expect == "" {
+		return false
+	}
+
+	for _, token := range strings.FieldsFunc(expect, func(c rune) bool { return c == ',' || c == ' ' || c == '\t' }) {
+		if strings.EqualFold(token, "100-continue") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // remains reports whether the request has a body that was not read to its end.
