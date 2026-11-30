@@ -104,13 +104,15 @@ func (r benchRow) lowerIsBetter() bool {
 // ones the matrix limit applies to and a rerun can clear. "B/s" is the byte
 // rate, sec/op restated; the others are the custom time metrics of this module's
 // benchmarks (the SQS snapshot's lock-ms, the SNS burst's lock and victim
-// times). The list is explicit so that a unit it does not name, such as B/op,
+// times, and the count of publishes slower than 10 ms, which the runner's timing
+// decides). The list is explicit so that a unit it does not name, such as B/op,
 // allocs/op, "alloc/file", "bound-B", "held-B" or a count, is strict on every
 // cell and is never rerun: a new custom unit gets the strict rule until it is
 // listed here.
 var timeUnits = map[string]bool{
 	"sec/op": true, "B/s": true,
 	"lock-ms": true, "lock-waited-ms": true, "lock-max-us": true, "victim-max-us": true,
+	"victim-over-10ms-n": true,
 }
 
 func timeUnit(unit string) bool { return timeUnits[unit] }
@@ -202,7 +204,7 @@ func (r benchRow) matches(e *acceptedEntry) bool {
 // writes the benchmarks of the failing time rows as a plan for `make bench-ab`,
 // and -rerun reads benchstat's output of that rerun: a row passes when the rerun
 // measured it and it did not fail again. Rows of any other unit are never rerun,
-// and neither is a run with more than maxRerunRows failing time rows.
+// and neither is a run with more than maxRerunBenchmarks failing time benchmarks.
 //
 // -base-headline is the base's headline list. The gate applies the union of it and
 // the list built into the binary, so a change cannot loosen its own gate by
@@ -245,9 +247,11 @@ func gateMain(ctx context.Context, args []string, in io.Reader, out io.Writer, c
 		return err
 	}
 
+	// A gap fails the run, and the regressions are printed first so that a gap does
+	// not hide them. No rerun is planned: the run fails whatever the rerun says.
 	err = first.headlineGaps(own)
 	if err != nil {
-		return err
+		return errors.Join(err, reportGate(first, nil, accepted, out))
 	}
 
 	if *planPath != "" {
@@ -394,9 +398,12 @@ func (j judgement) failedAgain(key rowKey) (failure, bool) {
 var errHeadlineGap = errors.New("headline entry matches no row")
 
 // headlineGaps fails on each entry of the list, for a package the output has a
-// "pkg:" line for, that no row of that package matches. A package the output does
-// not hold was not compared (its test binary did not change), and its entries
-// are not checked.
+// "pkg:" line for, whose top-level benchmark has a row in the output and that no
+// row of the package matches. A package the output does not hold was not compared
+// (its test binary did not change), and an entry whose top-level benchmark has no
+// row at all was not planned: `bench select` leaves out a top-level benchmark that
+// only the head holds, so a pull request that adds or renames one has no row yet.
+// Neither is checked.
 func (j judgement) headlineGaps(list headlineSet) error {
 	var gaps []error
 
@@ -408,10 +415,20 @@ func (j judgement) headlineGaps(list headlineSet) error {
 			continue
 		}
 
-		named := slices.ContainsFunc(j.names, func(r nameRow) bool {
-			return samePackage(b.Package, r.pkg) && namesBenchmark(r.name, b.Benchmark)
-		})
-		if !named {
+		top, _, _ := strings.Cut(b.Benchmark, "/")
+		planned, named := false, false
+
+		for _, r := range j.names {
+			if !samePackage(b.Package, r.pkg) {
+				continue
+			}
+
+			rowTop, _, _ := strings.Cut(stripProcs(r.name), "/")
+			planned = planned || rowTop == top
+			named = named || namesBenchmark(r.name, b.Benchmark)
+		}
+
+		if planned && !named {
 			gaps = append(gaps, fmt.Errorf("%w: %s %s", errHeadlineGap, b.Package, b.Benchmark))
 		}
 	}
@@ -419,17 +436,32 @@ func (j judgement) headlineGaps(list headlineSet) error {
 	return errors.Join(gaps...)
 }
 
-// maxRerunRows is the most failing time rows a rerun takes. Noise of a runner
-// moves a few cells of a package; a run with more failing rows than this has
-// moved a whole matrix, which is the code, and measuring it again would take the
-// job's time to confirm it.
-const maxRerunRows = 20
+// maxRerunBenchmarks is the most benchmarks a rerun takes. Noise of a runner
+// moves a few cells of a package; a run with more failing benchmarks than this
+// has moved a whole matrix, which is the code, and measuring it again would take
+// the job's time to confirm it.
+const maxRerunBenchmarks = 20
 
-// tooManyToRerun reports whether more time rows failed than a rerun takes.
-func (j judgement) tooManyToRerun() bool { return len(j.timeFailures()) > maxRerunRows }
+// failingBenchmarks counts the distinct benchmarks of the failing time rows: a
+// benchmark that sets SetBytes fails on sec/op and on B/s, and is one to rerun.
+func (j judgement) failingBenchmarks() int {
+	type benchmark struct{ pkg, name string }
+
+	distinct := map[benchmark]bool{}
+
+	for _, r := range j.timeFailures() {
+		distinct[benchmark{pkg: r.pkg, name: stripProcs(r.name)}] = true
+	}
+
+	return len(distinct)
+}
+
+// tooManyToRerun reports whether more benchmarks failed a time limit than a rerun
+// takes.
+func (j judgement) tooManyToRerun() bool { return j.failingBenchmarks() > maxRerunBenchmarks }
 
 // rerunRows are the rows the rerun measures again: the failing time rows, or none
-// when there are more than maxRerunRows.
+// when more than maxRerunBenchmarks benchmarks failed.
 func (j judgement) rerunRows() []benchRow {
 	if j.tooManyToRerun() {
 		return nil
@@ -497,8 +529,8 @@ func reportGate(first judgement, again *judgement, accepted acceptedSet, out io.
 		final = rerunVerdict(&b, first, *again)
 	case len(first.failed) > 0:
 		if first.tooManyToRerun() {
-			fmt.Fprintf(&b, "%d time rows failed, more than the %d a rerun takes: too many rows to be noise, so none is "+
-				"measured again and the first run decides.\n", len(first.timeFailures()), maxRerunRows)
+			fmt.Fprintf(&b, "%d benchmarks failed a time limit, more than the %d a rerun takes: too many rows to be noise, "+
+				"so none is measured again and the first run decides.\n", first.failingBenchmarks(), maxRerunBenchmarks)
 		}
 
 		b.WriteString("regressions past their limit at p<0.001 (" + limitsText + "):\n  " + failureLines(first.failed) + "\n")

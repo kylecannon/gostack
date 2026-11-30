@@ -194,8 +194,11 @@ jobs:
       # The first verdict decides nothing. It writes the plan of the time cells
       # that failed their limit (a unit that is not a time is never rerun, and
       # neither is a run with too many failing rows to be noise), and the verdict
-      # step below judges them again. A gate that cannot run writes no plan; the
-      # verdict step then fails with the same error.
+      # step below judges them again. The gate writes the plan file, empty when
+      # nothing is to be rerun, before it fails on a regression. A gate that cannot
+      # run (a build error, a list that does not load, a headline entry that
+      # matches no row) writes none; this step then says so and its error goes to
+      # this step's log, and the verdict step fails with the same error.
       #
       # Both gate steps apply the headline list of the base as well as the head's
       # (-base-headline), so a pull request cannot loosen its own gate by dropping
@@ -210,9 +213,14 @@ jobs:
           if [ -f "$GITHUB_WORKSPACE/base/bench/headline.yaml" ]; then
             headline=(-base-headline "$GITHUB_WORKSPACE/base/bench/headline.yaml")
           fi
+          rm -f "$RUNNER_TEMP/rerun.plan"
+          # The verdict goes to stdout and is dropped: the verdict step prints it.
+          # stderr stays in this step's log.
           go run ./bench gate -accepted bench/accepted.yaml -base "$BASE_SHA" -head "$HEAD_SHA" "${headline[@]}" \
-            -rerun-plan "$RUNNER_TEMP/rerun.plan" < "$GITHUB_WORKSPACE/benchstat.txt" > /dev/null 2>&1 || true
-          if [ -s "$RUNNER_TEMP/rerun.plan" ]; then
+            -rerun-plan "$RUNNER_TEMP/rerun.plan" < "$GITHUB_WORKSPACE/benchstat.txt" > /dev/null || true
+          if [ ! -e "$RUNNER_TEMP/rerun.plan" ]; then
+            echo "The gate wrote no plan: it failed before it could plan a rerun (its error is above), so no rerun runs and the first run decides."
+          elif [ -s "$RUNNER_TEMP/rerun.plan" ]; then
             echo "rerun=true" >> "$GITHUB_OUTPUT"
             cat "$RUNNER_TEMP/rerun.plan"
           else

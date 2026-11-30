@@ -51,6 +51,7 @@ const (
 	tierPkg  = "example.com/x"
 	tierHead = "Head"
 	tierRest = "Rest"
+	otherRow = "Other-4"
 
 	pct12 = "+12.00%"
 	pct30 = "+30.00%"
@@ -234,7 +235,7 @@ func Test_gate_rerun_decides_a_failed_time_row(t *testing.T) {
 	})
 
 	t.Run("a rerun that did not measure the row does not clear it", func(t *testing.T) {
-		rerun := statText(statTable("sec/op", [2]string{"Other-4", "~"}))
+		rerun := statText(statTable("sec/op", [2]string{otherRow, "~"}))
 
 		out, _, err := gateRun(t, first, rerun)
 		require.ErrorIs(t, err, errRegression)
@@ -638,8 +639,52 @@ func Test_gate_fails_a_headline_entry_that_names_no_row(t *testing.T) {
 	})
 
 	t.Run("a package the input does not hold is not checked", func(t *testing.T) {
-		require.NoError(t, gate(t, statText(statTable("sec/op", [2]string{"Other-4", "~"})), absent))
+		require.NoError(t, gate(t, statText(statTable("sec/op", [2]string{otherRow, "~"})), absent))
 	})
+
+	// bench select leaves out a top-level benchmark that only the head holds, so a
+	// pull request that adds or renames one has no row of it in a package that is
+	// compared. That is not a gap; a row of the top-level benchmark that is not the
+	// entry is.
+	t.Run("a top-level benchmark with no row at all was not planned", func(t *testing.T) {
+		require.NoError(t, gate(t, statText(statTable("sec/op", [2]string{otherRow, "~"})), listed))
+	})
+
+	t.Run("the same top-level benchmark with rows, none of them the entry, is a gap", func(t *testing.T) {
+		text := statText(statTable("sec/op", [2]string{otherRow, "~"}, [2]string{"Send/payload=1KiB-4", "~"}))
+		err := gate(t, text, listed)
+
+		require.ErrorIs(t, err, errHeadlineGap)
+	})
+
+	t.Run("a top-level benchmark that is the entry alone", func(t *testing.T) {
+		alone := headlineBench{Package: tierPkg, Benchmark: "Send"}
+
+		require.NoError(t, gate(t, statText(statTable("sec/op", [2]string{otherRow, "~"})), alone))
+		require.NoError(t, gate(t, statText(statTable("sec/op", [2]string{"Send-4", "~"})), alone))
+	})
+}
+
+// A headline gap fails the run and does not hide the regressions of the same
+// run: they are printed first.
+func Test_gate_prints_the_regressions_before_a_headline_gap(t *testing.T) {
+	withHeadline(t, headlineSet{Benchstat: []headlineBench{
+		{Package: tierPkg, Benchmark: tierHead},
+		{Package: tierPkg, Benchmark: "Send/payload=4KiB"},
+	}})
+
+	text := statText(statTable("sec/op",
+		[2]string{"Send/size=4KiB-4", "~"},
+		[2]string{tierRest + "-4", pct30}))
+
+	var out bytes.Buffer
+
+	err := gateMain(t.Context(), nil, strings.NewReader(text), &out, nil)
+
+	require.ErrorIs(t, err, errHeadlineGap)
+	require.ErrorIs(t, err, errRegression)
+	assert.Contains(t, out.String(), tierRest, "the regression is in the report")
+	assert.Contains(t, out.String(), "regressions past their limit")
 }
 
 // A run with more failing time rows than a rerun takes is not noise: the plan is
@@ -647,20 +692,31 @@ func Test_gate_fails_a_headline_entry_that_names_no_row(t *testing.T) {
 func Test_gate_does_not_rerun_a_wide_failure(t *testing.T) {
 	tierHeadline(t)
 
-	failing := func(n int) (first, again string) {
-		rows, clean := make([][2]string, 0, n), make([][2]string, 0, n)
+	// failing is n benchmarks that fail on sec/op and, when throughput is set, on
+	// B/s as well: a benchmark that calls SetBytes fails both units at once.
+	failing := func(n int, throughput bool) (first, again string) {
+		rows, fall, clean := make([][2]string, 0, n), make([][2]string, 0, n), make([][2]string, 0, n)
 
 		for i := range n {
 			name := fmt.Sprintf("Rest%02d-4", i)
 			rows = append(rows, [2]string{name, pct30})
+			fall = append(fall, [2]string{name, "-30.00%"})
 			clean = append(clean, [2]string{name, "~"})
 		}
 
-		return statText(statTable("sec/op", rows...)), statText(statTable("sec/op", clean...))
+		first = statText(statTable("sec/op", rows...))
+		again = statText(statTable("sec/op", clean...))
+
+		if throughput {
+			first = statText(statTable("sec/op", rows...), statTable("B/s", fall...))
+			again = statText(statTable("sec/op", clean...), statTable("B/s", clean...))
+		}
+
+		return first, again
 	}
 
 	t.Run("the most a rerun takes is rerun", func(t *testing.T) {
-		first, again := failing(maxRerunRows)
+		first, again := failing(maxRerunBenchmarks, false)
 
 		out, plan, err := gateRun(t, first, again)
 		require.NoError(t, err)
@@ -669,14 +725,34 @@ func Test_gate_does_not_rerun_a_wide_failure(t *testing.T) {
 	})
 
 	t.Run("one more is not", func(t *testing.T) {
-		first, again := failing(maxRerunRows + 1)
+		first, again := failing(maxRerunBenchmarks+1, false)
 
 		out, plan, err := gateRun(t, first, again)
 		require.ErrorIs(t, err, errRegression, "a rerun that would clear every row is not read")
-		assert.Contains(t, err.Error(), fmt.Sprintf("%d over the limit", maxRerunRows+1))
+		assert.Contains(t, err.Error(), fmt.Sprintf("%d over the limit", maxRerunBenchmarks+1))
 		assert.Empty(t, plan)
 		assert.Contains(t, out, "too many rows to be noise")
 		assert.NotContains(t, out, "Rerun of the time benchmarks that failed")
+	})
+
+	// The cap counts benchmarks. A benchmark that fails sec/op and B/s together is
+	// one: the most a rerun takes, at two rows each, is still rerun.
+	t.Run("a benchmark failing two units counts once", func(t *testing.T) {
+		first, again := failing(maxRerunBenchmarks, true)
+
+		out, plan, err := gateRun(t, first, again)
+		require.NoError(t, err)
+		assert.NotEmpty(t, plan)
+		assert.Contains(t, out, "Rerun of the time benchmarks that failed")
+	})
+
+	t.Run("one more benchmark failing two units is not rerun", func(t *testing.T) {
+		first, again := failing(maxRerunBenchmarks+1, true)
+
+		out, plan, err := gateRun(t, first, again)
+		require.ErrorIs(t, err, errRegression)
+		assert.Empty(t, plan)
+		assert.Contains(t, out, fmt.Sprintf("%d benchmarks failed a time limit", maxRerunBenchmarks+1))
 	})
 }
 
@@ -692,6 +768,16 @@ func Test_gate_time_units_are_listed(t *testing.T) {
 		_, plan, err := gateRun(t, statText(statTable("lock-ms", [2]string{tierRest + "-4", pct30})), "")
 		require.ErrorIs(t, err, errRegression)
 		assert.NotEmpty(t, plan, "and a rerun")
+	})
+
+	// The count of publishes slower than 10 ms moves with the runner's timing.
+	t.Run("the count of slow publishes gets the matrix limit and a rerun", func(t *testing.T) {
+		_, _, err := gateRun(t, statText(statTable("victim-over-10ms-n", [2]string{tierRest + "-4", pct12})), "")
+		require.NoError(t, err)
+
+		_, plan, err := gateRun(t, statText(statTable("victim-over-10ms-n", [2]string{tierRest + "-4", pct30})), "")
+		require.ErrorIs(t, err, errRegression)
+		assert.NotEmpty(t, plan)
 	})
 
 	t.Run("an unlisted unit is strict and not rerun", func(t *testing.T) {

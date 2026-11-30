@@ -525,16 +525,20 @@ here.
     benchmark of each `benchstat` entry exists and that each `system` cell is a
     cell of the quick profile, with a cell for each service. It cannot check a
     sub-benchmark name, so `bench gate` does it on every run: when its input holds
-    a package, each entry of the head's list for that package has to match a row of
-    it, or the gate fails with "headline entry matches no row". An axis renamed in
-    a benchmark therefore fails the pull request that renames it, instead of
-    leaving the entry gating nothing.
+    a package, and a row of that package belongs to an entry's top-level
+    benchmark, the entry has to match a row of it, or the gate fails with
+    "headline entry matches no row". An axis renamed in a benchmark therefore
+    fails the pull request that renames it, instead of leaving the entry gating
+    nothing. An entry whose top-level benchmark has no row at all is not checked:
+    `bench select` leaves out a top-level benchmark that only the head holds, so a
+    pull request that adds or renames one has no row to match yet. The gate prints
+    the regressions it found before it fails on a gap.
 - **benchstat gate** (`bench gate`), for a regression at p<0.001:
 
   | Unit | Headline cell | Any other cell |
   | --- | --- | --- |
-  | time: `sec/op`, `B/s`, `lock-ms`, `lock-waited-ms`, `lock-max-us`, `victim-max-us` | over 10% | over 25% |
-  | every other unit: `B/op`, `allocs/op`, `alloc/file`, `bound-B`, `held-B`, counts | over 10% | over 10% |
+  | time: `sec/op`, `B/s`, `lock-ms`, `lock-waited-ms`, `lock-max-us`, `victim-max-us`, `victim-over-10ms-n` | over 10% | over 25% |
+  | every other unit: `B/op`, `allocs/op`, `alloc/file`, `bound-B`, `held-B`, other counts | over 10% | over 10% |
 
   A throughput (`B/s`) fails on a fall past the limit. **Memory is strict on
   every cell**, and so is any unit the list of time units in `bench/gate.go`
@@ -572,9 +576,10 @@ rerun fails them too.
   first levels of the pattern runs once to find its sub-benchmarks and reports no
   result. `-bench` also runs the cells below a named cell (the pattern limits no
   level past its last). The rerun judges only the rows that failed the first run.
-- The plan holds at most 20 failing rows. With more, the plan is empty and the
-  first run decides: a failure that wide is the code, not noise, and the output
-  says "too many rows to be noise".
+- The plan holds at most 20 failing benchmarks, counted once each however many
+  units fail (a benchmark with `SetBytes` fails on `sec/op` and `B/s` together).
+  With more, the plan is empty and the first run decides: a failure that wide is
+  the code, not noise, and the output says "too many rows to be noise".
 - The job builds the base and the head in its own runner and runs
   `make bench-ab` on that plan (ten rounds, base and head alternating, as a
   shard runs them), then `benchstat` on the result.
