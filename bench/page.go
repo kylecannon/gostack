@@ -1,0 +1,757 @@
+package main
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// bench page writes docs/benchmarks.md from the committed results. It reads
+// bench/results/*.json, takes the newest result that measured each service, and
+// sets gostack against LocalStack from the figures in those files alone: it runs
+// no container and reads no network, so the same files give the same bytes.
+
+const (
+	cmdPage = "page"
+
+	defaultResultsDir = "bench/results"
+	defaultPageFile   = "docs/benchmarks.md"
+
+	// firstCellSchema is the oldest result schema that holds cells. Schema 1 has
+	// the figures of SQS at three concurrencies in a table of its own, and no
+	// cell a ratio could be taken over.
+	firstCellSchema = schemaV2
+
+	notMeasured = "not measured yet"
+)
+
+var errPage = errors.New("page")
+
+// headlineLevels are the concurrencies the per-service tables show.
+var headlineLevels = []int{levelLow, levelMid, levelHigh}
+
+// result is a result file the page reads.
+type result struct {
+	// name is the file name without its extension: <date>-<commit>.
+	name string
+	rep  report
+}
+
+// unusedResult is a file in the results directory the page does not draw on, and
+// why.
+type unusedResult struct {
+	name   string
+	reason string
+}
+
+// newerThan orders results newest first: by date, then time of day, then commit.
+// The name settles two results that agree on all three.
+func newerThan(a, b result) int {
+	return cmp.Or(
+		cmp.Compare(b.rep.Date, a.rep.Date),
+		cmp.Compare(b.rep.Time, a.rep.Time),
+		cmp.Compare(b.rep.Commit, a.rep.Commit),
+		cmp.Compare(a.name, b.name),
+	)
+}
+
+// measures reports whether the result has gostack cells of the service.
+func (r result) measures(service string) bool {
+	t, ok := r.rep.target(targetGostack)
+	if !ok {
+		return false
+	}
+
+	return slices.ContainsFunc(t.Cells, func(c cellResult) bool { return c.Spec.Service == service })
+}
+
+// pageData is what the page is written from: the newest result of each service,
+// the services that have none, and the files that were left out.
+type pageData struct {
+	// services is every service the bench has a workload for, sorted.
+	services []string
+	chosen   map[string]result
+	// used is the results some service is drawn from, by name.
+	used   []result
+	unused []unusedResult
+}
+
+// codeServices lists the services the bench has a workload for.
+func codeServices() []string {
+	seen := map[string]bool{}
+
+	for _, w := range workloads {
+		seen[w.Service()] = true
+	}
+
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// selectResults picks, for each service, the newest of the results that measured
+// it, and sorts out the rest as unused.
+func selectResults(results []result, skipped []unusedResult, services []string) pageData {
+	sorted := slices.SortedFunc(slices.Values(results), newerThan)
+	data := pageData{services: services, chosen: map[string]result{}, unused: slices.Clone(skipped)}
+
+	picked := map[string]bool{}
+
+	for _, service := range services {
+		i := slices.IndexFunc(sorted, func(r result) bool { return r.measures(service) })
+		if i < 0 {
+			continue
+		}
+
+		data.chosen[service] = sorted[i]
+		picked[sorted[i].name] = true
+	}
+
+	for _, r := range sorted {
+		switch {
+		case picked[r.name]:
+			data.used = append(data.used, r)
+		case slices.ContainsFunc(services, r.measures):
+			data.unused = append(data.unused, unusedResult{r.name, "a newer result holds every service it measured"})
+		default:
+			data.unused = append(data.unused, unusedResult{r.name, "no cells of a service the bench runs"})
+		}
+	}
+
+	slices.SortFunc(data.used, func(a, b result) int { return cmp.Compare(a.name, b.name) })
+	slices.SortFunc(data.unused, func(a, b unusedResult) int { return cmp.Compare(a.name, b.name) })
+
+	return data
+}
+
+// loadResults reads every result file under dir. A file older than the schema
+// that holds cells is named in the skipped list, not read.
+func loadResults(dir string) ([]result, []unusedResult, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("list %s: %w", dir, err)
+	}
+
+	var (
+		results []result
+		skipped []unusedResult
+	)
+
+	for _, path := range paths {
+		name := strings.TrimSuffix(filepath.Base(path), ".json")
+
+		schema, err := resultSchema(path)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		if schema < firstCellSchema {
+			skipped = append(skipped, unusedResult{name, fmt.Sprintf("schema %d holds no cells", schema)})
+
+			continue
+		}
+
+		rep, err := loadReport(path)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		results = append(results, result{name: name, rep: rep})
+	}
+
+	return results, skipped, nil
+}
+
+// resultSchema reads the schema of a result file. A file that names none is
+// schema 1.
+func resultSchema(path string) (int, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // a path from the results directory
+	if err != nil {
+		return 0, fmt.Errorf("read %s: %w", path, err)
+	}
+
+	var head struct {
+		Schema int `json:"schema"`
+	}
+
+	err = json.Unmarshal(raw, &head)
+	if err != nil {
+		return 0, fmt.Errorf("decode %s: %w", path, err)
+	}
+
+	return max(head.Schema, 1), nil
+}
+
+// pageMain is `bench page`: it writes the page, or with -check fails when the
+// page on disk is not the one the results would write.
+func pageMain(args []string, stdout io.Writer) error {
+	var (
+		resultsDir, out string
+		check           bool
+	)
+
+	flags := flag.NewFlagSet(cmdPage, flag.ContinueOnError)
+	flags.StringVar(&resultsDir, "results", defaultResultsDir, "the directory of result files")
+	flags.StringVar(&out, "out", defaultPageFile, "the page to write")
+	flags.BoolVar(&check, "check", false, "fail when the page differs from what the results write, and write nothing")
+
+	err := flags.Parse(args)
+	if err != nil {
+		return fmt.Errorf("parse flags: %w", err)
+	}
+
+	results, skipped, err := loadResults(resultsDir)
+	if err != nil {
+		return err
+	}
+
+	link, err := filepath.Rel(filepath.Dir(out), resultsDir)
+	if err != nil {
+		link = resultsDir
+	}
+
+	data := selectResults(results, skipped, codeServices())
+	want := data.markdown(filepath.ToSlash(link))
+
+	if check {
+		return checkPage(out, want, stdout)
+	}
+
+	err = os.WriteFile(out, []byte(want), fileMode)
+	if err != nil {
+		return fmt.Errorf("write %s: %w", out, err)
+	}
+
+	_, err = fmt.Fprintf(stdout, "wrote %s from %d result(s)\n", out, len(data.used))
+	if err != nil {
+		return fmt.Errorf("write page report: %w", err)
+	}
+
+	return nil
+}
+
+// checkPage fails when the page on disk is not want.
+func checkPage(path, want string, stdout io.Writer) error {
+	got, err := os.ReadFile(path) //nolint:gosec // a path the user names
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+
+	if string(got) != want {
+		return fmt.Errorf("%w: %s differs from what `go run ./bench page` writes; run make benchmarks", errPage, path)
+	}
+
+	_, err = fmt.Fprintf(stdout, "%s is current\n", path)
+	if err != nil {
+		return fmt.Errorf("write page report: %w", err)
+	}
+
+	return nil
+}
+
+// pairedCell is a gostack cell with the LocalStack cell of the same id. The
+// reference is nil when LocalStack has no completed twin.
+type pairedCell struct {
+	gostack   cellResult
+	reference *cellResult
+}
+
+// pairCells lists the cells of the service the page compares: gostack's, with
+// persistence off and no memory limit, that completed. A persistence-on cell has
+// no LocalStack twin to be held against, and a limited cell is a stress test.
+func pairCells(rep report, service string) []pairedCell {
+	g, ok := rep.target(targetGostack)
+	if !ok {
+		return nil
+	}
+
+	l, hasReference := rep.target(targetLocalstack)
+
+	var pairs []pairedCell
+
+	for _, c := range g.Cells {
+		if c.Spec.Service != service || c.Problem != "" || c.Spec.persists() || c.Spec.limited() {
+			continue
+		}
+
+		p := pairedCell{gostack: c}
+
+		if hasReference {
+			if ref, found := l.cell(c.ID); found && ref.Problem == "" {
+				p.reference = &ref
+			}
+		}
+
+		pairs = append(pairs, p)
+	}
+
+	return pairs
+}
+
+// opRatio is gostack's p50 of one operation of one cell over LocalStack's.
+type opRatio struct {
+	cell  string
+	op    string
+	ratio float64
+}
+
+// ratios is the p50 ratio of every operation both targets timed in the cell.
+func (p pairedCell) ratios() []opRatio {
+	if p.reference == nil {
+		return nil
+	}
+
+	var out []opRatio
+
+	for _, op := range p.gostack.opNames() {
+		got, want := p.gostack.Ops[op], p.reference.Ops[op]
+		if got.Count == 0 || want.Count == 0 || got.P50us.Median <= 0 || want.P50us.Median <= 0 {
+			continue
+		}
+
+		out = append(out, opRatio{p.gostack.ID, op, got.P50us.Median / want.P50us.Median})
+	}
+
+	return out
+}
+
+// ratioSummary is the headline of a service: the median of the p50 ratios, and
+// the cells at each end.
+type ratioSummary struct {
+	count  int
+	median float64
+	best   opRatio
+	worst  opRatio
+}
+
+// summarizeRatios folds the ratios of every paired cell. It reports false when
+// there is none, which is when LocalStack was not measured.
+func summarizeRatios(pairs []pairedCell) (ratioSummary, bool) {
+	var all []opRatio
+
+	for _, p := range pairs {
+		all = append(all, p.ratios()...)
+	}
+
+	if len(all) == 0 {
+		return ratioSummary{}, false
+	}
+
+	slices.SortFunc(all, func(a, b opRatio) int {
+		return cmp.Or(cmp.Compare(a.ratio, b.ratio), cmp.Compare(a.cell, b.cell), cmp.Compare(a.op, b.op))
+	})
+
+	values := make([]float64, len(all))
+	for i, r := range all {
+		values[i] = r.ratio
+	}
+
+	return ratioSummary{count: len(all), median: median(values), best: all[0], worst: all[len(all)-1]}, true
+}
+
+// peakRSS is the highest peak RSS of the cells, for each target.
+func peakRSS(pairs []pairedCell) (gostack, reference float64) {
+	for _, p := range pairs {
+		gostack = max(gostack, p.gostack.PeakRSSBytes.Median)
+
+		if p.reference != nil {
+			reference = max(reference, p.reference.PeakRSSBytes.Median)
+		}
+	}
+
+	return gostack, reference
+}
+
+// forService is the report with the cells of one service only, so the flags of
+// bench/flags.go, which read a whole report, name that service's cells.
+func (r report) forService(service string) report {
+	out := r
+	out.Targets = make([]targetResult, len(r.Targets))
+
+	for i, t := range r.Targets {
+		t.Cells = slices.DeleteFunc(slices.Clone(t.Cells), func(c cellResult) bool { return c.Spec.Service != service })
+		out.Targets[i] = t
+	}
+
+	return out
+}
+
+// markdown renders the page. linkDir is the path from the page to the results
+// directory, which the links to the full reports start with.
+func (d pageData) markdown(linkDir string) string {
+	var b strings.Builder
+
+	d.header(&b, linkDir)
+	d.summary(&b)
+
+	for _, service := range d.services {
+		if res, ok := d.chosen[service]; ok {
+			serviceSection(&b, service, res, linkDir)
+		}
+	}
+
+	d.agentic(&b)
+	b.WriteString("## Micro benchmarks\n\n" +
+		"The micro benchmarks of each package are not shown here. A pull request runs them on a CI runner, " +
+		"base and head interleaved, and `benchstat` compares the two; the `bench` workflow " +
+		"(`.github/workflows/bench.yml`) fails on a regression over 10% at p<0.001 that `bench/accepted.yaml` does " +
+		"not hold.\n")
+
+	return b.String()
+}
+
+func (d pageData) header(b *strings.Builder, linkDir string) {
+	b.WriteString("# Benchmarks: gostack against LocalStack\n\n")
+	b.WriteString("Generated by `go run ./bench page`. Do not edit.\n\n")
+	fmt.Fprintf(b, "Every figure comes from a result file committed under [bench/results](%s/), the newest one that "+
+		"measured the service. They are single-host runs, on a developer machine or a CI runner, not a lab "+
+		"measurement: another host gives other numbers, and results taken on different hosts are not comparable "+
+		"with each other.\n\n", linkDir)
+	b.WriteString("A ratio is gostack's figure over LocalStack's, so below 1.000x gostack is faster. gostack is the " +
+		"full image; the slim image is in the full reports. Latency is the median over the runs of a cell, in " +
+		"milliseconds. A comparison is one operation of one cell with persistence off and no memory limit, timed " +
+		"on both targets.\n\n")
+
+	if len(d.used) > 0 {
+		b.WriteString("| Result | Commit | Host | Profile | Services |\n|---|---|---|---|---|\n")
+
+		for _, r := range d.used {
+			var services []string
+
+			for _, service := range d.services {
+				if d.chosen[service].name == r.name {
+					services = append(services, service)
+				}
+			}
+
+			state := "clean tree"
+			if r.rep.Dirty {
+				state = "dirty tree"
+			}
+
+			fmt.Fprintf(b, "| [`%s`](%s) | `%s` | %s | %s, %s | %s |\n", r.name, resultLink(linkDir, r.name), r.rep.Commit,
+				r.rep.Host.Fingerprint, r.rep.Profile, state, strings.Join(services, ", "))
+		}
+
+		b.WriteString("\n")
+	}
+
+	if len(d.unused) > 0 {
+		b.WriteString("Not drawn on:\n\n")
+
+		for _, u := range d.unused {
+			fmt.Fprintf(b, "- `%s`: %s\n", u.name, u.reason)
+		}
+
+		b.WriteString("\n")
+	}
+}
+
+// resultLink is the link from the page to the full report of a result.
+func resultLink(linkDir, name string) string { return linkDir + "/" + name + ".md" }
+
+// summary writes a row for each service the bench has a workload for.
+func (d pageData) summary(b *strings.Builder) {
+	b.WriteString("## Summary\n\n")
+	b.WriteString("The ratio column is the median of the p50 ratios of the comparisons counted beside it, then the " +
+		"comparison with the lowest ratio and the one with the highest. Peak RSS is the highest peak of any " +
+		"compared cell.\n\n")
+	b.WriteString("| Service | Result | p50 ratio, median (comparisons) | Best | Worst | " +
+		"Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |\n")
+	b.WriteString("|---|---|---:|---|---|---:|---:|---:|\n")
+
+	for _, service := range d.services {
+		res, ok := d.chosen[service]
+		if !ok {
+			fmt.Fprintf(b, "| %s | %s |%s\n", service, notMeasured,
+				strings.Repeat(" "+noValue+" |", summaryColumns-summaryLeadColumns))
+
+			continue
+		}
+
+		pairs := pairCells(res.rep, service)
+		typical, best, worst := noValue, noValue, noValue
+
+		if sum, found := summarizeRatios(pairs); found {
+			typical = fmt.Sprintf("%s (%d)", ratioText(sum.median), sum.count)
+			best, worst = ratioCell(sum.best), ratioCell(sum.worst)
+		}
+
+		gostack, reference := peakRSS(pairs)
+
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s / %s | %s | %s |\n", service, res.rep.Date, typical, best, worst,
+			mib(uint64(gostack)), mib(uint64(reference)),
+			targetPair(res.rep, startupText), targetPair(res.rep, idleText))
+	}
+
+	b.WriteString("\n")
+}
+
+const (
+	// summaryColumns is the number of columns of the summary table, and
+	// summaryLeadColumns the ones a service with no result fills: its name and
+	// the words that say so.
+	summaryColumns     = 8
+	summaryLeadColumns = 2
+)
+
+func ratioText(ratio float64) string { return fmt.Sprintf("%.3fx", ratio) }
+
+func ratioCell(r opRatio) string {
+	return fmt.Sprintf("%s `%s` %s", ratioText(r.ratio), r.cell, r.op)
+}
+
+func startupText(t targetResult) string { return seconds(t.Startup.MS.Median) }
+
+func idleText(t targetResult) string { return mib(uint64(t.Idle.Healthcheck.RSSBytes.Median)) }
+
+// targetPair is a figure of gostack and of LocalStack, as "<gostack> / <LocalStack>".
+func targetPair(rep report, figure func(targetResult) string) string {
+	text := func(name string) string {
+		t, ok := rep.target(name)
+		if !ok {
+			return noValue
+		}
+
+		return figure(*t)
+	}
+
+	return text(targetGostack) + " / " + text(targetLocalstack)
+}
+
+// serviceSection writes the section of one service: the operations at the
+// headline cell of each of its workloads, and the flags of its report.
+func serviceSection(b *strings.Builder, service string, res result, linkDir string) {
+	fmt.Fprintf(b, "## %s\n\n", service)
+	fmt.Fprintf(b, "Result [`%s`](%s), %s. Every other cell is in the full report.\n\n", res.name,
+		resultLink(linkDir, res.name), res.rep.Date)
+
+	pairs := pairCells(res.rep, service)
+
+	for _, group := range workloadPairs(pairs) {
+		workloadTable(b, group)
+	}
+
+	serviceFlags(b, service, res.rep)
+}
+
+// workloadPairs groups the paired cells by workload, in the order the workloads
+// first appear.
+func workloadPairs(pairs []pairedCell) [][]pairedCell {
+	var groups [][]pairedCell
+
+	for _, p := range pairs {
+		sameWorkload := func(g []pairedCell) bool { return g[0].gostack.Spec.Workload == p.gostack.Spec.Workload }
+
+		i := slices.IndexFunc(groups, sameWorkload)
+		if i < 0 {
+			groups = append(groups, nil)
+			i = len(groups) - 1
+		}
+
+		groups[i] = append(groups[i], p)
+	}
+
+	return groups
+}
+
+// withoutLevel is the spec of a cell without its concurrency: the cell its
+// workload's other levels are the same as.
+func withoutLevel(s cellSpec) string {
+	s.Concurrency = 0
+
+	return s.id()
+}
+
+// headlineCells are the cells of a workload the page shows: the first cell the
+// result lists, at each of the headline concurrencies it has. The first cell is
+// the smallest payload and the first value of each of the workload's axes.
+func headlineCells(group []pairedCell) []pairedCell {
+	key := withoutLevel(group[0].gostack.Spec)
+
+	var cells []pairedCell
+
+	for _, level := range headlineLevels {
+		i := slices.IndexFunc(group, func(p pairedCell) bool {
+			return p.gostack.Spec.Concurrency == level && withoutLevel(p.gostack.Spec) == key
+		})
+		if i >= 0 {
+			cells = append(cells, group[i])
+		}
+	}
+
+	return cells
+}
+
+// headlineLabel names what the headline cell is, apart from its concurrency.
+func headlineLabel(s cellSpec) string {
+	var parts []string
+
+	if s.Payload > 0 {
+		parts = append(parts, "payload="+payloadName(s.Payload))
+	}
+
+	for _, o := range s.Options {
+		parts = append(parts, o.Key+"="+o.Value)
+	}
+
+	if len(parts) == 0 {
+		return "no axis but concurrency"
+	}
+
+	return strings.Join(parts, ", ")
+}
+
+// workloadTable writes the table of one workload: a row for each operation at
+// each headline concurrency, then the peak RSS of those cells.
+func workloadTable(b *strings.Builder, group []pairedCell) {
+	cells := headlineCells(group)
+	spec := group[0].gostack.Spec
+
+	fmt.Fprintf(b, "### %s/%s\n\n", spec.Service, spec.Workload)
+	fmt.Fprintf(b, "Headline cell: %s. Concurrency is c.\n\n", headlineLabel(spec))
+
+	own := make([]cellResult, len(cells))
+	for i, p := range cells {
+		own[i] = p.gostack
+	}
+
+	b.WriteString("| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |\n")
+	b.WriteString("|---|---:|---:|---:|---:|---:|---:|\n")
+
+	for _, op := range orderedOps(spec.Service, spec.Workload, own) {
+		for _, p := range cells {
+			opRow(b, op, p)
+		}
+	}
+
+	b.WriteString("\n| c | gostack peak RSS | LocalStack peak RSS |\n|---:|---:|---:|\n")
+
+	for _, p := range cells {
+		reference := noValue
+		if p.reference != nil {
+			reference = mib(uint64(p.reference.PeakRSSBytes.Median))
+		}
+
+		fmt.Fprintf(b, "| %d | %s | %s |\n", p.gostack.Spec.Concurrency,
+			mib(uint64(p.gostack.PeakRSSBytes.Median)), reference)
+	}
+
+	b.WriteString("\n")
+}
+
+// opRow writes the row of one operation of a cell.
+func opRow(b *strings.Builder, op string, p pairedCell) {
+	got := p.gostack.Ops[op]
+	if got.Count == 0 {
+		return
+	}
+
+	var want opSpread
+	if p.reference != nil {
+		want = p.reference.Ops[op]
+	}
+
+	ratio := noValue
+	if want.Count > 0 && want.P50us.Median > 0 && got.P50us.Median > 0 {
+		ratio = ratioText(got.P50us.Median / want.P50us.Median)
+	}
+
+	fmt.Fprintf(b, "| %s | %d | %s | %s | %s | %s | %s |\n", op, p.gostack.Spec.Concurrency,
+		latency(got, got.P50us), latency(got, got.P99us), latency(want, want.P50us), latency(want, want.P99us), ratio)
+}
+
+// latency is a latency of an operation in milliseconds, or n/a when the
+// operation was not timed.
+func latency(o opSpread, s spread) string {
+	if o.Count == 0 {
+		return noValue
+	}
+
+	return fmt.Sprintf("%.2f", s.Median/microsPerMilli)
+}
+
+// serviceFlags writes every flag bench/flags.go raises on the cells of the
+// service in its report.
+func serviceFlags(b *strings.Builder, service string, rep report) {
+	view := rep.forService(service)
+
+	fmt.Fprintf(b, "### Flags: %s\n\n", service)
+	b.WriteString("The three things the bench flags, as `bench/flags.go` states them.\n\n")
+
+	slower, noted := view.slowerFlags()
+
+	flagList(b, "A gostack cell ten times slower than LocalStack", slower, "none (or LocalStack was not measured)")
+
+	if len(noted) > 0 {
+		b.WriteString("**Noted, not flagged**: a tenth of LocalStack's cycles a second, from cycles that are not the " +
+			"same work on both targets.\n\n")
+		flagList(b, "Cycles that are not the same work", noted, "")
+	}
+
+	flagList(b, "Memory that grows with object size", view.memoryFlags(), "none")
+	flagList(b, "CPU while idle", view.idleFlags(), "none")
+}
+
+// collapseFlagsAbove is the number of flags in one list above which the page
+// folds the list, so a long one does not bury the tables. The count stays in view.
+const collapseFlagsAbove = 10
+
+// flagList writes one kind of flag: its title, and each flag under it. A list
+// longer than collapseFlagsAbove is folded and says how many it holds.
+func flagList(b *strings.Builder, title string, lines []string, none string) {
+	if len(lines) <= collapseFlagsAbove {
+		fmt.Fprintf(b, "**%s**\n\n", title)
+		writeList(b, lines, none)
+
+		return
+	}
+
+	fmt.Fprintf(b, "**%s**\n\n<details>\n<summary>%d flags</summary>\n\n", title, len(lines))
+	writeList(b, lines, none)
+	b.WriteString("</details>\n\n")
+}
+
+// agentic writes the agentic workload of each service that has one, on gostack
+// and on LocalStack.
+func (d pageData) agentic(b *strings.Builder) {
+	var rows []string
+
+	for _, service := range d.services {
+		res, ok := d.chosen[service]
+		if !ok {
+			continue
+		}
+
+		for _, name := range []string{targetGostack, targetLocalstack} {
+			t, found := res.rep.target(name)
+			if !found || t.Agentic[service].Cycles == 0 {
+				continue
+			}
+
+			a := t.Agentic[service]
+			rows = append(rows, fmt.Sprintf("| %s | %s | %d | %d | %.2f s | %.1f / %.1f ms | %d | %s | %s |", service, name,
+				a.Cycles, a.Concurrency, a.Seconds, a.CycleP50ms, a.CycleP99ms, a.Errors, mib(a.Usage.BaselineRSSBytes),
+				mib(a.Usage.PeakRSSBytes)))
+		}
+	}
+
+	b.WriteString("## Agentic workload\n\n")
+
+	if len(rows) == 0 {
+		b.WriteString("No committed result has an agentic workload.\n\n")
+
+		return
+	}
+
+	b.WriteString("Cycles of creating, using and deleting a service's resources, at the concurrency shown.\n\n")
+	b.WriteString("| Service | Target | Cycles | c | Total time | Cycle p50 / p99 | Errors | RSS before | Peak RSS |\n")
+	b.WriteString("|---|---|---:|---:|---:|---:|---:|---:|---:|\n")
+	b.WriteString(strings.Join(rows, "\n") + "\n\n")
+}
