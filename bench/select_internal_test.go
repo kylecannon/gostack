@@ -721,6 +721,9 @@ func Test_units_splits_a_package_one_shard_cannot_hold(t *testing.T) {
 // another cpu, 20% slower in the head. The gate must still read it as
 // example.com/x's.
 func Test_gate_reads_shards_from_two_cpus(t *testing.T) {
+	// A change of 20% fails only on a headline cell; the other cells fail past 25%.
+	withHeadline(t, headlineSet{Benchstat: []headlineBench{{Package: "example.com/x", Benchmark: "Slow"}}})
+
 	text, err := os.ReadFile(filepath.Join("testdata", "shards-two-cpus.txt"))
 	require.NoError(t, err)
 	require.Contains(t, string(text), "cpu: Cpu B")

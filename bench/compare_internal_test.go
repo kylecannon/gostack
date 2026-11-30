@@ -95,6 +95,66 @@ func Test_compare_each_metric_has_its_own_limit(t *testing.T) {
 	}
 }
 
+// A headline cell keeps the tight limits and the rest of the matrix gets the
+// looser ones; memory is one limit on every cell.
+func Test_compare_tiers_the_limits_by_cell(t *testing.T) {
+	const matrixID = "sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=16"
+
+	require.True(t, headline.holdsCell(cellID), "the test needs a headline cell")
+	require.False(t, headline.holdsCell(matrixID), "and a cell that is not")
+
+	tests := []struct {
+		name string
+		id   string
+		head func(id string) cellResult
+		fail bool
+	}{
+		{name: "headline p50 +20% fails", id: cellID, fail: true, head: func(id string) cellResult {
+			return testCell(id, 800*1.2, 10000, 2700, 50*bytesPerMiB)
+		}},
+		{name: "matrix p50 +20% passes", id: matrixID, head: func(id string) cellResult {
+			return testCell(id, 800*1.2, 10000, 2700, 50*bytesPerMiB)
+		}},
+		{name: "matrix p50 +35% fails", id: matrixID, fail: true, head: func(id string) cellResult {
+			return testCell(id, 800*1.35, 10000, 2700, 50*bytesPerMiB)
+		}},
+		{name: "headline p99 +40% fails", id: cellID, fail: true, head: func(id string) cellResult {
+			return testCell(id, 800, 10000*1.4, 2700, 50*bytesPerMiB)
+		}},
+		{name: "matrix p99 +40% passes", id: matrixID, head: func(id string) cellResult {
+			return testCell(id, 800, 10000*1.4, 2700, 50*bytesPerMiB)
+		}},
+		{name: "matrix p99 +60% fails", id: matrixID, fail: true, head: func(id string) cellResult {
+			return testCell(id, 800, 10000*1.6, 2700, 50*bytesPerMiB)
+		}},
+		{name: "headline throughput -20% fails", id: cellID, fail: true, head: func(id string) cellResult {
+			return testCell(id, 800, 10000, 2700*0.8, 50*bytesPerMiB)
+		}},
+		{name: "matrix throughput -20% passes", id: matrixID, head: func(id string) cellResult {
+			return testCell(id, 800, 10000, 2700*0.8, 50*bytesPerMiB)
+		}},
+		{name: "matrix throughput -40% fails", id: matrixID, fail: true, head: func(id string) cellResult {
+			return testCell(id, 800, 10000, 2700*0.6, 50*bytesPerMiB)
+		}},
+		{name: "matrix peak RSS +25% fails, memory is strict", id: matrixID, fail: true, head: func(id string) cellResult {
+			return testCell(id, 800, 10000, 2700, 62.5*bytesPerMiB)
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := testReport(hostA, testCell(tt.id, 800, 10000, 2700, 50*bytesPerMiB))
+
+			_, err := compared(t, base, testReport(hostA, tt.head(tt.id)))
+			if tt.fail {
+				require.ErrorIs(t, err, errRegression)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func Test_compare_latency_needs_an_absolute_rise_as_well(t *testing.T) {
 	// Latency is held in microseconds in the results.
 	tests := []struct {

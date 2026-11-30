@@ -46,6 +46,9 @@ geomean   225.8n        231.4n       +2.47%
 `
 
 func Test_gate_regressions(t *testing.T) {
+	// Slow is a headline cell, so 20% fails it; the other cells fail past 25%.
+	withHeadline(t, headlineSet{Benchstat: []headlineBench{{Package: "example.com/x", Benchmark: "Slow"}}})
+
 	tests := []struct {
 		name      string
 		give      string

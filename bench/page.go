@@ -400,8 +400,10 @@ func (d pageData) markdown(linkDir string) string {
 	b.WriteString("## Micro benchmarks\n\n" +
 		"The micro benchmarks of each package are not shown here. A pull request runs them on a CI runner, " +
 		"base and head interleaved, and `benchstat` compares the two; the `bench` workflow " +
-		"(`.github/workflows/bench.yml`) fails on a regression over 10% at p<0.001 that `bench/accepted.yaml` does " +
-		"not hold.\n")
+		"(`.github/workflows/bench.yml`) fails on a regression past its limit at p<0.001 that `bench/accepted.yaml` " +
+		"does not hold, measuring a failing time benchmark once more before it fails the job. The limit is tighter " +
+		"for the default path of each service (`bench/headline.yaml`) and for memory than for the rest of the " +
+		"matrix; `docs/standards.md`, \"Gate tiers\", has the numbers.\n")
 
 	return b.String()
 }

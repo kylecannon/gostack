@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed" // headline.yaml
 	"errors"
 	"fmt"
 	"io"
@@ -42,6 +43,155 @@ const (
 
 // errAccepted marks a malformed accepted list.
 var errAccepted = errors.New("accepted list")
+
+// errHeadline marks a malformed headline list.
+var errHeadline = errors.New("headline list")
+
+// headlineYAML is bench/headline.yaml: the default-path cells that keep the strict
+// limit in both gates. It is built into the binary, so a run of `bench gate` or
+// `bench compare` always applies the list of the tree it is built from.
+//
+//go:embed headline.yaml
+var headlineYAML []byte
+
+// headline is the list both gates read. Tests replace it.
+var headline = mustParseHeadline(headlineYAML)
+
+// headlineBench names one headline micro benchmark: the package and the row
+// name benchstat prints, without the -GOMAXPROCS suffix.
+type headlineBench struct {
+	Package   string `yaml:"package"`
+	Benchmark string `yaml:"benchmark"`
+}
+
+// headlineSet is the parsed headline list. The zero value holds no cell, so
+// every cell is judged as part of the rest of the matrix.
+type headlineSet struct {
+	Benchstat []headlineBench `yaml:"benchstat"`
+	// System lists the cell ids of the system bench.
+	System []string `yaml:"system"`
+}
+
+func mustParseHeadline(data []byte) headlineSet {
+	set, err := parseHeadline(data, "headline.yaml")
+	if err != nil {
+		panic(err)
+	}
+
+	return set
+}
+
+func parseHeadline(data []byte, name string) (headlineSet, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+
+	var set headlineSet
+
+	err := dec.Decode(&set)
+	if err != nil {
+		return headlineSet{}, fmt.Errorf("%w %s: %w", errHeadline, name, err)
+	}
+
+	seen := map[string]bool{}
+
+	for i, b := range set.Benchstat {
+		key := fullPackagePath(b.Package) + " " + b.Benchmark
+
+		switch {
+		case strings.TrimSpace(b.Package) == "" || strings.TrimSpace(b.Benchmark) == "":
+			return headlineSet{}, fmt.Errorf("%w %s: benchstat entry %d needs a package and a benchmark", errHeadline, name, i+1)
+		case strings.HasPrefix(b.Benchmark, "Benchmark") || strings.ContainsAny(b.Benchmark, " \t"):
+			return headlineSet{}, fmt.Errorf("%w %s: benchstat entry %d: %q is not a row name as benchstat prints it "+
+				"(no Benchmark prefix, no spaces)", errHeadline, name, i+1, b.Benchmark)
+		case procsEnding.MatchString(b.Benchmark):
+			return headlineSet{}, fmt.Errorf("%w %s: benchstat entry %d: %q ends in a -<digits> suffix; leave the "+
+				"-GOMAXPROCS suffix out", errHeadline, name, i+1, b.Benchmark)
+		case seen[key]:
+			return headlineSet{}, fmt.Errorf("%w %s: benchstat entry %d (%s) is listed twice", errHeadline, name, i+1, key)
+		}
+
+		seen[key] = true
+	}
+
+	for i, cell := range set.System {
+		switch {
+		case strings.TrimSpace(cell) == "" || strings.ContainsAny(cell, " \t"):
+			return headlineSet{}, fmt.Errorf("%w %s: system entry %d, %q, is not a cell id", errHeadline, name, i+1, cell)
+		case seen["system "+cell]:
+			return headlineSet{}, fmt.Errorf("%w %s: system entry %d (%s) is listed twice", errHeadline, name, i+1, cell)
+		}
+
+		seen["system "+cell] = true
+	}
+
+	return set, nil
+}
+
+// procsEnding matches a benchmark name that ends in -<digits>, the
+// -GOMAXPROCS suffix.
+var procsEnding = regexp.MustCompile(`-\d+$`)
+
+// withBaseHeadline makes the headline list the union of the list built in and the
+// file at path, the base's copy, so that a change cannot loosen its own gate by
+// dropping a cell from the list. An empty path leaves the list as it is. It
+// returns the list that was built in, the list of the tree under test, and the
+// function that puts it back.
+func withBaseHeadline(path string) (own headlineSet, restore func(), err error) {
+	own = headline
+	if path == "" {
+		return own, func() {}, nil
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // path is a flag of this tool
+	if err != nil {
+		return headlineSet{}, nil, fmt.Errorf("read the base's headline list: %w", err)
+	}
+
+	base, err := parseHeadline(data, path)
+	if err != nil {
+		return headlineSet{}, nil, err
+	}
+
+	headline = own.union(base)
+
+	return own, func() { headline = own }, nil
+}
+
+// union is the cells of both lists, once each.
+func (h headlineSet) union(o headlineSet) headlineSet {
+	out := headlineSet{
+		Benchstat: slices.Clone(h.Benchstat),
+		System:    slices.Clone(h.System),
+	}
+
+	for _, b := range o.Benchstat {
+		if !out.holdsBench(b.Package, b.Benchmark) {
+			out.Benchstat = append(out.Benchstat, b)
+		}
+	}
+
+	for _, cell := range o.System {
+		if !out.holdsCell(cell) {
+			out.System = append(out.System, cell)
+		}
+	}
+
+	return out
+}
+
+// holdsBench reports whether the benchstat row name of the package pkg (an
+// import path) is a headline cell. Names compare as benchRow.matches compares
+// them: exactly, apart from the -GOMAXPROCS suffix.
+func (h headlineSet) holdsBench(pkg, name string) bool {
+	return slices.ContainsFunc(h.Benchstat, func(b headlineBench) bool {
+		return samePackage(b.Package, pkg) && namesBenchmark(name, b.Benchmark)
+	})
+}
+
+// holdsCell reports whether the system bench cell id is a headline cell.
+func (h headlineSet) holdsCell(id string) bool {
+	return slices.Contains(h.System, id)
+}
 
 // commitHash is a full or abbreviated commit id. Anything else, such as a flag,
 // never reaches git.
@@ -206,21 +356,26 @@ var modulePath = sync.OnceValue(func() string {
 
 // fullPackage is the entry's package as an import path. A package already
 // inside the module is its own full path.
-func (e *acceptedEntry) fullPackage() string {
+func (e *acceptedEntry) fullPackage() string { return fullPackagePath(e.Package) }
+
+func fullPackagePath(pkg string) string {
 	module := modulePath()
-	if module == "" || strings.HasPrefix(e.Package, module+"/") {
-		return e.Package
+	if module == "" || strings.HasPrefix(pkg, module+"/") {
+		return pkg
 	}
 
-	return module + "/" + e.Package
+	return module + "/" + pkg
 }
 
 // namesPackage reports whether the entry's package is pkg: either pkg's full
 // import path, or its path below the module. A trailing part of a path that
 // does not start at the module root, such as the internal/route of another
 // module nested in this one, names a different package.
-func (e *acceptedEntry) namesPackage(pkg string) bool {
-	return pkg == e.Package || pkg == e.fullPackage()
+func (e *acceptedEntry) namesPackage(pkg string) bool { return samePackage(e.Package, pkg) }
+
+// samePackage is namesPackage for a package written as a list names it.
+func samePackage(listed, pkg string) bool {
+	return pkg == listed || fullPackagePath(pkg) == fullPackagePath(listed)
 }
 
 func (e *acceptedEntry) validate() error {
@@ -480,8 +635,10 @@ func (e *acceptedEntry) deadBound() string {
 // has no limit for.
 func (e *acceptedEntry) flaggedAt() (percent float64, lower, ok bool) {
 	if e.Gate == gateBenchstat {
-		return maxRegressionPercent, !strings.HasSuffix(e.Unit, "/s"), true
+		return benchLimit(e.Package, e.Benchmark, e.Unit), !strings.HasSuffix(e.Unit, "/s"), true
 	}
+
+	limits := limitsOf(e.Cell)
 
 	switch {
 	case e.Metric == metricStartup:
@@ -491,11 +648,11 @@ func (e *acceptedEntry) flaggedAt() (percent float64, lower, ok bool) {
 	case e.Metric == "idle RSS", e.Metric == "peak RSS":
 		return limitRSS * percentScale, true, true
 	case e.Metric == "throughput":
-		return limitThroughput * percentScale, false, true
+		return limits.throughput * percentScale, false, true
 	case strings.HasSuffix(e.Metric, " p50"):
-		return limitP50 * percentScale, true, true
+		return limits.p50 * percentScale, true, true
 	case strings.HasSuffix(e.Metric, " p99"):
-		return limitP99 * percentScale, true, true
+		return limits.p99 * percentScale, true, true
 	default:
 		return 0, false, false
 	}
