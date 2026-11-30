@@ -41,6 +41,9 @@ const (
 	shownRanks = 25
 	// progressEvery is how many cases pass between progress lines.
 	progressEvery = 2000
+	// idleConns is the idle connections a side keeps, above any worker count
+	// a run uses, so a worker's calls reuse one connection.
+	idleConns = 64
 	// defaultWorkers is how many cases run at once unless -workers says otherwise.
 	defaultWorkers = 4
 	// reportDirMode is the report directory's mode.
@@ -125,10 +128,10 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 		err = errUsage
 
 		_, _ = fmt.Fprintln(stderr, "each side needs exactly one of -X-image and -X-endpoint")
-	case opts.workers < 1:
+	case opts.workers < 1, opts.workers > idleConns:
 		err = errUsage
 
-		_, _ = fmt.Fprintln(stderr, "-workers must be at least 1")
+		_, _ = fmt.Fprintln(stderr, "-workers must be from 1 to 64")
 	default:
 	}
 
@@ -267,7 +270,14 @@ func (t *target) close(ctx context.Context) {
 // answers are what is compared, and retries are off, so every answer is the
 // first.
 func newSide(label, endpoint string) *side {
-	httpClient := &http.Client{Timeout: callTimeout}
+	// The default transport keeps two idle connections per host. With more
+	// workers than that, each call past the second dials anew and the closed
+	// connections' TIME_WAIT ports run the local range out.
+	transport, _ := http.DefaultTransport.(*http.Transport)
+	transport = transport.Clone()
+	transport.MaxIdleConns = idleConns
+	transport.MaxIdleConnsPerHost = idleConns
+	httpClient := &http.Client{Timeout: callTimeout, Transport: transport}
 	// An operation with no required member has no validation step; Remove
 	// then reports not found, which is nothing to remove.
 	noValidation := func(stack *middleware.Stack) error {

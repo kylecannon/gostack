@@ -10,4 +10,9 @@
 # A difference not listed here fails the run, and so does an entry whose call
 # no longer differs. A difference with none of these reasons is a gostack bug:
 # fix it, do not list it.
-[]
+- id: dynamodb/batch/write-limits#9
+  reason: localstack-crash
+  note: BatchWriteItem with no RequestItems; LocalStack answers 500 InternalError (NoneType has no attribute items)
+- id: dynamodb/transact/write#11
+  reason: localstack-crash
+  note: TransactWriteItems with no TransactItems; LocalStack answers 500 InternalError (NoneType is not iterable)
