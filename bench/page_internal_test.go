@@ -144,7 +144,9 @@ func Test_page_reads_schema_2_and_schema_3_results(t *testing.T) {
 	}
 
 	// Schema 2 is converted to 3 on load, with no ops/s; schema 3 carries it.
-	assert.Equal(t, map[string]int{"2026-11-18-3971cef": reportSchema, "2026-11-18-7a928cc": reportSchema}, byName)
+	// Later committed results join these, so the two are checked by name.
+	assert.Equal(t, reportSchema, byName["2026-11-18-3971cef"])
+	assert.Equal(t, reportSchema, byName["2026-11-18-7a928cc"])
 	assert.Equal(t, []unusedResult{{"2026-11-18-bc1968c", "schema 1 holds no cells"}}, skipped)
 
 	cells := map[string]cellResult{}
@@ -161,10 +163,10 @@ func Test_page_reads_schema_2_and_schema_3_results(t *testing.T) {
 
 	page := selectResults(results, skipped, codeServices()).markdown("../bench/results")
 
-	assert.Contains(t, page, "| sqs | 2026-11-18 |")
-	assert.Contains(t, page, "| s3 | 2026-11-18 |")
+	assert.NotContains(t, page, "| sqs | not measured yet |")
+	assert.NotContains(t, page, "| s3 | not measured yet |")
 	assert.Contains(t, page, "- `2026-11-18-bc1968c`: schema 1 holds no cells")
-	assert.Contains(t, page, "[`2026-11-18-7a928cc`](../bench/results/2026-11-18-7a928cc.md)")
+	assert.Contains(t, page, "`2026-11-18-7a928cc`", "the schema 2 result is drawn on or named as left out")
 }
 
 func Test_page_takes_the_newest_result_of_a_service(t *testing.T) {
