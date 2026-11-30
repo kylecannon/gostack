@@ -124,48 +124,6 @@ func TestAPanickedRawResponseIsBroken(t *testing.T) {
 	assert.Empty(t, got)
 }
 
-func TestTrackedBodyKnowsWhetherTheClientMayStillBeSending(t *testing.T) {
-	tests := []struct {
-		name       string
-		giveLength int64
-		giveRead   int
-		wantUnread bool
-	}{
-		{name: "nothing read", giveLength: 5, giveRead: 0, wantUnread: true},
-		{name: "part read", giveLength: 5, giveRead: 3, wantUnread: true},
-		{name: "every byte read", giveLength: 5, giveRead: 5, wantUnread: false},
-		{name: "chunked, not at its end", giveLength: -1, giveRead: 5, wantUnread: true},
-		{name: "chunked, read to EOF", giveLength: -1, giveRead: 6, wantUnread: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/b/k", strings.NewReader("hello"))
-			r.ContentLength = tt.giveLength
-
-			w := &responseWriter{}
-			w.trackBody(r)
-
-			buf := make([]byte, tt.giveRead)
-
-			for read := 0; read < tt.giveRead; {
-				n, err := r.Body.Read(buf[read:])
-				read += n
-
-				if err != nil {
-					break
-				}
-			}
-
-			assert.Equal(t, tt.wantUnread, w.body.unread())
-		})
-	}
-
-	empty := &responseWriter{}
-	empty.trackBody(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/b/k", http.NoBody))
-	assert.False(t, empty.body.unread(), "a request with no body has nothing unread")
-}
-
 type statusProbe struct {
 	*httptest.ResponseRecorder
 

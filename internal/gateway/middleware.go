@@ -45,6 +45,8 @@ type claim struct {
 type call struct {
 	rc     *request.Context
 	charge protocol.Charge
+	// sw is the call's status writer, in the same allocation.
+	sw statusWriter
 }
 
 // Record tells the recovery middleware which call r is, so that a panic is
@@ -238,7 +240,7 @@ func (g *Gateway) decodeContent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Content-Encoding"), "gzip") && r.Body != nil && r.Body != http.NoBody &&
 			!g.rawBody(r) {
-			r.Body = &gzipBody{src: r.Body}
+			r.Body = &gzipBody{src: r.Body, stated: r.ContentLength}
 			r.Header.Set("Content-Encoding", "identity")
 			r.Header.Del("Content-Length")
 			r.ContentLength = -1
@@ -275,6 +277,9 @@ type gzipBody struct {
 	src io.ReadCloser
 	zr  *gzip.Reader
 	err error
+
+	// stated is the length the request states for the body as sent, or -1.
+	stated int64
 }
 
 func (b *gzipBody) Read(p []byte) (int, error) {
@@ -336,8 +341,8 @@ func (g *Gateway) identify(header http.Header) {
 // the body or built as its request.Context.
 func (g *Gateway) recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		state := &call{}
-		sw := &statusWriter{ResponseWriter: w}
+		state := &call{sw: statusWriter{ResponseWriter: w}}
+		sw := &state.sw
 		returned := false
 
 		r = r.WithContext(protocol.WithCharge(context.WithValue(r.Context(), callKey{}, state), &state.charge))
@@ -349,16 +354,29 @@ func (g *Gateway) recoverPanic(next http.Handler) http.Handler {
 		// caused it.
 		if request.IsInternal(r.Context()) {
 			state.charge.ExemptDecode()
-		} else if meter := meterBody(r); meter != nil {
-			if meter.Charges() {
-				meter.IdleBy(http.NewResponseController(w).SetReadDeadline)
-			}
+		} else {
+			sw.body.follow(r)
 
-			state.charge.Meter(meter)
-			r.Body = meter
+			if meter := meterBody(r); meter != nil {
+				if meter.Charges() {
+					meter.IdleBy(http.NewResponseController(w).SetReadDeadline)
+				}
+
+				state.charge.Meter(meter)
+				sw.body.meter = meter
+				r.Body = meter
+			}
 		}
 
-		defer state.charge.Release()
+		// Last, on every way out: give back the charge, then read the rest
+		// of a body the handler neither read nor answered (answerStarts).
+		defer func() {
+			state.charge.Release()
+
+			if sw.status == 0 {
+				sw.answerStarts()
+			}
+		}()
 
 		defer func() {
 			if returned {
@@ -480,6 +498,9 @@ type statusWriter struct {
 
 	status int
 
+	// body follows the request's body to its end (unreadBody).
+	body unreadBody
+
 	// pending is the call serveAWS is serving, whose success marks state dirty,
 	// and whether it has been marked.
 	pending pendingMark
@@ -503,6 +524,7 @@ func (w *statusWriter) WriteHeader(code int) {
 	// A 1xx response is informational and does not end the header phase.
 	if w.status == 0 && code >= http.StatusOK {
 		w.status = code
+		w.answerStarts()
 	}
 
 	w.ResponseWriter.WriteHeader(code)
@@ -532,6 +554,7 @@ func (w *statusWriter) NoteStatus(code int) {
 func (w *statusWriter) Write(p []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
+		w.answerStarts()
 	}
 
 	return w.ResponseWriter.Write(p) //nolint:wrapcheck // io.Writer: the error of the Write it delegates to.
@@ -541,6 +564,7 @@ func (w *statusWriter) Write(p []byte) (int, error) {
 func (w *statusWriter) Flush() {
 	if w.status == 0 {
 		w.status = http.StatusOK
+		w.answerStarts()
 	}
 
 	_ = http.NewResponseController(w.ResponseWriter).Flush()

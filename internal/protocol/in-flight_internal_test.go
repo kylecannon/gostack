@@ -300,6 +300,52 @@ func Test_BodyMeter_IdleDeadlineStaysPast(t *testing.T) {
 	whole.Release()
 }
 
+// Test_BodyMeter_YieldDeadlineClearsItsOwn is SQ-549: a meter that gives up the
+// read deadline while its body is still being read clears the deadline it set,
+// which is still ahead, rather than leave it for a later read to meet; a
+// deadline it left in the past stays past.
+func Test_BodyMeter_YieldDeadlineClearsItsOwn(t *testing.T) {
+	withBound(t, DefaultInFlight, time.Second)
+	SetBodyIdle(time.Minute)
+	t.Cleanup(func() { SetBodyIdle(DefaultBodyIdle) })
+
+	var last time.Time
+
+	set := func(d time.Time) error {
+		last = d
+
+		return nil
+	}
+
+	reading, ctx := streamBody(t, 1<<20, 1<<20)
+	reading.IdleBy(set)
+	ArmBody(ctx)
+
+	_, err := reading.Read(make([]byte, 16))
+	require.NoError(t, err)
+	require.False(t, last.IsZero(), "the read sets a deadline ahead")
+
+	reading.YieldDeadline()
+	assert.True(t, last.IsZero(), "the deadline ahead is cleared")
+
+	reading.Release()
+
+	c := new(Charge)
+	stalledCtx := WithCharge(t.Context(), c)
+	stalled := NewBodyMeter(stalledCtx, io.NopCloser(iotest.ErrReader(os.ErrDeadlineExceeded)), 1<<20)
+	c.Meter(stalled)
+	stalled.IdleBy(set)
+	ArmBody(stalledCtx)
+
+	_, err = stalled.Read(make([]byte, 16))
+	require.ErrorIs(t, err, ErrBodyIdle)
+
+	stalled.YieldDeadline()
+	assert.False(t, last.IsZero(), "the passed deadline is left in place")
+
+	c.Release()
+}
+
 // Test_BodyPool_GrowingFirst: a body that already holds part of the pool is let
 // in before one that holds none, so bodies part way through finish.
 func Test_BodyPool_GrowingFirst(t *testing.T) {

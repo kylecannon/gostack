@@ -319,14 +319,19 @@ Paths outside the decoders, bounded on their own:
 
 Open: these paths stay as they are on `main`.
 
-- S3 answers before reading the body. A handler that answers without reading
-  its body to the end (`PutObject` to a bucket that does not exist) leaves
-  net/http to read up to 256 KiB of the rest before it writes the answer, with
-  no deadline. A client that sends part of such a body and stops gets no
-  answer, and the connection and its goroutine stay open. SQ-320's probes saw
-  no answer in 4 s to such a `PutObject` with 1,000 of 60,000 bytes sent, and
-  none in 25 s to a `PUT ?lifecycle` stalled the same way, whose body of under
-  64 KiB is read with no idle deadline.
+- A body that stops partway through what is decoded. A body of 64 KiB or
+  less has no meter, so no read deadline, and its decoder waits inside the
+  handler for as long as the client keeps the connection. SQ-320's probe of a
+  `PUT ?lifecycle` that sent 1,000 of 60,000 bytes and stopped got no answer in
+  25 s. It is a read deadline for the body, not an early answer: the bound on
+  early answers below starts only once the handler answers.
+- Four answers written before step 8, where the body is followed: the CORS
+  `403` for a disallowed origin and the `204` to a preflight `OPTIONS`
+  (step 5), the `503` while shutting down (step 2), and net/http's own `417`
+  for an `Expect` other than `100-continue`. Their body is not read by the
+  gateway, so net/http's read of the rest has no deadline, and a client that
+  sent part of a body and stopped holds the connection and its goroutine for
+  as long as it keeps the connection open.
 - SSM `PutParameter` `Policies`, kept and parsed again by every
   `DescribeParameters` (`ssm/labels.go`): about 1.5 GiB per call. It is filed
   on its own.
@@ -389,7 +394,7 @@ How each piece is bounded, and why this way:
   handler returns. Readers find it through the context: `protocol.ReadRequest`
   and `rest.CapBody` arm the body meter, and `request.Context.HoldDecode` and
   `query.RequestForm` charge decoding to it. So a service that wraps the body
-  (S3's `trackedBody`, the raw-header reader) or builds its own
+  (S3's raw-header reader) or builds its own
   `request.Context` (SQS at a queue URL, the developer API) charges the same
   `Charge`, and the gateway gives all of it back whatever the handler built.
   An SQS long poll gives its charge back before it waits
@@ -489,10 +494,89 @@ How each piece is bounded, and why this way:
   `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` ahead before each read and clears it at
   the end of the body and when the charge is given back, so a request held open
   after its body, and the connection's next request, never meet it. When the
-  deadline passes, the meter gives back its charge and leaves the deadline in
+  answer starts, the meter clears a deadline it holds ahead and hands the
+  deadline to the gateway (`BodyMeter.YieldDeadline`): from then on it neither
+  sets nor clears it, at the end of the body or the charge's release either.
+  When the deadline passes, the meter gives back its charge and leaves the deadline in
   the past: net/http reads what is left of a short body before it writes an
   answer, and with the deadline past that read fails at once, so the answer is
   sent and the connection closed after it.
+- **Early answers.** A handler can answer before it has read its body to the
+  end: S3 answers a `PutObject` to a bucket that does not exist, or an xml
+  body that does not parse, at once, and a reader stops at the end of what it
+  decodes, before an HTTP chunked body's last chunk. net/http reads up to
+  256 KiB of what is left when the answer's head is first written: after the
+  handler, or earlier when the handler flushes or its answer outgrows
+  net/http's 2,048-byte buffer. For an `Expect: 100-continue` body it never
+  asked for, it reads once more after the answer. It sets no deadline of its
+  own, so a client that stopped sending held the connection and its goroutine
+  (SQ-320's probe: no answer in 4 s to a `PutObject` that sent 1,000 of
+  60,000 bytes).
+
+  The gateway reads that rest itself (`gateway.unreadBody`, in
+  `recoverPanic`), so net/http finds the body at its end. It reads at the
+  answer's first byte (`WriteHeader` of 200 or more, `Write` or `Flush`), or
+  when the handler ends, by returning, panicking or `runtime.Goexit`, with
+  nothing written. It reads the body as sent, below gzip decoding and below
+  the meter, which gives the connection's read deadline up to it then
+  (`BodyMeter.YieldDeadline`), so a body that fails to decode (gzip, json,
+  xml) is read to its end too. Each read has the read deadline one second
+  ahead, and the end of the body clears it. A client still sending finishes,
+  keeps the connection, and gets the answer when its body ends, so no reader
+  reads past what it decodes: a chunked
+  `CompleteMultipartUpload`, `DeleteObjects` or `PostObject` whose last chunk
+  comes late is answered when it comes, without `Connection: close`. The read
+  runs inside the handler's first write, so the handler waits there for the
+  body. A client that sends nothing for a second gets its answer then, with
+  `Connection: close`. The gateway's read that timed out has cancelled the
+  request's context, inside that first write, and net/http's own read of the
+  rest fails at once on the past deadline. The FIN goes
+  with the answer, and the connection is closed 500 ms later
+  (`closeWriteAndWait`). That second is the cost, against an answer at once.
+  The read also stops 5 s after it starts (`unreadTotal`), however steadily
+  the client sends: no read's deadline is later than that, so a client that
+  trickles its body a byte at a time gets its answer at 5 s, with
+  `Connection: close`, and the connection closes as above.
+
+  The 256 KiB rule holds for stated lengths. A body with at most 256 KiB of
+  its stated length left is read; one with exactly 256 KiB left, sent whole,
+  is read to its end and keeps the connection, where net/http alone, which
+  reads only less than 256 KiB, would close it. A chunked body states no
+  length, so the gateway reads up to 256 KiB + 1 of it, and one that ends
+  within that is kept. Four bodies keep net/http's own bound, under a deadline
+  one second ahead: one with more than 256 KiB of a stated length left, which
+  nobody reads, so net/http answers at once with `Connection: close`,
+  half-closes the connection and closes it 500 ms later
+  (`rstAvoidanceDelay`); a chunked one past the gateway's read, of which
+  net/http reads up to 256 KiB more within the second and closes unless its
+  end comes; an `Expect: 100-continue` body never asked for, which is not read
+  since a read would ask the client to send it; and the body of a request that
+  closes its connection after the answer (`Connection: close`, or HTTP/1.0
+  without keep-alive), which net/http does not read before the answer either.
+  The last two are answered at once, with `Connection: close`; net/http then
+  reads for the body under the bound, so the FIN comes within the second and
+  the connection is closed 500 ms after it. A body already at its end, such
+  as a `DeleteObjects` that S3 read whole to route it, is done at once. With
+  any of an `Expect: 100-continue` body read, net/http closes the connection unless the body reached its end,
+  the same as on `main`. A read that passed the meter's idle deadline keeps
+  that deadline, already past, and closes at once. Once the answer has
+  started, a handler's read of its body fails with "the request body was read
+  after its answer started".
+
+  HTTP/2 bodies are not followed: an unread one ends with its own stream, and
+  a `Connection: close` there would be a GOAWAY for every stream on the
+  connection. Nor are those of requests one service makes to another in
+  process, nor those of the answers listed under Open above. S3's raw-header
+  path asks the same follower whether to linger
+  before it closes a taken connection.
+
+  Three separate policies time a request body, and none sets another's
+  window. The meter's idle window, `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` (20 s),
+  times a body over 64 KiB while its handler reads it. The gateway's read of
+  an unread body times it from the answer's first byte: one second idle, 5 s
+  in all, neither configurable. S3's linger on a connection it took reads
+  what the client still sends for 500 ms (`lingerFor`) before it closes.
+  `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` does not govern early answers.
 - **The Go memory limit follows the container's.** The in-flight bound counts
   bytes charged, a model of what decoding allocates, and not the heap: a legal
   16 MiB DynamoDB body of numbers is charged 64 MiB and keeps about 330 MiB live

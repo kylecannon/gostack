@@ -3,7 +3,6 @@ package s3
 import (
 	"bufio"
 	"context"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -153,42 +152,18 @@ func noteStatus(w http.ResponseWriter, code int) {
 	}
 }
 
-// trackedBody notes whether the request body was read to its end, which tells
-// finish whether the client may still be sending. It lives inside the
-// responseWriter, so tracking costs no allocation.
-type trackedBody struct {
-	io.ReadCloser
+// bodyFollower is implemented by the gateway's status writer, which follows
+// whether the request's body was read to its end. It tells finish whether the
+// client may still be sending.
+type bodyFollower interface{ RequestBodyUnread() bool }
 
-	left int64 // bytes still owed to a declared Content-Length, or -1.
-	done bool
-}
+// bodyUnread reports whether request bytes may still be on their way, as the
+// gateway, found through Unwrap, follows them. A writer with no follower
+// reads as unread, so a taken connection lingers rather than risk a reset.
+func (w *responseWriter) bodyUnread() bool {
+	follower, ok := writerOf[bodyFollower](w.ResponseWriter)
 
-func (b *trackedBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	if b.left > 0 {
-		b.left -= int64(n)
-	}
-
-	if errors.Is(err, io.EOF) {
-		b.done = true
-	}
-
-	return n, err
-}
-
-// unread reports whether request bytes may still be on their way.
-func (b *trackedBody) unread() bool {
-	return b.ReadCloser != nil && !b.done && b.left != 0
-}
-
-// trackBody has r's body noted in w, when r has one.
-func (w *responseWriter) trackBody(r *http.Request) {
-	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
-		return
-	}
-
-	w.body = trackedBody{ReadCloser: r.Body, left: r.ContentLength}
-	r.Body = &w.body
+	return !ok || follower.RequestBodyUnread()
 }
 
 // takeConn tries to take the connection of an HTTP/1.x response whose headers
@@ -508,7 +483,7 @@ func (w *responseWriter) finish() {
 
 	raw.finish()
 
-	if w.body.unread() {
+	if w.bodyUnread() {
 		raw.linger()
 	}
 
