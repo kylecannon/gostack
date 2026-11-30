@@ -88,8 +88,10 @@ func (p *Provider) listEndpointMessages(w http.ResponseWriter, r *http.Request) 
 
 	st := p.stateAt(scope.account, scope.region)
 
+	// The answer is built under the lock and written after it: its write can
+	// wait on the client (the gateway reads an unread body then), and a
+	// Publish must not wait with it.
 	st.mu.RLock()
-	defer st.mu.RUnlock()
 
 	b := append(make([]byte, 0, jsonSizeHint), `{"platform_endpoint_messages":{`...)
 
@@ -104,6 +106,8 @@ func (p *Provider) listEndpointMessages(w http.ResponseWriter, r *http.Request) 
 			b = appendEndpointList(b, endpointARN, st.endpointMessages[endpointARN])
 		}
 	}
+
+	st.mu.RUnlock()
 
 	b = append(b, `},"region":`...)
 	b = awsjson.AppendQuote(b, scope.region)
@@ -139,8 +143,8 @@ func (p *Provider) listSMSMessages(w http.ResponseWriter, r *http.Request) {
 	number := r.URL.Query().Get("phoneNumber")
 	st := p.stateAt(scope.account, scope.region)
 
+	// Built under the lock and written after it, as listEndpointMessages is.
 	st.mu.RLock()
-	defer st.mu.RUnlock()
 
 	b := append(make([]byte, 0, jsonSizeHint), `{"sms_messages":{`...)
 
@@ -185,6 +189,8 @@ func (p *Provider) listSMSMessages(w http.ResponseWriter, r *http.Request) {
 
 		b = append(b, ']')
 	}
+
+	st.mu.RUnlock()
 
 	b = append(b, `},"region":`...)
 	b = awsjson.AppendQuote(b, scope.region)
