@@ -15,7 +15,7 @@ import (
 const (
 	// unreadIdle is how long the gateway waits for more of a request's body
 	// that its handler did not read to the end (readTail). Each read renews
-	// it, so a client still sending, however slowly, finishes and keeps its
+	// it, so a client still sending finishes within unreadTotal and keeps its
 	// connection; one that stopped gets the answer when it passes, with
 	// Connection: close.
 	unreadIdle = time.Second
