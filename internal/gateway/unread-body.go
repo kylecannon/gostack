@@ -20,6 +20,14 @@ const (
 	// Connection: close.
 	unreadIdle = time.Second
 
+	// unreadTotal is the longest the gateway reads an unread body for, from
+	// its first read, however steadily the client sends: a client sending a
+	// byte a second would otherwise hold the answer for as long as its body
+	// lasts. The last read's deadline is no later than unreadTotal after the
+	// first, so a body still arriving then times out, and net/http sends the
+	// answer with Connection: close.
+	unreadTotal = 5 * time.Second
+
 	// unreadMax is the most of an unread body the gateway reads, the 256 KiB
 	// net/http itself reads past a handler (maxPostHandlerReadBytes).
 	unreadMax = 256 << 10
@@ -180,8 +188,9 @@ func (w *statusWriter) answerStarts() {
 
 // readTail reads what remains of the body, so that net/http finds it at its
 // end and keeps the connection. The connection's read deadline is unreadIdle
-// ahead of each read, and cleared at the end of the body. A client that sends
-// nothing for unreadIdle leaves the deadline in the past: net/http's own read
+// ahead of each read, never past unreadTotal after the first, and cleared at
+// the end of the body. A client that sends nothing for unreadIdle, or is still
+// sending at unreadTotal, leaves the deadline in the past: net/http's own read
 // of the rest fails at once, and it sends the answer with Connection: close
 // and closes the connection. That failed read also cancels the request's
 // context.
@@ -201,7 +210,7 @@ func (b *unreadBody) readTail(rc *http.ResponseController) {
 		return
 	}
 
-	_, err := io.CopyN(io.Discard, tailReader{b: b, rc: rc}, unreadMax+1)
+	_, err := io.CopyN(io.Discard, tailReader{b: b, rc: rc, end: time.Now().Add(unreadTotal)}, unreadMax+1)
 
 	switch {
 	case b.is(bodyEnded):
@@ -222,14 +231,20 @@ func bound(rc *http.ResponseController) {
 }
 
 // tailReader reads the rest of a body for readTail, with the read deadline
-// unreadIdle ahead of each read.
+// unreadIdle ahead of each read and never past end (unreadTotal).
 type tailReader struct {
-	b  *unreadBody
-	rc *http.ResponseController
+	b   *unreadBody
+	rc  *http.ResponseController
+	end time.Time
 }
 
 func (t tailReader) Read(p []byte) (int, error) {
-	err := t.rc.SetReadDeadline(time.Now().Add(unreadIdle))
+	deadline := time.Now().Add(unreadIdle)
+	if deadline.After(t.end) {
+		deadline = t.end
+	}
+
+	err := t.rc.SetReadDeadline(deadline)
 	if err != nil {
 		return 0, err //nolint:wrapcheck // the writer's own error: it has no deadline.
 	}

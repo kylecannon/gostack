@@ -163,6 +163,54 @@ func Test_Gateway_AnswerBeforeTheBody(t *testing.T) {
 		}
 	})
 
+	// SQ-549: a client that keeps sending a byte at a time, each inside the
+	// idle window, gets its answer when the read's total runs out, and the
+	// connection back. Each byte renewing the window held the answer for as
+	// long as the body lasted.
+	t.Run("a body that trickles in gets the answer within the total", func(t *testing.T) {
+		conn, reader := dial(t)
+
+		sent := time.Now()
+
+		_, err := conn.Write([]byte(head("") + "{"))
+		require.NoError(t, err)
+
+		stop := make(chan struct{})
+		defer close(stop)
+
+		go func() {
+			tick := time.NewTicker(900 * time.Millisecond)
+			defer tick.Stop()
+
+			for {
+				select {
+				case <-stop:
+					return
+				case <-tick.C:
+					_, werr := conn.Write([]byte(" "))
+					if werr != nil {
+						return
+					}
+				}
+			}
+		}()
+
+		require.NoError(t, conn.SetReadDeadline(sent.Add(8*time.Second)))
+
+		resp, err := http.ReadResponse(reader, nil)
+		require.NoError(t, err, "the answer arrives")
+
+		defer func() { _ = resp.Body.Close() }()
+
+		assert.Less(t, time.Since(sent), 6500*time.Millisecond, "the answer comes within the total and a window")
+		assert.True(t, resp.Close, "the answer closes the connection")
+
+		_, _ = io.Copy(io.Discard, resp.Body)
+
+		_, err = reader.ReadByte()
+		assert.ErrorIs(t, err, io.EOF, "the server closes the connection")
+	})
+
 	t.Run("a handler that reads its body keeps the connection", func(t *testing.T) {
 		conn, reader := dial(t)
 
