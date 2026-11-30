@@ -800,13 +800,19 @@ func (m *BodyMeter) IdleBy(set func(time.Time) error) {
 	m.deadline = set
 }
 
-// YieldDeadline gives up the connection's read deadline: from then on the meter
-// neither sets nor clears it, at Release either. The gateway calls it when the
-// answer starts, and reads what is left of the body under its own deadline. A
+// YieldDeadline gives up the connection's read deadline: it clears a deadline
+// the meter set that is still ahead, and from then on the meter neither sets
+// nor clears it, at Release either. The gateway calls it when the answer
+// starts, and reads what is left of the body under its own deadline. A
 // deadline the meter left in the past, its body timed out, stays past.
+//
+// Like every field of the meter, the deadline is the handler goroutine's: the
+// gateway calls this from the handler's goroutine, and nothing here makes it
+// safe from another.
 func (m *BodyMeter) YieldDeadline() {
 	if m != nil {
-		m.deadline, m.timed = nil, false
+		m.clearDeadline()
+		m.deadline = nil
 	}
 }
 

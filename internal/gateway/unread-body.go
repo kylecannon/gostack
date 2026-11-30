@@ -53,9 +53,11 @@ var errReadAfterAnswer = errors.New("gateway: the request body was read after it
 // following a body allocates nothing.
 //
 // It follows the body as sent, below any gzip decoding and below the meter,
-// so a body that does not decode is still read to its end. Read runs on
-// whatever goroutine reads the body, and the rest is read on the one that
-// writes the answer, so the state they share is atomic.
+// so a body that does not decode is still read to its end. Its flags and count
+// are atomic, but that does not make it safe across goroutines: the meter's
+// fields, which answerStarts changes (YieldDeadline), are the handler
+// goroutine's alone, and the body is read, and its answer started, on that
+// goroutine.
 type unreadBody struct {
 	src    io.ReadCloser
 	length int64 // the stated length, or -1
