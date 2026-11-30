@@ -134,7 +134,9 @@ const fakeID = "kv/objects/persist=off/payload=1KiB/c=16"
 
 func Test_compare_and_report_take_the_operations_from_the_cell(t *testing.T) {
 	base := testReport(hostA, fakeCell(800))
-	head := testReport(hostA, fakeCell(1200)) // put p50 +50%
+	// fakeID is not a headline cell: its p50 limit is limitP50Matrix (+30%) and
+	// its p99 limit limitP99Matrix (+50%), and put p99 is 4 times put p50.
+	head := testReport(hostA, fakeCell(1400)) // put p50 and put p99 +75%
 
 	out, err := compared(t, base, head)
 

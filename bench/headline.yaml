@@ -1,0 +1,123 @@
+# Headline cells: the default path of each service. Both gates read this file;
+# it is built into the `bench` binary (accepted.go embeds it), so a gate run
+# applies the head's list together with the base's. docs/standards.md, "Gate
+# tiers", has the rule and the limits, and why this is its own file.
+#
+# benchstat: package (its import path, or its path below the module) and
+#            benchmark as `benchstat` prints it: without "Benchmark" and
+#            without the -GOMAXPROCS suffix, every sub-benchmark name
+#            included. Names match exactly: the cell "SendMessage/.../payload=256B"
+#            does not take "SendMessage/.../payload=256B/attrs=10". When the
+#            gate's input holds the package, every entry here has to match a
+#            row of it.
+# system:    the cell id of the system bench (`bench compare` prints it), the
+#            same for the gostack and gostack-slim targets. Each is a cell of
+#            the quick profile, the one a pull request runs, so the gate sees it
+#            there: DynamoDB's quick profile has the 100 B payload only, so its
+#            system cells are the 100 B ones.
+#
+# Not found, so not listed (the matrix has no such cell):
+#   - the system bench has no STS or gateway cell;
+#   - the SQS and SNS micro benchmarks have no concurrency axis, and the DynamoDB
+#     Query at 4 KiB has no 100-item cell at concurrency 16 (the matrix leaves it
+#     out as too slow to gate);
+#   - the quick profile has the S3 1 KiB cell at concurrency 16 only.
+
+benchstat:
+  # SQS, json, 256 B, standard queue; a receive takes one message.
+  - package: internal/service/sqs
+    benchmark: SendMessage/proto=json/queue=standard/payload=256B
+  - package: internal/service/sqs
+    benchmark: ReceiveMessage/proto=json/queue=standard/max=1/payload=256B
+
+  # S3, 1 KiB.
+  - package: internal/service/s3
+    benchmark: PutObject/payload=1KiB/concurrency=1
+  - package: internal/service/s3
+    benchmark: PutObject/payload=1KiB/concurrency=16
+  - package: internal/service/s3
+    benchmark: GetObject/payload=1KiB/concurrency=1
+  - package: internal/service/s3
+    benchmark: GetObject/payload=1KiB/concurrency=16
+
+  # DynamoDB, 4 KiB. Query is the read matrix's Query of the table, no filter.
+  - package: internal/service/dynamodb
+    benchmark: PutItem/payload=4KiB/concurrency=1
+  - package: internal/service/dynamodb
+    benchmark: PutItem/payload=4KiB/concurrency=16
+  - package: internal/service/dynamodb
+    benchmark: GetItem/payload=4KiB/concurrency=1
+  - package: internal/service/dynamodb
+    benchmark: GetItem/payload=4KiB/concurrency=16
+  - package: internal/service/dynamodb
+    benchmark: Reads/items=1/payload=4KiB/op=Query/target=table/filter=off/concurrency=1
+  - package: internal/service/dynamodb
+    benchmark: Reads/items=1/payload=4KiB/op=Query/target=table/filter=off/concurrency=16
+  - package: internal/service/dynamodb
+    benchmark: Reads/items=100/payload=4KiB/op=Query/target=table/filter=off/concurrency=1
+
+  # KMS, 32 B. GenerateDataKey of an AES_256 key (32 bytes).
+  - package: internal/service/kms
+    benchmark: Encrypt/proto=json/payload=32B/concurrency=1
+  - package: internal/service/kms
+    benchmark: Encrypt/proto=json/payload=32B/concurrency=16
+  - package: internal/service/kms
+    benchmark: Decrypt/proto=json/payload=32B/concurrency=1
+  - package: internal/service/kms
+    benchmark: Decrypt/proto=json/payload=32B/concurrency=16
+  - package: internal/service/kms
+    benchmark: GenerateDataKey/proto=json/op=GenerateDataKey/keyspec=AES_256/concurrency=1
+  - package: internal/service/kms
+    benchmark: GenerateDataKey/proto=json/op=GenerateDataKey/keyspec=AES_256/concurrency=16
+
+  # SNS Publish: one subscriber, standard topic, envelope delivery, no filter.
+  - package: internal/service/sns
+    benchmark: Publish/subscribers=1/topic=standard/delivery=envelope/filter=off/payload=256B
+
+  # Secrets Manager GetSecretValue, the small secret.
+  - package: internal/service/secretsmanager
+    benchmark: GetSecretValue/payload=64B/concurrency=1
+  - package: internal/service/secretsmanager
+    benchmark: GetSecretValue/payload=64B/concurrency=16
+
+  # SSM GetParameter, the small store.
+  - package: internal/service/ssm
+    benchmark: GetParameter/params=10/concurrency=1
+  - package: internal/service/ssm
+    benchmark: GetParameter/params=10/concurrency=16
+
+  # STS GetCallerIdentity, query protocol with the XML answer.
+  - package: internal/service/sts
+    benchmark: GetCallerIdentity/proto=query/accept=xml
+
+  # The gateway's routing: dispatch through a registered service, and the
+  # detection of the service from the host or from the signing name and target.
+  - package: internal/gateway
+    benchmark: GatewayServeNoop/handler
+  - package: internal/route
+    benchmark: RouteDetect/signing_name_and_target
+  - package: internal/route
+    benchmark: RouteDetect/host
+
+system:
+  # SQS, json, 256 B, standard queue, single messages.
+  - sqs/messaging/persist=off/payload=256B/queue=standard/shape=single/proto=json/c=1
+  - sqs/messaging/persist=off/payload=256B/queue=standard/shape=single/proto=json/c=16
+
+  # S3 objects, 1 KiB.
+  - s3/objects/persist=off/payload=1KiB/c=16
+
+  # DynamoDB items (put and get) and Query, 100 B: the quick profile's payload.
+  - dynamodb/item/persist=off/payload=100B/c=16
+  - dynamodb/query/persist=off/payload=100B/c=16
+
+  # KMS encrypt and decrypt of 32 B, and GenerateDataKey.
+  - kms/crypt/persist=off/payload=32B/c=16
+  - kms/datakey/persist=off/c=16
+
+  # SNS publish: one subscriber, standard topic, envelope delivery, no filter.
+  - sns/publish/persist=off/payload=256B/subs=1/topic=standard/delivery=envelope/filter=off/c=16
+
+  # Secrets Manager GetSecretValue and SSM GetParameter, 256 B.
+  - secretsmanager/value/persist=off/payload=256B/c=16
+  - ssm/parameter/persist=off/payload=256B/c=16
