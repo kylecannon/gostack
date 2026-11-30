@@ -47,6 +47,9 @@ type call struct {
 	charge protocol.Charge
 	// sw is the call's status writer, in the same allocation.
 	sw statusWriter
+	// meter is the body's meter (meterBody), in the same allocation, so a
+	// small body that is metered only to time it allocates nothing for it.
+	meter protocol.BodyMeter
 }
 
 // Record tells the recovery middleware which call r is, so that a panic is
@@ -253,14 +256,17 @@ func (g *Gateway) decodeContent(next http.Handler) http.Handler {
 // meterBody meters the body of a request from a listener against the in-flight
 // bound (protocol.SetInFlight), after any gzip decoding, so the bound counts
 // decoded bytes. A body of FreeBody bytes or fewer is metered only to time it
-// (protocol.Meters), and never charged, so it takes no lock here. It returns
-// nil when the body is not metered.
-func meterBody(r *http.Request) *protocol.BodyMeter {
+// (protocol.Meters), and never charged, so it takes no lock here. It makes m,
+// the call's zero meter, the body's meter, and returns false when the body is
+// not metered.
+func meterBody(r *http.Request, m *protocol.BodyMeter) bool {
 	if r.Body == nil || r.Body == http.NoBody || !protocol.Meters(r.ContentLength) {
-		return nil
+		return false
 	}
 
-	return protocol.NewBodyMeter(r.Context(), r.Body, r.ContentLength)
+	m.Init(r.Context(), r.Body, r.ContentLength)
+
+	return true
 }
 
 // rawBody reports whether the owner of r reads its body as sent.
@@ -356,9 +362,9 @@ func (g *Gateway) recoverPanic(next http.Handler) http.Handler {
 		} else {
 			sw.body.follow(r)
 
-			if meter := meterBody(r); meter != nil {
+			if meter := &state.meter; meterBody(r, meter) {
 				if meter.Charges() {
-					meter.IdleBy(http.NewResponseController(w).SetReadDeadline)
+					meter.IdleBy(w)
 				}
 
 				state.charge.Meter(meter)

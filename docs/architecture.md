@@ -326,6 +326,11 @@ Open: these paths stay as they are on `main`.
   gateway, so net/http's read of the rest has no deadline, and a client that
   sent part of a body and stopped holds the connection and its goroutine for
   as long as it keeps the connection open.
+- Two buffered reads that never arm their meter, so a body that stops
+  arriving there is not timed (`GOSTACK_REQUEST_BODY_IDLE_TIMEOUT`): the
+  fields of an S3 browser `POST` form (`s3/post-object.go` `readForm`), whose
+  meter would also charge the file part streamed after them, and the SNS
+  `/phone-opt-outs` body (`sns/developer-messages.go`).
 - SSM `PutParameter` `Policies`, kept and parsed again by every
   `DescribeParameters` (`ssm/labels.go`): about 1.5 GiB per call. It is filed
   on its own.
@@ -496,10 +501,11 @@ How each piece is bounded, and why this way:
   When the deadline passes, the meter gives back its charge and leaves the deadline in
   the past: net/http reads what is left of a short body before it writes an
   answer, and with the deadline past that read fails at once, so the answer is
-  sent and the connection closed after it. A body of any size is timed this
-  way, a `PUT ?lifecycle` of a few hundred bytes as much as a 16 MiB one: the
-  meter a body of `FreeBody` or less gets is there for its deadline alone.
-  A streamed S3 object is never armed, so never timed, at any size. With the
+  sent and the connection closed after it. A body its reader arms is timed this
+  way at any size, a `PUT ?lifecycle` of a few hundred bytes as much as a
+  16 MiB one: the meter a body of `FreeBody` or less gets is there for its
+  deadline alone. A body whose reader never arms it is never timed, at any
+  size: a streamed S3 object, and the two reads under Open. With the
   pool off (`GOSTACK_MAX_IN_FLIGHT_BODIES=0`) no body is timed.
 - **Early answers.** A handler can answer before it has read its body to the
   end: S3 answers a `PutObject` to a bucket that does not exist, or an xml
@@ -572,7 +578,7 @@ How each piece is bounded, and why this way:
 
   Three separate policies time a request body, and none sets another's
   window. The meter's idle window, `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` (20 s),
-  times a body of any size while its handler reads it. The gateway's read of
+  times an armed body of any size while its handler reads it. The gateway's read of
   an unread body times it from the answer's first byte: one second idle, 5 s
   in all, neither configurable. S3's linger on a connection it took reads
   what the client still sends for 500 ms (`lingerFor`) before it closes.

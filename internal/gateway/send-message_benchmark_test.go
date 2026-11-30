@@ -37,8 +37,10 @@ func readAnswer(w http.ResponseWriter, rc *request.Context) {
 // BenchmarkGatewaySendMessage sends a SendMessage over a real connection with
 // the in-flight bound on, as start-up sets it, to a handler that reads the body
 // as the SQS service does: what the gateway costs a body it meters, which a
-// body of protocol.FreeBody or less is only to time it. The 64 KiB cell is
-// FreeBody itself, the largest body that is never charged.
+// body of protocol.FreeBody or less is only to time it. The payload is the
+// message's length, but for the freebody cell, whose whole body is FreeBody
+// bytes, the largest that is never charged; the 64KiB message's body is over
+// FreeBody and is charged.
 //
 //	BenchmarkGatewaySendMessage/proto=json/payload=256B
 func BenchmarkGatewaySendMessage(b *testing.B) {
@@ -54,25 +56,27 @@ func BenchmarkGatewaySendMessage(b *testing.B) {
 	queue := "http://localhost:4566/000000000000/q"
 
 	for _, query := range []bool{false, true} {
+		head := `{"QueueUrl":"` + queue + `","MessageBody":"`
+		tail := `"}`
+		proto := "json"
+		header := http.Header{headerAuth: {signed("test", usEast1, nameSQS)}}
+
+		if query {
+			proto = "query"
+			head = "Action=SendMessage&Version=2012-11-05&QueueUrl=" + url.QueryEscape(queue) + "&MessageBody="
+			tail = ""
+
+			header.Set(headerType, formType)
+		} else {
+			header.Set(headerType, jsonType)
+			header.Set(headerTarget, targetSendMessage)
+		}
+
 		for _, payload := range []struct {
 			name  string
 			bytes int
-		}{{"256B", 256}, {"64KiB", 64 << 10}} {
-			message := strings.Repeat("m", payload.bytes)
-
-			header := http.Header{headerAuth: {signed("test", usEast1, nameSQS)}}
-			body := `{"QueueUrl":"` + queue + `","MessageBody":"` + message + `"}`
-			proto := "json"
-
-			if query {
-				proto = "query"
-				header.Set(headerType, formType)
-				body = "Action=SendMessage&Version=2012-11-05&QueueUrl=" + url.QueryEscape(queue) +
-					"&MessageBody=" + message
-			} else {
-				header.Set(headerType, jsonType)
-				header.Set(headerTarget, targetSendMessage)
-			}
+		}{{"256B", 256}, {"freebody", protocol.FreeBody - len(head) - len(tail)}, {"64KiB", 64 << 10}} {
+			body := head + strings.Repeat("m", payload.bytes) + tail
 
 			b.Run("proto="+proto+"/payload="+payload.name, func(b *testing.B) {
 				b.ReportAllocs()

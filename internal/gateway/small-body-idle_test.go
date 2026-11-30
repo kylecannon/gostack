@@ -52,6 +52,13 @@ func smallCalls() []smallCall {
 			head: sqsCallHead("SendMessage"),
 			body: `{"QueueUrl":"http://localhost:4566/000000000000/q","MessageBody":"` + strings.Repeat("m", 256) + `"}`,
 		},
+		{
+			name: "form",
+			head: "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: " + formType + "\r\nAuthorization: " +
+				signed("test", usEast1, nameSQS) + "\r\n",
+			body: "Action=SendMessage&Version=2012-11-05&QueueUrl=http%3A%2F%2Flocalhost%3A4566%2F000000000000%2Fq" +
+				"&MessageBody=" + strings.Repeat("m", 256),
+		},
 	}
 }
 
@@ -245,10 +252,15 @@ func Test_Gateway_TrickledSmallBody(t *testing.T) {
 }
 
 // Test_Gateway_SmallBodyDeadlineEnds: a request whose small body was read
-// whole and that is then held open past the idle timeout, as an SQS long poll
-// is, is answered however long it is held, whether it gave its charge back
-// first (protocol.ReleaseBody) or not, and the same connection serves the next
-// request: the deadline set for the small body ends with it.
+// whole, and read once more past its end, as a handler that drains its body
+// does, and that is then held open past the idle timeout, as an SQS long poll
+// is, keeps its context and is answered however long it is held, whether it
+// gave its charge back first (protocol.ReleaseBody) or not; the same
+// connection serves the next request. net/http clears the read deadline when
+// the body reaches its end and starts reading the connection for the next
+// request; the read past the end sets the meter's deadline again after that,
+// and only the meter clears it, at the end of the body. A deadline left in
+// place would end that connection read, which cancels the request's context.
 func Test_Gateway_SmallBodyDeadlineEnds(t *testing.T) {
 	withInFlight(t, 2*time.Second)
 	withBodyIdle(t)
@@ -269,7 +281,16 @@ func Test_Gateway_SmallBodyDeadlineEnds(t *testing.T) {
 				protocol.ReleaseBody(rc.Request.Context())
 			}
 
-			time.Sleep(hold)
+			_, _ = io.Copy(io.Discard, rc.Request.Body)
+
+			select {
+			case <-time.After(hold):
+			case <-rc.Request.Context().Done():
+				http.Error(w, "the request's context ended while it was held", http.StatusInternalServerError)
+
+				return
+			}
+
 			_, _ = w.Write([]byte(strconv.Itoa(len(body))))
 		},
 	}
