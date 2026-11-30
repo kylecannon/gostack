@@ -1141,7 +1141,7 @@ ZeroBase-2      0.000 ± 0%   5.000 ± 0%  ? (p=0.000 n=10)
 func Test_gate_fails_a_cost_that_rises_from_zero(t *testing.T) {
 	out, err := runGateOn(t, benchstatZero, "# nothing accepted\n", history(false))
 	require.ErrorIs(t, err, errRegression)
-	assert.Contains(t, out, "regressions over 10% at p<0.001:")
+	assert.Contains(t, out, "regressions past their limit at p<0.001")
 	assert.Contains(t, out, "ZeroBase-2 B/op rose from zero (p=0.000)")
 	assert.Contains(t, out, "ZeroBase-2 lock-ms rose from zero (p=0.000)")
 	assert.NotContains(t, out, "ZeroBase-2 sec/op", "a row without a change fails nothing")

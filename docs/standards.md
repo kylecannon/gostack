@@ -243,14 +243,23 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
     commit in `specs/SOURCES.lock`, and the runner image is cached on that sha
     and `parity/runner/`.
 - **benchstat** (`bench.yml`, every pull request) compares the micro benchmarks
-  on the base and the head with `benchstat` and fails on a regression over 10%
-  at p<0.001. It compares only the packages whose test binary changed, in
+  on the base and the head with `benchstat` and fails on a regression past its
+  limit at p<0.001, where the limit depends on the cell (Benchmarks, "Gate
+  tiers"): over 10% for a headline cell and for B/op and allocs/op on any cell,
+  over 25% for a time cell of the rest of the matrix. A time cell that fails is
+  measured once more before the job fails (Benchmarks, "One rerun before
+  failing"). It compares only the packages whose test binary changed, in
   shards of one job each, and passes without comparing when none did
   (Benchmarks, "Micro benchmarks").
 - **System bench regression** (`bench-system.yml`) runs `bench compare`: a pull
   request's head against its base on the quick profile, and a scheduled or
   manual run against the previous passing run on main with the same profile
-  and host fingerprint, which is kept as a workflow artifact.
+  and host fingerprint, which is kept as a workflow artifact. Its latency and
+  throughput limits are tiered the same way (Benchmarks, "Gate tiers").
+- **Slower than LocalStack** is not a CI gate. A runner does not run LocalStack
+  next to gostack, and a comparison of numbers taken on two hosts measures the
+  hosts. The ratio is shown in `docs/benchmarks.md`, from a run that measured both
+  images on one host; no job fails on it.
 - **Fuzz** (`fuzz.yml`, nightly and by hand) runs `make fuzz FUZZTIME=60s`, which
   runs every `Fuzz*` function for 60s. A crash uploads the new
   `testdata/fuzz` entries and the log as the `fuzz-crashes` artifact.
@@ -400,10 +409,10 @@ side by side.
   - SigV4 parsing;
   - every service operation's handler path, across its matrix.
 - benchstat (see Gates) compares ten runs of each benchmark on the base and on
-  the PR. A regression over 10% with p<0.001 fails the build unless it is
-  accepted (below). benchstat prints p to three decimals, so the gate flags a
-  row only when it prints `p=0.000`; the comment at `significance` in
-  `bench/gate.go` has the arithmetic.
+  the PR. A regression past the limit of its tier (below) with p<0.001 fails
+  the build unless it is accepted (below). benchstat prints p to three
+  decimals, so the gate flags a row only when it prints `p=0.000`; the comment
+  at `significance` in `bench/gate.go` has the arithmetic.
 - The gate measures base and head interleaved, never one tree after the other:
   `make bench-ab` runs ten rounds of one run per tree, alternating which tree
   goes first (base head, head base, ...). A runner that speeds up or slows down
@@ -482,6 +491,71 @@ side by side.
   of them is missing, or when the base or the head output of a shard has no
   rows for a package and regex of that shard's plan. It then runs benchstat once
   and `bench gate`, and fails when selection or any shard did not succeed.
+
+### Gate tiers
+
+A cell of the matrix that is not on a service's default path moves with the
+runner more often than it moves with the code, so the two gates hold the cells
+to two limits, and a time regression has to pass its own.
+
+- **Headline cells** are the default path of each service, listed in
+  `bench/headline.yaml`: SQS send and receive of a 256 B json message, S3 put
+  and get of 1 KiB, DynamoDB put, get and query of 4 KiB, KMS encrypt, decrypt
+  and GenerateDataKey of 32 B, SNS publish, Secrets Manager GetSecretValue, SSM
+  GetParameter, STS GetCallerIdentity and the gateway's routing, each at
+  concurrency 1 and 16 where the matrix has both. The file is its own file and
+  not a section of `accepted.yaml`: that file holds exceptions that expire with
+  a commit, and a headline cell is standing policy with no commit or pull
+  request. The file is built into the `bench` binary, so a gate run applies the
+  list of the tree it was built from, and a unit test checks that every name
+  in it is a benchmark or cell that exists. An entry names a cell exactly
+  (package and name without `Benchmark` or the `-GOMAXPROCS` suffix); a cell
+  below it, such as the same benchmark with `attrs=10`, is not headline. The
+  file lists the cells the matrix lacks, such as the system bench's STS and
+  gateway cells, as not found.
+- **benchstat gate** (`bench gate`): a headline cell fails at a time
+  regression over 10%, any other cell at one over 25%, both at p<0.001 (the
+  throughput units, `B/s`, read the same way: a fall past the limit). **Memory
+  is strict on every cell**: `B/op`, `allocs/op` and the custom memory units
+  (`alloc/file`, `bound-B`, `held-B`) keep the 10% rule whatever the tier.
+- **System bench gate** (`bench compare`): a headline cell keeps the limits
+  `bench/compare.go` has always held (p50 +15%, p99 +30%, throughput -15%); every
+  other cell gets p50 +30%, p99 +50%, throughput -30%. The absolute floors
+  stay (0.05 ms for p50, 0.5 ms for p99), and so do the non-overlapping-runs
+  rule and the limits of memory (RSS +20%), startup (+25%) and first use (+25%),
+  which are one tier on every cell. The headline cells are the system cells
+  that match: the system bench has no STS or gateway cell, and its DynamoDB
+  query cells carry 100 B payloads only.
+- An accepted entry that names a time cell holds the cell only up to its bound,
+  and a bound at or under the cell's limit (25% for a time cell outside the
+  headline list) holds none: both gates print it under "Unused accepted
+  entries", and it is deleted, since the limit already allows the change.
+
+#### One rerun before failing
+
+When a time cell fails, the `benchstat` job measures exactly the failing
+benchmarks once more, base and head, in the same job, and fails only when the
+rerun fails them too.
+
+- The job's first `bench gate -rerun-plan FILE` writes the plan: a line
+  `<import path> <bench regex>` per package, the format `make bench-ab`
+  reads as `BENCH_PLAN`, whose regex has one anchored expression per level of
+  the benchmark's name. A package with several failing cells gets the cells the
+  names of each level make together, and Go's `-bench` also runs the cells
+  below a named cell (the pattern limits no level past its last). The rerun
+  judges only the rows that failed the first run.
+- The job builds the base and the head in its own runner and runs
+  `make bench-ab` on that plan (ten rounds, base and head alternating, as a
+  shard runs them), then `benchstat` on the result.
+- The last `bench gate -rerun FILE` judges the first run and the rerun by the
+  same tiers and prints both verdicts, the first run's failures and, for each,
+  "passed", "failed again" or "not measured by the rerun". A row the rerun
+  did not measure stays failed. Only a time cell that the rerun measured and did
+  not fail again passes.
+- Memory is never rerun: a `B/op` or `allocs/op` failure fails the job, since
+  the runner does not move it.
+- The system bench has no rerun: it already measures each cell five times a
+  side and fails a metric only when the runs of the two sides do not overlap.
 
 ### System bench (`bench/`)
 
@@ -600,9 +674,12 @@ both match the row `RouteDetect/host-2`). A benchmark whose own name ends in
 An entry's `package` is the full import path or the path below the module
 (`internal/route`). Names compare exactly, so a glob or a trailing space in an
 entry matches nothing. A bound at or under what the gate flags holds nothing
-either: a benchstat cost is flagged past a rise of 10%, so `+10%` holds none, and
-a throughput past a fall of 10% (a rise of 11.11% in cost), so `+11.11%` holds
-none; the system gate flags a metric past its own limit (its output lists them).
+either: a benchstat cost is flagged past a rise of 10% for a headline cell and for
+memory, and of 25% for a time cell outside the headline list (Gate tiers), so
+`+10%` holds none of the first and `+25%` none of the second, and a throughput
+past a fall of 10% (a rise of 11.11% in cost), so `+11.11%` holds none of
+those; the system gate flags a metric past its own limit, which depends on the
+cell's tier (its output lists them).
 Both gates print such an entry, and an entry that matched no regression, quoted
 and with the reason, under "Unused accepted entries", even when nothing
 compares, and do not fail on them.

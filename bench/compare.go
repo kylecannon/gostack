@@ -43,18 +43,29 @@ import (
 //
 // These constants are the one place the limits live. docs/standards.md names
 // the gate; the numbers are here.
+//
+// The latency and throughput limits come in two tiers (bench/headline.yaml,
+// docs/standards.md, "Gates"). A headline cell, the default path of a service,
+// keeps the tight limits. Every other cell of the matrix gets the looser ones
+// named ...Matrix. Memory (RSS), startup and first use are one tier: the limits
+// below apply to them on every cell.
 const (
-	// limitP50 is how much a p50 latency may rise.
+	// limitP50 is how much a p50 latency of a headline cell may rise.
 	limitP50 = 0.15
-	// limitP99 is how much a p99 latency may rise.
+	// limitP99 is how much a p99 latency of a headline cell may rise.
 	limitP99 = 0.30
+	// limitP50Matrix and limitP99Matrix are the same for the other cells.
+	limitP50Matrix = 0.30
+	limitP99Matrix = 0.50
+	// limitThroughputMatrix is how much the cycles a second of another cell may fall.
+	limitThroughputMatrix = 0.30
 	// floorP50 is how many milliseconds a p50 latency must also rise by to
 	// regress. The results hold latency at 0.01 ms, so at c=1 one tick is a
 	// 14% move of a 0.07 ms median.
 	floorP50 = 0.05
 	// floorP99 is the same for a p99 latency, in milliseconds.
 	floorP99 = 0.5
-	// limitThroughput is how much the cycles a second may fall.
+	// limitThroughput is how much the cycles a second of a headline cell may fall.
 	limitThroughput = 0.15
 	// limitRSS is how much the peak RSS of a cell, or the idle RSS, may rise.
 	limitRSS = 0.20
@@ -280,8 +291,25 @@ func (m metric) render(s spread) string {
 	return fmt.Sprintf("%.2f %s (%.2f-%.2f)", s.Median/m.scale, m.unit, s.Min/m.scale, s.Max/m.scale)
 }
 
+// cellLimits are the limits of the latency and throughput metrics of one cell.
+type cellLimits struct {
+	p50, p99, throughput float64
+}
+
+// limitsOf is the tier of a cell: the tight limits of a headline cell, the looser
+// ones of the rest of the matrix.
+func limitsOf(cell string) cellLimits {
+	if headline.holdsCell(cell) {
+		return cellLimits{p50: limitP50, p99: limitP99, throughput: limitThroughput}
+	}
+
+	return cellLimits{p50: limitP50Matrix, p99: limitP99Matrix, throughput: limitThroughputMatrix}
+}
+
 // metrics lists what is compared on one cell of a gated target.
 func cellMetrics(target string, base, head cellResult) []metric {
+	limits := limitsOf(base.ID)
+
 	var out []metric
 
 	add := func(name string, b, h spread, lower bool, limit, floor, scale float64, unit string) {
@@ -301,11 +329,11 @@ func cellMetrics(target string, base, head cellResult) []metric {
 			continue
 		}
 
-		add(name+" p50", b.P50us, h.P50us, true, limitP50, floorP50*microsPerMilli, microsPerMilli, "ms")
-		add(name+" p99", b.P99us, h.P99us, true, limitP99, floorP99*microsPerMilli, microsPerMilli, "ms")
+		add(name+" p50", b.P50us, h.P50us, true, limits.p50, floorP50*microsPerMilli, microsPerMilli, "ms")
+		add(name+" p99", b.P99us, h.P99us, true, limits.p99, floorP99*microsPerMilli, microsPerMilli, "ms")
 	}
 
-	add("throughput", base.CyclesPerSec, head.CyclesPerSec, false, limitThroughput, 0, 1, "cycles/s")
+	add("throughput", base.CyclesPerSec, head.CyclesPerSec, false, limits.throughput, 0, 1, "cycles/s")
 	add("peak RSS", base.PeakRSSBytes, head.PeakRSSBytes, true, limitRSS, 0, bytesPerMiB, "MiB")
 
 	return out
@@ -519,13 +547,8 @@ func compareReports(ctx context.Context, base, head report, accepted acceptedSet
 		return write(out, b.String())
 	}
 
-	fmt.Fprintf(&b, "Host: %s.\n\nCompared %d cells and %d metrics of the gostack targets. Limits: p50 +%.0f%%, "+
-		"p99 +%.0f%%, throughput -%.0f%%, RSS +%.0f%%, startup +%.0f%%, first use +%.0f%%; a latency must also rise by "+
-		"%.2f ms (p50) or %.1f ms (p99); a metric fails only when the ranges of the runs do not overlap, and a first "+
-		"use only when a rank-sum test of its runs puts the head past z = %.1f.\n\n",
-		head.Host.Fingerprint, cmp.compared, cmp.metrics,
-		limitP50*percentScale, limitP99*percentScale, limitThroughput*percentScale, limitRSS*percentScale,
-		limitStartup*percentScale, limitFirstUse*percentScale, floorP50, floorP99, rankSumLimit)
+	fmt.Fprintf(&b, "Host: %s.\n\nCompared %d cells and %d metrics of the gostack targets. %s\n\n",
+		head.Host.Fingerprint, cmp.compared, cmp.metrics, compareLimitsText())
 
 	table(&b, "Regressions", cmp.regressions)
 	notes(&b, cmp.regressions)
@@ -552,6 +575,18 @@ func compareReports(ctx context.Context, base, head report, accepted acceptedSet
 	}
 
 	return cmp.verdict()
+}
+
+// compareLimitsText states the limits of both tiers, for the head of the comparison.
+func compareLimitsText() string {
+	return fmt.Sprintf("Limits of the headline cells (bench/headline.yaml) and, after the slash, of the other cells: "+
+		"p50 +%.0f%% / +%.0f%%, p99 +%.0f%% / +%.0f%%, throughput -%.0f%% / -%.0f%%; on every cell RSS +%.0f%%, "+
+		"startup +%.0f%%, first use +%.0f%%; a latency must also rise by %.2f ms (p50) or %.1f ms (p99); a metric "+
+		"fails only when the ranges of the runs do not overlap, and a first use only when a rank-sum test of its "+
+		"runs puts the head past z = %.1f.",
+		limitP50*percentScale, limitP50Matrix*percentScale, limitP99*percentScale, limitP99Matrix*percentScale,
+		limitThroughput*percentScale, limitThroughputMatrix*percentScale, limitRSS*percentScale,
+		limitStartup*percentScale, limitFirstUse*percentScale, floorP50, floorP99, rankSumLimit)
 }
 
 // verdict is the error of a comparison: a regression, a problem the head has

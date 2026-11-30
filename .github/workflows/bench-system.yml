@@ -6,7 +6,10 @@ name: bench-system
 # quick profile for gostack alone against both in one `bench run -base-image`,
 # which alternates the two images in every repeated measurement, and compares
 # the two results with `bench compare`, which fails the job when a gostack cell
-# regressed with non-overlapping runs and bench/accepted.yaml does not hold it. Both result
+# regressed with non-overlapping runs and bench/accepted.yaml does not hold it.
+# A headline cell (bench/headline.yaml, built into `bench compare`) keeps the
+# tight latency and throughput limits; every other cell gets the looser ones
+# (bench/compare.go, docs/standards.md "Gates"). Both result
 # files are uploaded and the comparison goes to the step summary. In both jobs
 # the checkout the comparison runs in has its full history, because the
 # accepted list asks git whether the base and the head hold an entry's commit.
