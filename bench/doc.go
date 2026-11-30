@@ -9,7 +9,7 @@
 // for "tests and bench only". Nothing in the product imports this package, so
 // the SDK stays out of the gostack binary.
 //
-// Six subcommands share the one binary:
+// Seven subcommands share the one binary:
 //
 //	bench run       the orchestrator, on the host. `make bench-system`,
 //	                `make bench-system-quick` and `make bench-system-large` run it.
@@ -29,6 +29,11 @@
 //	bench join      joins the output of the shards bench select planned for
 //	                benchstat, and fails when one is missing or lacks rows for a
 //	                package of its plan. The bench workflow runs it.
+//	bench page      writes docs/benchmarks.md from the newest committed result of
+//	                each service: gostack against LocalStack, per service. It
+//	                reads bench/results/*.json and runs nothing. `make benchmarks`
+//	                writes the page and `make benchmarks-check` fails when it
+//	                differs from the results; ci.yml runs the check.
 //
 // # Workloads and cells
 //
