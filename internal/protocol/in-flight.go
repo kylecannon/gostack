@@ -246,7 +246,7 @@ func SetBodyWait(wait time.Duration) {
 // the bodies of the others may wait for one of those requests to end: a
 // decoding behind it that fits is let in past it, and so past any step short
 // of room, and no new body is let in while it waits. A decoding whose request
-// holds nothing, a body too short to be metered, comes straight to p.growing,
+// holds nothing, a body too short to be charged, comes straight to p.growing,
 // so such requests may keep passing it: what bounds its wait is its own wait,
 // at whose end it is answered unless enough room was given back first.
 //
@@ -840,7 +840,7 @@ func (m *BodyMeter) YieldDeadline() {
 
 // Charges reports whether the meter charges the in-flight bound. One made with
 // the bound off only bounds its body (BoundBody) and sets no idle deadline, so
-// the gateway builds no IdleBy setter for it.
+// the gateway does not give it its writer (IdleBy).
 func (m *BodyMeter) Charges() bool {
 	return m.pool != nil
 }

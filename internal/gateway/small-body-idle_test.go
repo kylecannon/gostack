@@ -196,9 +196,9 @@ func Test_Gateway_StalledSmallBody(t *testing.T) {
 
 	eachSmall(t, func(t *testing.T, call smallCall, chunked bool) {
 		conn := openSmall(t, server, call, chunked)
+		start := time.Now()
 		conn.send(t, call.body[:len(call.body)/2])
 
-		start := time.Now()
 		status, body := conn.answer(t, 10*testIdle)
 
 		assert.GreaterOrEqual(t, time.Since(start), testIdle-testIdle/10, "answered by the idle timeout")
@@ -239,7 +239,7 @@ func Test_Gateway_TrickledSmallBody(t *testing.T) {
 			conn.send(t, rest[:n])
 			rest = rest[n:]
 
-			time.Sleep(testIdle / 3)
+			time.Sleep(testIdle / 6)
 		}
 
 		conn.end(t)

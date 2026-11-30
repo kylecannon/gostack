@@ -74,11 +74,13 @@ const genericDecode = 64
 // body that states a longer length is refused before it is read past
 // protocol.FreeBody. One of unknown length is refused by the read that passes
 // the cap, whose buffer can be as large as what arrived before it
-// (protocol.ReadBody), so it can be read to about 2 MiB first. A body that
-// states FreeBody or less never reaches the bound, metered or not, and one
-// with no meter (an in-process request that did not come through the gateway,
-// or any body with the in-flight bound off) is read whole, up to
-// GOSTACK_MAX_REQUEST_BODY; both are checked against maxBody once read.
+// (protocol.ReadBody), so it can be read to about 2 MiB first; that holds
+// with the in-flight bound off too, which meters such bodies all the same. A
+// body that states FreeBody or less never reaches the bound, metered or not,
+// and one with no meter (an in-process request that did not come through the
+// gateway, or a body of FreeBody or less with the in-flight bound off) is
+// read whole, up to GOSTACK_MAX_REQUEST_BODY; both are checked against
+// maxBody once read.
 func decodeObject(r *http.Request) (object map[string]any, busy bool) {
 	protocol.BoundBody(r.Context(), maxBody)
 

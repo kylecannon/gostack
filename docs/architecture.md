@@ -326,11 +326,15 @@ Open: these paths stay as they are on `main`.
   gateway, so net/http's read of the rest has no deadline, and a client that
   sent part of a body and stopped holds the connection and its goroutine for
   as long as it keeps the connection open.
-- Two buffered reads that never arm their meter, so a body that stops
+- Three buffered reads that never arm their meter, so a body that stops
   arriving there is not timed (`GOSTACK_REQUEST_BODY_IDLE_TIMEOUT`): the
   fields of an S3 browser `POST` form (`s3/post-object.go` `readForm`), whose
-  meter would also charge the file part streamed after them, and the SNS
-  `/phone-opt-outs` body (`sns/developer-messages.go`).
+  meter would also charge the file part streamed after them; the SNS
+  `/phone-opt-outs` body (`sns/developer-messages.go`); and the first bytes
+  of an S3 `POST ?delete` or multipart form body, which S3's routing reads
+  (`s3/routing.go` `sniff`) at root step 4, before the body has a meter. A
+  `POST /no-such-bucket?delete` that states 300 bytes, sends 100 and stops
+  is never answered.
 - SSM `PutParameter` `Policies`, kept and parsed again by every
   `DescribeParameters` (`ssm/labels.go`): about 1.5 GiB per call. It is filed
   on its own.
@@ -505,7 +509,7 @@ How each piece is bounded, and why this way:
   way at any size, a `PUT ?lifecycle` of a few hundred bytes as much as a
   16 MiB one: the meter a body of `FreeBody` or less gets is there for its
   deadline alone. A body whose reader never arms it is never timed, at any
-  size: a streamed S3 object, and the two reads under Open. With the
+  size: a streamed S3 object, and the three reads under Open. With the
   pool off (`GOSTACK_MAX_IN_FLIGHT_BODIES=0`) no body is timed.
 - **Early answers.** A handler can answer before it has read its body to the
   end: S3 answers a `PutObject` to a bucket that does not exist, or an xml
