@@ -131,6 +131,54 @@ func parseHeadline(data []byte, name string) (headlineSet, error) {
 // -GOMAXPROCS suffix.
 var procsEnding = regexp.MustCompile(`-\d+$`)
 
+// withBaseHeadline makes the headline list the union of the list built in and the
+// file at path, the base's copy, so that a change cannot loosen its own gate by
+// dropping a cell from the list. An empty path leaves the list as it is. It
+// returns the list that was built in, the list of the tree under test, and the
+// function that puts it back.
+func withBaseHeadline(path string) (own headlineSet, restore func(), err error) {
+	own = headline
+	if path == "" {
+		return own, func() {}, nil
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // path is a flag of this tool
+	if err != nil {
+		return headlineSet{}, nil, fmt.Errorf("read the base's headline list: %w", err)
+	}
+
+	base, err := parseHeadline(data, path)
+	if err != nil {
+		return headlineSet{}, nil, err
+	}
+
+	headline = own.union(base)
+
+	return own, func() { headline = own }, nil
+}
+
+// union is the cells of both lists, once each.
+func (h headlineSet) union(o headlineSet) headlineSet {
+	out := headlineSet{
+		Benchstat: slices.Clone(h.Benchstat),
+		System:    slices.Clone(h.System),
+	}
+
+	for _, b := range o.Benchstat {
+		if !out.holdsBench(b.Package, b.Benchmark) {
+			out.Benchstat = append(out.Benchstat, b)
+		}
+	}
+
+	for _, cell := range o.System {
+		if !out.holdsCell(cell) {
+			out.System = append(out.System, cell)
+		}
+	}
+
+	return out
+}
+
 // holdsBench reports whether the benchstat row name of the package pkg (an
 // import path) is a headline cell. Names compare as benchRow.matches compares
 // them: exactly, apart from the -GOMAXPROCS suffix.

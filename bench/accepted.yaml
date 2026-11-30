@@ -21,11 +21,9 @@
 # An entry that matched no regression (a glob, a stray space, a benchmark that
 # is gone), or whose bound is at or under what the gate flags so that it can
 # hold none, is printed by both gates under "Unused accepted entries" and does
-# not fail them. What a gate flags depends on the cell's tier
-# (bench/headline.yaml, docs/standards.md "Gate tiers"): a benchstat time cell
-# outside the headline list is flagged past 25%, so a time entry bounded at 25%
-# or less holds none there. Memory (B/op, allocs/op) is flagged past 10% on
-# every cell.
+# not fail them. What a gate flags depends on the cell's tier and the unit
+# (bench/headline.yaml; docs/standards.md, "Gate tiers", states the limits), so
+# an entry bounded at or under the limit of its cell holds nothing.
 #
 # Fields:
 #   gate:      benchstat, or system for `bench compare`.

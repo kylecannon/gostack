@@ -7,9 +7,8 @@ name: bench-system
 # which alternates the two images in every repeated measurement, and compares
 # the two results with `bench compare`, which fails the job when a gostack cell
 # regressed with non-overlapping runs and bench/accepted.yaml does not hold it.
-# A headline cell (bench/headline.yaml, built into `bench compare`) keeps the
-# tight latency and throughput limits; every other cell gets the looser ones
-# (bench/compare.go, docs/standards.md "Gates"). Both result
+# The limits depend on the cell's tier (bench/headline.yaml, built into
+# `bench compare`); docs/standards.md, "Gate tiers", states them. Both result
 # files are uploaded and the comparison goes to the step summary. In both jobs
 # the checkout the comparison runs in has its full history, because the
 # accepted list asks git whether the base and the head hold an entry's commit.
@@ -130,7 +129,14 @@ jobs:
           base=$(ls "$RUNNER_TEMP"/base/*.json)
           head=$(ls "$RUNNER_TEMP"/head/*.json)
           status=0
-          go run ./bench compare -accepted bench/accepted.yaml -base "$base" -head "$head" 2>&1 \
+          # The base's headline list as well as the head's, so a pull request
+          # cannot loosen its own gate by dropping a cell. The base has no such
+          # file until the pull request that adds it has merged.
+          headline=()
+          if [ -f "$GITHUB_WORKSPACE/base/bench/headline.yaml" ]; then
+            headline=(-base-headline "$GITHUB_WORKSPACE/base/bench/headline.yaml")
+          fi
+          go run ./bench compare -accepted bench/accepted.yaml "${headline[@]}" -base "$base" -head "$head" 2>&1 \
             | tee "$RUNNER_TEMP/compare.md" || status=$?
           cat "$RUNNER_TEMP/compare.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,6 +23,28 @@ func withHeadline(t *testing.T, set headlineSet) {
 	headline = set
 
 	t.Cleanup(func() { headline = was })
+}
+
+// withoutHeadlineGaps keeps of the headline list the entries that the rows of text
+// leave nothing to check: the gate fails an entry of a package the input holds that
+// no row of it matches, and a test that feeds a few rows of a real package would
+// trip that check. The tier of every row of text is unchanged.
+func withoutHeadlineGaps(t *testing.T, text string) {
+	t.Helper()
+
+	scan, err := scanBenchstat(strings.NewReader(text))
+	require.NoError(t, err)
+
+	j := judgement{packages: scan.packages, names: scan.names}
+	set := headlineSet{System: headline.System}
+
+	for _, b := range headline.Benchstat {
+		if j.headlineGaps(headlineSet{Benchstat: []headlineBench{b}}) == nil {
+			set.Benchstat = append(set.Benchstat, b)
+		}
+	}
+
+	withHeadline(t, set)
 }
 
 const (
@@ -39,12 +64,17 @@ func tierHeadline(t *testing.T) {
 }
 
 // statTable is a table of benchstat's output for one unit, with a row for each
-// name and change.
+// name and change, and an unchanged row of the headline cell tierHead unless the
+// rows have one: the gate fails a headline entry that no row of its package names.
 func statTable(unit string, rows ...[2]string) string {
 	var b strings.Builder
 
 	b.WriteString("        │   old.txt   │      new.txt       │\n")
 	fmt.Fprintf(&b, "        │   %s   │   %s   vs base │\n", unit, unit)
+
+	if !slices.ContainsFunc(rows, func(r [2]string) bool { return strings.HasPrefix(r[0], tierHead) }) {
+		rows = append([][2]string{{tierHead + "-4", "~"}}, rows...)
+	}
 
 	for _, r := range rows {
 		if strings.HasPrefix(r[1], "~") {
@@ -155,7 +185,7 @@ func Test_gate_memory_is_strict_on_every_cell(t *testing.T) {
 
 	out, _, err := gateRun(t, allocs, "")
 	require.ErrorIs(t, err, errRegression, "allocs +1 on a matrix cell fails")
-	assert.Contains(t, out, tierRest+"-4 allocs/op +11.11% (p=0.000), past the 10% limit of a memory")
+	assert.Contains(t, out, tierRest+"-4 allocs/op +11.11% (p=0.000), past the 10% limit of a strict unit")
 
 	bytesPerOp := statText(statTable("B/op", [2]string{tierRest + "-4", "+10.50%"}))
 	_, _, err = gateRun(t, bytesPerOp, "")
@@ -178,7 +208,7 @@ func Test_gate_rerun_decides_a_failed_time_row(t *testing.T) {
 
 		out, plan, err := gateRun(t, first, rerun)
 		require.NoError(t, err)
-		assert.Equal(t, "example.com/x ^BenchmarkRest$\n", plan)
+		assert.Equal(t, "example.com/x ^(BenchmarkRest)$\n", plan)
 		assert.Contains(t, out, "First run, 1 past their limit", "both verdicts are printed")
 		assert.Contains(t, out, "Rerun of the time benchmarks that failed")
 		assert.Contains(t, out, "passed: "+tierRest+"-4 sec/op +30.00%")
@@ -230,18 +260,18 @@ func Test_gate_rerun_decides_a_failed_time_row(t *testing.T) {
 	})
 
 	t.Run("a memory failure is never rerun", func(t *testing.T) {
-		memory := statText(tierPkg,
+		memory := statText(
 			statTable("sec/op", [2]string{tierRest + "-4", pct30}),
 			statTable("allocs/op", [2]string{tierRest + "-4", "+20.00%"}))
-		rerun := statText(tierPkg,
+		rerun := statText(
 			statTable("sec/op", [2]string{tierRest + "-4", "~"}),
 			statTable("allocs/op", [2]string{tierRest + "-4", "~"}))
 
 		out, plan, err := gateRun(t, memory, rerun)
 		require.ErrorIs(t, err, errRegression)
 		assert.Contains(t, err.Error(), "1 over the limit", "the time row cleared and the memory row stands")
-		assert.Contains(t, out, "not rerun, memory is strict: "+tierRest+"-4 allocs/op +20.00%")
-		assert.Equal(t, "example.com/x ^BenchmarkRest$\n", plan, "the plan holds the time row only")
+		assert.Contains(t, out, "not rerun, this unit is strict: "+tierRest+"-4 allocs/op +20.00%")
+		assert.Equal(t, "example.com/x ^(BenchmarkRest)$\n", plan, "the plan holds the time row only")
 	})
 
 	t.Run("no failing time row leaves the plan empty", func(t *testing.T) {
@@ -261,7 +291,7 @@ func Test_rerunPlan(t *testing.T) {
 
 		for _, name := range names {
 			pkg, bench, _ := strings.Cut(name, " ")
-			out = append(out, benchRow{pkg: pkg, name: bench, unit: "sec/op"})
+			out = append(out, benchRow{pkg: pkg, name: bench, unit: unitSecOp})
 		}
 
 		return out
@@ -272,25 +302,37 @@ func Test_rerunPlan(t *testing.T) {
 		give []benchRow
 		want string
 	}{
-		{name: "a benchmark without sub-benchmarks", give: rows("p/a Fast-4"), want: "p/a ^BenchmarkFast$\n"},
+		{name: "a benchmark without sub-benchmarks", give: rows("p/a Fast-4"), want: "p/a ^(BenchmarkFast)$\n"},
 		{
 			name: "a cell is anchored at every level and the CPU suffix is left out",
 			give: rows("p/a Send/proto=json/payload=1KiB-8"),
-			want: "p/a ^BenchmarkSend$/^proto=json$/^payload=1KiB$\n",
+			want: "p/a ^(BenchmarkSend)$/^(proto=json)$/^(payload=1KiB)$\n",
 		},
 		{
 			name: "regex characters of a name are quoted",
-			give: rows("p/a Parse/v1.2(x)-8"), want: "p/a ^BenchmarkParse$/^v1\\.2\\(x\\)$\n",
+			give: rows("p/a Parse/v1.2(x)-8"), want: "p/a ^(BenchmarkParse)$/^(v1\\.2\\(x\\))$\n",
 		},
 		{
-			name: "cells of one package meet in one line, alternatives per level",
+			name: "cells of one package meet in one line, one path each",
 			give: rows("p/a Send/c=1-8", "p/a Get/c=16-8", "p/a Send/c=16-8"),
-			want: "p/a ^(?:BenchmarkGet|BenchmarkSend)$/^(?:c=1|c=16)$\n",
+			want: "p/a ^(BenchmarkGet)$/^(c=16)$|^(BenchmarkSend)$/^(c=1)$|^(BenchmarkSend)$/^(c=16)$\n",
+		},
+		{
+			name: "rows of unequal depth in one package keep a path each",
+			give: rows(
+				"p/a SendMessage/proto=json/queue=standard/payload=256B-8",
+				"p/a ReceiveMessage/proto=json/queue=standard/max=1/payload=256B-8"),
+			want: "p/a ^(BenchmarkReceiveMessage)$/^(proto=json)$/^(queue=standard)$/^(max=1)$/^(payload=256B)$|" +
+				"^(BenchmarkSendMessage)$/^(proto=json)$/^(queue=standard)$/^(payload=256B)$\n",
+		},
+		{
+			name: "a row twice is one path",
+			give: rows("p/a Fast-4", "p/a Fast-4"), want: "p/a ^(BenchmarkFast)$\n",
 		},
 		{
 			name: "a line for each package, in order",
 			give: rows("p/b Y/x-8", "p/a X/x-8"),
-			want: "p/a ^BenchmarkX$/^x$\np/b ^BenchmarkY$/^x$\n",
+			want: "p/a ^(BenchmarkX)$/^(x)$\np/b ^(BenchmarkY)$/^(x)$\n",
 		},
 		{name: "no row, no plan", give: nil, want: ""},
 	}
@@ -321,7 +363,30 @@ func Test_unused_entry_bound_reads_the_tier(t *testing.T) {
 	assert.Contains(t, unused[2], "at or under what the gate flags (a rise past 10%)", "memory flags at 10%")
 }
 
-// bench/headline.yaml is built into the binary and every name in it is real.
+// A throughput is flagged past a fall that reads as a larger rise in cost: 10% is
+// +11.11% on a headline cell, and 25% is +33.33% on the rest of the matrix.
+func Test_dead_bound_of_a_throughput_reads_the_tier(t *testing.T) {
+	tierHeadline(t)
+
+	entries, err := parseAccepted([]byte(
+		benchstatEntry(tierPkg, tierHead, "B/s", "+11.11%")+"\n"+
+			benchstatEntry(tierPkg, tierRest, "B/s", "+33.33%")+"\n"+
+			benchstatEntry(tierPkg, "Other", "B/s", "+33.4%")), "test")
+	require.NoError(t, err)
+
+	unused := acceptedSet{entries: entries}.unused(gateBenchstat, nil)
+	require.Len(t, unused, 3, "none matched a row, so all are listed")
+
+	assert.Contains(t, unused[0], "a fall past 10%, which reads as a rise past +11.11%")
+	assert.Contains(t, unused[1], "a fall past 25%, which reads as a rise past +33.33%")
+	assert.NotContains(t, unused[2], "at or under", "+33.4% holds a fall of 25.1% on a matrix cell")
+}
+
+// bench/headline.yaml is built into the binary. This test checks that the
+// top-level benchmark of each micro entry exists and that each system cell is a
+// cell of the quick profile, which is what a pull request runs. It cannot check a
+// sub-benchmark name: that takes a run, so `bench gate` fails an entry that no row
+// of its package matches (Test_gate_fails_a_headline_entry_that_names_no_row).
 func Test_headline_list_names_real_cells(t *testing.T) {
 	require.NotEmpty(t, headline.Benchstat)
 	require.NotEmpty(t, headline.System)
@@ -352,14 +417,23 @@ func Test_headline_list_names_real_cells(t *testing.T) {
 
 	ids := map[string]bool{}
 
-	for _, profile := range []string{profileQuick, profileFull} {
-		for _, c := range cellsFor(profile, target{name: targetGostack, persistable: true}) {
-			ids[c.id()] = true
-		}
+	for _, c := range cellsFor(profileQuick, target{name: targetGostack, persistable: true}) {
+		ids[c.id()] = true
 	}
 
+	services := map[string]bool{}
+
 	for _, cell := range headline.System {
-		assert.True(t, ids[cell], "no cell of the quick or full profile is named %s", cell)
+		assert.True(t, ids[cell], "no cell of the quick profile is named %s", cell)
+
+		service, _, _ := strings.Cut(cell, "/")
+		services[service] = true
+	}
+
+	// Every service of the system bench that has a headline micro benchmark has a
+	// system headline cell a pull request runs.
+	for _, service := range []string{serviceSQS, "s3", "dynamodb", "kms", "sns", "secretsmanager", "ssm"} {
+		assert.True(t, services[service], "no headline system cell of %s is in the quick profile", service)
 	}
 }
 
@@ -420,4 +494,238 @@ func Test_headline_matches_a_cell_exactly(t *testing.T) {
 	assert.False(t, set.holdsBench(module+"/internal/service/sqs", "Send/c=1/attrs=10-8"), "a cell below it")
 	assert.False(t, set.holdsBench(module+"/internal/service/sns", "Send/c=1-8"), "another package")
 	assert.False(t, set.holdsBench("other.example/"+module+"/internal/service/sqs", "Send/c=1-8"))
+}
+
+// goBench runs `go test -bench` with bench in the module of dir for one iteration
+// of each benchmark it matches, and returns what it printed.
+func goBench(t *testing.T, dir, bench string) string {
+	t.Helper()
+
+	cmd := exec.CommandContext(t.Context(), "go", "test", "-vet=off", "-run", "^$", "-bench", bench,
+		"-benchtime=1x", "-count=1", ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOTOOLCHAIN=local", "GOWORK=off")
+
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	return string(out)
+}
+
+// unevenBenchmarks is a package whose benchmarks sit at different depths, the
+// shape of the SQS matrix: SendMessage has three levels below it, ReceiveMessage
+// four.
+const unevenBenchmarks = `package fixture
+
+import "testing"
+
+func run(b *testing.B) {
+	for range b.N {
+	}
+}
+
+func BenchmarkSendMessage(b *testing.B) {
+	b.Run("proto=json", func(b *testing.B) {
+		b.Run("queue=standard", func(b *testing.B) {
+			b.Run("payload=256B", run)
+			b.Run("payload=1KiB", run)
+		})
+	})
+}
+
+func BenchmarkReceiveMessage(b *testing.B) {
+	b.Run("proto=json", func(b *testing.B) {
+		b.Run("queue=standard", func(b *testing.B) {
+			b.Run("max=1", func(b *testing.B) {
+				b.Run("payload=256B", run)
+			})
+		})
+	})
+}
+
+func BenchmarkOther(b *testing.B) {
+	b.Run("a=1", run)
+}
+`
+
+// The rerun measures every failing row, whatever its depth: a plan with one
+// expression per level, as deep as the deepest row, would run the shallower row
+// once to find its sub-benchmarks, and print nothing for it.
+func Test_rerunPlan_measures_rows_of_unequal_depth(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module fixture\n\ngo 1.24\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "x_test.go"), []byte(unevenBenchmarks), 0o600))
+
+	send := "SendMessage/proto=json/queue=standard/payload=256B"
+	receive := "ReceiveMessage/proto=json/queue=standard/max=1/payload=256B"
+	rows := []benchRow{
+		{pkg: "fixture", name: send + "-8", unit: "sec/op"},
+		{pkg: "fixture", name: receive + "-8", unit: "sec/op"},
+	}
+
+	measured := func(out, name string) bool {
+		return regexp.MustCompile(`(?m)^Benchmark` + regexp.QuoteMeta(name) + `(-\d+)?\s+1\s`).MatchString(out)
+	}
+
+	t.Run("the plan measures both rows and no other", func(t *testing.T) {
+		pkg, bench, ok := strings.Cut(strings.TrimSpace(rerunPlan(rows)), " ")
+		require.True(t, ok)
+		require.Equal(t, "fixture", pkg)
+
+		out := goBench(t, dir, bench)
+
+		assert.True(t, measured(out, send), "the shallower row is measured:\n%s", out)
+		assert.True(t, measured(out, receive), "the deeper row is measured:\n%s", out)
+		assert.NotContains(t, out, "payload=1KiB", "a sibling of a row is not")
+		assert.NotContains(t, out, "BenchmarkOther")
+	})
+
+	t.Run("one expression per level misses the shallower row", func(t *testing.T) {
+		const perLevel = "^(?:BenchmarkReceiveMessage|BenchmarkSendMessage)$/^proto=json$/^queue=standard$/" +
+			"^(?:max=1|payload=256B)$/^payload=256B$"
+
+		out := goBench(t, dir, perLevel)
+
+		assert.True(t, measured(out, receive))
+		assert.False(t, measured(out, send), "the shallower row prints nothing:\n%s", out)
+	})
+}
+
+// A headline entry that no row of its package names gates nothing: a renamed axis
+// leaves it matching nothing, and the gate fails it.
+func Test_gate_fails_a_headline_entry_that_names_no_row(t *testing.T) {
+	const entry = "Send/payload=4KiB"
+
+	gate := func(t *testing.T, text string, list ...headlineBench) error {
+		t.Helper()
+
+		withHeadline(t, headlineSet{Benchstat: list})
+
+		var out bytes.Buffer
+
+		return gateMain(t.Context(), nil, strings.NewReader(text), &out, nil)
+	}
+
+	listed := headlineBench{Package: tierPkg, Benchmark: entry}
+	absent := headlineBench{Package: "example.com/absent", Benchmark: "Whatever/x=1"}
+
+	t.Run("a renamed axis", func(t *testing.T) {
+		err := gate(t, statText(statTable("sec/op", [2]string{"Send/size=4KiB-4", "~"})), listed, absent)
+
+		require.ErrorIs(t, err, errHeadlineGap)
+		assert.Contains(t, err.Error(), "headline entry matches no row: "+tierPkg+" "+entry)
+		assert.NotContains(t, err.Error(), "absent", "a package the input does not hold is not checked")
+	})
+
+	t.Run("a cell below the entry is not the entry", func(t *testing.T) {
+		err := gate(t, statText(statTable("sec/op", [2]string{"Send/payload=4KiB/attrs=10-4", "~"})), listed)
+
+		require.ErrorIs(t, err, errHeadlineGap)
+	})
+
+	t.Run("a row that matches, with or without a change", func(t *testing.T) {
+		require.NoError(t, gate(t, statText(statTable("sec/op", [2]string{"Send/payload=4KiB-4", "~"})), listed))
+		require.NoError(t, gate(t, statText(statTable("sec/op", [2]string{"Send/payload=4KiB-4", "+3.00%"})), listed))
+	})
+
+	t.Run("a row only the head holds counts", func(t *testing.T) {
+		text := statText("        │   old.txt   │      new.txt       │\n" +
+			"        │   sec/op   │   sec/op   vs base │\n" +
+			"Send/payload=4KiB-4              ¹   101.0 ± 1%   ?   ²\n" +
+			"¹ no baseline\n")
+
+		require.NoError(t, gate(t, text, listed))
+	})
+
+	t.Run("a package the input does not hold is not checked", func(t *testing.T) {
+		require.NoError(t, gate(t, statText(statTable("sec/op", [2]string{"Other-4", "~"})), absent))
+	})
+}
+
+// A run with more failing time rows than a rerun takes is not noise: the plan is
+// empty, the first run decides, and the output says why.
+func Test_gate_does_not_rerun_a_wide_failure(t *testing.T) {
+	tierHeadline(t)
+
+	failing := func(n int) (first, again string) {
+		rows, clean := make([][2]string, 0, n), make([][2]string, 0, n)
+
+		for i := range n {
+			name := fmt.Sprintf("Rest%02d-4", i)
+			rows = append(rows, [2]string{name, pct30})
+			clean = append(clean, [2]string{name, "~"})
+		}
+
+		return statText(statTable("sec/op", rows...)), statText(statTable("sec/op", clean...))
+	}
+
+	t.Run("the most a rerun takes is rerun", func(t *testing.T) {
+		first, again := failing(maxRerunRows)
+
+		out, plan, err := gateRun(t, first, again)
+		require.NoError(t, err)
+		assert.NotEmpty(t, plan)
+		assert.Contains(t, out, "Rerun of the time benchmarks that failed")
+	})
+
+	t.Run("one more is not", func(t *testing.T) {
+		first, again := failing(maxRerunRows + 1)
+
+		out, plan, err := gateRun(t, first, again)
+		require.ErrorIs(t, err, errRegression, "a rerun that would clear every row is not read")
+		assert.Contains(t, err.Error(), fmt.Sprintf("%d over the limit", maxRerunRows+1))
+		assert.Empty(t, plan)
+		assert.Contains(t, out, "too many rows to be noise")
+		assert.NotContains(t, out, "Rerun of the time benchmarks that failed")
+	})
+}
+
+// The matrix limit and the rerun are for the units that move with the runner.
+// A unit the list does not name is strict and is never rerun.
+func Test_gate_time_units_are_listed(t *testing.T) {
+	tierHeadline(t)
+
+	t.Run("a listed custom time unit gets the matrix limit", func(t *testing.T) {
+		_, _, err := gateRun(t, statText(statTable("lock-ms", [2]string{tierRest + "-4", pct12})), "")
+		require.NoError(t, err)
+
+		_, plan, err := gateRun(t, statText(statTable("lock-ms", [2]string{tierRest + "-4", pct30})), "")
+		require.ErrorIs(t, err, errRegression)
+		assert.NotEmpty(t, plan, "and a rerun")
+	})
+
+	t.Run("an unlisted unit is strict and not rerun", func(t *testing.T) {
+		first := statText(statTable("widgets/op", [2]string{tierRest + "-4", pct12}))
+		rerun := statText(statTable("widgets/op", [2]string{tierRest + "-4", "~"}))
+
+		out, plan, err := gateRun(t, first, rerun)
+		require.ErrorIs(t, err, errRegression)
+		assert.Empty(t, plan)
+		assert.Contains(t, out, "past the 10% limit of a strict unit")
+	})
+}
+
+// A change cannot loosen its own gate: the gate applies the union of the base's
+// headline list and its own.
+func Test_gate_applies_the_base_headline_list(t *testing.T) {
+	withHeadline(t, headlineSet{})
+
+	basePath := filepath.Join(t.TempDir(), "headline.yaml")
+	require.NoError(t, os.WriteFile(basePath,
+		[]byte("benchstat:\n  - package: "+tierPkg+"\n    benchmark: "+tierHead+"\n"), 0o600))
+
+	text := statText(statTable("sec/op", [2]string{tierHead + "-4", pct12}))
+
+	gate := func(args ...string) error {
+		var out bytes.Buffer
+
+		return gateMain(t.Context(), args, strings.NewReader(text), &out, nil)
+	}
+
+	require.NoError(t, gate(), "the head's list holds no cell, so +12% is within the matrix limit")
+	require.ErrorIs(t, gate("-base-headline", basePath), errRegression, "the base's list holds it")
+	assert.False(t, headline.holdsBench(tierPkg, tierHead), "the list is put back")
+
+	err := gate("-base-headline", filepath.Join(t.TempDir(), "absent.yaml"))
+	require.ErrorContains(t, err, "read the base's headline list")
 }

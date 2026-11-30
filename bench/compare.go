@@ -41,14 +41,10 @@ import (
 // files hold. LocalStack is a reference and never gates. Results from hosts
 // with different fingerprints are not comparable: compare says so and exits 0.
 //
-// These constants are the one place the limits live. docs/standards.md names
-// the gate; the numbers are here.
-//
-// The latency and throughput limits come in two tiers (bench/headline.yaml,
-// docs/standards.md, "Gates"). A headline cell, the default path of a service,
-// keeps the tight limits. Every other cell of the matrix gets the looser ones
-// named ...Matrix. Memory (RSS), startup and first use are one tier: the limits
-// below apply to them on every cell.
+// docs/standards.md, "Gate tiers", is the one place that states the limits and
+// the tiers; these constants are the values the code applies, and a change to
+// one is a change to that section. The ...Matrix limits are those of a cell
+// outside bench/headline.yaml; every other limit applies to every cell.
 const (
 	// limitP50 is how much a p50 latency of a headline cell may rise.
 	limitP50 = 0.15
@@ -705,6 +701,7 @@ func compareMain(ctx context.Context, args []string, stdout io.Writer) error {
 	baseDir := flags.String("base-dir", "", "a directory of committed results: the newest with the head's fingerprint")
 	headPath := flags.String("head", "", "the result file to check")
 	acceptedPath := flags.String("accepted", "", "the accepted-regressions list, such as bench/accepted.yaml")
+	baseHeadline := flags.String("base-headline", "", "the base's headline list: a cell it names stays a headline cell")
 
 	err := flags.Parse(args)
 	if err != nil {
@@ -714,6 +711,13 @@ func compareMain(ctx context.Context, args []string, stdout io.Writer) error {
 	if *headPath == "" || (*basePath == "") == (*baseDir == "") {
 		return errUsage
 	}
+
+	_, restore, err := withBaseHeadline(*baseHeadline)
+	if err != nil {
+		return err
+	}
+
+	defer restore()
 
 	accepted, err := openAccepted(*acceptedPath)
 	if err != nil {

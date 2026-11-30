@@ -22,11 +22,12 @@
 //	                bound and no port is published.
 //	bench gate      reads benchstat output on stdin and fails on a regression
 //	                past its limit with p<0.001 that the accepted list does not
-//	                hold: 10% for a headline cell (headline.yaml) and for B/op
-//	                and allocs/op on any cell, 25% for a time cell of the rest
-//	                of the matrix. It plans a rerun of the time cells that fail
-//	                (-rerun-plan) and judges them again on the rerun's output
-//	                (-rerun). The bench workflow runs it.
+//	                hold. The limit depends on the cell's tier (headline.yaml)
+//	                and the unit: docs/standards.md, "Gate tiers", states it.
+//	                It plans a rerun of the time cells that fail (-rerun-plan)
+//	                and judges them again on the rerun's output (-rerun), and
+//	                fails a headline entry that no row of its package matches.
+//	                The bench workflow runs it.
 //	bench select    picks the micro benchmark packages whose test binary differs
 //	                between the base and the head and packs them into the
 //	                bench workflow's shards. `make bench-select` runs it.
@@ -329,10 +330,10 @@
 // git-tracked result with the head's host fingerprint, holds head against base
 // on the gostack and gostack-slim cells both files have. It exits 1 when a
 // metric moved past its limit (constants in compare.go) and the ranges of its
-// runs do not overlap. The latency and throughput limits are tiered: a headline
-// cell (headline.yaml) keeps the tight ones, every other cell gets the looser
-// ones. The first-use metric is judged on its whole runs and not
-// on their ranges: a key generation takes 15 to 313 ms from one run to the next,
+// runs do not overlap. The latency and throughput limits are tiered by cell
+// (headline.yaml; docs/standards.md, "Gate tiers", states them). The first-use
+// metric is judged on its whole runs and not on their ranges: a key generation
+// takes 15 to 313 ms from one run to the next,
 // so the ranges of a head that generates two keys and a base that generates one
 // still overlap (5 runs a side see the doubling 8% of the time, 10 or more
 // almost never). It fails when its median rose past 25% and a rank-sum

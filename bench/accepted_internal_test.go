@@ -82,6 +82,8 @@ func runGate(t *testing.T, list string, contains containsFunc, args ...string) (
 func runGateOn(t *testing.T, benchstat, list string, contains containsFunc, args ...string) (string, error) {
 	t.Helper()
 
+	withoutHeadlineGaps(t, benchstat)
+
 	path := filepath.Join(t.TempDir(), "accepted.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(list), 0o600))
 

@@ -100,19 +100,27 @@ func (r benchRow) lowerIsBetter() bool {
 	return !strings.HasSuffix(r.unit, "/s")
 }
 
-// memoryUnit reports whether a benchstat unit counts memory: bytes or
-// allocations a run takes. These units are strict on every cell. The custom
-// units of this module's benchmarks that count memory are "alloc/file",
-// "bound-B" and "held-B".
-func memoryUnit(unit string) bool {
-	return unit == "B/op" || unit == "allocs/op" || strings.HasPrefix(unit, "alloc") || strings.HasSuffix(unit, "-B")
+// timeUnits are the benchstat units that move with the speed of the runner: the
+// ones the matrix limit applies to and a rerun can clear. "B/s" is the byte
+// rate, sec/op restated; the others are the custom time metrics of this module's
+// benchmarks (the SQS snapshot's lock-ms, the SNS burst's lock and victim
+// times). The list is explicit so that a unit it does not name, such as B/op,
+// allocs/op, "alloc/file", "bound-B", "held-B" or a count, is strict on every
+// cell and is never rerun: a new custom unit gets the strict rule until it is
+// listed here.
+var timeUnits = map[string]bool{
+	"sec/op": true, "B/s": true,
+	"lock-ms": true, "lock-waited-ms": true, "lock-max-us": true, "victim-max-us": true,
 }
 
+func timeUnit(unit string) bool { return timeUnits[unit] }
+
 // benchLimit is the change in percent past which a row of the package pkg named
-// name, in unit, fails: maxRegressionPercent for a memory unit and for a headline
-// cell, matrixRegressionPercent for a time unit on any other cell.
+// name, in unit, fails: maxRegressionPercent for a headline cell and for a unit
+// that is not a time unit, matrixRegressionPercent for a time unit on any other
+// cell.
 func benchLimit(pkg, name, unit string) float64 {
-	if memoryUnit(unit) || headline.holdsBench(pkg, name) {
+	if !timeUnit(unit) || headline.holdsBench(pkg, name) {
 		return maxRegressionPercent
 	}
 
@@ -125,8 +133,8 @@ func (r benchRow) limit() float64 { return benchLimit(r.pkg, r.name, r.unit) }
 // tier says which limit the row had to pass, for the gate's output.
 func (r benchRow) tier() string {
 	switch {
-	case memoryUnit(r.unit):
-		return "memory"
+	case !timeUnit(r.unit):
+		return "strict unit"
 	case headline.holdsBench(r.pkg, r.name):
 		return "headline cell"
 	default:
@@ -145,8 +153,9 @@ func (r benchRow) pastLimit() bool {
 }
 
 // timeRow reports whether the row is a time (or throughput) row, which a rerun
-// can clear. Memory is not noise of the runner: a rerun never clears it.
-func (r benchRow) timeRow() bool { return !memoryUnit(r.unit) }
+// can clear. Memory and every unit not listed in timeUnits are not noise of the
+// runner: a rerun never clears them.
+func (r benchRow) timeRow() bool { return timeUnit(r.unit) }
 
 // rowKey names a benchmark and unit, apart from the -GOMAXPROCS suffix, so that
 // the same row of two runs, even of runners with different CPU counts, compares.
@@ -192,12 +201,19 @@ func (r benchRow) matches(e *acceptedEntry) bool {
 // A time row that fails is measured once more before it fails the run. -rerun-plan
 // writes the benchmarks of the failing time rows as a plan for `make bench-ab`,
 // and -rerun reads benchstat's output of that rerun: a row passes when the rerun
-// measured it and it did not fail again. Memory rows are never rerun.
+// measured it and it did not fail again. Rows of any other unit are never rerun,
+// and neither is a run with more than maxRerunRows failing time rows.
+//
+// -base-headline is the base's headline list. The gate applies the union of it and
+// the list built into the binary, so a change cannot loosen its own gate by
+// dropping a cell from the list. Every entry of the built-in list whose package the
+// input holds has to match a row of it.
 func gateMain(ctx context.Context, args []string, in io.Reader, out io.Writer, contains containsFunc) error {
 	flags := flag.NewFlagSet("gate", flag.ContinueOnError)
 	acceptedPath := flags.String("accepted", "", "the accepted-regressions list, such as bench/accepted.yaml")
 	base := flags.String("base", "", "the commit benchstat's base column was measured on")
 	head := flags.String("head", "", "the commit benchstat's head column was measured on")
+	baseHeadline := flags.String("base-headline", "", "the base's headline list: a cell it names stays a headline cell")
 	planPath := flags.String("rerun-plan", "", "write the time benchmarks that failed here, as a plan for make bench-ab "+
 		"(<import path> <bench regex> per package); the file is empty when none failed")
 	rerunPath := flags.String("rerun", "", "benchstat's output of the rerun of that plan; a failed time row passes "+
@@ -208,6 +224,13 @@ func gateMain(ctx context.Context, args []string, in io.Reader, out io.Writer, c
 		return fmt.Errorf("parse flags: %w", err)
 	}
 
+	own, restore, err := withBaseHeadline(*baseHeadline)
+	if err != nil {
+		return err
+	}
+
+	defer restore()
+
 	accepted, err := openAccepted(*acceptedPath)
 	if err != nil {
 		return err
@@ -217,22 +240,18 @@ func gateMain(ctx context.Context, args []string, in io.Reader, out io.Writer, c
 		accepted.contains = contains
 	}
 
-	text, err := io.ReadAll(in)
+	first, err := judgeInput(ctx, in, accepted, *base, *head)
 	if err != nil {
-		return fmt.Errorf("read benchstat output: %w", err)
+		return err
 	}
 
-	if len(bytes.TrimSpace(text)) == 0 {
-		return errEmptyInput
-	}
-
-	first, err := judgeBenchstat(ctx, text, accepted, *base, *head)
+	err = first.headlineGaps(own)
 	if err != nil {
 		return err
 	}
 
 	if *planPath != "" {
-		err = os.WriteFile(*planPath, []byte(rerunPlan(first.timeFailures())), fileMode)
+		err = os.WriteFile(*planPath, []byte(rerunPlan(first.rerunRows())), fileMode)
 		if err != nil {
 			return fmt.Errorf("write the rerun plan: %w", err)
 		}
@@ -248,6 +267,20 @@ func gateMain(ctx context.Context, args []string, in io.Reader, out io.Writer, c
 	}
 
 	return reportGate(first, &again, accepted, out)
+}
+
+// judgeInput reads benchstat's output from in and judges it.
+func judgeInput(ctx context.Context, in io.Reader, accepted acceptedSet, base, head string) (judgement, error) {
+	text, err := io.ReadAll(in)
+	if err != nil {
+		return judgement{}, fmt.Errorf("read benchstat output: %w", err)
+	}
+
+	if len(bytes.TrimSpace(text)) == 0 {
+		return judgement{}, errEmptyInput
+	}
+
+	return judgeBenchstat(ctx, text, accepted, base, head)
 }
 
 // errEmptyRerun is returned for an empty rerun file: the rerun measured nothing,
@@ -294,7 +327,14 @@ type judgement struct {
 	// seen holds every benchmark and unit the output has a comparison row for,
 	// changed or not: a rerun that has no row for a benchmark did not measure it.
 	seen map[rowKey]bool
+	// packages and names are what the output holds, for the headline check: the
+	// packages it has a "pkg:" line for, and the name of every row of any table.
+	packages map[string]bool
+	names    []nameRow
 }
+
+// nameRow is a row of a benchstat table, as it is printed.
+type nameRow struct{ pkg, name string }
 
 // judgeBenchstat reads benchstat's output and splits the rows past their limit
 // into those the accepted list holds and the rest.
@@ -304,7 +344,7 @@ func judgeBenchstat(ctx context.Context, text []byte, accepted acceptedSet, base
 		return judgement{}, err
 	}
 
-	j := judgement{seen: scan.seen}
+	j := judgement{seen: scan.seen, packages: scan.packages, names: scan.names}
 
 	for _, row := range overLimit(scan.found) {
 		j.matchers = append(j.matchers, row.matches)
@@ -348,63 +388,89 @@ func (j judgement) failedAgain(key rowKey) (failure, bool) {
 	return failure{}, false
 }
 
+// errHeadlineGap is returned for a headline entry that matches no row of a package
+// the output holds: the benchmark was renamed, or one of its sub-benchmark axes
+// was, and the entry now gates nothing.
+var errHeadlineGap = errors.New("headline entry matches no row")
+
+// headlineGaps fails on each entry of the list, for a package the output has a
+// "pkg:" line for, that no row of that package matches. A package the output does
+// not hold was not compared (its test binary did not change), and its entries
+// are not checked.
+func (j judgement) headlineGaps(list headlineSet) error {
+	var gaps []error
+
+	for _, b := range list.Benchstat {
+		held := slices.ContainsFunc(slices.Collect(maps.Keys(j.packages)), func(pkg string) bool {
+			return samePackage(b.Package, pkg)
+		})
+		if !held {
+			continue
+		}
+
+		named := slices.ContainsFunc(j.names, func(r nameRow) bool {
+			return samePackage(b.Package, r.pkg) && namesBenchmark(r.name, b.Benchmark)
+		})
+		if !named {
+			gaps = append(gaps, fmt.Errorf("%w: %s %s", errHeadlineGap, b.Package, b.Benchmark))
+		}
+	}
+
+	return errors.Join(gaps...)
+}
+
+// maxRerunRows is the most failing time rows a rerun takes. Noise of a runner
+// moves a few cells of a package; a run with more failing rows than this has
+// moved a whole matrix, which is the code, and measuring it again would take the
+// job's time to confirm it.
+const maxRerunRows = 20
+
+// tooManyToRerun reports whether more time rows failed than a rerun takes.
+func (j judgement) tooManyToRerun() bool { return len(j.timeFailures()) > maxRerunRows }
+
+// rerunRows are the rows the rerun measures again: the failing time rows, or none
+// when there are more than maxRerunRows.
+func (j judgement) rerunRows() []benchRow {
+	if j.tooManyToRerun() {
+		return nil
+	}
+
+	return j.timeFailures()
+}
+
 // rerunPlan is the plan `make bench-ab` reads for the benchmarks of rows: a
-// line "<import path> <bench regex>" per package, whose regex runs those
-// benchmarks. A regex splits on "/" into one expression per level of the name,
-// so when the rows of a package differ below the top level, it keeps the names
-// each level holds and runs the cells they make together: no more than the rows
-// need when one row fails, a few more when several do. A cell with cells below
-// it runs those too, since -bench limits no level past the last it names.
+// line "<import path> <bench regex>" per package. The regex has one path per
+// row, each level of the name anchored and the paths joined with a top-level "|",
+// which -bench reads as alternatives: a row runs as its own path, so a row that
+// is shallower than another of its package is measured too, which one expression
+// per level, as deep as the deepest row, would not do (the shallower row is a
+// partial match, and a benchmark that matches its first levels only runs once,
+// to find its sub-benchmarks, and prints nothing). A row with cells below it runs
+// those too, since -bench limits no level past the last it names.
 func rerunPlan(rows []benchRow) string {
-	paths := map[string][][]string{}
+	paths := map[string][]string{}
 
 	for _, r := range rows {
-		path := strings.Split(stripProcs(r.name), "/")
-		path[0] = "Benchmark" + path[0]
-		paths[r.pkg] = append(paths[r.pkg], path)
+		levels := strings.Split(stripProcs(r.name), "/")
+		levels[0] = "Benchmark" + levels[0]
+
+		for i, level := range levels {
+			levels[i] = anchored([]string{regexp.QuoteMeta(level)})
+		}
+
+		paths[r.pkg] = append(paths[r.pkg], strings.Join(levels, "/"))
 	}
 
 	var b strings.Builder
 
 	for _, pkg := range slices.Sorted(maps.Keys(paths)) {
-		fmt.Fprintf(&b, "%s %s\n", pkg, levelsRegex(paths[pkg]))
+		alternatives := paths[pkg]
+		slices.Sort(alternatives)
+
+		fmt.Fprintf(&b, "%s %s\n", pkg, strings.Join(slices.Compact(alternatives), "|"))
 	}
 
 	return b.String()
-}
-
-// levelsRegex is the -bench pattern that matches every path: per level, the
-// names that level holds in any of them, anchored.
-func levelsRegex(paths [][]string) string {
-	depth := 0
-	for _, p := range paths {
-		depth = max(depth, len(p))
-	}
-
-	levels := make([]string, 0, depth)
-
-	for i := range depth {
-		var names []string
-
-		for _, p := range paths {
-			if i < len(p) {
-				names = append(names, regexp.QuoteMeta(p[i]))
-			}
-		}
-
-		slices.Sort(names)
-		names = slices.Compact(names)
-
-		if len(names) == 1 {
-			levels = append(levels, "^"+names[0]+"$")
-
-			continue
-		}
-
-		levels = append(levels, "^(?:"+strings.Join(names, "|")+")$")
-	}
-
-	return strings.Join(levels, "/")
 }
 
 // reportGate writes what the first run found and, when the failing time rows
@@ -424,11 +490,17 @@ func reportGate(first judgement, again *judgement, accepted acceptedSet, out io.
 	}
 
 	final := first.failed
+	rerun := again != nil && len(first.rerunRows()) > 0
 
 	switch {
-	case again != nil && len(first.timeFailures()) > 0:
+	case rerun:
 		final = rerunVerdict(&b, first, *again)
 	case len(first.failed) > 0:
+		if first.tooManyToRerun() {
+			fmt.Fprintf(&b, "%d time rows failed, more than the %d a rerun takes: too many rows to be noise, so none is "+
+				"measured again and the first run decides.\n", len(first.timeFailures()), maxRerunRows)
+		}
+
 		b.WriteString("regressions past their limit at p<0.001 (" + limitsText + "):\n  " + failureLines(first.failed) + "\n")
 	default:
 	}
@@ -439,7 +511,7 @@ func reportGate(first judgement, again *judgement, accepted acceptedSet, out io.
 		return write(out, b.String())
 	}
 
-	if again != nil && len(first.timeFailures()) > 0 {
+	if rerun {
 		b.WriteString("regressions past their limit after the rerun:\n  " + failureLines(final) + "\n")
 	}
 
@@ -452,7 +524,7 @@ func reportGate(first judgement, again *judgement, accepted acceptedSet, out io.
 }
 
 // limitsText states the limits, for the gate's output.
-var limitsText = fmt.Sprintf("headline cells and memory over %g%%, other time cells over %g%%",
+var limitsText = fmt.Sprintf("headline cells and every unit that is not a time over %g%%, other time cells over %g%%",
 	maxRegressionPercent, matrixRegressionPercent)
 
 func failureLines(failed []failure) string {
@@ -465,9 +537,9 @@ func failureLines(failed []failure) string {
 }
 
 // rerunVerdict writes both verdicts, the first run's and the rerun's, and returns
-// the failures that stand: a memory failure of the first run, which no rerun
-// clears, and each time failure that the rerun measured and found past its limit
-// again, or did not measure.
+// the failures that stand: a failure of the first run in a unit that is not a
+// time, which no rerun clears, and each time failure that the rerun measured and
+// found past its limit again, or did not measure.
 func rerunVerdict(b *strings.Builder, first, again judgement) []failure {
 	fmt.Fprintf(b, "First run, %d past their limit at p<0.001 (%s):\n  %s\n", len(first.failed), limitsText,
 		failureLines(first.failed))
@@ -477,7 +549,7 @@ func rerunVerdict(b *strings.Builder, first, again judgement) []failure {
 
 	for _, f := range first.failed {
 		if !f.row.timeRow() {
-			fmt.Fprintf(b, "  not rerun, memory is strict: %s\n", f.row)
+			fmt.Fprintf(b, "  not rerun, this unit is strict: %s\n", f.row)
 
 			standing = append(standing, f)
 
@@ -492,7 +564,8 @@ func rerunVerdict(b *strings.Builder, first, again judgement) []failure {
 
 			standing = append(standing, rerun)
 		case again.seen[key]:
-			fmt.Fprintf(b, "  passed: %s in the first run; the rerun is not past its %g%% limit\n", f.row, f.row.limit())
+			fmt.Fprintf(b, "  passed: %s in the first run; the rerun has no failure for it (within its %g%% limit, or held by "+
+				"an accepted entry)\n", f.row, f.row.limit())
 		default:
 			fmt.Fprintf(b, "  not measured by the rerun: %s\n", f.row)
 
@@ -522,14 +595,17 @@ func findRegressions(in io.Reader) ([]benchRow, error) {
 }
 
 // scanned is what benchstat's output holds: the rows that regressed past the
-// strictest limit, and every row it compared.
+// strictest limit, every row it compared, the packages it has a "pkg:" line for,
+// and the name of every row of any table, compared or not.
 type scanned struct {
-	found []benchRow
-	seen  map[rowKey]bool
+	found    []benchRow
+	seen     map[rowKey]bool
+	packages map[string]bool
+	names    []nameRow
 }
 
 func scanBenchstat(in io.Reader) (scanned, error) {
-	scan := benchScan{seen: map[rowKey]bool{}}
+	scan := benchScan{seen: map[rowKey]bool{}, packages: map[string]bool{}}
 
 	scanner := bufio.NewScanner(in)
 	for scanner.Scan() {
@@ -544,25 +620,36 @@ func scanBenchstat(in io.Reader) (scanned, error) {
 		return scanned{}, fmt.Errorf("read benchstat output: %w", err)
 	}
 
-	return scanned{found: scan.found, seen: scan.seen}, nil
+	return scan.scanned, nil
 }
 
 // benchScan reads benchstat's text a line at a time.
 type benchScan struct {
+	scanned
+
 	pkg, unit string
-	found     []benchRow
-	seen      map[rowKey]bool
 }
 
 // anyRow matches every benchstat row that compares two columns, changed or not:
 // name, then "~" (no significant change), a percent, or "?", and the p-value.
 var anyRow = regexp.MustCompile(`^(\S+)\s.*?(?:~|[+-]\d+(?:\.\d+)?%|\?)\s+\(p=\d+(?:\.\d+)?\s+n=`)
 
+// tableRow matches every line of a table that starts with a benchmark's name,
+// compared or not: a benchmark only one side holds has no comparison. It leaves
+// out the lines before the tables ("goos: linux"), the headers, which start with
+// a space or a bar, and the footnotes, which start with a superscript.
+var tableRow = regexp.MustCompile(`^([A-Za-z_](?:\S*[^\s:])?)\s+\S`)
+
 func (s *benchScan) line(line string) error {
 	if p, ok := strings.CutPrefix(line, pkgPrefix); ok {
 		s.pkg = strings.TrimSpace(p)
+		s.packages[s.pkg] = true
 
 		return nil
+	}
+
+	if match := tableRow.FindStringSubmatch(line); match != nil && match[1] != geomeanRow && s.pkg != "" {
+		s.names = append(s.names, nameRow{pkg: s.pkg, name: match[1]})
 	}
 
 	if strings.Contains(line, baseMarker) && strings.Contains(line, columnSeparator) {

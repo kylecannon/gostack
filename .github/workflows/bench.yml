@@ -2,16 +2,15 @@ name: bench
 
 # Compares the micro benchmarks of the base and the head of a pull request and
 # fails on a regression past its limit at p<0.001 that bench/accepted.yaml does
-# not hold (docs/standards.md, "Benchmarks" and "Gates"): over 10% for a headline
-# cell (bench/headline.yaml) and for B/op and allocs/op on any cell, over 25% for
-# a time cell of the rest of the matrix. `select` keeps the packages whose test
-# binary differs between the trees (`make bench-select`) and packs them into
-# shards; each shard measures its share of both trees interleaved on one runner
-# (`make bench-ab`); `benchstat` joins the planned shards (`go run ./bench join`)
-# and runs `go run ./bench gate`. A time cell that fails is measured once more,
-# the failing benchmarks only, base and head on the runner of the `benchstat`
-# job, and fails the job only when the rerun fails it too; both verdicts are
-# printed.
+# not hold. The limits depend on the cell's tier (bench/headline.yaml) and the
+# unit; docs/standards.md, "Gate tiers", states them. `select` keeps the packages
+# whose test binary differs between the trees (`make bench-select`) and packs them
+# into shards; each shard measures its share of both trees interleaved on one
+# runner (`make bench-ab`); `benchstat` joins the planned shards
+# (`go run ./bench join`) and runs `go run ./bench gate`. A time cell that fails
+# is measured once more, the failing benchmarks only, base and head on the runner
+# of the `benchstat` job, and fails the job only when the rerun fails it too; both
+# verdicts are printed ("One rerun before failing" in docs/standards.md).
 
 on:
   pull_request:
@@ -122,9 +121,10 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     # The join and the gate take minutes. A rerun builds both trees and measures
-    # the failing benchmarks once more in the job's own runner, which `bench-ab`
-    # does in one shard's time at most (a plan holds only the benchmarks that
-    # failed, so far under the shard's 60 minutes).
+    # the failing benchmarks once more in the job's own runner. The gate plans a
+    # rerun only up to a cap on failing rows (docs/standards.md, "One rerun before
+    # failing"); past it the job fails on the first run. A rerun that runs past
+    # this timeout fails the job, and the last step lists the first run's failures.
     timeout-minutes: 45
     steps:
       - name: Check that selection and every shard succeeded
@@ -192,22 +192,31 @@ jobs:
         env:
           MATRIX: ${{ needs.select.outputs.matrix }}
       # The first verdict decides nothing. It writes the plan of the time cells
-      # that failed their limit (a headline cell over 10%, any other over 25%;
-      # memory is never rerun), and the verdict step below judges them again. A
-      # gate that cannot run writes no plan; the verdict step then fails with the
-      # same error.
+      # that failed their limit (a unit that is not a time is never rerun, and
+      # neither is a run with too many failing rows to be noise), and the verdict
+      # step below judges them again. A gate that cannot run writes no plan; the
+      # verdict step then fails with the same error.
+      #
+      # Both gate steps apply the headline list of the base as well as the head's
+      # (-base-headline), so a pull request cannot loosen its own gate by dropping
+      # a cell from bench/headline.yaml. The base has no such file until the pull
+      # request that adds it has merged, and the flag is left out then.
       - name: Plan the rerun of the time benchmarks that failed
         id: plan
         if: needs.select.outputs.shards != '0'
         working-directory: head
         run: |
-          go run ./bench gate -accepted bench/accepted.yaml -base "$BASE_SHA" -head "$HEAD_SHA" \
+          headline=()
+          if [ -f "$GITHUB_WORKSPACE/base/bench/headline.yaml" ]; then
+            headline=(-base-headline "$GITHUB_WORKSPACE/base/bench/headline.yaml")
+          fi
+          go run ./bench gate -accepted bench/accepted.yaml -base "$BASE_SHA" -head "$HEAD_SHA" "${headline[@]}" \
             -rerun-plan "$RUNNER_TEMP/rerun.plan" < "$GITHUB_WORKSPACE/benchstat.txt" > /dev/null 2>&1 || true
           if [ -s "$RUNNER_TEMP/rerun.plan" ]; then
             echo "rerun=true" >> "$GITHUB_OUTPUT"
             cat "$RUNNER_TEMP/rerun.plan"
           else
-            echo "No time benchmark failed its limit, so nothing is rerun."
+            echo "No rerun is planned: no time benchmark failed its limit, or too many did to be noise."
           fi
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -228,8 +237,12 @@ jobs:
             cat "$RUNNER_TEMP/rerun/benchstat.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # The verdict. It runs whenever the plan step did, whether or not the rerun
+      # succeeded, so a rerun that failed or timed out still leaves the first
+      # run's failures in the log and the summary (the job fails on the rerun
+      # step in that case). Without a rerun's output it judges the first run alone.
       - name: Fail on a regression past its limit at p<0.001
-        if: needs.select.outputs.shards != '0'
+        if: ${{ always() && steps.plan.conclusion == 'success' }}
         working-directory: head
         run: |
           # Without pipefail the pipe's status is tee's, and a failing gate
@@ -240,10 +253,16 @@ jobs:
           if [ -s "$RUNNER_TEMP/rerun/benchstat.txt" ]; then
             rerun=(-rerun "$RUNNER_TEMP/rerun/benchstat.txt")
           fi
-          # 2>&1: a load error of the accepted list goes to stderr, and belongs
-          # in the summary beside a regression. The output holds both verdicts
-          # when there was a rerun.
-          go run ./bench gate -accepted bench/accepted.yaml -base "$BASE_SHA" -head "$HEAD_SHA" "${rerun[@]}" \
+          headline=()
+          if [ -f "$GITHUB_WORKSPACE/base/bench/headline.yaml" ]; then
+            headline=(-base-headline "$GITHUB_WORKSPACE/base/bench/headline.yaml")
+          fi
+          # 2>&1: the verdict goes to stdout, and an error of the gate goes to
+          # stderr: a load error of the accepted list or the headline list, a
+          # headline entry that matches no row, the count of regressions. All of
+          # it belongs in the summary. The output holds both verdicts when there
+          # was a rerun.
+          go run ./bench gate -accepted bench/accepted.yaml -base "$BASE_SHA" -head "$HEAD_SHA" "${headline[@]}" "${rerun[@]}" \
             < "$GITHUB_WORKSPACE/benchstat.txt" 2>&1 | tee "$RUNNER_TEMP/gate.txt" || status=$?
           {
             echo '```'
