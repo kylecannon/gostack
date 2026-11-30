@@ -9,10 +9,11 @@ A ratio is gostack's figure over LocalStack's, so below 1.000x gostack is faster
 | Result | Commit | Host | Profile | Services |
 |---|---|---|---|---|
 | [`2026-11-18-3971cef`](../bench/results/2026-11-18-3971cef.md) | `3971cef` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | s3 |
-| [`2026-11-18-7a928cc`](../bench/results/2026-11-18-7a928cc.md) | `7a928cc` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | sqs |
+| [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md) | `188f7c49` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | dynamodb, kms, secretsmanager, sns, sqs, ssm |
 
 Not drawn on:
 
+- `2026-11-18-7a928cc`: a newer result holds every service it measured
 - `2026-11-18-bc1968c`: schema 1 holds no cells
 
 ## Summary
@@ -21,13 +22,197 @@ The ratio column is the median of the p50 ratios of the comparisons counted besi
 
 | Service | Result | p50 ratio, median (comparisons) | Best | Worst | Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |
 |---|---|---:|---|---|---:|---:|---:|
-| dynamodb | not measured yet | n/a | n/a | n/a | n/a | n/a | n/a |
-| kms | not measured yet | n/a | n/a | n/a | n/a | n/a | n/a |
+| dynamodb | 2026-11-30 | 0.012x (27) | 0.002x `dynamodb/transact/persist=off/payload=100B/c=64` transact | 0.559x `dynamodb/item/persist=off/payload=399KiB/c=64` get | 152.3 MiB / 901.9 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
+| kms | 2026-11-30 | 0.031x (27) | 0.001x `kms/sign/persist=off/payload=32B/spec=RSA_2048/c=64` sign | 0.185x `kms/crypt/persist=off/payload=4KiB/c=16` encrypt | 18.5 MiB / 162.1 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
 | s3 | 2026-11-18 | 0.117x (42) | 0.033x `s3/listing/persist=off/keys=10000/mode=flat/c=64` list | 3.226x `s3/multipart/persist=off/payload=64MiB/c=1` complete | 100.7 MiB / 258.8 MiB | 0.23 s / 2.14 s | 5.7 MiB / 90.4 MiB |
-| secretsmanager | not measured yet | n/a | n/a | n/a | n/a | n/a | n/a |
-| sns | not measured yet | n/a | n/a | n/a | n/a | n/a | n/a |
-| sqs | 2026-11-18 | 0.192x (324) | 0.003x `sqs/messaging/persist=off/payload=256B/queue=fifo/shape=longpoll/proto=query/c=64` delete | 2.275x `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64` delete | 1237.6 MiB / 651.9 MiB | 0.20 s / 2.05 s | 4.9 MiB / 90.4 MiB |
-| ssm | not measured yet | n/a | n/a | n/a | n/a | n/a | n/a |
+| secretsmanager | 2026-11-30 | 0.108x (12) | 0.017x `secretsmanager/value/persist=off/payload=256B/c=64` get-secret-value | 0.466x `secretsmanager/value/persist=off/payload=64KiB/c=16` get-secret-value | 35.6 MiB / 205.9 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
+| sns | 2026-11-30 | 0.072x (99) | 0.006x `sns/publish/persist=off/payload=256B/subs=1/topic=fifo/delivery=raw/filter=on/c=64` receive | 0.576x `sns/publish/persist=off/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=1` receive | 75.5 MiB / 304.0 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
+| sqs | 2026-11-30 | 0.199x (324) | 0.004x `sqs/messaging/persist=off/payload=256B/queue=fifo/shape=longpoll/proto=query/c=64` delete | 2.274x `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64` delete | 1192.6 MiB / 705.8 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
+| ssm | 2026-11-30 | 0.029x (24) | 0.000x `ssm/parameter/persist=off/payload=256B/c=64` put-parameter | 0.271x `ssm/path/persist=off/payload=4KiB/c=16` get-parameters-by-path | 117.9 MiB / 1126.3 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
+
+## dynamodb
+
+Result [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md), 2026-11-30. Every other cell is in the full report.
+
+### dynamodb/item
+
+Headline cell: payload=100B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| put | 1 | 0.04 | 0.19 | 10.41 | 19.64 | 0.004x |
+| put | 16 | 0.28 | 5.56 | 108.48 | 210.72 | 0.003x |
+| put | 64 | 0.78 | 10.94 | 422.56 | 564.71 | 0.002x |
+| get | 1 | 0.04 | 0.18 | 2.66 | 6.37 | 0.015x |
+| get | 16 | 0.26 | 5.58 | 7.76 | 19.06 | 0.033x |
+| get | 64 | 0.55 | 9.86 | 7.70 | 18.54 | 0.072x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 11.9 MiB | 314.0 MiB |
+| 16 | 13.8 MiB | 294.7 MiB |
+| 64 | 16.8 MiB | 345.0 MiB |
+
+### dynamodb/query
+
+Headline cell: payload=100B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| query | 1 | 0.04 | 0.33 | 2.87 | 5.95 | 0.015x |
+| query | 16 | 0.30 | 6.31 | 26.14 | 95.16 | 0.012x |
+| query | 64 | 0.83 | 11.40 | 104.17 | 216.22 | 0.008x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 11.5 MiB | 324.9 MiB |
+| 16 | 13.5 MiB | 332.4 MiB |
+| 64 | 17.1 MiB | 348.8 MiB |
+
+### dynamodb/update
+
+Headline cell: payload=100B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| update | 1 | 0.04 | 0.58 | 10.69 | 20.06 | 0.004x |
+| update | 16 | 0.41 | 7.67 | 118.57 | 192.10 | 0.003x |
+| update | 64 | 2.18 | 14.61 | 536.88 | 658.92 | 0.004x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 11.9 MiB | 300.9 MiB |
+| 16 | 14.1 MiB | 330.4 MiB |
+| 64 | 17.3 MiB | 346.4 MiB |
+
+### dynamodb/transact
+
+Headline cell: payload=100B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| transact | 1 | 0.04 | 0.23 | 7.83 | 15.35 | 0.005x |
+| transact | 16 | 0.28 | 6.54 | 134.71 | 250.55 | 0.002x |
+| transact | 64 | 0.92 | 12.61 | 505.86 | 781.25 | 0.002x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 11.8 MiB | 327.9 MiB |
+| 16 | 14.1 MiB | 398.8 MiB |
+| 64 | 16.7 MiB | 448.1 MiB |
+
+### dynamodb/stream
+
+Headline cell: payload=100B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| getrecords | 1 | 0.40 | 5.16 | n/a | n/a | n/a |
+| getrecords | 16 | 8.33 | 28.02 | n/a | n/a | n/a |
+| getrecords | 64 | 18.20 | 57.16 | n/a | n/a | n/a |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 12.3 MiB | n/a |
+| 16 | 16.6 MiB | n/a |
+| 64 | 23.7 MiB | n/a |
+
+### Flags: dynamodb
+
+The three things the bench flags, as `bench/flags.go` states them.
+
+**A gostack cell ten times slower than LocalStack**
+
+none (or LocalStack was not measured)
+
+**Memory that grows with object size**
+
+- gostack `dynamodb/item/persist=off/payload=399KiB/c=16`: peak RSS 62.5 MiB, 48.7 MiB above the 100B cell (6.2 MiB in flight)
+- gostack `dynamodb/item/persist=off/payload=399KiB/c=64`: peak RSS 152.3 MiB, 135.5 MiB above the 100B cell (24.9 MiB in flight)
+- gostack `dynamodb/item/persist=on/payload=399KiB/c=16`: peak RSS 60.3 MiB, 46.8 MiB above the 100B cell (6.2 MiB in flight)
+- gostack `dynamodb/item/persist=on/payload=399KiB/c=64`: peak RSS 152.4 MiB, 135.7 MiB above the 100B cell (24.9 MiB in flight)
+- gostack-slim `dynamodb/item/persist=off/payload=399KiB/c=16`: peak RSS 61.9 MiB, 48.0 MiB above the 100B cell (6.2 MiB in flight)
+- gostack-slim `dynamodb/item/persist=off/payload=399KiB/c=64`: peak RSS 186.5 MiB, 169.9 MiB above the 100B cell (24.9 MiB in flight)
+- gostack-slim `dynamodb/item/persist=on/payload=399KiB/c=16`: peak RSS 63.3 MiB, 49.6 MiB above the 100B cell (6.2 MiB in flight)
+- gostack-slim `dynamodb/item/persist=on/payload=399KiB/c=64`: peak RSS 157.9 MiB, 141.0 MiB above the 100B cell (24.9 MiB in flight)
+
+**CPU while idle**
+
+none
+
+## kms
+
+Result [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md), 2026-11-30. Every other cell is in the full report.
+
+### kms/crypt
+
+Headline cell: payload=32B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| encrypt | 1 | 0.04 | 0.19 | 0.60 | 1.19 | 0.061x |
+| encrypt | 16 | 0.22 | 5.46 | 10.34 | 17.21 | 0.022x |
+| encrypt | 64 | 0.63 | 10.66 | 41.11 | 78.11 | 0.015x |
+| decrypt | 1 | 0.04 | 0.19 | 0.60 | 1.11 | 0.061x |
+| decrypt | 16 | 0.22 | 5.55 | 10.29 | 16.82 | 0.022x |
+| decrypt | 64 | 0.62 | 10.52 | 41.04 | 78.15 | 0.015x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 12.1 MiB | 122.9 MiB |
+| 16 | 13.4 MiB | 124.0 MiB |
+| 64 | 15.2 MiB | 127.5 MiB |
+
+### kms/datakey
+
+Headline cell: no axis but concurrency. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| datakey | 1 | 0.04 | 0.17 | 0.59 | 1.10 | 0.061x |
+| datakey | 16 | 0.21 | 5.65 | 10.42 | 17.09 | 0.021x |
+| datakey | 64 | 0.64 | 10.04 | 41.25 | 77.63 | 0.016x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 12.0 MiB | 123.9 MiB |
+| 16 | 13.6 MiB | 124.0 MiB |
+| 64 | 15.2 MiB | 127.7 MiB |
+
+### kms/sign
+
+Headline cell: payload=32B, spec=RSA_2048. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| sign | 1 | 1.12 | 1.51 | 36.35 | 37.85 | 0.031x |
+| sign | 16 | 2.52 | 11.79 | 573.53 | 963.93 | 0.004x |
+| sign | 64 | 4.23 | 47.39 | 2821.94 | 4500.02 | 0.001x |
+| verify | 1 | 0.08 | 0.31 | 35.26 | 36.71 | 0.002x |
+| verify | 16 | 1.01 | 9.48 | 558.36 | 920.48 | 0.002x |
+| verify | 64 | 2.70 | 43.22 | 1732.72 | 4086.91 | 0.002x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 11.4 MiB | 122.8 MiB |
+| 16 | 14.0 MiB | 123.9 MiB |
+| 64 | 18.5 MiB | 162.1 MiB |
+
+### Flags: kms
+
+The three things the bench flags, as `bench/flags.go` states them.
+
+**A gostack cell ten times slower than LocalStack**
+
+none (or LocalStack was not measured)
+
+**Memory that grows with object size**
+
+none
+
+**CPU while idle**
+
+none
 
 ## s3
 
@@ -103,9 +288,103 @@ none (or LocalStack was not measured)
 
 none
 
+## secretsmanager
+
+Result [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md), 2026-11-30. Every other cell is in the full report.
+
+### secretsmanager/value
+
+Headline cell: payload=256B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| put-secret-value | 1 | 0.04 | 0.30 | 0.61 | 1.10 | 0.066x |
+| put-secret-value | 16 | 0.22 | 5.88 | 10.53 | 17.19 | 0.021x |
+| put-secret-value | 64 | 0.73 | 10.21 | 41.84 | 77.40 | 0.018x |
+| get-secret-value | 1 | 0.04 | 0.30 | 0.62 | 1.17 | 0.065x |
+| get-secret-value | 16 | 0.23 | 5.85 | 10.56 | 17.47 | 0.021x |
+| get-secret-value | 64 | 0.71 | 10.27 | 41.69 | 77.52 | 0.017x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 11.9 MiB | 134.9 MiB |
+| 16 | 13.3 MiB | 135.3 MiB |
+| 64 | 15.1 MiB | 138.6 MiB |
+
+### Flags: secretsmanager
+
+The three things the bench flags, as `bench/flags.go` states them.
+
+**A gostack cell ten times slower than LocalStack**
+
+none (or LocalStack was not measured)
+
+**Memory that grows with object size**
+
+- gostack `secretsmanager/value/persist=off/payload=64KiB/c=64`: peak RSS 35.6 MiB, 20.4 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `secretsmanager/value/persist=on/payload=64KiB/c=16`: peak RSS 30.2 MiB, 16.8 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `secretsmanager/value/persist=on/payload=64KiB/c=64`: peak RSS 35.7 MiB, 20.8 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `secretsmanager/value/persist=off/payload=64KiB/c=16`: peak RSS 30.1 MiB, 16.4 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `secretsmanager/value/persist=off/payload=64KiB/c=64`: peak RSS 35.9 MiB, 20.9 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `secretsmanager/value/persist=on/payload=64KiB/c=16`: peak RSS 30.0 MiB, 16.6 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `secretsmanager/value/persist=on/payload=64KiB/c=64`: peak RSS 36.3 MiB, 20.9 MiB above the 256B cell (4.0 MiB in flight)
+
+**CPU while idle**
+
+none
+
+## sns
+
+Result [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md), 2026-11-30. Every other cell is in the full report.
+
+### sns/publish
+
+Headline cell: payload=256B, subs=1, topic=standard, delivery=envelope, filter=off. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| publish | 1 | 1.15 | 9.66 | 2.32 | 5.02 | 0.495x |
+| publish | 16 | 4.08 | 16.81 | 30.01 | 54.35 | 0.136x |
+| publish | 64 | 6.21 | 93.22 | 89.68 | 181.23 | 0.069x |
+| receive | 1 | 0.20 | 4.78 | 2.20 | 7.93 | 0.091x |
+| receive | 16 | 2.83 | 11.96 | 25.45 | 116.74 | 0.111x |
+| receive | 64 | 4.82 | 28.32 | 121.30 | 392.23 | 0.040x |
+| delete | 1 | 0.10 | 2.04 | 1.02 | 3.46 | 0.100x |
+| delete | 16 | 1.75 | 10.38 | 23.36 | 46.80 | 0.075x |
+| delete | 64 | 3.67 | 23.82 | 81.45 | 175.81 | 0.045x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 12.1 MiB | 143.8 MiB |
+| 16 | 14.6 MiB | 150.0 MiB |
+| 64 | 21.4 MiB | 158.0 MiB |
+
+### Flags: sns
+
+The three things the bench flags, as `bench/flags.go` states them.
+
+**A gostack cell ten times slower than LocalStack**
+
+none (or LocalStack was not measured)
+
+**Memory that grows with object size**
+
+- gostack `sns/publish/persist=off/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=16`: peak RSS 39.2 MiB, 24.8 MiB above the 256B cell (3.9 MiB in flight)
+- gostack `sns/publish/persist=off/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=64`: peak RSS 69.7 MiB, 48.2 MiB above the 256B cell (15.6 MiB in flight)
+- gostack `sns/publish/persist=on/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=16`: peak RSS 36.7 MiB, 22.4 MiB above the 256B cell (3.9 MiB in flight)
+- gostack `sns/publish/persist=on/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=64`: peak RSS 68.3 MiB, 47.4 MiB above the 256B cell (15.6 MiB in flight)
+- gostack-slim `sns/publish/persist=off/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=16`: peak RSS 40.8 MiB, 26.1 MiB above the 256B cell (3.9 MiB in flight)
+- gostack-slim `sns/publish/persist=off/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=64`: peak RSS 81.5 MiB, 61.0 MiB above the 256B cell (15.6 MiB in flight)
+- gostack-slim `sns/publish/persist=on/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=16`: peak RSS 37.3 MiB, 22.6 MiB above the 256B cell (3.9 MiB in flight)
+- gostack-slim `sns/publish/persist=on/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=64`: peak RSS 67.9 MiB, 47.2 MiB above the 256B cell (15.6 MiB in flight)
+
+**CPU while idle**
+
+none
+
 ## sqs
 
-Result [`2026-11-18-7a928cc`](../bench/results/2026-11-18-7a928cc.md), 2026-11-18. Every other cell is in the full report.
+Result [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md), 2026-11-30. Every other cell is in the full report.
 
 ### sqs/messaging
 
@@ -113,21 +392,21 @@ Headline cell: payload=256B, queue=standard, shape=single, proto=json. Concurren
 
 | Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
 |---|---:|---:|---:|---:|---:|---:|
-| send | 1 | 0.07 | 1.28 | 1.12 | 4.82 | 0.065x |
-| send | 16 | 1.33 | 12.12 | 18.26 | 72.98 | 0.073x |
-| send | 64 | 2.85 | 15.40 | 69.15 | 156.00 | 0.041x |
-| receive | 1 | 0.07 | 1.24 | 1.12 | 4.08 | 0.066x |
-| receive | 16 | 1.41 | 11.96 | 18.24 | 35.16 | 0.077x |
-| receive | 64 | 3.10 | 15.41 | 68.74 | 140.82 | 0.045x |
-| delete | 1 | 0.07 | 1.29 | 1.06 | 4.01 | 0.064x |
-| delete | 16 | 1.10 | 11.69 | 17.87 | 38.98 | 0.061x |
-| delete | 64 | 2.84 | 14.78 | 67.82 | 139.38 | 0.042x |
+| send | 1 | 0.07 | 1.15 | 0.88 | 3.15 | 0.081x |
+| send | 16 | 1.15 | 10.88 | 14.62 | 54.05 | 0.079x |
+| send | 64 | 2.05 | 15.44 | 56.97 | 143.09 | 0.036x |
+| receive | 1 | 0.07 | 1.51 | 0.87 | 3.38 | 0.082x |
+| receive | 16 | 1.19 | 10.73 | 14.35 | 30.14 | 0.083x |
+| receive | 64 | 2.06 | 15.76 | 56.38 | 117.35 | 0.037x |
+| delete | 1 | 0.07 | 1.49 | 0.84 | 3.52 | 0.080x |
+| delete | 16 | 0.98 | 10.88 | 14.40 | 24.79 | 0.068x |
+| delete | 64 | 2.00 | 15.05 | 55.69 | 113.70 | 0.036x |
 
 | c | gostack peak RSS | LocalStack peak RSS |
 |---:|---:|---:|
-| 1 | 10.4 MiB | 137.1 MiB |
-| 16 | 11.7 MiB | 140.1 MiB |
-| 64 | 13.7 MiB | 150.0 MiB |
+| 1 | 11.3 MiB | 137.0 MiB |
+| 16 | 12.6 MiB | 141.3 MiB |
+| 64 | 15.9 MiB | 153.8 MiB |
 
 ### Flags: sqs
 
@@ -140,180 +419,256 @@ none (or LocalStack was not measured)
 **Memory that grows with object size**
 
 <details>
-<summary>170 flags</summary>
+<summary>168 flags</summary>
 
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 57.3 MiB, 25.2 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 77.2 MiB, 45.1 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 137.4 MiB, 58.9 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 207.7 MiB, 129.1 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 264.5 MiB, 177.5 MiB above the 256B cell (0.1 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 304.5 MiB, 217.6 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 733.2 MiB, 644.5 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 1024.3 MiB, 935.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1016.9 MiB, 884.7 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1237.6 MiB, 1105.5 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=16`: peak RSS 64.0 MiB, 49.8 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=64`: peak RSS 189.9 MiB, 164.8 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 42.6 MiB, 32.5 MiB above the 256B cell (0.1 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 260.6 MiB, 250.5 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 240.1 MiB, 220.5 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 953.9 MiB, 934.2 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 519.5 MiB, 472.6 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 1188.5 MiB, 1141.6 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=json/c=16`: peak RSS 76.7 MiB, 62.1 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=json/c=64`: peak RSS 186.2 MiB, 161.6 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 246.9 MiB, 220.7 MiB above the 256B cell (0.1 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 342.0 MiB, 315.8 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 226.9 MiB, 194.2 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 1031.6 MiB, 998.9 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 488.2 MiB, 433.0 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 1146.1 MiB, 1090.8 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 56.7 MiB, 44.2 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 76.9 MiB, 64.4 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 140.4 MiB, 124.1 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 210.3 MiB, 194.1 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 56.3 MiB, 43.6 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 77.1 MiB, 64.4 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 159.0 MiB, 141.4 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 231.9 MiB, 214.3 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=16`: peak RSS 63.2 MiB, 51.1 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64`: peak RSS 183.3 MiB, 166.3 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=16`: peak RSS 78.4 MiB, 66.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 240.0 MiB, 221.9 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=16`: peak RSS 67.3 MiB, 55.6 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=64`: peak RSS 200.9 MiB, 187.2 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=query/c=16`: peak RSS 72.6 MiB, 60.6 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=query/c=64`: peak RSS 242.5 MiB, 228.4 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 56.2 MiB, 25.9 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 77.3 MiB, 46.9 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 145.7 MiB, 75.1 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 204.9 MiB, 134.4 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 257.7 MiB, 175.2 MiB above the 256B cell (0.1 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 296.3 MiB, 213.8 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 780.1 MiB, 702.9 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 953.1 MiB, 875.9 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1155.5 MiB, 1030.7 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1179.0 MiB, 1054.2 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=16`: peak RSS 66.0 MiB, 52.2 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=64`: peak RSS 190.1 MiB, 165.8 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 43.8 MiB, 34.3 MiB above the 256B cell (0.1 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 269.4 MiB, 259.8 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 225.4 MiB, 207.1 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 942.6 MiB, 924.4 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 572.3 MiB, 530.9 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 1138.0 MiB, 1096.6 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=json/c=16`: peak RSS 82.2 MiB, 67.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=json/c=64`: peak RSS 196.4 MiB, 172.7 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 231.8 MiB, 206.8 MiB above the 256B cell (0.1 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 356.3 MiB, 331.3 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 244.0 MiB, 214.0 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 1045.0 MiB, 1015.0 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 486.9 MiB, 433.2 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 1173.7 MiB, 1120.0 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 55.1 MiB, 42.4 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 83.5 MiB, 70.8 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 149.3 MiB, 133.0 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 211.0 MiB, 194.7 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 60.1 MiB, 47.6 MiB above the 256B cell (1.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 74.2 MiB, 61.7 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 165.6 MiB, 148.1 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 225.1 MiB, 207.6 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=16`: peak RSS 71.1 MiB, 59.4 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64`: peak RSS 196.5 MiB, 179.8 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=16`: peak RSS 76.2 MiB, 64.1 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 34.2 MiB, 16.5 MiB above the 256B cell (4.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 239.6 MiB, 222.0 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=json/c=16`: peak RSS 70.9 MiB, 59.3 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=json/c=64`: peak RSS 200.6 MiB, 187.0 MiB above the 256B cell (64.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=query/c=16`: peak RSS 75.1 MiB, 63.0 MiB above the 256B cell (16.0 MiB in flight)
-- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=query/c=64`: peak RSS 223.3 MiB, 209.5 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 61.6 MiB, 29.5 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 75.7 MiB, 43.6 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 146.7 MiB, 76.2 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 201.7 MiB, 131.2 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 251.0 MiB, 202.7 MiB above the 256B cell (0.1 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 308.5 MiB, 260.2 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 772.6 MiB, 694.0 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 974.0 MiB, 895.4 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1163.5 MiB, 1024.3 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1243.9 MiB, 1104.7 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=16`: peak RSS 68.6 MiB, 54.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=64`: peak RSS 191.7 MiB, 166.3 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 39.4 MiB, 29.5 MiB above the 256B cell (0.1 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 296.9 MiB, 286.9 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 215.4 MiB, 196.0 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 1015.2 MiB, 995.8 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 527.5 MiB, 480.5 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 1253.3 MiB, 1206.3 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=json/c=16`: peak RSS 69.5 MiB, 55.2 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=json/c=64`: peak RSS 197.1 MiB, 174.1 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 233.4 MiB, 210.6 MiB above the 256B cell (0.1 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 379.5 MiB, 356.7 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 237.9 MiB, 208.7 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 1047.3 MiB, 1018.2 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 496.7 MiB, 459.2 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 1113.4 MiB, 1075.9 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 51.9 MiB, 39.5 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 81.9 MiB, 69.4 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 150.0 MiB, 133.5 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 222.3 MiB, 205.8 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 57.5 MiB, 44.9 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 80.1 MiB, 67.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 167.3 MiB, 149.7 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 235.2 MiB, 217.6 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=16`: peak RSS 69.3 MiB, 57.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64`: peak RSS 193.0 MiB, 176.3 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=16`: peak RSS 77.9 MiB, 65.7 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 256.2 MiB, 238.3 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=16`: peak RSS 71.0 MiB, 59.3 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=64`: peak RSS 193.3 MiB, 179.8 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=query/c=16`: peak RSS 76.6 MiB, 64.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=query/c=64`: peak RSS 226.5 MiB, 211.3 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 59.5 MiB, 28.0 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 76.9 MiB, 45.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 139.9 MiB, 67.8 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 204.0 MiB, 131.9 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 273.3 MiB, 190.3 MiB above the 256B cell (0.1 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 315.6 MiB, 232.6 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 821.4 MiB, 741.5 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 975.3 MiB, 895.4 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1217.8 MiB, 1083.6 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1086.2 MiB, 951.9 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=16`: peak RSS 67.9 MiB, 54.1 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=64`: peak RSS 187.6 MiB, 162.1 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 45.6 MiB, 35.5 MiB above the 256B cell (0.1 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 270.0 MiB, 259.9 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 220.5 MiB, 201.0 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 1031.1 MiB, 1011.5 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 549.8 MiB, 503.1 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 1161.5 MiB, 1114.8 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=json/c=16`: peak RSS 74.8 MiB, 60.1 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=json/c=64`: peak RSS 210.0 MiB, 184.9 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 254.6 MiB, 228.6 MiB above the 256B cell (0.1 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 352.0 MiB, 326.0 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 247.9 MiB, 216.4 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 856.5 MiB, 825.0 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 574.2 MiB, 522.2 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 998.3 MiB, 946.4 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 58.2 MiB, 45.5 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 90.0 MiB, 77.3 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 130.4 MiB, 114.0 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 206.8 MiB, 190.4 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 56.3 MiB, 43.7 MiB above the 256B cell (1.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 75.2 MiB, 62.7 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 161.7 MiB, 144.0 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 226.4 MiB, 208.7 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=16`: peak RSS 68.6 MiB, 56.8 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64`: peak RSS 192.2 MiB, 175.6 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=16`: peak RSS 74.8 MiB, 62.7 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 34.1 MiB, 16.2 MiB above the 256B cell (4.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 242.0 MiB, 224.1 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=json/c=16`: peak RSS 67.9 MiB, 56.2 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=json/c=64`: peak RSS 198.6 MiB, 185.0 MiB above the 256B cell (64.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=query/c=16`: peak RSS 74.3 MiB, 62.3 MiB above the 256B cell (16.0 MiB in flight)
-- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=query/c=64`: peak RSS 225.6 MiB, 211.7 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 51.8 MiB, 18.7 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 75.2 MiB, 42.2 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 125.0 MiB, 47.7 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 161.9 MiB, 84.7 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 269.3 MiB, 179.6 MiB above the 256B cell (0.1 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 317.2 MiB, 227.7 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 784.0 MiB, 704.5 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 1004.7 MiB, 925.1 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1167.2 MiB, 1033.9 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1192.6 MiB, 1059.0 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=16`: peak RSS 67.5 MiB, 51.2 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=64`: peak RSS 159.4 MiB, 131.4 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 52.4 MiB, 41.3 MiB above the 256B cell (0.1 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 282.3 MiB, 271.3 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 231.6 MiB, 209.2 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 936.5 MiB, 914.4 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 514.8 MiB, 467.2 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 1123.4 MiB, 1075.6 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=json/c=16`: peak RSS 72.1 MiB, 55.8 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=json/c=64`: peak RSS 176.0 MiB, 149.6 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 260.2 MiB, 231.8 MiB above the 256B cell (0.1 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 346.2 MiB, 317.8 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 237.1 MiB, 203.7 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 979.0 MiB, 945.8 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 522.8 MiB, 468.0 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 1058.4 MiB, 1003.8 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 50.2 MiB, 36.8 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 73.2 MiB, 59.8 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 119.0 MiB, 101.4 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 178.8 MiB, 161.0 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 53.4 MiB, 38.9 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 77.2 MiB, 63.0 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 135.1 MiB, 116.5 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 177.5 MiB, 158.9 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=16`: peak RSS 65.0 MiB, 52.1 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64`: peak RSS 158.2 MiB, 139.0 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=16`: peak RSS 58.4 MiB, 45.2 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 172.9 MiB, 152.6 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=16`: peak RSS 77.3 MiB, 64.8 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=64`: peak RSS 165.5 MiB, 149.6 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=query/c=16`: peak RSS 60.6 MiB, 47.2 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=query/c=64`: peak RSS 180.0 MiB, 163.7 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 55.5 MiB, 20.1 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 68.4 MiB, 33.3 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 129.2 MiB, 52.8 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 162.6 MiB, 86.4 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 275.1 MiB, 188.3 MiB above the 256B cell (0.1 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 315.4 MiB, 228.7 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 801.9 MiB, 723.7 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 1043.7 MiB, 965.5 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1169.5 MiB, 1038.7 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1188.1 MiB, 1057.3 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=16`: peak RSS 67.4 MiB, 51.4 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=64`: peak RSS 166.0 MiB, 138.8 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 49.7 MiB, 38.9 MiB above the 256B cell (0.1 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 271.2 MiB, 260.5 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 228.0 MiB, 206.4 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 926.3 MiB, 904.4 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 569.2 MiB, 520.0 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 1138.0 MiB, 1089.1 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=json/c=16`: peak RSS 74.2 MiB, 58.1 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=json/c=64`: peak RSS 174.8 MiB, 147.4 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 274.9 MiB, 243.4 MiB above the 256B cell (0.1 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 378.5 MiB, 347.3 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 235.9 MiB, 202.8 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 995.2 MiB, 962.3 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 554.3 MiB, 498.2 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 1151.8 MiB, 1095.6 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 50.5 MiB, 37.1 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 74.7 MiB, 61.5 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 125.7 MiB, 107.7 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 173.7 MiB, 155.4 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 57.7 MiB, 43.1 MiB above the 256B cell (1.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 70.1 MiB, 55.4 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 139.0 MiB, 120.5 MiB above the 256B cell (4.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 206.8 MiB, 188.3 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=16`: peak RSS 70.5 MiB, 57.7 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64`: peak RSS 157.7 MiB, 138.5 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=16`: peak RSS 59.6 MiB, 46.6 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 173.0 MiB, 152.5 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=json/c=16`: peak RSS 70.8 MiB, 58.2 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=json/c=64`: peak RSS 174.3 MiB, 158.3 MiB above the 256B cell (64.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=query/c=16`: peak RSS 61.3 MiB, 47.8 MiB above the 256B cell (16.0 MiB in flight)
+- gostack `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=query/c=64`: peak RSS 173.1 MiB, 156.8 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 50.5 MiB, 16.1 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 72.7 MiB, 38.4 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 125.8 MiB, 40.3 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 163.6 MiB, 78.0 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 263.7 MiB, 167.1 MiB above the 256B cell (0.1 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 301.7 MiB, 205.1 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 841.7 MiB, 757.1 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 1022.3 MiB, 937.5 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1225.2 MiB, 1086.4 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1206.8 MiB, 1067.8 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=16`: peak RSS 67.7 MiB, 51.6 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=64`: peak RSS 166.8 MiB, 138.6 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 51.2 MiB, 40.6 MiB above the 256B cell (0.1 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 274.2 MiB, 263.3 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 233.5 MiB, 211.2 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 1017.1 MiB, 995.0 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 570.4 MiB, 519.4 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 1091.0 MiB, 1039.9 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=json/c=16`: peak RSS 76.3 MiB, 60.1 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=json/c=64`: peak RSS 164.5 MiB, 136.9 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 273.7 MiB, 244.0 MiB above the 256B cell (0.1 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 364.1 MiB, 334.6 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 251.1 MiB, 217.0 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 964.9 MiB, 930.7 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 540.8 MiB, 479.2 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 1142.6 MiB, 1080.8 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 48.4 MiB, 34.9 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 69.9 MiB, 56.4 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 130.7 MiB, 112.4 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 177.5 MiB, 159.3 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 54.0 MiB, 39.8 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 69.2 MiB, 54.8 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=64KiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 141.3 MiB, 122.5 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 186.2 MiB, 167.2 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=16`: peak RSS 71.8 MiB, 58.9 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64`: peak RSS 161.3 MiB, 142.6 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=16`: peak RSS 58.2 MiB, 45.1 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 177.0 MiB, 156.7 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=16`: peak RSS 73.7 MiB, 61.1 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=json/c=64`: peak RSS 168.6 MiB, 153.2 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=query/c=16`: peak RSS 61.5 MiB, 48.3 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=off/payload=1MiB/queue=standard/shape=single/proto=query/c=64`: peak RSS 166.4 MiB, 150.3 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 54.3 MiB, 21.0 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=json/c=16`: peak RSS 68.7 MiB, 35.6 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 124.9 MiB, 43.1 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=json/c=64`: peak RSS 164.9 MiB, 83.4 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 270.1 MiB, 176.0 MiB above the 256B cell (0.1 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=1`: peak RSS 320.3 MiB, 226.4 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 832.6 MiB, 750.6 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=16`: peak RSS 992.6 MiB, 910.7 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1173.9 MiB, 1037.7 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=batch/proto=query/c=64`: peak RSS 1219.8 MiB, 1083.9 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=16`: peak RSS 66.8 MiB, 50.7 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=json/c=64`: peak RSS 159.6 MiB, 132.9 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 51.4 MiB, 40.3 MiB above the 256B cell (0.1 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=1`: peak RSS 282.2 MiB, 271.4 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 238.9 MiB, 217.6 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=16`: peak RSS 1010.9 MiB, 989.9 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 531.5 MiB, 483.7 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=longpoll/proto=query/c=64`: peak RSS 1097.5 MiB, 1049.9 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=json/c=16`: peak RSS 75.0 MiB, 58.6 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=json/c=64`: peak RSS 174.6 MiB, 148.0 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 268.0 MiB, 237.9 MiB above the 256B cell (0.1 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=1`: peak RSS 363.0 MiB, 333.4 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 253.3 MiB, 221.7 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=16`: peak RSS 1022.6 MiB, 991.1 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 554.6 MiB, 496.1 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=fifo/shape=single/proto=query/c=64`: peak RSS 1104.7 MiB, 1046.5 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 50.4 MiB, 37.1 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=json/c=16`: peak RSS 71.2 MiB, 57.7 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 127.9 MiB, 110.2 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=json/c=64`: peak RSS 169.4 MiB, 151.7 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 51.0 MiB, 36.4 MiB above the 256B cell (1.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=query/c=16`: peak RSS 67.4 MiB, 53.1 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=64KiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 130.5 MiB, 111.8 MiB above the 256B cell (4.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=batch/proto=query/c=64`: peak RSS 207.1 MiB, 188.1 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=16`: peak RSS 73.2 MiB, 60.3 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=json/c=64`: peak RSS 163.4 MiB, 144.1 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=16`: peak RSS 62.1 MiB, 48.8 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=longpoll/proto=query/c=64`: peak RSS 173.0 MiB, 152.8 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=json/c=16`: peak RSS 73.0 MiB, 60.0 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=json/c=64`: peak RSS 171.0 MiB, 154.9 MiB above the 256B cell (64.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=query/c=16`: peak RSS 71.3 MiB, 58.2 MiB above the 256B cell (16.0 MiB in flight)
+- gostack-slim `sqs/messaging/persist=on/payload=1MiB/queue=standard/shape=single/proto=query/c=64`: peak RSS 174.8 MiB, 158.9 MiB above the 256B cell (64.0 MiB in flight)
 
 </details>
+
+**CPU while idle**
+
+none
+
+## ssm
+
+Result [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md), 2026-11-30. Every other cell is in the full report.
+
+### ssm/parameter
+
+Headline cell: payload=256B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| put-parameter | 1 | 0.04 | 0.18 | 2.27 | 3.32 | 0.017x |
+| put-parameter | 16 | 0.20 | 5.67 | 2352.56 | 2825.70 | 0.000x |
+| put-parameter | 64 | 0.61 | 9.34 | 7147.54 | 7516.62 | 0.000x |
+| get-parameter | 1 | 0.04 | 0.18 | 1.37 | 1.85 | 0.028x |
+| get-parameter | 16 | 0.20 | 5.67 | 44.66 | 58.04 | 0.005x |
+| get-parameter | 64 | 0.53 | 8.47 | 44.94 | 86.55 | 0.012x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 11.6 MiB | 244.2 MiB |
+| 16 | 14.9 MiB | 472.2 MiB |
+| 64 | 21.3 MiB | 1126.3 MiB |
+
+### ssm/path
+
+Headline cell: payload=256B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| get-parameters-by-path | 1 | 0.07 | 0.95 | 1.05 | 1.62 | 0.062x |
+| get-parameters-by-path | 16 | 0.83 | 8.70 | 17.72 | 35.19 | 0.047x |
+| get-parameters-by-path | 64 | 2.87 | 15.84 | 70.44 | 164.92 | 0.041x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 11.5 MiB | 244.2 MiB |
+| 16 | 13.4 MiB | 244.2 MiB |
+| 64 | 16.1 MiB | 244.5 MiB |
+
+### ssm/reference
+
+Headline cell: payload=256B. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |
+|---|---:|---:|---:|---:|---:|---:|
+| get-parameter-reference | 1 | 0.06 | 0.96 | 1.88 | 2.66 | 0.030x |
+| get-parameter-reference | 16 | 0.43 | 7.43 | 30.69 | 167.05 | 0.014x |
+| get-parameter-reference | 64 | 1.44 | 16.07 | 114.82 | 399.72 | 0.012x |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 1 | 12.1 MiB | 142.9 MiB |
+| 16 | 14.6 MiB | 161.6 MiB |
+| 64 | 17.7 MiB | 193.3 MiB |
+
+### Flags: ssm
+
+The three things the bench flags, as `bench/flags.go` states them.
+
+**A gostack cell ten times slower than LocalStack**
+
+none (or LocalStack was not measured)
+
+**Memory that grows with object size**
+
+- gostack `ssm/parameter/persist=off/payload=4KiB/c=16`: peak RSS 36.9 MiB, 22.2 MiB above the 256B cell (0.1 MiB in flight)
+- gostack `ssm/parameter/persist=off/payload=4KiB/c=64`: peak RSS 117.9 MiB, 97.0 MiB above the 256B cell (0.2 MiB in flight)
+- gostack `ssm/parameter/persist=on/payload=4KiB/c=16`: peak RSS 37.9 MiB, 23.0 MiB above the 256B cell (0.1 MiB in flight)
+- gostack `ssm/parameter/persist=on/payload=4KiB/c=64`: peak RSS 121.6 MiB, 100.3 MiB above the 256B cell (0.2 MiB in flight)
+- gostack-slim `ssm/parameter/persist=off/payload=4KiB/c=16`: peak RSS 37.3 MiB, 22.4 MiB above the 256B cell (0.1 MiB in flight)
+- gostack-slim `ssm/parameter/persist=off/payload=4KiB/c=64`: peak RSS 120.3 MiB, 98.9 MiB above the 256B cell (0.2 MiB in flight)
+- gostack-slim `ssm/parameter/persist=on/payload=4KiB/c=16`: peak RSS 37.8 MiB, 22.6 MiB above the 256B cell (0.1 MiB in flight)
+- gostack-slim `ssm/parameter/persist=on/payload=4KiB/c=64`: peak RSS 118.2 MiB, 97.2 MiB above the 256B cell (0.2 MiB in flight)
 
 **CPU while idle**
 
@@ -327,8 +682,8 @@ Cycles of creating, using and deleting a service's resources, at the concurrency
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | s3 | gostack | 200 | 16 | 0.46 s | 36.3 / 56.0 ms | 0 | 5.1 MiB | 13.0 MiB |
 | s3 | localstack | 200 | 16 | 6.02 s | 310.6 / 2029.9 ms | 0 | 89.3 MiB | 374.8 MiB |
-| sqs | gostack | 200 | 16 | 0.44 s | 33.5 / 61.9 ms | 0 | 4.4 MiB | 10.5 MiB |
-| sqs | localstack | 200 | 16 | 5.04 s | 245.4 / 1970.1 ms | 0 | 89.3 MiB | 392.1 MiB |
+| sqs | gostack | 200 | 16 | 0.38 s | 30.1 / 51.9 ms | 0 | 6.2 MiB | 12.1 MiB |
+| sqs | localstack | 200 | 16 | 3.99 s | 193.7 / 1357.4 ms | 0 | 89.3 MiB | 361.7 MiB |
 
 ## Micro benchmarks
 
