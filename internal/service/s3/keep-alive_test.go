@@ -442,6 +442,25 @@ func TestASlowBodyToAMissingBucketKeepsTheConnection(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status, "the next request is served on the connection: %s", got)
 }
 
+// TestAClosingRequestIsAnsweredAtOnce is SQ-549. A request that closes its
+// connection after the answer (Connection: close) is answered without
+// waiting for the rest of its body: net/http never reads that body before
+// the answer, so the gateway does not either.
+func TestAClosingRequestIsAnsweredAtOnce(t *testing.T) {
+	srv := startEdgeServer(t, nil)
+	c := dialRaw(t, srv)
+
+	body := strings.Repeat("x", 60000)
+	sent := time.Now()
+
+	c.write(http.MethodPut, "/missing-bucket/key", []string{"Connection: close"}, body, len(body)-1000)
+
+	status, closes, got := c.answer()
+	assert.Equal(t, http.StatusNotFound, status, got)
+	assert.True(t, closes, "the answer closes the connection")
+	assert.Less(t, time.Since(sent), 200*time.Millisecond, "the answer is sent at once")
+}
+
 // TestABodyReadBeforeItsAnswerKeepsTheConnection is SQ-549. S3 reads a
 // DeleteObjects body to its end to route it, before the gateway follows it; a
 // request to a bucket that does not exist is then answered at once, and the

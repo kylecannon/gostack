@@ -83,6 +83,10 @@ const (
 	bodyTimedOut
 	// bodyExpect is set for a body sent with Expect: 100-continue.
 	bodyExpect
+	// bodyClosing is set for a request whose connection closes after its
+	// answer (Request.Close): Connection: close, or HTTP/1.0 without
+	// keep-alive. net/http does not read its body before the answer.
+	bodyClosing
 )
 
 // Read is the handler's read of the body, which fails once the answer has
@@ -141,6 +145,10 @@ func (b *unreadBody) follow(r *http.Request) {
 		b.set(bodyExpect)
 	}
 
+	if r.Close {
+		b.set(bodyClosing)
+	}
+
 	if gz, ok := r.Body.(*gzipBody); ok && gz.zr == nil && gz.err == nil {
 		b.src, b.length = gz.src, gz.stated
 		gz.src = b
@@ -195,16 +203,18 @@ func (w *statusWriter) answerStarts() {
 // and closes the connection. That failed read also cancels the request's
 // context.
 //
-// Three bodies are not read, and keep the bound net/http's read had before
+// Four bodies are not read, and keep the bound net/http's read had before
 // (bound): one with more than unreadMax of its stated length left, which
 // net/http does not read but half-closes at once and closes 500 ms later
 // (rstAvoidanceDelay); a chunked one with more than unreadMax left, past what
-// is read; and one sent with Expect: 100-continue and never read, which
-// reading would ask the client to send. A body whose read timed out keeps the
+// is read; one sent with Expect: 100-continue and never read, which reading
+// would ask the client to send; and one of a request whose connection closes
+// after its answer, which net/http answers at once without reading the body
+// first, and then reads under the bound. A body whose read timed out keeps the
 // deadline it timed out under, which is past. A writer that has no deadline,
 // a test's recorder, is not read.
 func (b *unreadBody) readTail(rc *http.ResponseController) {
-	if (b.is(bodyExpect) && !b.is(bodyAsked)) || (b.length >= 0 && b.length-b.read.Load() > unreadMax) {
+	if b.skipsTail() {
 		bound(rc)
 
 		return
@@ -222,6 +232,12 @@ func (b *unreadBody) readTail(rc *http.ResponseController) {
 		// More than unreadMax, or a client that went away.
 		bound(rc)
 	}
+}
+
+// skipsTail reports whether readTail leaves the body to net/http, under bound.
+func (b *unreadBody) skipsTail() bool {
+	return b.is(bodyClosing) || (b.is(bodyExpect) && !b.is(bodyAsked)) ||
+		(b.length >= 0 && b.length-b.read.Load() > unreadMax)
 }
 
 // bound sets the read deadline unreadIdle ahead for net/http's read of the
