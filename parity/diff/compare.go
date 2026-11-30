@@ -1,0 +1,132 @@
+package main
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+)
+
+// maxPaths bounds the differing paths a difference lists; the two answers are
+// printed in full anyway.
+const maxPaths = 12
+
+// Difference is one call whose answers differ, or a call one side made and
+// the other did not.
+type Difference struct {
+	ID      string   `json:"id"`
+	Case    string   `json:"case"`
+	Seed    uint64   `json:"seed,omitzero"`
+	Index   int      `json:"index"`
+	Op      string   `json:"op"`
+	Phase   string   `json:"phase"`
+	Request any      `json:"request,omitzero"`
+	A       *Answer  `json:"a,omitzero"`
+	B       *Answer  `json:"b,omitzero"`
+	Paths   []string `json:"paths"`
+	// Known is the known-differences entry that lists it, if any.
+	Known *Known `json:"known,omitzero"`
+}
+
+// callID names call i (1-based) of a case: the key of the known-differences file.
+func callID(caseName string, i int) string {
+	return caseName + "#" + strconv.Itoa(i)
+}
+
+// compareCalls compares two sides' calls of one case in order.
+func compareCalls(c *Case, a, b []Call) []Difference {
+	var diffs []Difference
+
+	for i := range max(len(a), len(b)) {
+		d := Difference{ID: callID(c.Name, i+1), Case: c.Name, Seed: c.Seed, Index: i + 1}
+
+		switch {
+		case i >= len(a):
+			d.Op, d.Phase, d.Request, d.B = b[i].Op, b[i].Phase, b[i].Request, &b[i].Answer
+			d.Paths = []string{"call made on b only"}
+		case i >= len(b):
+			d.Op, d.Phase, d.Request, d.A = a[i].Op, a[i].Phase, a[i].Request, &a[i].Answer
+			d.Paths = []string{"call made on a only"}
+		default:
+			d.Op, d.Phase, d.Request, d.A, d.B = a[i].Op, a[i].Phase, a[i].Request, &a[i].Answer, &b[i].Answer
+			if a[i].Op != b[i].Op {
+				d.Paths = []string{fmt.Sprintf("operation: a called %s, b called %s", a[i].Op, b[i].Op)}
+
+				break
+			}
+
+			if !reflect.DeepEqual(a[i].Request, b[i].Request) {
+				d.Paths = append(d.Paths, "request differs (built from an earlier answer)")
+			}
+
+			d.Paths = diffPaths(toTree(a[i].Answer), toTree(b[i].Answer), "", d.Paths)
+		}
+
+		if len(d.Paths) > 0 {
+			diffs = append(diffs, d)
+		}
+	}
+
+	return diffs
+}
+
+// diffPaths appends the paths at which a and b differ, at most maxPaths.
+func diffPaths(a, b any, path string, out []string) []string {
+	if len(out) >= maxPaths {
+		return out
+	}
+
+	am, aMap := a.(map[string]any)
+	bm, bMap := b.(map[string]any)
+
+	if aMap && bMap {
+		keys := make([]string, 0, len(am)+len(bm))
+		for k := range am {
+			keys = append(keys, k)
+		}
+
+		for k := range bm {
+			if _, ok := am[k]; !ok {
+				keys = append(keys, k)
+			}
+		}
+
+		slices.Sort(keys)
+
+		for _, k := range keys {
+			out = diffPaths(am[k], bm[k], path+"."+k, out)
+		}
+
+		return out
+	}
+
+	as, aList := a.([]any)
+	bs, bList := b.([]any)
+
+	if aList && bList && len(as) == len(bs) {
+		for i := range as {
+			out = diffPaths(as[i], bs[i], path+"["+strconv.Itoa(i)+"]", out)
+		}
+
+		return out
+	}
+
+	if reflect.DeepEqual(a, b) {
+		return out
+	}
+
+	if path == "" {
+		path = "."
+	}
+
+	switch {
+	case a == nil:
+		return append(out, path+": only b has it")
+	case b == nil:
+		return append(out, path+": only a has it")
+	case aList && bList:
+		return append(out, fmt.Sprintf("%s: a has %d entries, b has %d", path, len(as), len(bs)))
+	default:
+		return append(out, path)
+	}
+}

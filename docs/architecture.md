@@ -132,6 +132,50 @@ the exact moto-ext version LocalStack pins in `requirements-runtime.txt`
 (5.1.25), recorded in `SOURCES.lock` as `moto_ext_version`, and those services
 are sized against moto's code, not LocalStack's provider files.
 
+### Differential parity (`parity/diff`)
+
+The ledger grades gostack by LocalStack's own tests. Behavior no test reaches
+is graded by `make parity-diff`, which runs the same aws-sdk-go-v2 calls
+against gostack and the LocalStack image and reports where the answers differ.
+The harness is a `package main` under `parity/diff`; the product never imports
+it.
+
+- **Case.** A named sequence of calls for one service, with setup, body and
+  teardown. A hand-written case creates its own table, named from the case, so
+  cases run concurrently (`-workers`, default 4). Each case runs on both sides
+  at once, and the calls are compared in order.
+- **Comparison.** Per call: success or error; for an error, the code, the
+  message, the HTTP status and the modeled members (`CancellationReasons`,
+  `Item`); for a success, the whole output. The SDK's input validation is
+  removed and retries are off, so an invalid request reaches the server and
+  every answer is the first. Request ids are never compared.
+- **Normalization.** Every rule is in `parity/diff/normalize.go` with its
+  reason, and the report lists them. A normalized field is checked for
+  presence only, never for content: today that is every timestamp, the member
+  order of a set, DynamoDB's `TableId`, the stream label in
+  `LatestStreamLabel`, `LatestStreamArn` and `StreamArn`, and `NextToken`.
+- **Generators.** One per DynamoDB expression language (condition, key
+  condition, projection, update) and one for PartiQL, over two fixed tables
+  (`gen`, read only, and `gen-scratch`, where each case writes an item keyed by
+  its seed and deletes it). A generated input is valid as built and then
+  broken a quarter of the time. A seed reproduces a case exactly: the report
+  prints it, and `-case gen/<language> -seed <n>` replays it.
+- **Known differences.** `parity/diff/known/<service>.yaml` lists calls by ID
+  (`<case>#<call>`) with a reason: `aws-documented` (with the document),
+  `localstack-crash` or `unbuilt`. A difference it does not list fails the run,
+  and so does a listed call that no longer differs. A difference with none of
+  those reasons is a gostack bug and is fixed, not listed.
+- **Report.** `bin/parity-diff/report.md` ranks the new differences by
+  signature (operation, first differing path, each side's outcome), then lists
+  every difference by operation with its seed, request and both answers;
+  `differences.json` holds the same, whole.
+
+`-a-endpoint` and `-b-endpoint` run against servers already up, in place of
+the images. `Test_execute` in `parity/diff` runs the corpus, with 40 generated
+cases per language, against two in-process gostack servers and expects no
+difference, then plants a changed error message in one and expects the harness
+to find it.
+
 ## Layout
 
 ```
@@ -3430,5 +3474,5 @@ in the product `go.mod`.
 | golang.org/x/sys | the asset sync on Linux and macOS | `unix.Fstatfs` reads the assets filesystem type, and on a filesystem proven for it `unix.Syncfs` makes every pending S3 asset durable with one `syncfs(2)` per save. On macOS `unix.Fsync` syncs each asset and one `unix.F_FULLFSYNC` flushes the drive per save. It was already in the module graph, indirect, so no module was added. |
 | fxamacker/cbor | Kinesis | Kinesis CBOR and smithy-rpc-v2-cbor. |
 | miekg/dns | the DNS server | The DNS server. |
-| aws-sdk-go-v2 (`aws-sdk-go-v2`, `credentials`, `service/sqs`) | in-process tests and the system bench | Tests and bench only; the product never imports it. `internal/service/sqs/sdk_test.go` and `sdk-fifo_test.go` drive a real SDK client through the gateway, which checks the wire shapes a generated client expects. `bench/` uses the SDK for the json-protocol load against each image. |
+| aws-sdk-go-v2 (`aws-sdk-go-v2`, `credentials`, `service/sqs`, `service/dynamodb`) | in-process tests, the system bench, `parity/diff` | Tests, bench and the differential harness only; the product never imports it. `parity/diff` uses `service/dynamodb` as the client it runs against both images. `internal/service/sqs/sdk_test.go` and `sdk-fifo_test.go` drive a real SDK client through the gateway, which checks the wire shapes a generated client expects. `bench/` uses the SDK for the json-protocol load against each image. |
 | decred/dcrd/dcrec/secp256k1/v4 v4.4.1 | KMS asymmetric keys | The `ECC_SECG_P256K1` curve, which the standard library does not have: key generation, ECDSA signing (RFC 6979 nonces) and verification, and ECDH for `DeriveSharedSecret`. The user approved it on 2026-11-19 for KMS alone. ISC licence, pure Go with no cgo, no network use. Its `go.mod` lists `decred/dcrd/crypto/blake256`, which only its `schnorr` package imports; gostack never imports `schnorr`. Only `internal/service/kms` may import it, which `Test_secp256k1_importedOnlyHere` holds. The DER of a secp256k1 key (PKCS #8, SEC 1, SubjectPublicKeyInfo), which `crypto/x509` cannot read or write, is in `internal/service/kms/secp256k1.go`. |

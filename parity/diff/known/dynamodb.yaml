@@ -1,0 +1,13 @@
+# Known differences between gostack (a) and the LocalStack image (b) for
+# DynamoDB, read by `make parity-diff`. Each entry is one call, by the ID the
+# report prints (<case>#<call>), and its reason:
+#
+#   aws-documented    gostack follows AWS and LocalStack does not; `document`
+#                     names the AWS page or aws.validated snapshot
+#   localstack-crash  LocalStack answers a 500 or a stuck state
+#   unbuilt           gostack does not implement the operation or option yet
+#
+# A difference not listed here fails the run, and so does an entry whose call
+# no longer differs. A difference with none of these reasons is a gostack bug:
+# fix it, do not list it.
+[]

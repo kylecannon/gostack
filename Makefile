@@ -43,6 +43,16 @@ PARITY_BASE ?= HEAD
 ifeq ($(strip $(PARITY_BASE)),)
 PARITY_BASE := HEAD
 endif
+
+# Differential parity (docs/architecture.md, "Differential parity"). Needs Docker.
+#   make parity-diff SERVICES=dynamodb   the same SDK calls against GOSTACK_IMAGE and LOCALSTACK_IMAGE,
+#                                        each in its own container named with PARITY_NAME_SUFFIX; fails
+#                                        on a difference parity/diff/known/<service>.yaml does not list,
+#                                        or a listed one that no longer differs. The report goes to
+#                                        PARITY_DIFF_OUT. PARITY_DIFF_ARGS passes flags, e.g.
+#                                        "-case gen/update -seed 42" to replay one generated case.
+PARITY_DIFF_OUT ?= bin/parity-diff
+PARITY_DIFF_ARGS ?=
 export SERVICES GOSTACK_IMAGE
 
 
@@ -137,7 +147,7 @@ BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-baseline parity-check parity-prune image image-slim bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -248,6 +258,10 @@ FEATURES_REFRESH = @$(MAKE) --no-print-directory features >/dev/null 2>&1 || ech
 parity:
 	parity/run.sh gostack
 	$(if $(filter true,$(CI)),,$(FEATURES_REFRESH))
+
+parity-diff:
+	go run ./parity/diff -services $(SERVICES) -a-image $(GOSTACK_IMAGE) -b-image $(LOCALSTACK_IMAGE) \
+		-name-suffix "$(PARITY_NAME_SUFFIX)" -out $(PARITY_DIFF_OUT) $(PARITY_DIFF_ARGS)
 
 parity-baseline:
 	parity/run.sh localstack
