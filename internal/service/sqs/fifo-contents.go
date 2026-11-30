@@ -2,6 +2,7 @@ package sqs
 
 import (
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -298,7 +299,12 @@ func (c *fifoContents) dedupKey(m *message) string {
 // remember records the deduplication id of m for the window. The record leaves
 // the heap with the first whole second after the window, which keeps a queue
 // that sends a lot from waking once per message; the window itself ends exactly.
+//
+// The record outlives the message, so it keeps a copy of the key: an id read
+// from a query-protocol form is a slice of the whole request text, and would
+// hold that text, bodies and all, for the window.
 func (c *fifoContents) remember(key string, m *message) {
+	key = strings.Clone(key)
 	record := &entry{
 		state:      stateDedup,
 		deadline:   ceilSecond(m.sent.Add(dedupWindow)),
@@ -313,10 +319,13 @@ func (c *fifoContents) remember(key string, m *message) {
 	c.deadlines.push(record)
 }
 
-// group returns the group with the id, making it when there is none.
+// group returns the group with the id, making it when there is none. A new
+// group keeps a copy of the id, for the reason remember does: the group can
+// outlive the message, and the request, that made it.
 func (c *fifoContents) group(id string) *group {
 	g, ok := c.groups[id]
 	if !ok {
+		id = strings.Clone(id)
 		g = newGroup(id)
 		c.groups[id] = g
 	}
