@@ -137,7 +137,7 @@ BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check fuzz parity parity-baseline parity-check parity-prune image image-slim bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-baseline parity-check parity-prune image image-slim bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -207,6 +207,16 @@ features:
 
 features-check:
 	@$(call run-features,check)
+
+# docs/benchmarks.md sets gostack against LocalStack, per service, from the
+# newest committed result under bench/results (`go run ./bench page`). It reads
+# the result files only: no Docker, no network. benchmarks-check fails when the
+# page differs from what the results write, and changes no file.
+benchmarks:
+	go run ./bench page
+
+benchmarks-check:
+	go run ./bench page -check
 
 # Runs every Fuzz* function in a *_test.go file for FUZZTIME each, e.g.
 # `make fuzz FUZZTIME=5s`. go test accepts one -fuzz target and one package at a
