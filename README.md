@@ -1,14 +1,23 @@
 # gostack
 
+> [!WARNING]
+> gostack is in active development. Behaviour, configuration, the internal
+> `/_gostack` API and the on-disk persistence format can change drastically
+> between commits, with no migration path. No release has been published yet.
+> Don't rely on it for anything you can't rebuild from scratch.
+
 gostack is a Go reimplementation of LocalStack Community. It speaks the same
 AWS APIs on port 4566, reads the same environment variables, and keeps state
 under the same `PERSIST_*` contract as gresau/localstack-persist, so an
 existing compose file works after one line changes.
 
-Status: pre-alpha. STS and SQS are implemented. Every test in
-`tests/aws/services/{sqs,sts}` that LocalStack passes also passes against
-gostack, except the exclusions in `parity/exclusions/`;
-[docs/parity.md](docs/parity.md) has the numbers. No other service exists yet.
+Status: pre-alpha. Nine of LocalStack's services have code: DynamoDB,
+DynamoDB Streams, KMS, S3, Secrets Manager, SNS, SQS, SSM and STS. For each of
+them, every LocalStack test that LocalStack itself passes also passes against
+gostack, except the exclusions in `parity/exclusions/`. Some operations still
+answer 501. [docs/features.md](docs/features.md) lists each service's status
+and operations, and [docs/parity.md](docs/parity.md) has the test numbers. No
+other service exists yet.
 
 ## Drop-in usage
 
