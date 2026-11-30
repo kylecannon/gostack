@@ -18,9 +18,9 @@ import (
 
 const (
 	// FreeBody is how many bytes of a request body are read before the body is
-	// charged against the in-flight bound (SetInFlight). A request that states a
-	// length up to FreeBody is never metered at all: the gateway leaves its body
-	// as it is, so it takes no lock and no atomic.
+	// charged against the in-flight bound (SetInFlight). A body that states a
+	// length up to FreeBody is never charged: its meter takes no lock, and is
+	// there only to time it (Meters).
 	FreeBody = 64 << 10
 
 	// DefaultInFlight is GOSTACK_MAX_IN_FLIGHT_BODIES when it is not set: what
@@ -139,6 +139,18 @@ func newDuration(d time.Duration) *atomic.Int64 {
 // a test that changes it puts the old value back.
 func SetBodyIdle(idle time.Duration) {
 	bodyIdle.Store(int64(max(idle, 0)))
+}
+
+// Meters reports whether the gateway meters a body from a listener that states
+// length bytes (-1 when it states none), and so whether a reader that buffers
+// it has a meter to arm (ArmBody). A body longer than FreeBody or of unknown
+// length is metered always, to charge and bound it. A shorter one that is not
+// empty is metered while the in-flight bound and the idle timeout are both on, only so
+// that a body that stops arriving is timed as a longer one is (SetBodyIdle):
+// it is never charged.
+func Meters(length int64) bool {
+	return length < 0 || length > FreeBody ||
+		(length > 0 && inFlight.Load() != nil && bodyIdle.Load() > 0)
 }
 
 // SetInFlight sets the in-flight bound: the bytes that the request bodies being
@@ -680,8 +692,8 @@ type BodyMeter struct {
 // NewBodyMeter meters body, which states length bytes (-1 when it states none),
 // against the in-flight bound for a request whose context is ctx.
 // Charge.Meter puts it on the request's Charge, for ArmBody and Release. The
-// gateway calls it for a request from a listener whose body is longer than
-// FreeBody or of unknown length. With no bound the meter charges nothing and
+// gateway calls it for a request from a listener whose body it meters (Meters).
+// With no bound the meter charges nothing and
 // sets no idle deadline: it only fails a body past its service's bound
 // (BoundBody).
 func NewBodyMeter(ctx context.Context, body io.ReadCloser, length int64) *BodyMeter {

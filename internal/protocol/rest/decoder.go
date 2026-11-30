@@ -32,7 +32,7 @@ var ErrBodyTooLarge = errors.New("rest: request body is longer than protocol.Max
 // whole. It returns the body itself when there is no limit. It arms the body's
 // meter (protocol.ArmBody), as the decoder holds what it reads.
 func CapBody(req *http.Request) io.Reader {
-	if req.ContentLength < 0 || req.ContentLength > protocol.FreeBody {
+	if protocol.Meters(req.ContentLength) {
 		protocol.ArmBody(req.Context())
 	}
 

@@ -252,12 +252,11 @@ func (g *Gateway) decodeContent(next http.Handler) http.Handler {
 
 // meterBody meters the body of a request from a listener against the in-flight
 // bound (protocol.SetInFlight), after any gzip decoding, so the bound counts
-// decoded bytes. A body that states FreeBody bytes or fewer is never metered,
-// so a small request takes no lock and no atomic here. It returns nil when the
-// body is not metered or there is no bound.
+// decoded bytes. A body of FreeBody bytes or fewer is metered only to time it
+// (protocol.Meters), and never charged, so it takes no lock here. It returns
+// nil when the body is not metered.
 func meterBody(r *http.Request) *protocol.BodyMeter {
-	if r.Body == nil || r.Body == http.NoBody ||
-		(r.ContentLength >= 0 && r.ContentLength <= protocol.FreeBody) {
+	if r.Body == nil || r.Body == http.NoBody || !protocol.Meters(r.ContentLength) {
 		return nil
 	}
 
