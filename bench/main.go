@@ -11,7 +11,7 @@ import (
 
 const (
 	cmdRun = "run"
-	usage1 = "usage: bench run|compare|loadgen|gate|select|join [flags]"
+	usage1 = "usage: bench run|compare|loadgen|gate|select|join|page [flags]"
 )
 
 func main() {
@@ -45,6 +45,8 @@ func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return selectMain(ctx, args[1:], stdout, execBin)
 	case "join":
 		return joinMain(args[1:], stdout)
+	case cmdPage:
+		return pageMain(args[1:], stdout)
 	default:
 		return fmt.Errorf("unknown command %q: %s", args[0], usage1)
 	}
