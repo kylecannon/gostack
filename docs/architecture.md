@@ -165,10 +165,13 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   an attribute a `@<name>` member (so the root's `xmlns` is compared), a
   query protocol list (a wrapper of `<member>` elements) a list, and a query
   protocol map (`<entry><key/><value/></entry>`) an object keyed by each key.
-  So a path below `<Op>Response.<Op>Result` is the decoded answer's path. An
-  empty wrapper becomes an empty list where the SDK decoded one, matching the
-  member name without case (`<phoneNumbers/>` is `PhoneNumbers`): XML alone
-  cannot tell it from an empty string. Whitespace between elements, the
+  So a path below `<Op>Response.<Op>Result` is the decoded answer's path,
+  by each member's wire name: the service's rules list the result members
+  whose element is not the decoded name (SNS's `<phoneNumbers>` is
+  `PhoneNumbers`), and the result rules, the empty-list shaping and the
+  member entries all read that one list. An empty wrapper becomes an empty
+  list where the SDK decoded one: XML alone cannot tell it from an empty
+  string. Whitespace between elements, the
   declaration and comments are not compared; anything else after the root
   element makes the body text, compared as sent. An XML error's message sits
   at `ErrorResponse.Error.Message`. The
@@ -183,9 +186,16 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   transport error, a timeout, a body the SDK could not read), a setup call that
   failed on both sides and a selection of no case each stop the run with an
   error, so two dead servers never compare equal.
-- **Normalization.** Every rule is in `parity/diff/normalize.go`, per service
-  and anchored to member paths, with its reason; the report lists the ones a
-  run applied. An SNS rule names its operations and is anchored at the root
+- **Registration.** Each service registers one descriptor from its own
+  `parity/diff/<service>.go` (`parity/diff/service.go`): its name, corpus,
+  rules, warm-up, SDK client and the in-process gostack the harness's own
+  tests serve. The run, the report, the known files and the tests all read
+  that one list, so a new service adds its files and its client module and
+  edits nothing shared. A self-diff of two in-process servers of one build
+  fails when no call of a corpus succeeded.
+- **Normalization.** The machinery is in `parity/diff/normalize.go`; each
+  service's rules sit in its own file, anchored to member paths, each with
+  its reason; the report lists the ones a run applied. An SNS rule names its operations and is anchored at the root
   of the request or decoded answer and at `<Op>Response.<Op>Result` in the
   XML body, so a user's attribute that happens to be named `NextToken` or
   `EndpointArn` is compared. A normalized value is checked for presence only,
@@ -3586,5 +3596,5 @@ in the product `go.mod`.
 | golang.org/x/sys | the asset sync on Linux and macOS | `unix.Fstatfs` reads the assets filesystem type, and on a filesystem proven for it `unix.Syncfs` makes every pending S3 asset durable with one `syncfs(2)` per save. On macOS `unix.Fsync` syncs each asset and one `unix.F_FULLFSYNC` flushes the drive per save. It was already in the module graph, indirect, so no module was added. |
 | fxamacker/cbor | Kinesis | Kinesis CBOR and smithy-rpc-v2-cbor. |
 | miekg/dns | the DNS server | The DNS server. |
-| aws-sdk-go-v2 (`aws-sdk-go-v2`, `credentials`, `service/sqs`, `service/dynamodb`, `service/sns`) and smithy-go | in-process tests, the system bench, `parity/diff` | Tests, bench and the differential harness only; the product never imports either. `parity/diff` uses `service/dynamodb` and `service/sns` as the clients it runs against both images, and smithy-go, the SDK's runtime, to read an error's code and message and to remove the SDK's input validation. `internal/service/sqs/sdk_test.go` and `sdk-fifo_test.go` drive a real SDK client through the gateway, which checks the wire shapes a generated client expects. `bench/` uses the SDK for the json-protocol load against each image. |
+| aws-sdk-go-v2 (`aws-sdk-go-v2`, `credentials`, `service/sqs`, and one `service/<name>` client per service `parity/diff` registers) and smithy-go | in-process tests, the system bench, `parity/diff` | Tests, bench and the differential harness only; the product never imports either. `parity/diff` uses each registered service's client (`parity/diff/<service>.go`) against both images, at the release whose requirements are the pinned core and smithy-go, and smithy-go, the SDK's runtime, to read an error's code and message and to remove the SDK's input validation. `internal/service/sqs/sdk_test.go` and `sdk-fifo_test.go` drive a real SDK client through the gateway, which checks the wire shapes a generated client expects. `bench/` uses the SDK for the json-protocol load against each image. |
 | decred/dcrd/dcrec/secp256k1/v4 v4.4.1 | KMS asymmetric keys | The `ECC_SECG_P256K1` curve, which the standard library does not have: key generation, ECDSA signing (RFC 6979 nonces) and verification, and ECDH for `DeriveSharedSecret`. The user approved it on 2026-11-19 for KMS alone. ISC licence, pure Go with no cgo, no network use. Its `go.mod` lists `decred/dcrd/crypto/blake256`, which only its `schnorr` package imports; gostack never imports `schnorr`. Only `internal/service/kms` may import it, which `Test_secp256k1_importedOnlyHere` holds. The DER of a secp256k1 key (PKCS #8, SEC 1, SubjectPublicKeyInfo), which `crypto/x509` cannot read or write, is in `internal/service/kms/secp256k1.go`. |

@@ -21,8 +21,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/smithy-go/middleware"
 )
 
@@ -192,7 +190,7 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 	}
 	defer b.close(ctx)
 
-	info := runInfo{A: a.describe(), B: b.describe(), Services: opts.services}
+	info := runInfo{A: a.describe(), B: b.describe(), Services: opts.services, Succeeded: map[string]int{}}
 	ran := map[string]bool{}
 
 	diffs, err := runCorpora(ctx, corpora, [2]*target{a, b}, opts.workers, stderr, &info, ran)
@@ -203,6 +201,8 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 	slices.SortFunc(diffs, compareDifferences)
 
 	v := judge(diffs, known, ran)
+	v.succeeded = info.Succeeded
+
 	if opts.partial() {
 		v.partial()
 	}
@@ -232,8 +232,8 @@ func runCorpora(
 	for _, c := range corpora {
 		r := &runner{a: a.side, b: b.side, service: c.service, workers: workers, progress: progress, fail: cancel}
 
-		if c.warm != nil {
-			err := c.warm(runCtx, a.side, b.side)
+		if warm := services[c.service].warm; warm != nil {
+			err := warm(runCtx, a.side, b.side)
 			if err != nil {
 				return nil, err
 			}
@@ -242,6 +242,7 @@ func runCorpora(
 		diffs = append(diffs, r.runAll(runCtx, c)...)
 		info.Cases += int(r.cases.Load())
 		info.Calls += int(r.calls.Load())
+		info.Succeeded[c.service] += int(r.succeeded.Load())
 
 		for _, cs := range c.all() {
 			ran[cs.Name] = true
@@ -267,12 +268,12 @@ func buildCorpora(opts *options) ([]*corpus, error) {
 	total := 0
 
 	for _, svc := range opts.services {
-		build, ok := corpusBuilders[svc]
+		reg, ok := services[svc]
 		if !ok {
 			return nil, fmt.Errorf("no corpus for service %q", svc)
 		}
 
-		c := build(opts.corpus).filter(opts.filter)
+		c := reg.corpus(opts.corpus).filter(opts.filter)
 		total += len(c.cases)
 		corpora = append(corpora, c)
 	}
@@ -331,8 +332,8 @@ func (t *target) close(ctx context.Context) {
 	}
 }
 
-// newSide builds the clients of one endpoint from one aws.Config, which
-// every service's client shares. The SDK's own input validation is removed,
+// newSide builds the clients of one endpoint, one per registered service,
+// from one aws.Config, which every service's client shares. The SDK's own input validation is removed,
 // so an invalid request reaches the server and the two servers' answers are
 // what is compared, and retries are off, so every answer is the first. A
 // request body goes out with its members sorted (sortedBody). The transport
@@ -362,7 +363,12 @@ func newSide(label, endpoint string) *side {
 		APIOptions:       []func(*middleware.Stack) error{noValidation, addSortedBody},
 	}
 
-	return &side{label: label, endpoint: endpoint, ddb: dynamodb.NewFromConfig(cfg), sns: sns.NewFromConfig(cfg)}
+	sd := &side{label: label, endpoint: endpoint, clients: make(map[string]any, len(services))}
+	for name, s := range services {
+		sd.clients[name] = s.client(cfg)
+	}
+
+	return sd
 }
 
 // runner runs a corpus's cases on both sides. fail stops the run with its
@@ -375,6 +381,8 @@ type runner struct {
 	fail     context.CancelCauseFunc
 	cases    atomic.Int64
 	calls    atomic.Int64
+	// succeeded counts side a's calls that answered without an error.
+	succeeded atomic.Int64
 }
 
 // runAll runs the corpus's first cases in order, the main cases on the
@@ -455,6 +463,12 @@ func (r *runner) runCase(ctx context.Context, c *Case) []Difference {
 
 	n := r.cases.Add(1)
 	r.calls.Add(int64(len(a)))
+
+	for _, ca := range a {
+		if ca.Answer.Error == nil {
+			r.succeeded.Add(1)
+		}
+	}
 
 	if n%progressEvery == 0 {
 		_, _ = fmt.Fprintf(r.progress, "parity-diff: %s: %d cases\n", r.service, n)

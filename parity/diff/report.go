@@ -71,6 +71,9 @@ type runInfo struct {
 	Services []string
 	Cases    int
 	Calls    int
+	// Succeeded counts, by service, side a's calls that answered without an
+	// error. A corpus with none compares nothing but failures.
+	Succeeded map[string]int
 }
 
 // writeReport writes the markdown report: the summary, the ranked signatures
@@ -125,7 +128,7 @@ func writeRules(b *strings.Builder, services []string) {
 	b.WriteString("- every timestamp a decoded answer holds; wire body numbers compare as values\n")
 
 	for _, svc := range services {
-		sr := rulesByService[svc]
+		sr := rulesOf(svc)
 		if sr == nil {
 			continue
 		}

@@ -100,7 +100,7 @@ func conditionCase(seed uint64) *Case {
 				in.IndexName = aws.String("byColor")
 			}
 
-			_, _ = call(ctx, s, "Scan", in, s.side.ddb.Scan)
+			_, _ = call(ctx, s, "Scan", in, s.side.ddb().Scan)
 
 			return
 		}
@@ -115,7 +115,7 @@ func conditionCase(seed uint64) *Case {
 			in.ReturnValuesOnConditionCheckFailure = types.ReturnValuesOnConditionCheckFailureAllOld
 		}
 
-		_, _ = call(ctx, s, "PutItem", in, s.side.ddb.PutItem)
+		_, _ = call(ctx, s, "PutItem", in, s.side.ddb().PutItem)
 	}}
 }
 
@@ -218,7 +218,7 @@ func keyConditionCase(seed uint64) *Case {
 		}
 
 		in.ExpressionAttributeNames, in.ExpressionAttributeValues = g.attrNames(), g.attrValues()
-		_, _ = call(ctx, s, "Query", in, s.side.ddb.Query)
+		_, _ = call(ctx, s, "Query", in, s.side.ddb().Query)
 	}}
 }
 
@@ -257,7 +257,7 @@ func projectionCase(seed uint64) *Case {
 				TableName: aws.String(genTable), Key: k, ProjectionExpression: aws.String(proj),
 				ExpressionAttributeNames: g.attrNames(),
 			}
-			_, _ = call(ctx, s, "GetItem", in, s.side.ddb.GetItem)
+			_, _ = call(ctx, s, "GetItem", in, s.side.ddb().GetItem)
 		case 1:
 			in := &dynamodb.QueryInput{
 				TableName: aws.String(genTable), ProjectionExpression: aws.String(proj),
@@ -268,13 +268,13 @@ func projectionCase(seed uint64) *Case {
 			}
 
 			in.ExpressionAttributeNames, in.ExpressionAttributeValues = g.attrNames(), g.attrValues()
-			_, _ = call(ctx, s, "Query", in, s.side.ddb.Query)
+			_, _ = call(ctx, s, "Query", in, s.side.ddb().Query)
 		default:
 			in := &dynamodb.ScanInput{
 				TableName: aws.String(genTable), ProjectionExpression: aws.String(proj), Limit: aws.Int32(3),
 				ExpressionAttributeNames: g.attrNames(), ExpressionAttributeValues: g.attrValues(),
 			}
-			_, _ = call(ctx, s, "Scan", in, s.side.ddb.Scan)
+			_, _ = call(ctx, s, "Scan", in, s.side.ddb().Scan)
 		}
 	}}
 }
@@ -369,7 +369,7 @@ func updateCase(seed uint64) *Case {
 			}
 
 			in.ExpressionAttributeNames, in.ExpressionAttributeValues = g.attrNames(), g.attrValues()
-			_, _ = call(ctx, s, "UpdateItem", in, s.side.ddb.UpdateItem)
+			_, _ = call(ctx, s, "UpdateItem", in, s.side.ddb().UpdateItem)
 		},
 		Teardown: func(ctx context.Context, s *Session) { deleteItem(ctx, s, scratchTable, key()) },
 	}
@@ -377,5 +377,5 @@ func updateCase(seed uint64) *Case {
 
 func deleteItem(ctx context.Context, s *Session, table string, key item) {
 	in := &dynamodb.DeleteItemInput{TableName: aws.String(table), Key: key}
-	_, _ = call(ctx, s, "DeleteItem", in, s.side.ddb.DeleteItem)
+	_, _ = call(ctx, s, "DeleteItem", in, s.side.ddb().DeleteItem)
 }

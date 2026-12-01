@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/smithy-go"
 )
 
@@ -76,13 +74,13 @@ type wireAnswer struct {
 	Body    any            `json:"body,omitzero"`
 }
 
-// side is one endpoint and its clients. Clients are safe for concurrent use,
-// so every session on a side shares them.
+// side is one endpoint and its clients, one per registered service by name;
+// each service's file reads its own through a typed accessor. Clients are
+// safe for concurrent use, so every session on a side shares them.
 type side struct {
 	label    string
 	endpoint string
-	ddb      *dynamodb.Client
-	sns      *sns.Client
+	clients  map[string]any
 }
 
 // Session records the calls of one case on one side.
@@ -212,7 +210,7 @@ func (s *Session) record(op string, in, out any, err error, got *capture) {
 // is the decoded answer, which gives an empty XML list its type (emptyLists).
 func (s *Session) wire(op string, got *capture, output any) *wireAnswer {
 	w := &wireAnswer{Status: got.status}
-	sr := rulesByService[s.service]
+	sr := rulesOf(s.service)
 
 	if sr != nil {
 		for _, h := range sr.headers {
@@ -241,7 +239,7 @@ func (s *Session) wire(op string, got *capture, output any) *wireAnswer {
 
 	if m, ok := body.(map[string]any); ok {
 		normalizeMessages(s.service, m)
-		emptyLists(op, m, output)
+		emptyLists(sr, op, m, output)
 	}
 
 	w.Body = normalize(s.service, op, body)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"fmt"
 	"hash/crc32"
@@ -18,12 +19,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/kylecannon/gostack/internal/inproc"
 	"github.com/kylecannon/gostack/internal/service"
-	"github.com/kylecannon/gostack/internal/service/dynamodb"
-	"github.com/kylecannon/gostack/internal/service/sns"
-	"github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,31 +37,49 @@ const (
 	badJSON = `{"b":1,`
 )
 
-// newServer serves an in-process gostack with DynamoDB, SNS and SQS on a
-// loopback port, wired as cmd/gostack's start wires them: SNS's protocol
-// routes (the signing certificate) are mounted, and the services call each
-// other through an in-process hub on the gateway's internal handler, so SNS
-// delivers to SQS. wrap, when set, sits between the client and the gateway;
-// the services' own calls do not pass through it.
+// newServer serves an in-process gostack with every registered service on a
+// loopback port, wired as cmd/gostack's start wires them: each service's
+// internal routes (SNS's signing certificate) are mounted, and the services
+// call each other through an in-process hub on the gateway's internal handler,
+// so SNS delivers to SQS. wrap, when set, sits between the client and the
+// gateway; the services' own calls do not pass through it.
 func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	t.Helper()
 
-	topics := sns.New(nil, func(string) {})
-	regs := []service.Registration{
-		dynamodb.New(func() dynamodb.Settings { return dynamodb.Settings{} }, func(string) {}).Registration(),
-		topics.Registration(),
-		sqs.New(nil, func(string) {}).Registration(),
+	var (
+		regs     []service.Registration
+		internal []func(chi.Router)
+	)
+
+	for _, name := range slices.Sorted(maps.Keys(services)) {
+		g := services[name].gostack()
+
+		for _, r := range g.regs {
+			if !slices.ContainsFunc(regs, func(have service.Registration) bool {
+				return have.Metadata.Name == r.Metadata.Name
+			}) {
+				regs = append(regs, r)
+			}
+		}
+
+		if g.internal != nil {
+			internal = append(internal, g.internal)
+		}
 	}
 
 	for _, r := range regs {
 		if r.Close != nil {
-			t.Cleanup(func() { r.Close(t.Context()) })
+			t.Cleanup(func() { r.Close(context.WithoutCancel(t.Context())) })
 		}
 	}
 
 	gw, err := gateway.New(
 		func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} },
-		regs, topics.MountProtocol, nil,
+		regs, func(r chi.Router) {
+			for _, mount := range internal {
+				mount(r)
+			}
+		}, nil,
 	)
 	require.NoError(t, err)
 
@@ -159,7 +176,7 @@ func dead(next http.Handler) http.Handler {
 }
 
 func Test_execute(t *testing.T) {
-	for _, svc := range slices.Sorted(maps.Keys(corpusBuilders)) {
+	for _, svc := range slices.Sorted(maps.Keys(services)) {
 		t.Run("two servers of one build differ nowhere in "+svc, func(t *testing.T) {
 			v := runAgainst(t, svc, newServer(t, nil), newServer(t, nil), "", 40)
 
@@ -168,6 +185,7 @@ func Test_execute(t *testing.T) {
 			}
 
 			assert.Empty(t, v.Stale)
+			assert.Positive(t, v.succeeded[svc], "a corpus whose every call failed compares nothing but failures")
 		})
 	}
 
@@ -269,7 +287,7 @@ func Test_generators(t *testing.T) {
 	url := newServer(t, nil)
 	sd := newSide("a", url)
 
-	_, err := sd.ddb.ListTables(t.Context(), nil)
+	_, err := sd.ddb().ListTables(t.Context(), nil)
 	require.NoError(t, err)
 
 	fixture := newSession(sd, "dynamodb")
@@ -616,7 +634,7 @@ func Test_sortedBody(t *testing.T) {
 	}
 
 	sd := newSide("a", newServer(t, record))
-	c := corpusBuilders[serviceDynamoDB](corpusOptions{generated: 40, seedBase: 1})
+	c := services[serviceDynamoDB].corpus(corpusOptions{generated: 40, seedBase: 1})
 
 	for _, cs := range c.first {
 		newSession(sd, serviceDynamoDB).run(t.Context(), cs)
@@ -767,12 +785,12 @@ func Test_parseKnown(t *testing.T) {
 // answer there is the pinned one. A renamed case, a call that moved or a
 // changed gostack answer fails here before a Docker run.
 func Test_committedKnown(t *testing.T) {
-	for svc, build := range corpusBuilders {
+	for svc, reg := range services {
 		t.Run(svc, func(t *testing.T) {
 			known, err := loadKnown("known", []string{svc})
 			require.NoError(t, err)
 
-			c := build(corpusOptions{generated: defaultGenerated, seedBase: 1})
+			c := reg.corpus(corpusOptions{generated: defaultGenerated, seedBase: 1})
 			byName := map[string]*Case{}
 
 			for _, cs := range c.all() {
@@ -782,7 +800,7 @@ func Test_committedKnown(t *testing.T) {
 			for _, k := range known.shared {
 				switch {
 				case k.Header != "":
-					compared := slices.ContainsFunc(rulesByService[svc].headers, func(h header) bool { return h.name == k.Header })
+					compared := slices.ContainsFunc(rulesOf(svc).headers, func(h header) bool { return h.name == k.Header })
 					assert.True(t, compared, "%s: the header is not one the rules compare", k.name())
 				default:
 					assert.True(t, slices.ContainsFunc(slices.Collect(maps.Keys(byName)), func(n string) bool {

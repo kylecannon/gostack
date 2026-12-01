@@ -11,6 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/kylecannon/gostack/internal/service"
+	gostackddb "github.com/kylecannon/gostack/internal/service/dynamodb"
 )
 
 const (
@@ -45,10 +47,30 @@ func list(v ...types.AttributeValue) types.AttributeValue {
 
 func doc(v item) types.AttributeValue { return &types.AttributeValueMemberM{Value: v} }
 
+var _ = register(&harnessService{
+	name:   serviceDynamoDB,
+	corpus: dynamodbCorpus,
+	rules:  dynamodbRules,
+	warm:   warmDynamoDB,
+	client: func(cfg aws.Config) any { return dynamodb.NewFromConfig(cfg) },
+	gostack: func() gostackServices {
+		return gostackServices{regs: []service.Registration{
+			gostackddb.New(func() gostackddb.Settings { return gostackddb.Settings{} }, func(string) {}).Registration(),
+		}}
+	},
+})
+
+// ddb is the side's DynamoDB client.
+func (sd *side) ddb() *dynamodb.Client {
+	c, _ := sd.clients[serviceDynamoDB].(*dynamodb.Client)
+
+	return c
+}
+
 // dynamodbCorpus is DynamoDB's corpus: the hand-written cases, then the
 // generated ones over the fixed tables that first builds and last removes.
 func dynamodbCorpus(opts corpusOptions) *corpus {
-	c := &corpus{service: serviceDynamoDB, warm: warmDynamoDB}
+	c := &corpus{service: serviceDynamoDB}
 	c.cases = append(c.cases, handWritten()...)
 
 	if opts.generated > 0 || opts.seed != 0 {
@@ -71,7 +93,7 @@ func warmDynamoDB(ctx context.Context, a, b *side) error {
 		deadline := time.Now().Add(warmTimeout)
 
 		for {
-			_, err := sd.ddb.ListTables(ctx, &dynamodb.ListTablesInput{})
+			_, err := sd.ddb().ListTables(ctx, &dynamodb.ListTablesInput{})
 			if err == nil {
 				break
 			}
@@ -171,15 +193,15 @@ func mergeDefs(have, add []types.AttributeDefinition) []types.AttributeDefinitio
 }
 
 func createTable(ctx context.Context, s *Session, in *dynamodb.CreateTableInput) {
-	_, _ = call(ctx, s, "CreateTable", in, s.side.ddb.CreateTable)
+	_, _ = call(ctx, s, "CreateTable", in, s.side.ddb().CreateTable)
 }
 
 func deleteTable(ctx context.Context, s *Session, name string) {
-	_, _ = call(ctx, s, "DeleteTable", &dynamodb.DeleteTableInput{TableName: aws.String(name)}, s.side.ddb.DeleteTable)
+	_, _ = call(ctx, s, "DeleteTable", &dynamodb.DeleteTableInput{TableName: aws.String(name)}, s.side.ddb().DeleteTable)
 }
 
 func putItem(ctx context.Context, s *Session, table string, it item) {
-	_, _ = call(ctx, s, "PutItem", &dynamodb.PutItemInput{TableName: aws.String(table), Item: it}, s.side.ddb.PutItem)
+	_, _ = call(ctx, s, "PutItem", &dynamodb.PutItemInput{TableName: aws.String(table), Item: it}, s.side.ddb().PutItem)
 }
 
 // projAll, projKeys and projInclude are the three index projections.
@@ -265,7 +287,7 @@ func queryPages(ctx context.Context, s *Session, build func() *dynamodb.QueryInp
 		in := build()
 		in.ExclusiveStartKey = start
 
-		out, err := call(ctx, s, "Query", in, s.side.ddb.Query)
+		out, err := call(ctx, s, "Query", in, s.side.ddb().Query)
 		if err != nil || len(out.LastEvaluatedKey) == 0 {
 			return
 		}
@@ -281,7 +303,7 @@ func scanPages(ctx context.Context, s *Session, build func() *dynamodb.ScanInput
 		in := build()
 		in.ExclusiveStartKey = start
 
-		out, err := call(ctx, s, "Scan", in, s.side.ddb.Scan)
+		out, err := call(ctx, s, "Scan", in, s.side.ddb().Scan)
 		if err != nil || len(out.LastEvaluatedKey) == 0 {
 			return
 		}
@@ -291,3 +313,43 @@ func scanPages(ctx context.Context, s *Session, build func() *dynamodb.ScanInput
 }
 
 func values(kv ...any) map[string]types.AttributeValue { return withAttrs(nil, kv...) }
+
+// dynamodbRules is DynamoDB's normalization (normalize.go).
+var dynamodbRules = &serviceRules{
+	fields: []rule{
+		{
+			paths: []string{"Table.TableId", "TableDescription.TableId"}, apply: replace,
+			why: "a random UUID chosen at CreateTable",
+		},
+		{
+			paths: []string{"Table.**.*DateTime", "TableDescription.**.*DateTime"}, apply: replace,
+			why: "the clock at the call, which a wire body carries as a number",
+		},
+		{
+			paths: []string{"Table.LatestStreamLabel", "TableDescription.LatestStreamLabel"}, apply: replace,
+			why: "the stream's creation time",
+		},
+		{
+			paths: []string{"Table.LatestStreamArn", "TableDescription.LatestStreamArn"}, apply: streamLabel,
+			why: "ends with the stream label, the stream's creation time; the rest of the ARN is checked",
+		},
+		{
+			ops: []string{"ExecuteStatement", "ListTagsOfResource"}, paths: []string{memberNextToken}, apply: replace,
+			why: "an opaque continuation token; each server encodes its own",
+		},
+		{
+			ops: []string{"BatchGetItem"}, paths: []string{"Responses.*"}, apply: sortList,
+			why: "BatchGetItem documents no order for the items it returns. " +
+				"Query, Scan and ExecuteStatement order is compared: sorting cannot fix which items a page holds",
+		},
+	},
+	sets: "DynamoDB documents a set as unordered, and each server keeps its own order",
+	headers: []header{
+		{name: "Content-Type", why: "compared"},
+		{name: "X-Amzn-Requestid", normalize: true, why: "a random id per request"},
+		{
+			name: "X-Amz-Crc32", normalize: true,
+			why: "the CRC32 of the body, which carries normalized values, so it cannot match across servers",
+		},
+	},
+}

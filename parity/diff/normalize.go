@@ -3,13 +3,13 @@ package main
 import (
 	"encoding/json/v2"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
 
-// Every normalization the harness applies is in this file. A normalized value
+// The normalization machinery is in this file; each service's rules are in
+// its own <svc>.go, registered with the service (service.go). A normalized value
 // is replaced by a placeholder, or put in a fixed order, before the two sides
 // are compared, so its content is not being checked: only its presence is. A
 // few rules replace only part of a value (an ARN's random tail) or rewrite it
@@ -40,19 +40,27 @@ type serviceRules struct {
 	// says why.
 	message    func(string) string
 	messageWhy string
+	// wire names, by operation, the members of a query protocol result whose
+	// XML element is not the decoded member's name: SNS's model names some
+	// members in lower case (<nextToken>, <isOptedOut>), and the SDK decodes
+	// them to NextToken and IsOptedOut. The result rules, the empty list
+	// shaping and the known member entries all read it through wireName and
+	// decodedName.
+	wire map[string]map[string]string
 }
 
 // rule rewrites the values at paths. A path is the member names from the root
 // of a request, answer or body, joined by dots: a list's elements sit at the
 // list's own path, in an XML body too, where a list's <member> wrapper is
 // folded into the list (xml.go). A segment is a path.Match pattern, and **
-// matches any number of segments. ops, when set, limits the rule to those
-// operations.
+// matches any number of segments. members are anchored member paths of a
+// result (resultRule). ops, when set, limits the rule to those operations.
 type rule struct {
-	ops   []string
-	paths []string
-	why   string
-	apply func(v any) any
+	ops     []string
+	paths   []string
+	members []string
+	why     string
+	apply   func(v any) any
 }
 
 // header is a response header the wire comparison reads. A normalized header
@@ -63,126 +71,53 @@ type header struct {
 	why       string
 }
 
-// rulesByService holds each service's rules. A service with no entry has
-// none: every value is compared as sent.
-var rulesByService = map[string]*serviceRules{
-	serviceDynamoDB: {
-		fields: []rule{
-			{
-				paths: []string{"Table.TableId", "TableDescription.TableId"}, apply: replace,
-				why: "a random UUID chosen at CreateTable",
-			},
-			{
-				paths: []string{"Table.**.*DateTime", "TableDescription.**.*DateTime"}, apply: replace,
-				why: "the clock at the call, which a wire body carries as a number",
-			},
-			{
-				paths: []string{"Table.LatestStreamLabel", "TableDescription.LatestStreamLabel"}, apply: replace,
-				why: "the stream's creation time",
-			},
-			{
-				paths: []string{"Table.LatestStreamArn", "TableDescription.LatestStreamArn"}, apply: streamLabel,
-				why: "ends with the stream label, the stream's creation time; the rest of the ARN is checked",
-			},
-			{
-				ops: []string{"ExecuteStatement", "ListTagsOfResource"}, paths: []string{memberNextToken}, apply: replace,
-				why: "an opaque continuation token; each server encodes its own",
-			},
-			{
-				ops: []string{"BatchGetItem"}, paths: []string{"Responses.*"}, apply: sortList,
-				why: "BatchGetItem documents no order for the items it returns. " +
-					"Query, Scan and ExecuteStatement order is compared: sorting cannot fix which items a page holds",
-			},
-		},
-		sets: "DynamoDB documents a set as unordered, and each server keeps its own order",
-		headers: []header{
-			{name: "Content-Type", why: "compared"},
-			{name: "X-Amzn-Requestid", normalize: true, why: "a random id per request"},
-			{
-				name: "X-Amz-Crc32", normalize: true,
-				why: "the CRC32 of the body, which carries normalized values, so it cannot match across servers",
-			},
-		},
-	},
-	serviceSNS: {
-		fields: []rule{
-			{
-				paths: []string{"*Response.ResponseMetadata.RequestId", "ErrorResponse.RequestId"}, apply: replace,
-				why: "a random id per request, in the XML body",
-			},
-			resultRule([]string{opPublish}, []string{"MessageId"}, replace, "a random UUID per message"),
-			resultRule([]string{opPublishBatch}, []string{"Successful.MessageId"}, replace, "a random UUID per message"),
-			resultRule([]string{opPublish}, []string{"SequenceNumber"}, replace, whySequence),
-			resultRule([]string{opPublishBatch}, []string{"Successful.SequenceNumber"}, replace, whySequence),
-			resultRule([]string{
-				"Subscribe", "ConfirmSubscription", "Unsubscribe", opGetSubAttributes, "SetSubscriptionAttributes",
-			}, []string{"SubscriptionArn"}, arnTail(":"), whySubscriptionARN),
-			resultRule([]string{"ListSubscriptions", "ListSubscriptionsByTopic"}, []string{"Subscriptions.SubscriptionArn"},
-				arnTail(":"), whySubscriptionARN),
-			resultRule([]string{opGetSubAttributes}, []string{"Attributes.SubscriptionArn"},
-				arnTail(":"), whySubscriptionARN),
-			resultRule([]string{"CreatePlatformEndpoint", "GetEndpointAttributes", "SetEndpointAttributes", "DeleteEndpoint"},
-				[]string{"EndpointArn"}, arnTail("/"), whyEndpointARN),
-			resultRule([]string{"ListEndpointsByPlatformApplication"}, []string{"Endpoints.EndpointArn"},
-				arnTail("/"), whyEndpointARN),
-			resultRule([]string{opPublish}, []string{"TargetArn"}, arnTail("/"),
-				"a platform endpoint ARN, which "+whyEndpointARN+"; a topic ARN has no '/' and is compared whole"),
-			resultRule([]string{
-				"ListTopics", "ListSubscriptions", "ListSubscriptionsByTopic", "ListPlatformApplications",
-				"ListEndpointsByPlatformApplication",
-			}, []string{memberNextToken}, replace, whyContinuation),
-			resultRule([]string{"ListPhoneNumbersOptedOut"}, []string{memberNextToken, "nextToken"}, replace,
-				whyContinuation+"; the XML body names it nextToken"),
-			resultRule([]string{"GetTopicAttributes", opGetSubAttributes}, []string{"Attributes.*Policy"},
-				canonicalJSON, "a JSON document in a string, compared as its value: LocalStack writes Python's "+
-					"json.dumps spacing and member order, and AWS documents neither"),
-		},
-		headers: []header{
-			{name: "Content-Type", why: "compared"},
-			{name: "X-Amzn-Requestid", normalize: true, why: "a random id per request"},
-		},
-		message: snsMessage,
-		messageWhy: "the random UUID a subscription or platform endpoint ARN ends with is replaced; " +
-			"the rest of the message is compared",
-	},
-}
-
-// The reasons the SNS rules share.
-const (
-	whySequence        = "a per-process counter that concurrent cases draw from in any order"
-	whySubscriptionARN = "ends with a random UUID chosen at Subscribe; the topic part is checked"
-	whyEndpointARN     = "ends with a random UUID chosen at CreatePlatformEndpoint; the application part is checked"
-	whyContinuation    = "an opaque continuation token; each server encodes its own"
-)
-
 // memberNextToken is the continuation member of a paged answer.
 const memberNextToken = "NextToken"
 
 // resultRule is a rule for members of ops' requests and answers, anchored to
 // the root: a member path names it in a request and a decoded answer, and
-// under <Op>Response.<Op>Result in each op's query protocol XML body. A value
-// of the same name anywhere else, such as a user's attribute, is compared.
+// under resultPath(op) in each op's query protocol XML body, by its wire name.
+// A value of the same name anywhere else, such as a user's attribute, is
+// compared.
 func resultRule(ops, members []string, apply func(any) any, why string) rule {
-	paths := slices.Clone(members)
+	return rule{ops: ops, members: members, apply: apply, why: why}
+}
 
-	for _, op := range ops {
-		for _, m := range members {
-			paths = append(paths, op+"Response."+op+"Result."+m)
+// resultPath is where a query protocol XML body holds op's result:
+// <Op>Response.<Op>Result. A path below it is the decoded answer's path, by
+// each member's wire name.
+func resultPath(op string) string { return op + "Response." + op + "Result" }
+
+// wireName is the dotted member path m of op's result as the XML body names
+// it: its first member by its wire name, the rest as decoded.
+func (sr *serviceRules) wireName(op, m string) string {
+	first, rest, nested := strings.Cut(m, ".")
+
+	if sr != nil {
+		if w, ok := sr.wire[op][first]; ok {
+			first = w
 		}
 	}
 
-	return rule{ops: ops, paths: paths, apply: apply, why: why}
+	if nested {
+		return first + "." + rest
+	}
+
+	return first
 }
 
-// snsARNTail is the random UUID an SNS subscription or platform endpoint ARN
-// ends with, after the topic or application part.
-var snsARNTail = regexp.MustCompile(
-	`(arn:aws:sns:[^\s"']*[:/])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+// decodedName is the decoded member an element of op's XML result names.
+func (sr *serviceRules) decodedName(op, element string) string {
+	if sr != nil {
+		for m, w := range sr.wire[op] {
+			if w == element {
+				return m
+			}
+		}
+	}
 
-// snsMessage replaces the random tail of each subscription or endpoint ARN an
-// error message names ("Endpoint <arn> already exists ..."), as the ARN rules
-// do in a member; the rest of the message is compared.
-func snsMessage(msg string) string { return snsARNTail.ReplaceAllString(msg, "${1}"+normalized) }
+	return element
+}
 
 // arnTail replaces what follows the last sep in an ARN, the random id a
 // subscription or platform endpoint ARN ends with. Any other value, such as
@@ -255,7 +190,7 @@ func sortList(v any) any {
 // returns it. The tree's root is a request, a decoded answer, a wire body or
 // an error's members.
 func normalize(service, op string, v any) any {
-	return rulesByService[service].walk(op, nil, v)
+	return rulesOf(service).walk(op, nil, v)
 }
 
 func (sr *serviceRules) walk(op string, at []string, v any) any {
@@ -297,6 +232,13 @@ func (sr *serviceRules) apply(op string, at []string, v any) any {
 
 		for _, p := range r.paths {
 			if matchPath(strings.Split(p, "."), at) {
+				return r.apply(v)
+			}
+		}
+
+		for _, m := range r.members {
+			if matchPath(strings.Split(m, "."), at) ||
+				matchPath(strings.Split(resultPath(op)+"."+sr.wireName(op, m), "."), at) {
 				return r.apply(v)
 			}
 		}
@@ -353,7 +295,7 @@ func sortSet(m map[string]any) {
 
 // normalizeMessage applies the service's message rewrite.
 func normalizeMessage(service, msg string) string {
-	sr := rulesByService[service]
+	sr := rulesOf(service)
 	if sr == nil || sr.message == nil {
 		return msg
 	}
