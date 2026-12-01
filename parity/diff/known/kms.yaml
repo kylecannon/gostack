@@ -9,3 +9,339 @@
     AWS JSON 1.1 protocol (https://smithy.io/2.0/aws/protocols/aws-json-1_1-protocol.html),
     whose responses carry Content-Type application/x-amz-json-1.1
   note: LocalStack answers an error with application/json
+- member: Output.PolicyName
+  op: GetKeyPolicy
+  a: default
+  b: absent
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, GetKeyPolicyResponse.PolicyName: "The name of the
+    key policy. The only valid value is default."
+  note: LocalStack answers the Policy alone
+- member: Output.Truncated
+  op: ListKeys
+  a: "false"
+  b: absent
+  reason: aws-documented
+  document: >-
+    ListKeys API reference, Example Response: "Truncated": false
+  note: LocalStack sends Truncated only when it is true, though it sends false for ListKeyPolicies and ListResourceTags
+- member: Output.Truncated
+  op: ListAliases
+  a: "false"
+  b: absent
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: "Truncated": false
+  note: LocalStack sends Truncated only when it is true
+- member: Output.Truncated
+  op: ListGrants
+  a: "false"
+  b: absent
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: "Truncated": false
+  note: LocalStack sends Truncated only when it is true
+- id: kms/alias/crud#15
+  op: ListAliases
+  a: ok fcd787431899
+  b: ok 1c24fbefdfa0
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/alias/crud#16
+  op: ListAliases
+  a: ok c713dc92e6f6
+  b: ok 250358a6acb4
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/alias/list#4
+  op: ListAliases
+  a: ok b78f1bdfa29e
+  b: ok 0f7b524cd73a
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/crypto/data-key#6
+  op: GenerateDataKey
+  a: ValidationException c852799f075c
+  b: ok 6c77b3175312
+  reason: aws-documented
+  document: >-
+    GenerateDataKey API reference: "You must specify either the KeySpec or the NumberOfBytes parameter
+    (but not both)"; NumberOfBytes "Valid Range: Minimum value of 1. Maximum value of 1024."
+    (docs/compat.md, KMS, the KeySpec and NumberOfBytes row)
+  note: >-
+    KeySpec and NumberOfBytes both; LocalStack reads neither
+- id: kms/crypto/data-key#7
+  op: GenerateDataKey
+  a: ValidationException fe71ed2ebe6a
+  b: ok 6c77b3175312
+  reason: aws-documented
+  document: >-
+    GenerateDataKey API reference: "You must specify either the KeySpec or the NumberOfBytes parameter
+    (but not both)"; NumberOfBytes "Valid Range: Minimum value of 1. Maximum value of 1024."
+    (docs/compat.md, KMS, the KeySpec and NumberOfBytes row)
+  note: >-
+    NumberOfBytes 0; LocalStack reads neither
+- id: kms/crypto/data-key#8
+  op: GenerateDataKey
+  a: ValidationException ac3c940a62d2
+  b: ok 6c77b3175312
+  reason: aws-documented
+  document: >-
+    GenerateDataKey API reference: "You must specify either the KeySpec or the NumberOfBytes parameter
+    (but not both)"; NumberOfBytes "Valid Range: Minimum value of 1. Maximum value of 1024."
+    (docs/compat.md, KMS, the KeySpec and NumberOfBytes row)
+  note: >-
+    NumberOfBytes 1025; LocalStack reads neither
+- id: kms/crypto/encrypt#13
+  op: Encrypt
+  a: ValidationException 75dd7c6e1e8a
+  b: InternalError f7292ad84e9e
+  reason: localstack-crash
+  note: >-
+    Encrypt with no Plaintext; LocalStack answers 500 InternalError (object of type NoneType has no
+    len())
+- id: kms/crypto/re-encrypt#10
+  op: ReEncrypt
+  a: ok 3a5f2ec3534a
+  b: InternalError 68a8589948c1
+  reason: localstack-crash
+  note: >-
+    ReEncrypt of a symmetric blob with no SourceKeyId; LocalStack answers 500 InternalError (expected
+    string or bytes-like object, got NoneType); gostack reads the source key from the blob, as Decrypt
+    does
+- id: kms/crypto/sign#12
+  op: Sign
+  a: InvalidKeyUsageException f10daa559c81
+  b: InternalError 4ee9ad8f0792
+  reason: localstack-crash
+  note: >-
+    Sign with an RSASSA algorithm on an ECC_NIST_P256 key; LocalStack answers 500 InternalError
+    (ECPrivateKey.sign() takes 2 positional arguments)
+- id: kms/crypto/sign#13
+  op: Sign
+  a: ValidationException 6151716e8568
+  b: ValidationException 7a36d9a7ac15
+  reason: aws-documented
+  document: >-
+    tests/aws/services/kms/test_kms.py::TestKMS::test_sign_verify[RSA_2048-RSASSA_PSS_SHA_256],
+    aws.validated, bad-digest: ValidationException "Digest is invalid length for algorithm
+    RSASSA_PSS_SHA_256."
+  note: >-
+    LocalStack answers the cryptography library's "The provided data must be the same length as the hash
+    algorithm's digest size."
+- id: kms/grant/crud#4
+  op: ListGrants
+  a: ok b74d4eb07c32
+  b: ok 65cd7d4278fe
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/grant/crud#5
+  op: ListGrants
+  a: ok b53532a4db29
+  b: ok 2788fe6228aa
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/grant/crud#6
+  op: ListGrants
+  a: ok b74d4eb07c32
+  b: ok 65cd7d4278fe
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/grant/crud#7
+  op: ListRetirableGrants
+  a: ok b53532a4db29
+  b: ok 2788fe6228aa
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row);
+    ListRetirableGrants answers the same GrantListEntry
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/grant/invalid#2
+  op: CreateGrant
+  a: ValidationError c5eb37ab0097
+  b: ok 48817bbcf88a
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, CreateGrantRequest required KeyId, GranteePrincipal
+    and Operations
+  note: >-
+    CreateGrant with no GranteePrincipal; the image passes the missing member to _validate_grant_request
+    as None, so its "not in data" check never fires and it stores a grant with no grantee
+- id: kms/grant/invalid#3
+  op: CreateGrant
+  a: ValidationError c5eb37ab0097
+  b: InternalError 8f3eb0a278b9
+  reason: localstack-crash
+  note: >-
+    CreateGrant with no Operations; LocalStack answers 500 InternalError (NoneType object is not
+    iterable)
+- id: kms/grant/invalid#4
+  op: CreateGrant
+  a: ValidationError d6cc20cfcc0c
+  b: ValidationError 5b6f277a7704
+  reason: aws-documented
+  document: >-
+    botocore GrantOperation enum (docs/compat.md, KMS, the CreateGrant Operations row)
+  note: >-
+    LocalStack's message prints the literal ['Operations'] where the value belongs and lists its own
+    VALID_OPERATIONS
+- id: kms/grant/invalid#8
+  op: RetireGrant
+  a: InvalidGrantTokenException 9a69320f907c
+  b: InternalError c127756d2d3a
+  reason: localstack-crash
+  note: >-
+    RetireGrant with a token that is not base64; LocalStack answers 500 InternalError (Invalid
+    base64-encoded string)
+- id: kms/key/create#7
+  op: CreateKey
+  a: ok 3a1cb55cfbbb
+  b: ok 46c440a318c9
+  reason: aws-documented
+  document: >-
+    botocore KeyMetadata.KeyAgreementAlgorithms: present only when KeyUsage is KEY_AGREEMENT
+    (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    LocalStack leaves KeyAgreementAlgorithms out
+- id: kms/key/create-invalid#6
+  op: CreateKey
+  a: ok 1c3559a7b055
+  b: ok 201787bf14a2
+  reason: localstack-defect
+  note: >-
+    CreateKey ECC_NIST_P256 with ENCRYPT_DECRYPT: LocalStack lists RSAES_OAEP_SHA_1 and
+    RSAES_OAEP_SHA_256, RSA algorithms, as an ECC key's EncryptionAlgorithms (docs/compat.md, KMS, the
+    ECC ENCRYPT_DECRYPT row)
+- id: kms/key/describe#13
+  op: DescribeKey
+  a: NotFoundException 6de9c718f74e
+  b: InternalError b9269a20654c
+  reason: localstack-crash
+  note: >-
+    DescribeKey of an ARN that names neither a key nor an alias; LocalStack answers 500 InternalError
+    (is an ARN, but neither of a KMS key nor of a KMS key alias)
+- id: kms/key/describe#14
+  op: DescribeKey
+  a: NotFoundException a5c63e9ad3a2
+  b: InternalError bb82441a5f71
+  reason: localstack-crash
+  note: >-
+    DescribeKey with no KeyId; LocalStack answers 500 InternalError (expected string or bytes-like
+    object, got NoneType)
+- id: kms/key/description#5
+  op: UpdateKeyDescription
+  a: ValidationException d796860285a4
+  b: ok b954daa00251
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, UpdateKeyDescriptionRequest required KeyId and
+    Description
+  note: >-
+    UpdateKeyDescription with no Description; LocalStack stores None
+- id: kms/key/description#7
+  op: DescribeKey
+  a: ok 8f159d21c0ed
+  b: ok 976c7155aafc
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, UpdateKeyDescriptionRequest required KeyId and
+    Description
+  note: >-
+    follows from description#5: LocalStack stored None, so DescribeKey leaves Description out; gostack
+    refused the call and keeps the description
+- id: kms/key/rotation#7
+  op: EnableKeyRotation
+  a: ValidationException bf31142daca9
+  b: ok b954daa00251
+  reason: aws-documented
+  document: >-
+    EnableKeyRotation API reference: "You cannot enable automatic rotation of asymmetric KMS keys";
+    model: RotationPeriodInDaysType is 90 to 2560 (docs/compat.md, KMS, the EnableKeyRotation row)
+  note: >-
+    RotationPeriodInDays 5; LocalStack keeps any period
+- id: kms/key/rotation#11
+  op: EnableKeyRotation
+  a: UnsupportedOperationException cb559ac42493
+  b: ok b954daa00251
+  reason: aws-documented
+  document: >-
+    EnableKeyRotation API reference: "You cannot enable automatic rotation of asymmetric KMS keys";
+    model: RotationPeriodInDaysType is 90 to 2560 (docs/compat.md, KMS, the EnableKeyRotation row)
+  note: >-
+    EnableKeyRotation on an RSA_2048 key; LocalStack records it
+- id: kms/key/rotation#12
+  op: GetKeyRotationStatus
+  a: ok 655d613f1239
+  b: ok a573b830aecb
+  reason: aws-documented
+  document: >-
+    EnableKeyRotation API reference: "You cannot enable automatic rotation of asymmetric KMS keys";
+    model: RotationPeriodInDaysType is 90 to 2560 (docs/compat.md, KMS, the EnableKeyRotation row)
+  note: >-
+    follows from rotation#11: LocalStack reports rotation enabled on the RSA_2048 key
+- id: kms/policy/crud#3
+  op: GetKeyPolicy
+  a: ok a50676cfe9d5
+  b: NotFoundException 25dcfa8400fa
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, GetKeyPolicyRequest.PolicyName and
+    PutKeyPolicyRequest.PolicyName: "If no policy name is specified, the default value is default."
+  note: >-
+    GetKeyPolicy with no PolicyName; LocalStack answers NotFoundException "No such policy exists"
+- id: kms/policy/crud#8
+  op: PutKeyPolicy
+  a: ok b954daa00251
+  b: UnsupportedOperationException c2ec33828d11
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, GetKeyPolicyRequest.PolicyName and
+    PutKeyPolicyRequest.PolicyName: "If no policy name is specified, the default value is default."
+  note: >-
+    PutKeyPolicy with no PolicyName; LocalStack answers UnsupportedOperationException "Only default
+    policy is supported"
+- id: kms/policy/crud#9
+  op: GetKeyPolicy
+  a: ok 24aa5ba8c72e
+  b: NotFoundException 25dcfa8400fa
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, GetKeyPolicyRequest.PolicyName and
+    PutKeyPolicyRequest.PolicyName: "If no policy name is specified, the default value is default."
+  note: >-
+    GetKeyPolicy with no PolicyName; LocalStack answers NotFoundException "No such policy exists"
+- id: kms/tag/crud#12
+  op: UntagResource
+  a: ok b954daa00251
+  b: InternalError 2606b301927d
+  reason: localstack-crash
+  note: >-
+    UntagResource with no TagKeys; LocalStack answers 500 InternalError (NoneType object is not
+    iterable)
