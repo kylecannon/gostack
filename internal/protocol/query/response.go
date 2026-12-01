@@ -26,7 +26,6 @@ type Envelope struct {
 // members of the output inside the Result element.
 func WriteResponse(w http.ResponseWriter, env *Envelope, encode func(*Writer)) {
 	xw := getWriter(Options{EscapeQuotes: env.EscapeQuotes})
-	defer putWriter(xw)
 
 	xw.buf = append(xw.buf, xmlDeclaration...)
 	openRoot(xw, env.Action+"Response", env.Namespace)
@@ -44,7 +43,7 @@ func WriteResponse(w http.ResponseWriter, env *Envelope, encode func(*Writer)) {
 	writeMetadata(xw, env.RequestID)
 	xw.Close(env.Action + "Response")
 
-	send(w, http.StatusOK, env.RequestID, xw.buf)
+	sendAndPut(w, http.StatusOK, env.RequestID, xw)
 }
 
 // WriteError writes err as an ErrorResponse. Code is the error's QueryCode
@@ -61,7 +60,6 @@ func WriteError(w http.ResponseWriter, env *Envelope, err *awserr.Error) {
 // parser reads a modeled error's members from.
 func WriteModeledError(w http.ResponseWriter, env *Envelope, err *awserr.Error, encode func(*Writer)) {
 	xw := getWriter(Options{EscapeQuotes: env.EscapeQuotes})
-	defer putWriter(xw)
 
 	xw.buf = append(xw.buf, xmlDeclaration...)
 	openRoot(xw, "ErrorResponse", env.Namespace)
@@ -96,7 +94,7 @@ func WriteModeledError(w http.ResponseWriter, env *Envelope, err *awserr.Error, 
 		status = http.StatusInternalServerError
 	}
 
-	send(w, status, env.RequestID, xw.buf)
+	sendAndPut(w, status, env.RequestID, xw)
 }
 
 func openRoot(xw *Writer, name, namespace string) {
@@ -118,13 +116,30 @@ func writeMetadata(xw *Writer, requestID string) {
 	xw.Close("ResponseMetadata")
 }
 
+// sendAndPut sends what xw wrote, then gives xw and its buffers back to the
+// pool, but only when the Write returned no error. A Write that failed may not
+// be done with the slice: on an HTTP/2 stream reset mid-body, the handler's
+// Write returns while the connection can still be framing it, and a buffer
+// given back then could be filled by the next response as it goes out. Such a
+// Writer, small buffer included, is left to the collector, as is one whose
+// encode panicked.
+func sendAndPut(w http.ResponseWriter, status int, requestID string, xw *Writer) {
+	if send(w, status, requestID, xw.buf) {
+		putWriter(xw)
+	}
+}
+
 // send writes the headers by assigning the map directly: Header.Set would
 // canonicalize x-amzn-RequestId, and clients see the case LocalStack sends.
-func send(w http.ResponseWriter, status int, requestID string, body []byte) {
+// It reports whether the body's Write returned no error.
+func send(w http.ResponseWriter, status int, requestID string, body []byte) bool {
 	h := w.Header()
 	h["Content-Type"] = []string{"text/xml"}
 	h["x-amzn-RequestId"] = []string{requestID}
 
 	w.WriteHeader(status)
-	_, _ = w.Write(body)
+
+	_, err := w.Write(body)
+
+	return err == nil
 }

@@ -1,8 +1,12 @@
 package query
 
 import (
+	"errors"
+	"net/http"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,27 +81,28 @@ func Test_putWriter_keepsOnlyTheBufferAResponseEndsIn(t *testing.T) {
 	assert.Equal(t, caps[0], held)
 }
 
-// A later response that spills past maxSmallBuffer takes the held buffer, the
-// largest that fits, rather than allocating.
+// A later response that spills past maxSmallBuffer takes a held buffer, the
+// smallest that fits, rather than allocating: the larger ones stay for the
+// larger responses.
 //
 //nolint:paralleltest // shares largeBuffers
-func Test_takeLarge_takesTheLargestHeldBuffer(t *testing.T) {
+func Test_takeLarge_takesTheSmallestHeldBufferThatFits(t *testing.T) {
 	isolate(t)
 
-	putLarge(make([]byte, 0, 200<<10))
 	putLarge(make([]byte, 0, 1300<<10))
+	putLarge(make([]byte, 0, 200<<10))
 	putLarge(make([]byte, 0, 300<<10))
 
-	buf := takeLarge(150 << 10)
+	buf := takeLarge(250 << 10)
 
-	assert.Equal(t, 1300<<10, cap(buf))
+	assert.Equal(t, 300<<10, cap(buf))
 	assert.Empty(t, buf)
 
 	caps, held := heldLarge()
-	assert.ElementsMatch(t, []int{200 << 10, 300 << 10}, caps)
-	assert.Equal(t, 500<<10, held)
-	assert.Equal(t, 300<<10, cap(takeLarge(250<<10)), "a need only one held buffer fits")
-	assert.Equal(t, (400<<10)+(100<<10), cap(takeLarge(400<<10)), "a need no held buffer fits allocates a quarter more")
+	assert.ElementsMatch(t, []int{200 << 10, 1300 << 10}, caps)
+	assert.Equal(t, 1500<<10, held)
+	assert.Equal(t, 200<<10, cap(takeLarge(150<<10)), "the smaller of two that fit")
+	assert.Equal(t, (1400<<10)+(350<<10), cap(takeLarge(1400<<10)), "a need no held buffer fits allocates a quarter more")
 }
 
 // largeBuffers holds at most maxLargeHeld bytes: 16 concurrent 1 MiB
@@ -119,6 +124,90 @@ func Test_putLarge_holdsAtMostMaxLargeHeld(t *testing.T) {
 
 	_, after := heldLarge()
 	assert.Equal(t, held, after, "a buffer past maxLargeHeld is never held")
+}
+
+// A buffer under minLargeBuffer is never held, though it is past
+// maxSmallBuffer: the appends of tags can grow a small buffer there.
+//
+//nolint:paralleltest // shares largeBuffers
+func Test_putLarge_dropsABufferUnderMinLargeBuffer(t *testing.T) {
+	isolate(t)
+
+	putLarge(make([]byte, 0, minLargeBuffer-1))
+
+	caps, held := heldLarge()
+	assert.Empty(t, caps)
+	assert.Zero(t, held)
+
+	putLarge(make([]byte, 0, minLargeBuffer))
+
+	caps, _ = heldLarge()
+	assert.Equal(t, []int{minLargeBuffer}, caps)
+}
+
+// failingWrite is a ResponseWriter whose Write fails, as one does when an
+// HTTP/2 stream is reset mid-body.
+type failingWrite struct{ header http.Header }
+
+func (f failingWrite) Header() http.Header     { return f.header }
+func (failingWrite) Write([]byte) (int, error) { return 0, errors.New("stream closed") }
+func (failingWrite) WriteHeader(int)           {}
+
+// A response whose Write failed gives no buffer back: the connection may
+// still be reading the one it was given.
+//
+//nolint:paralleltest // shares largeBuffers
+func Test_WriteResponse_failedWriteGivesNoBufferBack(t *testing.T) {
+	isolate(t)
+
+	body := strings.Repeat("a", 1<<20)
+	env := &Envelope{Action: "Receive", Result: "ReceiveResult", RequestID: "r"}
+	encode := func(w *Writer) { w.String("Body", body) }
+
+	WriteResponse(failingWrite{header: http.Header{}}, env, encode)
+
+	caps, held := heldLarge()
+	assert.Empty(t, caps, "buffers held after a failed Write")
+	assert.Zero(t, held)
+
+	WriteResponse(discardWrite{header: http.Header{}}, env, encode)
+
+	caps, _ = heldLarge()
+	require.Len(t, caps, 1, "a Write that succeeds gives its buffer back")
+}
+
+// discardWrite is a ResponseWriter that keeps nothing.
+type discardWrite struct{ header http.Header }
+
+func (d discardWrite) Header() http.Header       { return d.header }
+func (discardWrite) Write(p []byte) (int, error) { return len(p), nil }
+func (discardWrite) WriteHeader(int)             {}
+
+// With no test pausing them, the collections themselves drop what largeBuffers
+// holds: the cleanup each collection runs arms the one for the next, so
+// idleCollections of them in a row with no take or give empty the set.
+//
+//nolint:paralleltest // shares largeBuffers
+func Test_sweep_collectionsDropIdleBuffers(t *testing.T) {
+	resetLarge()
+
+	largeBuffers.mu.Lock()
+	paused := largeBuffers.paused
+	largeBuffers.mu.Unlock()
+	require.False(t, paused)
+
+	putLarge(make([]byte, 0, 1<<20))
+
+	caps, _ := heldLarge()
+	require.Len(t, caps, 1)
+
+	assert.Eventually(t, func() bool {
+		runtime.GC()
+
+		caps, _ := heldLarge()
+
+		return len(caps) == 0
+	}, 10*time.Second, 10*time.Millisecond, "collections did not drop an idle buffer")
 }
 
 // The buffers go after idleCollections collections in a row with no take or

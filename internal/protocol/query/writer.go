@@ -202,10 +202,11 @@ func getWriter(opts Options) *Writer {
 	return w
 }
 
-// putWriter returns w to the pool once the response it wrote has been sent: the
-// callers defer it, so it runs after the Write of the body returned, and an
-// http.ResponseWriter does not keep the slice it was given past its Write. A
-// large buffer goes back to largeBuffers, and w keeps the small one it had.
+// putWriter returns w to the pool once the response it wrote has been sent:
+// sendAndPut calls it after the Write of the body returned with no error, and
+// an http.ResponseWriter does not keep the slice it was given past such a
+// Write. A large buffer goes back to largeBuffers, and w keeps the small one
+// it had.
 func putWriter(w *Writer) {
 	if cap(w.buf) > maxSmallBuffer {
 		putLarge(w.buf)

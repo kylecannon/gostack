@@ -13,9 +13,10 @@ import (
 // which at a small heap meant a collection every few calls.
 //
 // What it retains: only the buffer a response ended in is given back, after
-// the response's last Write returned (putWriter); one it outgrew on the way is
-// dropped (Writer.grow). A new buffer is a quarter larger than what it must
-// hold. largeBuffers holds at most maxLargeHeld bytes, about three buffers of
+// the response's Write returned with no error (sendAndPut); one it outgrew on
+// the way, or one whose Write failed, is dropped. A new buffer is a quarter
+// larger than what it must hold, and a take gets the smallest held buffer that
+// fits. largeBuffers holds at most maxLargeHeld bytes, about three buffers of
 // 1 MiB responses, and drops every buffer it holds after idleCollections
 // collections in a row with no take or give. A sync.Pool would instead keep
 // one buffer per response in flight at once, and keeps a buffer only in the P
@@ -51,15 +52,15 @@ var largeBuffers struct {
 }
 
 // takeLarge returns an empty buffer that holds at least need bytes: the
-// largest held one, if it does, since a response that spills past
-// maxSmallBuffer will often grow to the size the last such response ended in.
-// With none, it allocates a quarter more than need.
+// smallest held one that does, so that a 4 MiB buffer is not spent on a
+// 130 KiB response while a later 4 MiB one allocates. With none, it allocates
+// a quarter more than need.
 func takeLarge(need int) []byte {
 	largeBuffers.mu.Lock()
 
 	pick := -1
 	for i, b := range largeBuffers.bufs {
-		if cap(b) >= need && (pick < 0 || cap(b) > cap(largeBuffers.bufs[pick])) {
+		if cap(b) >= need && (pick < 0 || cap(b) < cap(largeBuffers.bufs[pick])) {
 			pick = i
 		}
 	}
@@ -83,13 +84,15 @@ func takeLarge(need int) []byte {
 	return make([]byte, 0, max(need+need/4, minLargeBuffer))
 }
 
-// putLarge gives buf back for reuse. It is dropped when largeBuffers cannot
-// hold it within maxLargeHeld.
+// putLarge gives buf back for reuse. It is dropped when it is smaller than
+// minLargeBuffer, which a buffer past maxSmallBuffer can be when the appends
+// of tags grew it and not grow, or when largeBuffers cannot hold it within
+// maxLargeHeld.
 func putLarge(buf []byte) {
 	largeBuffers.sweep.Do(armSweep)
 	largeBuffers.mu.Lock()
 
-	if size := cap(buf); largeBuffers.held+size <= maxLargeHeld {
+	if size := cap(buf); size >= minLargeBuffer && largeBuffers.held+size <= maxLargeHeld {
 		largeBuffers.bufs = append(largeBuffers.bufs, buf[:0])
 		largeBuffers.held += size
 	}

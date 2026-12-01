@@ -8,11 +8,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kylecannon/gostack/internal/protocol/query"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// receiveEnvelope is the envelope of the responses these tests write.
+func receiveEnvelope() *query.Envelope {
+	return &query.Envelope{Action: "Receive", Result: "ReceiveResult", RequestID: "r"}
+}
 
 // respond writes a response of one Body element per body through
 // WriteResponse, the pooled path, and returns what was sent.
@@ -20,7 +26,7 @@ func respond(t testing.TB, bodies ...string) string {
 	t.Helper()
 
 	rec := httptest.NewRecorder()
-	env := &query.Envelope{Action: "Receive", Result: "ReceiveResult", RequestID: "r"}
+	env := receiveEnvelope()
 	query.WriteResponse(rec, env, func(w *query.Writer) {
 		for _, body := range bodies {
 			w.String("Body", body)
@@ -49,7 +55,8 @@ func want(bodies ...string) string {
 // response, so no response may carry bytes of an earlier one. Each round
 // writes a batch of large bodies marked Z, then a shorter large response and a
 // small one, which take the buffers it returned, and checks that neither holds
-// a Z. The rounds repeat because sync.Pool does not promise a hit.
+// a Z. The rounds repeat because a collection between two responses can drop
+// what largeBuffers holds, and a parallel test can take it.
 func Test_WriteResponse_reusedBufferCarriesNoEarlierBytes(t *testing.T) {
 	t.Parallel()
 
@@ -93,6 +100,68 @@ func Test_WriteResponse_concurrentLargeResponses(t *testing.T) {
 
 				if got := respond(t, bodies...); got != want(bodies...) {
 					assert.Fail(t, "a response held other bytes", "writer %d round %d, %d bytes", g, i, len(got))
+				}
+			}
+		})
+	}
+
+	wg.Wait()
+}
+
+// readingWrite is a ResponseWriter whose Write hands the slice it was given,
+// not a copy, to another goroutine, which reads it a little later, as an
+// HTTP/2 connection frames a body after the handler handed it over, and
+// returns once that read is done. A buffer given back for reuse before the
+// Write returned would be filled by another response while it is read.
+type readingWrite struct {
+	header http.Header
+	want   string
+	same   bool
+}
+
+func (r *readingWrite) Header() http.Header { return r.header }
+func (*readingWrite) WriteHeader(int)       {}
+
+func (r *readingWrite) Write(p []byte) (int, error) {
+	done := make(chan bool)
+
+	go func() {
+		time.Sleep(100 * time.Microsecond)
+		done <- string(p) == r.want
+	}()
+
+	r.same = <-done
+
+	return len(p), nil
+}
+
+// Each response's buffer stays its own until its Write returns: concurrent
+// large responses, each read by another goroutine during its Write, read
+// exactly their own bytes. Run under -race, which also reports a fill of a
+// buffer still being read.
+func Test_WriteResponse_bufferStaysOwnUntilWriteReturns(t *testing.T) {
+	t.Parallel()
+
+	const writers = 16
+
+	var wg sync.WaitGroup
+
+	for g := range writers {
+		wg.Go(func() {
+			for i := range 20 {
+				body := strings.Repeat(string(rune('a'+g)), (200<<10)+(i<<10))
+				bodies := []string{body, body}
+				rw := &readingWrite{header: http.Header{}, want: want(bodies...)}
+				env := receiveEnvelope()
+
+				query.WriteResponse(rw, env, func(w *query.Writer) {
+					for _, b := range bodies {
+						w.String("Body", b)
+					}
+				})
+
+				if !rw.same {
+					assert.Fail(t, "a response's bytes changed while its Write read them", "writer %d round %d", g, i)
 				}
 			}
 		})
@@ -149,7 +218,7 @@ func BenchmarkWriteResponse(b *testing.B) {
 				bodies[i] = strings.Repeat(strconv.Itoa(i), c.size)
 			}
 
-			env := &query.Envelope{Action: "Receive", Result: "ReceiveResult", RequestID: "r"}
+			env := receiveEnvelope()
 			encode := func(w *query.Writer) {
 				for _, body := range bodies {
 					w.String("Body", body)
