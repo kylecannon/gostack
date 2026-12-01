@@ -294,12 +294,12 @@ func TestUploadPartCopyStreamsARange(t *testing.T) {
 
 	source := []byte("0123456789abcdefghij")
 	require.Equal(t, http.StatusOK, s.do(call{
-		method: http.MethodPut, target: "/bucket/source", region: regionUSEast1, body: source,
+		method: http.MethodPut, target: sourcePath, region: regionUSEast1, body: source,
 	}).status)
 
 	id := startUpload(t, s, multipartKey, nil)
 	copyPart := func(header map[string]string) reply {
-		header["x-amz-copy-source"] = "/bucket/source"
+		header[headerCopySource] = sourcePath
 
 		return s.do(call{
 			method: http.MethodPut, target: multipartKey + "?partNumber=1&uploadId=" + id, region: regionUSEast1, header: header,
@@ -309,10 +309,10 @@ func TestUploadPartCopyStreamsARange(t *testing.T) {
 	refused := copyPart(map[string]string{"x-amz-copy-source-if-match": `"nope"`})
 	require.Equal(t, http.StatusPreconditionFailed, refused.status, string(refused.body))
 
-	outside := copyPart(map[string]string{"x-amz-copy-source-range": "bytes=5-99"})
+	outside := copyPart(map[string]string{headerCopySourceRange: "bytes=5-99"})
 	assert.Equal(t, "InvalidArgument", outside.err(t).Code)
 
-	got := copyPart(map[string]string{"x-amz-copy-source-range": "bytes=5-9"})
+	got := copyPart(map[string]string{headerCopySourceRange: "bytes=5-9"})
 	require.Equal(t, http.StatusOK, got.status, string(got.body))
 
 	var result struct {
@@ -339,7 +339,7 @@ func TestUploadPartCopyRefusesAnArchivedSource(t *testing.T) {
 	id := startUpload(t, s, multipartKey, nil)
 	got := s.do(call{
 		method: http.MethodPut, target: multipartKey + "?partNumber=1&uploadId=" + id, region: regionUSEast1,
-		header: map[string]string{"x-amz-copy-source": "/bucket/cold"},
+		header: map[string]string{headerCopySource: "/bucket/cold"},
 	})
 	assert.Equal(t, http.StatusForbidden, got.status, string(got.body))
 	assert.Equal(t, "InvalidObjectState", got.err(t).Code)
@@ -410,7 +410,7 @@ func TestGetObjectTakesChecksumModeInAnyCase(t *testing.T) {
 		method: http.MethodPut, target: multipartKey, region: regionUSEast1, body: []byte("checked"),
 	}).status)
 
-	for _, mode := range []string{"ENABLED", lowerEnabled} {
+	for _, mode := range []string{checksumModeOn, lowerEnabled} {
 		got := s.do(call{
 			method: http.MethodGet, target: multipartKey, region: regionUSEast1,
 			header: map[string]string{headerChecksumMode: mode},

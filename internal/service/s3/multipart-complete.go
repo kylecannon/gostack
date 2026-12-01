@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/md5" //nolint:gosec // a multipart ETag is the MD5 of the part MD5s by definition.
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"hash"
@@ -26,7 +27,7 @@ type completion struct {
 	layout  []ObjectPart
 	etag    string
 	// composite is the COMPOSITE checksum, "" for any other type: a full-object
-	// checksum is computed over the body as the parts are assembled.
+	// checksum is computed as the parts are assembled.
 	composite string
 	// want is the full-object checksum the request sent, "" for none.
 	want string
@@ -36,9 +37,9 @@ type completion struct {
 // object. Every check runs before any body is copied, as
 // S3Multipart.complete_multipart runs them, so a refused request leaves the
 // upload as it was. The parts are copied into one blob outside the bucket's
-// lock, hashing the full-object checksum on the way, which equals the
-// combined part CRCs LocalStack computes (checksums.py) without porting the
-// combine.
+// lock, making the full-object checksum on the way: a CRC64NVME is
+// combined from the parts' CRCs, as LocalStack does (checksums.py), and another
+// algorithm is hashed over the copy.
 func (p *Provider) CompleteMultipartUpload(
 	ctx context.Context, in *s3api.CompleteMultipartUploadInput,
 ) (*s3api.CompleteMultipartUploadOutput, error) {
@@ -202,17 +203,7 @@ func (p *Provider) assemble(plan *completion) (*Version, error) {
 		return nil, fmt.Errorf("store object: %w", err)
 	}
 
-	var (
-		dst  io.Writer = writer
-		full hash.Hash
-	)
-
-	if kind == checksumFullObject {
-		full = newChecksum(algorithm)
-		dst = io.MultiWriter(writer, full)
-	}
-
-	err = copyBlobs(dst, readers)
+	full, crc, err := copyParts(writer, plan, algorithm, kind)
 	if err != nil {
 		writer.Abort()
 
@@ -221,7 +212,11 @@ func (p *Provider) assemble(plan *completion) (*Version, error) {
 
 	checksum := plan.composite
 	if kind == checksumFullObject {
-		checksum = encodeChecksum(full)
+		if full != nil {
+			checksum = encodeChecksum(full)
+		} else {
+			checksum = base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint64(nil, crc))
+		}
 
 		if plan.want != "" && plan.want != checksum {
 			writer.Abort()
@@ -241,6 +236,25 @@ func (p *Provider) assemble(plan *completion) (*Version, error) {
 	v.ChecksumAlgorithm, v.ChecksumValue, v.ChecksumType = algorithm, checksum, kind
 
 	return v, nil
+}
+
+// copyParts copies the open parts into dst and makes the full-object checksum
+// of a FULL_OBJECT upload: a CRC64NVME is combined from the parts' CRCs and
+// returned as crc, another algorithm is hashed over the copy and returned as
+// full. Both are zero for any other type.
+func copyParts(dst io.Writer, plan *completion, algorithm, kind string) (hash.Hash, uint64, error) {
+	switch {
+	case kind == checksumFullObject && algorithm == algorithmCRC64NVME:
+		crc, err := copyBlobsCRC64NVME(dst, plan.readers, plan.parts)
+
+		return nil, crc, err
+	case kind == checksumFullObject:
+		full := newChecksum(algorithm)
+
+		return full, 0, copyBlobs(io.MultiWriter(dst, full), plan.readers)
+	default:
+		return nil, 0, copyBlobs(dst, plan.readers)
+	}
 }
 
 // object is the version an upload completes into, before its body is stored.
