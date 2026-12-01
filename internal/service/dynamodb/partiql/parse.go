@@ -63,11 +63,7 @@ func Parse(src string) (*Statement, error) {
 	}
 
 	s.Params = p.params
-
-	err = checkLiterals(s)
-	if err != nil {
-		return nil, err
-	}
+	s.Literal = checkLiterals(s)
 
 	return s, nil
 }

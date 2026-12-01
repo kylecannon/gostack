@@ -88,30 +88,35 @@ func Test_nestedKeyPath_refused(t *testing.T) {
 		})
 	}
 
-	// SQ-248 r7: a SELECT's filter (all of a Scan's WHERE, what a Query leaves
-	// after its key condition) whose first value on a defined attribute, from
-	// the last operator on it, is of another type is refused. hrt defines pk,
-	// sk and g as S and n as N.
+	// SQ-248 r7/r8: a SELECT's filter (all of a Scan's WHERE, what a Query
+	// leaves after its key condition) whose first value on a key attribute of
+	// the table, or of the index the SELECT reads, from the last operator on
+	// it, is of another type is refused (DataPlaneFunction.getKeyAttributes).
+	// hrt keys pk and sk as S; lkk adds n (N), gkk adds g (S) and n.
 	for _, stmt := range []string{
 		`SELECT * FROM hrt WHERE pk = 'a' OR sk IN [1, 'x']`,
 		`SELECT * FROM hrt WHERE pk = 'a' AND contains(pk, 1)`,
-		`SELECT * FROM hrt WHERE pk = 'a' AND m = 1 AND attribute_type(n, 'N')`,
 		`SELECT * FROM hrt WHERE pk = 'a' AND m = 1 AND sk IS NOT NULL`,
-		`SELECT * FROM hrt WHERE pk = 'a' AND sk = 'b' AND g IN [{'x': 1}, 'y']`,
+		`SELECT * FROM \"hrt\".\"lkk\" WHERE pk = 'a' AND m = 1 AND attribute_type(n, 'N')`,
+		`SELECT * FROM \"hrt\".\"gkk\" WHERE m = 1 AND g IN [{'x': 1}, 'y']`,
 	} {
 		s.fails(t, opStatement, `{"Statement":"`+stmt+`"}`, "ValidationException",
 			"One or more parameter values were invalid: Condition parameter type does not match schema type")
 	}
 
 	// Only the first value counts, a later operator on a name replaces an
-	// earlier one, a key condition is not the filter's, and an operator with
-	// no value is passed over.
+	// earlier one, a key condition is not the filter's, an operator with no
+	// value is passed over, and an index key is checked only when the SELECT
+	// reads that index (r8: the image answers these on the table).
 	for _, stmt := range []string{
 		`SELECT * FROM hrt WHERE pk = 'a' AND sk IN ['x', 1]`,
-		`SELECT * FROM hrt WHERE pk = 'a' AND m = 1 AND n = 'x' AND n = 2`,
+		`SELECT * FROM \"hrt\".\"lkk\" WHERE pk = 'a' AND m = 1 AND n = 'x' AND n = 2`,
 		`SELECT * FROM hrt WHERE pk = 'a' AND sk = 'b'`,
 		`SELECT * FROM hrt WHERE pk = 'a' AND m = 1 AND n IS MISSING`,
 		`SELECT * FROM hrt WHERE pk = 'a' AND size(n) > 'x'`,
+		`SELECT * FROM hrt WHERE pk = 'a' AND m = 1 AND attribute_type(n, 'N')`,
+		`SELECT * FROM hrt WHERE pk = 'a' AND sk = 'b' AND g IN [{'x': 1}, 'y']`,
+		`SELECT * FROM \"hrt\".\"lkk\" WHERE pk = 'a' AND g IN [{'x': 1}, 'y']`,
 	} {
 		s.ok(t, opStatement, `{"Statement":"`+stmt+`"}`)
 	}

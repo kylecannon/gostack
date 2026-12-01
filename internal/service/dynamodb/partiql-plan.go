@@ -252,11 +252,19 @@ func refusedInOrder[T any](
 ) (T, error) {
 	var zero T
 
-	if stmt.Aliased || stmt.TableAliased {
+	if stmt.Aliased || stmt.TableAliased || stmt.Literal != nil {
 		own := ownRefusal(stmt, params)
 		if own != nil {
 			return zero, own
 		}
+	}
+
+	// A literal's refusal follows the statement's own (SQ-248 parity-diff r8:
+	// a parameter's duplicates or empty set, a duplicate projected name, a
+	// SET_ADD's first argument, a table's name) and comes before the table is
+	// looked up.
+	if stmt.Literal != nil {
+		return zero, stmt.Literal
 	}
 
 	v, err := body()
@@ -351,11 +359,7 @@ func selectKeyPaths(stmt *partiql.Statement, e *tableEntry, read table.KeySchema
 			return err
 		}
 
-		e.mu.RLock()
-		defs := e.meta.Attributes
-		e.mu.RUnlock()
-
-		err = checkConditionTypes(selectFilter(stmt.Where, read), defs, r)
+		err = checkConditionTypes(selectFilter(stmt.Where, read), readKeyAttributes(key, read), r)
 		if err != nil {
 			return err
 		}
@@ -423,15 +427,34 @@ func selectFilter(where *partiql.Node, key table.KeySchema) []*partiql.Node {
 	return rest
 }
 
-// checkConditionTypes refuses a SELECT's filter that compares an attribute the
-// table defines with a value of another type. DynamoDB Local takes, from each
-// operator of the filter that is no AND, OR or NOT, the first name of its last
-// path and the values it holds, a later operator on the name replacing an
-// earlier one; then, for each attribute definition in order, it checks the
-// first value's type (SelectStatementProcessor.checkForAndValidatePossibleKeyConditions,
+// readKeyAttributes is the key attributes a SELECT's filter types are checked
+// against, in DynamoDB Local's order (DataPlaneFunction.getKeyAttributes): the
+// table's hash and range, then those of the index it reads that the table's
+// key does not hold. Attributes that only an index the SELECT does not read
+// keys are not checked.
+func readKeyAttributes(key, read table.KeySchema) []table.KeyAttribute {
+	var attrs []table.KeyAttribute
+
+	for _, k := range [...]table.KeySchema{key, read} {
+		for _, a := range [...]table.KeyAttribute{k.Hash, k.Range} {
+			if a.Name != "" && !slices.ContainsFunc(attrs, func(b table.KeyAttribute) bool { return b.Name == a.Name }) {
+				attrs = append(attrs, a)
+			}
+		}
+	}
+
+	return attrs
+}
+
+// checkConditionTypes refuses a SELECT's filter that compares a key attribute
+// (readKeyAttributes) with a value of another type. DynamoDB Local takes, from
+// each operator of the filter that is no AND, OR or NOT, the first name of its
+// last path and the values it holds, a later operator on the name replacing an
+// earlier one; then, for each key attribute in order, it checks the first
+// value's type (SelectStatementProcessor.checkForAndValidatePossibleKeyConditions,
 // SQ-248). IS NULL holds a NULL. An operator with no value, as IS MISSING, makes
 // DynamoDB Local fail with a 500, and is passed over here.
-func checkConditionTypes(filter []*partiql.Node, defs []api.AttributeDefinition, r *render) error {
+func checkConditionTypes(filter []*partiql.Node, attrs []table.KeyAttribute, r *render) error {
 	conds := map[string]*partiql.Node{}
 
 	for _, n := range filter {
@@ -442,12 +465,8 @@ func checkConditionTypes(filter []*partiql.Node, defs []api.AttributeDefinition,
 		return nil
 	}
 
-	for _, d := range defs {
-		if d.AttributeName == nil || d.AttributeType == nil {
-			continue
-		}
-
-		first, ok := conds[*d.AttributeName]
+	for _, d := range attrs {
+		first, ok := conds[d.Name]
 		if !ok || first == nil {
 			continue
 		}
@@ -463,7 +482,7 @@ func checkConditionTypes(filter []*partiql.Node, defs []api.AttributeDefinition,
 			typ = value.Type(&v)
 		}
 
-		if typ != *d.AttributeType {
+		if typ != d.Type {
 			return value.Invalid(msgRangeType)
 		}
 	}

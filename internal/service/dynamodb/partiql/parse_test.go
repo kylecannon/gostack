@@ -150,12 +150,15 @@ func Test_Parse_imageRefusals(t *testing.T) {
 		},
 	}
 
+	// The statement parses and carries the refusal, which its caller answers
+	// after the statement's own checks.
 	for _, tc := range cases {
-		_, err := partiql.Parse(tc.src)
+		s, err := partiql.Parse(tc.src)
+		require.NoError(t, err, tc.src)
 
 		var pe *partiql.Error
 
-		require.ErrorAs(t, err, &pe, tc.src)
+		require.ErrorAs(t, s.Literal, &pe, tc.src)
 		require.Equal(t, tc.want, pe.Message, tc.src)
 	}
 
@@ -164,8 +167,9 @@ func Test_Parse_imageRefusals(t *testing.T) {
 		`INSERT INTO "gen-scratch" VALUE {'pk': ?, 'sk': 1, 's': <<?, 'a'>>}`,
 		`SELECT * FROM "gen" WHERE sk IN [?, 'deep'] AND pk = ?`,
 	} {
-		_, err := partiql.Parse(src)
+		s, err := partiql.Parse(src)
 		require.NoError(t, err, src)
+		require.NoError(t, s.Literal, src)
 	}
 }
 
