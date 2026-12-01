@@ -22,14 +22,12 @@ name: bench-system
 # bench/results are human records and no job reads them: a runner never has
 # the fingerprint of the laptop they were taken on.
 
+# Every pull request starts this workflow, so the pull-request check always
+# reports and main's branch protection can require it. The changes job decides
+# whether the bench runs; a pull request that touches none of its paths skips
+# it, and a skipped job counts as passed.
 on:
   pull_request:
-    paths:
-      - "internal/**"
-      - "cmd/**"
-      - "docker/**"
-      - "bench/**"
-      - "go.mod"
   workflow_dispatch:
     inputs:
       profile:
@@ -56,8 +54,33 @@ defaults:
     shell: bash
 
 jobs:
-  pull-request:
+  changes:
     if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      bench: ${{ steps.files.outputs.bench }}
+    steps:
+      # The paths the bench measures: product code, the images, the bench and
+      # the module.
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
+          if grep -qE '^(internal|cmd|docker|bench)/|^go\.mod$' <<< "$files"; then
+            echo "bench=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "bench=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  pull-request:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.bench == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
