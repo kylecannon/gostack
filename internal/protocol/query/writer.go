@@ -169,8 +169,11 @@ func (w *Writer) escape(s string) {
 // grow makes room for n more bytes. A buffer of up to maxSmallBuffer grows as
 // append grows it. Past that, appending a large body to a full buffer would
 // allocate a copy of everything written so far for each body of a batch, so the
-// room comes from the large-buffer pools in buffers.go instead, and the buffer
-// it replaces is retired.
+// room comes from the large-buffer pools in buffers.go instead. A small buffer
+// it replaces is kept in w.small for the next response of a pooled Writer. A
+// large one it outgrew is dropped, not pooled: pooling it would leave a buffer
+// in every class a response passed through, and only the buffer a response
+// ends in, which putWriter pools, is the size the next such response needs.
 func (w *Writer) grow(n int) {
 	need := len(w.buf) + n
 	if need <= cap(w.buf) || need <= maxSmallBuffer {
@@ -178,21 +181,11 @@ func (w *Writer) grow(n int) {
 	}
 
 	large := append(takeLarge(need), w.buf...)
-	w.retire()
-	w.buf = large
-}
-
-// retire gives up w.buf: a large buffer goes back to its pool, and a small one
-// is kept in w.small for the next response of a pooled Writer. Nothing reads
-// w.buf after this, as Bytes is valid only until the next write.
-func (w *Writer) retire() {
-	if cap(w.buf) > maxSmallBuffer {
-		putLarge(w.buf)
-
-		return
+	if cap(w.buf) <= maxSmallBuffer {
+		w.small = w.buf[:0]
 	}
 
-	w.small = w.buf[:0]
+	w.buf = large
 }
 
 // getWriter takes a Writer from the pool. Its buffer is at most
