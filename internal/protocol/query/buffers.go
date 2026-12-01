@@ -17,16 +17,17 @@ import (
 // the way, or one whose Write failed, is dropped. A new buffer is a quarter
 // larger than what it must hold, and a take gets the smallest held buffer that
 // fits. largeBuffers holds at most maxLargeHeld bytes, about three buffers of
-// 1 MiB responses, and drops every buffer it holds after idleCollections
-// collections in a row with no take or give. A sync.Pool would instead keep
-// one buffer per response in flight at once, and keeps a buffer only in the P
-// that gave it back: at 16 concurrent 1 MiB responses that held about 20 MiB,
-// and raised the peak memory of those cells by a third over no reuse at all.
+// 1 MiB responses, and drops every buffer it holds at the idleCollections-th
+// collection after the last take or give. A sync.Pool would instead keep one
+// buffer per response in flight at once, and keeps a buffer only in the P that
+// gave it back: at 16 concurrent 1 MiB responses that held about 20 MiB, and
+// raised the peak memory of those cells by a third over no reuse at all.
 //
-// It is idleCollections and not one, as in the json protocol's buffers,
-// because a client that sends ten 1 MiB messages between two receives runs
-// about 1.25 collections a cycle, which would empty the set on a quarter of
-// its receives.
+// The json protocol's buffers drop at the 2nd collection after the last take
+// or give. These wait for the 4th because a client that sends ten 1 MiB
+// messages between two receives runs about 1.25 collections a cycle, which at
+// the 2nd would empty the set on about a quarter of its receives. The
+// "Response buffers" entry in docs/architecture.md compares the two sets.
 const (
 	// maxSmallBuffer is the largest buffer a pooled Writer keeps as its own.
 	maxSmallBuffer = 1 << 16

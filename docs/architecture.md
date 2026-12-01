@@ -1410,8 +1410,8 @@ written by hand.
   | --- | --- | --- |
   | Small, in a `sync.Pool` | up to 256 KiB | up to 64 KiB, kept by the pooled `Writer` |
   | Large set cap | 32 MiB, plus the largest buffer given back past 32 MiB | 4 MiB; a buffer past it or under 128 KiB is dropped |
-  | Take | the top of the stack | the smallest held buffer that fits |
-  | Idle drop | at the 2nd collection with no take or give | at the 4th collection with no take or give |
+  | Take | the top of the stack, else the one past 32 MiB, before the body's size is known | the smallest held buffer that fits, once the response outgrows 64 KiB |
+  | Idle drop | at the 2nd collection after the last take or give | at the 4th collection after the last take or give |
   | Not given back | | a buffer the response outgrew, and every buffer of a response whose `Write` failed |
 
   The query set is smaller and slower to drop, for two measured reasons. A
