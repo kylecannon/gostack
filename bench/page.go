@@ -294,15 +294,33 @@ func pairCells(rep report, service string) []pairedCell {
 	return pairs
 }
 
-// opRatio is gostack's p50 of one operation of one cell over LocalStack's.
+// pctPick picks the p50 or the p99 of an operation.
+type pctPick func(opSpread) spread
+
+func p50Of(o opSpread) spread { return o.P50us }
+func p99Of(o opSpread) spread { return o.P99us }
+
+// percentileRatio is gostack's percentile of an operation over LocalStack's. It
+// reports false unless both targets timed the operation and both medians are
+// positive.
+func percentileRatio(pick pctPick, got, want opSpread) (float64, bool) {
+	if got.Count == 0 || want.Count == 0 || !(pick(got).Median > 0 && pick(want).Median > 0) {
+		return 0, false
+	}
+
+	return pick(got).Median / pick(want).Median, true
+}
+
+// opRatio is gostack's percentile of one operation of one cell over LocalStack's.
 type opRatio struct {
 	cell  string
 	op    string
 	ratio float64
 }
 
-// ratios is the p50 ratio of every operation both targets timed in the cell.
-func (p pairedCell) ratios() []opRatio {
+// ratios is the ratio of the picked percentile of every operation both targets
+// timed in the cell.
+func (p pairedCell) ratios(pick pctPick) []opRatio {
 	if p.reference == nil {
 		return nil
 	}
@@ -311,17 +329,18 @@ func (p pairedCell) ratios() []opRatio {
 
 	for _, op := range p.gostack.opNames() {
 		got, want := p.gostack.Ops[op], p.reference.Ops[op]
-		if got.Count == 0 || want.Count == 0 || !(got.P50us.Median > 0 && want.P50us.Median > 0) {
+		ratio, ok := percentileRatio(pick, got, want)
+		if !ok {
 			continue
 		}
 
-		out = append(out, opRatio{p.gostack.ID, op, got.P50us.Median / want.P50us.Median})
+		out = append(out, opRatio{p.gostack.ID, op, ratio})
 	}
 
 	return out
 }
 
-// ratioSummary is the headline of a service: the median of the p50 ratios, and
+// ratioSummary is the headline of a service: the median of the ratios, and
 // the cells at each end.
 type ratioSummary struct {
 	count  int
@@ -332,11 +351,11 @@ type ratioSummary struct {
 
 // summarizeRatios folds the ratios of every paired cell. It reports false when
 // there is none, which is when LocalStack was not measured.
-func summarizeRatios(pairs []pairedCell) (ratioSummary, bool) {
-	var all []opRatio
+func summarizeRatios(pairs []pairedCell, pick pctPick) (ratioSummary, bool) {
+	all := make([]opRatio, 0, len(pairs))
 
 	for _, p := range pairs {
-		all = append(all, p.ratios()...)
+		all = append(all, p.ratios(pick)...)
 	}
 
 	if len(all) == 0 {
@@ -417,7 +436,8 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 		"with each other.\n\n", linkDir)
 	b.WriteString("A reduction is how much lower gostack's p50 latency is than LocalStack's, as a percentage of " +
 		"LocalStack's; a negative reduction means gostack is slower: " +
-		"-100.0% is twice LocalStack's p50 and -900.0% ten times. gostack is the " +
+		"-100.0% is twice LocalStack's p50 and -900.0% ten times. The p99 reduction is computed the same " +
+		"way from the p99 latencies. gostack is the " +
 		"full image; the slim image is in the full reports. Latency is the median over the runs of a cell, in " +
 		"milliseconds. A comparison is one operation of one cell with persistence off and no memory limit, timed " +
 		"on both targets.\n\n")
@@ -463,13 +483,15 @@ func resultLink(linkDir, name string) string { return linkDir + "/" + name + ".m
 // summary writes a row for each service the bench has a workload for.
 func (d pageData) summary(b *strings.Builder) {
 	b.WriteString("## Summary\n\n")
-	b.WriteString("The reduction column is the median of the p50 reductions of the comparisons counted beside it, " +
-		"then the " +
-		"comparison with the largest reduction and the one with the smallest. Peak RSS is the highest peak of any " +
+	b.WriteString("A reduction column is the median of the reductions of the comparisons counted beside it, " +
+		"then the comparison with the largest reduction and the one with the smallest (Best and Worst). The " +
+		"p50 columns use the p50 latencies and the p99 columns the p99 latencies; a comparison with no " +
+		"positive p50 (or p99) on either target is not counted in those columns. Peak RSS is the highest peak of any " +
 		"compared cell.\n\n")
-	b.WriteString("| Service | Result | p50 reduction, median (comparisons) | Best | Worst | " +
+	b.WriteString("| Service | Result | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | " +
+		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | " +
 		"Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |\n")
-	b.WriteString("|---|---|---:|---|---|---:|---:|---:|\n")
+	b.WriteString("|---|---|---:|---|---|---:|---|---|---:|---:|---:|\n")
 
 	for _, service := range d.services {
 		res, ok := d.chosen[service]
@@ -482,15 +504,22 @@ func (d pageData) summary(b *strings.Builder) {
 
 		pairs := pairCells(res.rep, service)
 		typical, best, worst := noValue, noValue, noValue
+		typical99, best99, worst99 := noValue, noValue, noValue
 
-		if sum, found := summarizeRatios(pairs); found {
+		if sum, found := summarizeRatios(pairs, p50Of); found {
 			typical = fmt.Sprintf("%s (%d)", reductionText(sum.median), sum.count)
 			best, worst = reductionCell(sum.best), reductionCell(sum.worst)
 		}
 
+		if sum, found := summarizeRatios(pairs, p99Of); found {
+			typical99 = fmt.Sprintf("%s (%d)", reductionText(sum.median), sum.count)
+			best99, worst99 = reductionCell(sum.best), reductionCell(sum.worst)
+		}
+
 		gostack, reference := peakRSS(pairs)
 
-		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s / %s | %s | %s |\n", service, res.rep.Date, typical, best, worst,
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s / %s | %s | %s |\n",
+			service, res.rep.Date, typical, best, worst, typical99, best99, worst99,
 			mib(uint64(gostack)), mib(uint64(reference)),
 			targetPair(res.rep, startupText), targetPair(res.rep, idleText))
 	}
@@ -502,14 +531,14 @@ const (
 	// summaryColumns is the number of columns of the summary table, and
 	// summaryLeadColumns the ones a service with no result fills: its name and
 	// the words that say so.
-	summaryColumns     = 8
+	summaryColumns     = 11
 	summaryLeadColumns = 2
 )
 
-// reductionText is the p50 ratio of gostack over LocalStack as the percentage
+// reductionText is the p50 or p99 ratio of gostack over LocalStack as the percentage
 // by which gostack is faster, to one decimal. A negative value means gostack is
 // slower; it is written with an ASCII hyphen-minus, and never as -0.0%. A
-// nonzero p50 never reads as 100.0%: it is >99.9%.
+// nonzero latency never reads as 100.0%: it is >99.9%.
 func reductionText(ratio float64) string {
 	text := fmt.Sprintf("%.1f%%", (1-ratio)*percentScale)
 	switch {
@@ -641,8 +670,9 @@ func workloadTable(b *strings.Builder, group []pairedCell) {
 		own[i] = p.gostack
 	}
 
-	b.WriteString("| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | p50 reduction |\n")
-	b.WriteString("|---|---:|---:|---:|---:|---:|---:|\n")
+	b.WriteString("| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | p50 reduction | " +
+		"p99 reduction |\n")
+	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|\n")
 
 	for _, op := range orderedOps(spec.Service, spec.Workload, own) {
 		for _, p := range cells {
@@ -677,13 +707,20 @@ func opRow(b *strings.Builder, op string, p pairedCell) {
 		want = p.reference.Ops[op]
 	}
 
-	reduction := noValue
-	if want.Count > 0 && want.P50us.Median > 0 && got.P50us.Median > 0 {
-		reduction = reductionText(got.P50us.Median / want.P50us.Median)
+	fmt.Fprintf(b, "| %s | %d | %s | %s | %s | %s | %s | %s |\n", op, p.gostack.Spec.Concurrency,
+		latency(got, got.P50us), latency(got, got.P99us), latency(want, want.P50us), latency(want, want.P99us),
+		reductionOf(p50Of, got, want), reductionOf(p99Of, got, want))
+}
+
+// reductionOf is the reduction of the picked percentile, or the no-value mark
+// when either target has no positive median to compare.
+func reductionOf(pick pctPick, got, want opSpread) string {
+	ratio, ok := percentileRatio(pick, got, want)
+	if !ok {
+		return noValue
 	}
 
-	fmt.Fprintf(b, "| %s | %d | %s | %s | %s | %s | %s |\n", op, p.gostack.Spec.Concurrency,
-		latency(got, got.P50us), latency(got, got.P99us), latency(want, want.P50us), latency(want, want.P99us), reduction)
+	return reductionText(ratio)
 }
 
 // latency is a latency of an operation in milliseconds, or n/a when the
