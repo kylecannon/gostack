@@ -44,7 +44,8 @@ const (
 // since the last take or give. paused stops the collections from dropping
 // buffers, for tests that call dropIdle themselves. armed is whether a
 // collection will run sweepLarge: it is while bufs holds a buffer, so that a
-// server with nothing held runs no cleanup at each collection.
+// server with nothing held runs no cleanup at each collection. sweeps counts
+// the collections that ran sweepLarge, for the tests to see that it stopped.
 var largeBuffers struct {
 	mu     sync.Mutex
 	bufs   [][]byte
@@ -52,6 +53,7 @@ var largeBuffers struct {
 	idle   int
 	paused bool
 	armed  bool
+	sweeps int
 }
 
 // takeLarge returns an empty buffer that holds at least need bytes: the
@@ -123,33 +125,44 @@ func armSweep() {
 	runtime.AddCleanup(&gcMark{}, sweepLarge, struct{}{})
 }
 
-// sweepLarge runs sweep, then waits for the next collection while largeBuffers
-// still holds a buffer. With none held it stops, and the next kept buffer arms
-// it again: each armed collection allocates the next gcMark, which in a
-// process that once gave a buffer back would otherwise go on for its life.
+// sweepLarge is the sweep a collection runs. It waits for the next collection
+// while largeBuffers still holds a buffer. With none held it stops, and the
+// next kept buffer arms it again: each armed collection allocates the next
+// gcMark, which in a process that once gave a buffer back would otherwise go
+// on for its life. It disarms in the same critical section that finds the set
+// empty, so a putLarge either sees it armed and the buffer it adds keeps it
+// so, or sees it disarmed and arms it.
 func sweepLarge(struct{}) {
-	if sweep() {
-		armSweep()
-	}
-}
-
-// sweep runs dropIdle for a collection, unless largeBuffers is paused, and
-// reports whether it still holds a buffer. When it holds none it is disarmed
-// in the same critical section, so a putLarge either sees it armed and the
-// buffer it adds keeps it so, or sees it disarmed and arms it.
-func sweep() (again bool) {
 	largeBuffers.mu.Lock()
 
-	if !largeBuffers.paused {
-		dropIdleLocked()
-	}
+	largeBuffers.sweeps++
+	sweepLocked()
 
-	again = len(largeBuffers.bufs) > 0
+	again := len(largeBuffers.bufs) > 0
 	largeBuffers.armed = again
 
 	largeBuffers.mu.Unlock()
 
-	return again
+	if again {
+		armSweep()
+	}
+}
+
+// sweep does what a collection does to largeBuffers, for a test that stands
+// in for one. It leaves armed and sweeps alone: only sweepLarge, which a
+// collection runs, may disarm, or a call while a sweep is pending would let
+// the next kept buffer start a second.
+func sweep() {
+	largeBuffers.mu.Lock()
+	sweepLocked()
+	largeBuffers.mu.Unlock()
+}
+
+// sweepLocked runs dropIdle for a collection, unless largeBuffers is paused.
+func sweepLocked() {
+	if !largeBuffers.paused {
+		dropIdleLocked()
+	}
 }
 
 // dropIdle counts a collection, and drops the buffers held once

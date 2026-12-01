@@ -230,10 +230,19 @@ func armedLarge() bool {
 	return largeBuffers.armed
 }
 
+// sweepsLarge is how many collections have run sweepLarge.
+func sweepsLarge() int {
+	largeBuffers.mu.Lock()
+	defer largeBuffers.mu.Unlock()
+
+	return largeBuffers.sweeps
+}
+
 // Once the collections have emptied the set, they stop running its sweep: a
 // sweep armed for good would allocate at every collection of a server that
-// gave a buffer back once. The next kept give arms it again, and the
-// collections drop that buffer too.
+// gave a buffer back once. Further collections run no sweep at all, whatever
+// armed says. The next kept give arms it again, and the collections drop that
+// buffer too.
 //
 //nolint:paralleltest // shares largeBuffers
 func Test_sweep_disarmsWhenEmptyAndRearmsOnAKeptGive(t *testing.T) {
@@ -255,6 +264,14 @@ func Test_sweep_disarmsWhenEmptyAndRearmsOnAKeptGive(t *testing.T) {
 
 			return len(caps) == 0 && !armedLarge()
 		}, 10*time.Second, 10*time.Millisecond, "round %d: the sweep stayed armed with nothing held", round)
+
+		sweeps := sweepsLarge()
+
+		assert.Never(t, func() bool {
+			runtime.GC()
+
+			return sweepsLarge() != sweeps
+		}, 200*time.Millisecond, 10*time.Millisecond, "round %d: a collection ran the sweep with nothing held", round)
 	}
 
 	putLarge(make([]byte, 0, minLargeBuffer-1))
