@@ -1,7 +1,6 @@
 package dynamodb
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strconv"
@@ -41,7 +40,7 @@ func (p *Provider) Scan(ctx context.Context, in *api.ScanInput) (*api.ScanOutput
 
 	pg, err := r.read(func(visit func(string, value.Packed) bool) error {
 		if r.segments > 0 {
-			return e.data.ScanSegment(indexName(r.index), r.start, r.segFirst, visit)
+			return e.data.ScanSegment(indexName(r.index), r.start, r.seg.first, visit)
 		}
 
 		return e.data.Scan(indexName(r.index), r.start, visit)
@@ -184,16 +183,16 @@ func (r *reader) checkSegmentStart() error {
 		return nil
 	}
 
-	r.segFirst, r.segLast = table.SegmentBounds(r.segment, r.segments)
-	r.segName[0] = r.tableKey.Hash.Name
+	s := &scanSegment{name: [1]string{r.tableKey.Hash.Name}}
+	s.first, s.last = table.SegmentBounds(r.segment, r.segments)
+	r.seg = s
 
 	hv, ok := r.start[r.tableKey.Hash.Name]
 	if !ok {
 		return nil
 	}
 
-	d := table.HashDigest(value.KeyString(&hv))
-	if bytes.Compare(d[:], r.segFirst[:]) < 0 || bytes.Compare(d[:], r.segLast[:]) > 0 {
+	if digestPlace(table.HashDigest(value.KeyString(&hv)), s.first, s.last) != 0 {
 		return value.Invalid(msgSegmentStart)
 	}
 

@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -67,16 +68,22 @@ func digestOrder(keys iter.Seq[string], n int) []string {
 
 // searchHash returns the position of the first key of order, which is in Scan
 // order, not before hash.
+//
+// It compares the strings with operators under sort.Search: the target of
+// slices.BinarySearchFunc and the arguments of strings.Compare leak, which
+// moves the caller's hash, built on its stack by value.KeyString, to the heap
+// on every paged Scan.
 func searchHash(order []string, hash string) int {
 	d := HashDigest(hash)
 
-	first, _ := slices.BinarySearchFunc(order, hash, func(k, _ string) int {
-		dk := HashDigest(k)
+	return sort.Search(len(order), func(i int) bool {
+		dk := HashDigest(order[i])
+		if c := bytes.Compare(dk[:], d[:]); c != 0 {
+			return c > 0
+		}
 
-		return cmp.Or(bytes.Compare(dk[:], d[:]), strings.Compare(k, hash))
+		return order[i] >= hash
 	})
-
-	return first
 }
 
 // valueKey is the bytes DynamoDB Local orders a global index's partitions by,
@@ -122,15 +129,18 @@ func valueOrder(keys iter.Seq[string], n int) []string {
 }
 
 // searchValue returns the position of the first key of order, which is a
-// global index's Scan order, not before hash.
+// global index's Scan order, not before hash. It uses sort.Search for the
+// reason searchHash does.
 func searchValue(order []string, hash string) int {
 	v := valueKey(hash)
 
-	first, _ := slices.BinarySearchFunc(order, hash, func(k, _ string) int {
-		return cmp.Or(strings.Compare(valueKey(k), v), strings.Compare(k, hash))
-	})
+	return sort.Search(len(order), func(i int) bool {
+		if vk := valueKey(order[i]); vk != v {
+			return vk > v
+		}
 
-	return first
+		return order[i] >= hash
+	})
 }
 
 // searchDigest returns the position of the first key of order, which is in

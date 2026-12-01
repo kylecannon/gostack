@@ -63,15 +63,9 @@ type reader struct {
 	// segment and segments split a parallel Scan; segments is 0 otherwise.
 	segment, segments uint32
 
-	// segFirst and segLast are the segment's first and last Digest
-	// (table.SegmentBounds); segHash and segPlace cache the last partition's
-	// place against them, so each partition's digest is computed once.
-	// segName holds the table's hash key name, which places a global index's
-	// items.
-	segFirst, segLast table.Digest
-	segHash           string
-	segPlace          int
-	segName           [1]string
+	// seg is the parallel Scan's segment, nil for any other read, so a read
+	// that is not a parallel Scan carries one pointer for it.
+	seg *scanSegment
 
 	// legacy is a Query's checked KeyConditions and QueryFilter, nil for one
 	// that gives a KeyConditionExpression.
@@ -423,25 +417,39 @@ func (r *reader) keyNames() []string {
 // so there each stored item is placed on its own, -1 out of the segment and 0
 // in it.
 func (r *reader) segmentPlace(hash string, stored value.Packed) int {
-	if r.index != nil && r.index.Global {
-		key := stored.Attrs(r.segName[:])
-		hv := key[r.segName[0]]
+	s := r.seg
 
-		if digestPlace(table.HashDigest(value.KeyString(&hv)), r.segFirst, r.segLast) != 0 {
+	if r.index != nil && r.index.Global {
+		key := stored.Attrs(s.name[:])
+		hv := key[s.name[0]]
+
+		if digestPlace(table.HashDigest(value.KeyString(&hv)), s.first, s.last) != 0 {
 			return -1
 		}
 
 		return 0
 	}
 
-	if hash == r.segHash && r.segHash != "" {
-		return r.segPlace
+	if hash == s.hash && s.hash != "" {
+		return s.place
 	}
 
-	place := digestPlace(table.HashDigest(hash), r.segFirst, r.segLast)
-	r.segHash, r.segPlace = hash, place
+	place := digestPlace(table.HashDigest(hash), s.first, s.last)
+	s.hash, s.place = hash, place
 
 	return place
+}
+
+// scanSegment is a parallel Scan's segment. first and last are its first
+// and last Digest (table.SegmentBounds); hash and place cache the last
+// partition's place against them, so each partition's digest is computed
+// once. name holds the table's hash key name, which places a global index's
+// items.
+type scanSegment struct {
+	first, last table.Digest
+	hash        string
+	place       int
+	name        [1]string
 }
 
 // digestPlace places d against the digests first to last: -1 before, 0 in, 1
