@@ -181,7 +181,9 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   replays it.
 - **Known differences.** `parity/diff/known/<service>.yaml` holds four forms
   of entry, each with a reason: `aws-documented` (with the document),
-  `localstack-crash`, `unbuilt`, or `localstack-flaky` (pattern entries only).
+  `localstack-crash`, `unbuilt`, `localstack-flaky` (pattern entries only), or
+  `localstack-unverified` (with a note naming the case and the probe of the
+  image that did not settle LocalStack's order of refusals).
   A difference with none of those reasons is a gostack bug and is fixed, not
   listed.
   - A call entry (`id: <case>#<call>`) is pinned to the call's operation and

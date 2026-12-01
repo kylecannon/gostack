@@ -28,6 +28,10 @@ const (
 	// that changes from one LocalStack process to the next. Only a pattern
 	// entry carries it.
 	reasonLocalStackFlaky = "localstack-flaky"
+	// reasonLocalStackUnverified: LocalStack names another of the refusals a
+	// request earns, in an order no AWS document gives and a bounded probe of
+	// the image did not settle. The entry's note names the case and the probe.
+	reasonLocalStackUnverified = "localstack-unverified"
 	// reasonUnbuilt: gostack does not implement the operation or option yet.
 	reasonUnbuilt = "unbuilt"
 )
@@ -192,7 +196,9 @@ func parseKnown(svc string, data []byte) ([]*Known, error) {
 
 var errKnownEntry = errors.New("invalid known entry")
 
-var reasons = []string{reasonAWSDocumented, reasonLocalStackCrash, reasonLocalStackFlaky, reasonUnbuilt}
+var reasons = []string{
+	reasonAWSDocumented, reasonLocalStackCrash, reasonLocalStackFlaky, reasonLocalStackUnverified, reasonUnbuilt,
+}
 
 // checkKnown checks one entry's form and reason, and compiles its pattern.
 func checkKnown(e *Known) error {
@@ -210,8 +216,9 @@ func checkKnown(e *Known) error {
 	case e.Reason == reasonAWSDocumented && e.Document == "":
 		return fmt.Errorf("%w: reason %s needs a document", errKnownEntry, e.Reason)
 	case !slices.Contains(reasons, e.Reason):
-		return fmt.Errorf("%w: reason %q is not %s, %s, %s or %s", errKnownEntry,
-			e.Reason, reasonAWSDocumented, reasonLocalStackCrash, reasonLocalStackFlaky, reasonUnbuilt)
+		return fmt.Errorf("%w: reason %q is not one of %s", errKnownEntry, e.Reason, strings.Join(reasons, ", "))
+	case e.Reason == reasonLocalStackUnverified && e.Note == "":
+		return fmt.Errorf("%w: reason %s needs a note naming the case and the probe", errKnownEntry, e.Reason)
 	case (e.Reason == reasonLocalStackFlaky) != (e.Pattern != ""):
 		return fmt.Errorf("%w: reason %s goes with a pattern entry, and only it", errKnownEntry, reasonLocalStackFlaky)
 	}
