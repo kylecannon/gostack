@@ -99,13 +99,49 @@ func writeAppended(w http.ResponseWriter, requestID, version string, a Appender)
 }
 
 func writeOK(w http.ResponseWriter, requestID, version string, body []byte) {
+	n := okHeaders
+	crc := wantsCRC32(w)
+
+	if crc {
+		n++
+	}
+
+	vals := make([]string, n)
+	vals[0] = jsonContentType(version)
+	vals[1] = requestID
+
 	h := w.Header()
-	h["Content-Type"] = []string{"application/x-amz-json-" + version}
-	h["x-amzn-RequestId"] = []string{requestID}
-	setCRC32(w, h, body)
+	h["Content-Type"] = vals[0:1:1]
+	h["x-amzn-RequestId"] = vals[1:2:2]
+
+	if crc {
+		setCRC32(h, vals[2:3:3], body)
+	}
 
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+// The header values a response sets from one backing array, so they cost one
+// allocation, plus one for X-Amz-Crc32 when asked. Each header gets a slice of
+// it whose capacity is its own length, so an append to one copies instead of
+// writing over the next.
+const (
+	okHeaders    = 2 // Content-Type, x-amzn-RequestId
+	errorHeaders = 3 // Content-Type, X-Amzn-Errortype, x-amzn-RequestId
+)
+
+// jsonContentType is application/x-amz-json-<version>, built only for a
+// version other than the two the protocol has.
+func jsonContentType(version string) string {
+	switch version {
+	case "1.0":
+		return defaultContentType
+	case "1.1":
+		return "application/x-amz-json-1.1"
+	default:
+		return "application/x-amz-json-" + version
+	}
 }
 
 // WriteRestResponse writes a rest-json response with the given status. Members
@@ -173,16 +209,30 @@ func WriteError(w http.ResponseWriter, r *http.Request, requestID string, err *a
 		contentType = defaultContentType
 	}
 
+	n := errorHeaders
+	crc := wantsCRC32(w)
+
+	if crc {
+		n++
+	}
+
+	vals := make([]string, n)
+	vals[0] = contentType
+	vals[1] = err.Code
+	vals[2] = requestID
+
 	h := w.Header()
-	h["Content-Type"] = []string{contentType}
-	h["X-Amzn-Errortype"] = []string{err.Code}
-	h["x-amzn-RequestId"] = []string{requestID}
+	h["Content-Type"] = vals[0:1:1]
+	h["X-Amzn-Errortype"] = vals[1:2:2]
+	h["x-amzn-RequestId"] = vals[2:3:3]
 
 	if err.QueryCode != "" {
 		h["x-amzn-query-error"] = []string{err.QueryCode + ";Sender"}
 	}
 
-	setCRC32(w, h, body)
+	if crc {
+		setCRC32(h, vals[3:4:4], body)
+	}
 
 	w.WriteHeader(status)
 	_, _ = w.Write(body)

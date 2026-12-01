@@ -4,6 +4,7 @@ import (
 	"hash/crc32"
 	"net/http"
 	"strconv"
+	"sync"
 )
 
 // crcHeader carries the CRC32 (IEEE) of the response body, in decimal, as
@@ -17,18 +18,35 @@ type crcWriter struct {
 }
 
 // Unwrap lets http.ResponseController reach the writer underneath.
-func (c crcWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+func (c *crcWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
-// WithCRC32 returns w marked so that WriteResponse and WriteError send the
-// X-Amz-Crc32 header over the body they write. A service whose clients expect
-// it, DynamoDB, wraps its writer once where its requests arrive.
-func WithCRC32(w http.ResponseWriter) http.ResponseWriter {
-	return crcWriter{w}
+// crcWriters reuses the marks, so a response pays no allocation for its own.
+var crcWriters = sync.Pool{New: func() any { return new(crcWriter) }}
+
+// ServeCRC32 calls serve with w marked so that WriteResponse and WriteError
+// send the X-Amz-Crc32 header over the body they write. A service whose
+// clients expect it, DynamoDB, serves its requests through it. The marked
+// writer is reused once serve returns, so serve must not keep it.
+func ServeCRC32(w http.ResponseWriter, serve func(http.ResponseWriter)) {
+	c, _ := crcWriters.Get().(*crcWriter)
+	c.ResponseWriter = w
+
+	serve(c)
+
+	c.ResponseWriter = nil
+	crcWriters.Put(c)
 }
 
-// setCRC32 sets crcHeader in h to body's checksum when w asks for it.
-func setCRC32(w http.ResponseWriter, h http.Header, body []byte) {
-	if _, ok := w.(crcWriter); ok {
-		h[crcHeader] = []string{strconv.FormatUint(uint64(crc32.ChecksumIEEE(body)), 10)}
-	}
+// wantsCRC32 reports whether w was marked by ServeCRC32.
+func wantsCRC32(w http.ResponseWriter) bool {
+	_, ok := w.(*crcWriter)
+
+	return ok
+}
+
+// setCRC32 sets crcHeader in h to body's checksum, in slot: a one-value slice
+// of the response's header values, so the header costs no slice of its own.
+func setCRC32(h http.Header, slot []string, body []byte) {
+	slot[0] = strconv.FormatUint(uint64(crc32.ChecksumIEEE(body)), 10)
+	h[crcHeader] = slot
 }

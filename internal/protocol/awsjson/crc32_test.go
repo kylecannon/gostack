@@ -19,7 +19,7 @@ const crcHeader = "X-Amz-Crc32"
 
 // Test_withCRC32 checks the X-Amz-Crc32 header: the decimal CRC32 (IEEE) of
 // the exact body written, on a result and on an error, only for a writer
-// marked with WithCRC32.
+// marked by ServeCRC32.
 func Test_withCRC32(t *testing.T) {
 	out := &sqs.ReceiveMessageOutput{Messages: []sqs.Message{benchMessage(0)}}
 	fail := &awserr.Error{Code: "ValidationException", Message: "bad", StatusCode: http.StatusBadRequest}
@@ -38,7 +38,7 @@ func Test_withCRC32(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			tt.write(awsjson.WithCRC32(rec))
+			awsjson.ServeCRC32(rec, tt.write)
 
 			require.NotEmpty(t, rec.Body.Bytes())
 			assert.Equal(t, strconv.FormatUint(uint64(crc32.ChecksumIEEE(rec.Body.Bytes())), 10),
@@ -51,9 +51,11 @@ func Test_withCRC32(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	u, ok := awsjson.WithCRC32(rec).(interface{ Unwrap() http.ResponseWriter })
-	require.True(t, ok, "http.ResponseController reaches the writer underneath")
-	assert.Same(t, rec, u.Unwrap())
+	awsjson.ServeCRC32(rec, func(w http.ResponseWriter) {
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		require.True(t, ok, "http.ResponseController reaches the writer underneath")
+		assert.Same(t, rec, u.Unwrap())
+	})
 }
 
 // discard is a ResponseWriter that keeps nothing, so a benchmark measures
@@ -65,7 +67,8 @@ func (*discard) WriteHeader(int)             {}
 func (*discard) Write(p []byte) (int, error) { return len(p), nil }
 
 // BenchmarkWriteResponse measures a 200 response with and without the
-// X-Amz-Crc32 header. Compare crc=on against crc=off with benchstat:
+// X-Amz-Crc32 header, marking the writer per response as DynamoDB does.
+// Compare crc=on against crc=off with benchstat:
 //
 //	go test -run '^$' -bench 'WriteResponse' -count 6 ./internal/protocol/awsjson
 func BenchmarkWriteResponse(b *testing.B) {
@@ -93,15 +96,16 @@ func BenchmarkWriteResponse(b *testing.B) {
 				b.ReportAllocs()
 
 				d := &discard{h: http.Header{}}
-				w := http.ResponseWriter(d)
-
-				if crc {
-					w = awsjson.WithCRC32(d)
-				}
+				write := func(w http.ResponseWriter) { awsjson.WriteResponse(w, "id", "1.0", f.out) }
 
 				for b.Loop() {
 					clear(d.h)
-					awsjson.WriteResponse(w, "id", "1.0", f.out)
+
+					if crc {
+						awsjson.ServeCRC32(d, write)
+					} else {
+						write(d)
+					}
 				}
 			})
 		}
