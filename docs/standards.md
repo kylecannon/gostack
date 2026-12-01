@@ -250,7 +250,9 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   merges; the depth ticket's scope is the run's ranked list of new
   differences. It exits 1 on a difference `parity/diff/known/<svc>.yaml` does
   not cover (unlisted, or listed with another operation or another pin of
-  gostack's answer) and on a listed call that covers no difference, and 2 when
+  gostack's answer) and on an entry that covers no difference in a run where
+  it could have (a call entry whose case ran, a header entry whose service
+  ran, a pattern entry under whose `cases` a case ran), and 2 when
   the run is not a comparison. Its unit tests, which run it against two
   in-process gostack servers, are part of `make test`. A nightly workflow is not
   set up yet.

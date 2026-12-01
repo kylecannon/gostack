@@ -322,8 +322,9 @@ func (t *target) close(ctx context.Context) {
 // newSide builds the clients of one endpoint from one aws.Config, which
 // every service's client shares. The SDK's own input validation is removed,
 // so an invalid request reaches the server and the two servers' answers are
-// what is compared, and retries are off, so every answer is the first. The
-// transport keeps a copy of each response for the wire comparison.
+// what is compared, and retries are off, so every answer is the first. A
+// request body goes out with its members sorted (sortedBody). The transport
+// keeps a copy of each response for the wire comparison.
 func newSide(label, endpoint string) *side {
 	// The default transport keeps two idle connections per host. With more
 	// workers than that, each call past the second dials anew and the closed
@@ -346,7 +347,7 @@ func newSide(label, endpoint string) *side {
 		BaseEndpoint:     aws.String(endpoint),
 		HTTPClient:       &http.Client{Timeout: callTimeout, Transport: capturing{next: transport}},
 		RetryMaxAttempts: 1,
-		APIOptions:       []func(*middleware.Stack) error{noValidation},
+		APIOptions:       []func(*middleware.Stack) error{noValidation, addSortedBody},
 	}
 
 	return &side{label: label, endpoint: endpoint, ddb: dynamodb.NewFromConfig(cfg)}
@@ -520,7 +521,7 @@ func summarize(w io.Writer, info runInfo, v *verdict, dir string) {
 	}
 
 	for _, k := range v.Stale {
-		_, _ = fmt.Fprintf(w, "stale: %s (%s): %s\n", k.ID, k.Reason, k.Why)
+		_, _ = fmt.Fprintf(w, "stale: %s (%s): %s\n", k.name(), k.Reason, k.Why)
 	}
 
 	_, _ = fmt.Fprintf(w, "parity-diff: report %s\n", filepath.Join(dir, "report.md"))

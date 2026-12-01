@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"io"
 	"maps"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/gateway"
@@ -245,17 +247,19 @@ func Test_generators(t *testing.T) {
 
 func Test_judge(t *testing.T) {
 	const (
-		idA  = "x/a#1"
-		idE  = "x/e#1"
-		pin  = "ok 0123456789ab"
-		op   = "PutItem"
-		pin2 = "ValidationException ba9876543210"
+		caseA = "x/a"
+		idA   = caseA + "#1"
+		idE   = "x/e#1"
+		pin   = "ok 0123456789ab"
+		op    = "PutItem"
+		pin2  = "ValidationException ba9876543210"
 	)
 
+	body := []string{".Output.Count"}
 	diffs := []Difference{
-		{ID: idA, Case: "x/a", Op: op, Pin: pin},
-		{ID: "x/b#2", Case: "x/b", Op: op, Pin: pin},
-		{ID: idE, Case: "x/e", Op: op, Pin: pin2},
+		{ID: idA, Case: caseA, Op: op, Pin: pin, Paths: body},
+		{ID: "x/b#2", Case: "x/b", Op: op, Pin: pin, Paths: body},
+		{ID: idE, Case: "x/e", Op: op, Pin: pin2, Paths: body},
 	}
 	known := map[string]*Known{
 		idA:     {ID: idA, Op: op, A: pin, Reason: reasonUnbuilt},
@@ -264,7 +268,7 @@ func Test_judge(t *testing.T) {
 		idE:     {ID: idE, Op: op, A: pin, Reason: reasonLocalStackCrash},
 	}
 
-	v := judge(diffs, known, map[string]bool{"x/a": true, "x/b": true, "x/c": true, "x/e": true})
+	v := judge(diffs, &knownList{calls: known}, map[string]bool{caseA: true, "x/b": true, "x/c": true, "x/e": true})
 
 	require.Len(t, v.New, 2)
 	assert.Equal(t, "x/b#2", v.New[0].ID)
@@ -283,6 +287,140 @@ func Test_judge(t *testing.T) {
 	assert.False(t, (&verdict{Known: v.Known}).failed())
 }
 
+func Test_judgeShared(t *testing.T) {
+	const (
+		ct     = "Content-Type"
+		json10 = "application/x-amz-json-1.0"
+		flaky  = "attribute_type, operand type: {"
+	)
+
+	known, err := parseKnown("x", []byte("- header: "+crcHeader+"\n  a: absent\n  b: <normalized>\n  reason: unbuilt\n"+
+		"- header: "+ct+"\n  a: "+json10+"\n  b: application/json\n  reason: aws-documented\n  document: d\n"+
+		"- pattern: 'operand type: \\{(.*)\\}$'\n  cases: x/gen/\n  reason: localstack-flaky\n"+
+		"- pattern: 'never (x)'\n  cases: x/gen/\n  reason: localstack-flaky\n"))
+	require.NoError(t, err)
+
+	list := &knownList{calls: map[string]*Known{}, shared: known}
+	answer := func(contentType, crc, msg string) *Answer {
+		w := &wireAnswer{Headers: map[string]any{ct: contentType}}
+		if crc != "" {
+			w.Headers[crcHeader] = crc
+		}
+
+		return &Answer{Error: &APIError{Code: "ValidationException", Message: msg}, Wire: w}
+	}
+	diff := func(id string, a, b *Answer) Difference {
+		name, _, _ := strings.Cut(id, "#")
+		d := Difference{ID: id, Case: name, Op: "Scan", A: a, B: b}
+		d.Paths = diffPaths(toTree(*a), toTree(*b), "", nil)
+
+		return d
+	}
+	ls := func(msg string) *Answer { return answer("application/json", normalized, msg) }
+
+	diffs := []Difference{
+		diff("x/a#1", answer(json10, "", "m"), ls("m")),
+		diff("x/a#2", answer(json10, "", "m"), ls("other")),
+		diff("x/gen/1#1", answer(json10, "", flaky+"A,B,C}"), ls(flaky+"C,A,B}")),
+		diff("x/gen/2#1", answer(json10, "", flaky+"A,B}"), ls(flaky+"A,B,C}")),
+		diff("x/gen/3#1", answer("text/plain", "", "m"), ls("m")),
+		diff("y/a#1", answer(json10, "", "m"), ls("m")),
+	}
+
+	v := judge(diffs, list, map[string]bool{"x/a": true, "x/gen/1": true})
+
+	ids := func(ds []*Difference) []string {
+		out := make([]string, len(ds))
+		for i, d := range ds {
+			out[i] = d.ID
+		}
+
+		return out
+	}
+
+	assert.Equal(t, []string{"x/a#1", "x/gen/1#1"}, ids(v.Known), "both headers covered; members reordered")
+	assert.Equal(t, []string{"x/a#2", "x/gen/2#1", "x/gen/3#1", "y/a#1"}, ids(v.New))
+	assert.Equal(t, []string{".Error.Message"}, v.New[0].Paths,
+		"a header entry covers its header only; the message is still new")
+	assert.Len(t, v.New[0].Covered, 2)
+	assert.Equal(t, []string{".Error.Message"}, v.New[1].Paths, "a missing member is not a reordering")
+	assert.Contains(t, v.New[2].Paths, ".Wire.Headers."+ct, "another Content-Type is not the pinned one")
+	assert.Len(t, v.New[3].Paths, 2, "another service's calls are not covered")
+	require.Len(t, v.Stale, 1, "the pattern that matched nothing is stale; both headers and the other pattern hit")
+	assert.Equal(t, "never (x)", v.Stale[0].Pattern)
+}
+
+// Test_sortedBody checks what the server receives: the same seed sends the
+// same bytes on two runs, with every object's members in name order, and
+// gostack reads every request (the content length and signature follow the
+// rewritten body).
+func Test_sortedBody(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		bodies [][]byte
+	)
+
+	record := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+
+			mu.Lock()
+			bodies = append(bodies, body)
+			mu.Unlock()
+
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			next.ServeHTTP(w, r)
+		})
+	}
+
+	sd := newSide("a", newServer(t, record))
+	c := corpusBuilders[serviceDynamoDB](corpusOptions{generated: 40, seedBase: 1})
+
+	for _, cs := range c.first {
+		newSession(sd, serviceDynamoDB).run(t.Context(), cs)
+	}
+
+	var update []*Case
+
+	for _, cs := range c.all() {
+		if strings.HasPrefix(cs.Name, "dynamodb/gen/update/") {
+			update = append(update, cs)
+		}
+	}
+
+	require.NotEmpty(t, update)
+
+	run := func() [][]byte {
+		mu.Lock()
+		bodies = nil
+		mu.Unlock()
+
+		for _, cs := range update {
+			s := newSession(sd, serviceDynamoDB)
+			for _, call := range s.run(t.Context(), cs) {
+				assert.NotEqual(t, "SerializationException", outcome(&call.Answer), cs.Name)
+			}
+
+			require.NoError(t, s.fatal, cs.Name)
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		return slices.Clone(bodies)
+	}
+
+	first, second := run(), run()
+	require.Equal(t, first, second, "a seed sends the same bytes on every run")
+
+	for _, body := range first {
+		v := jsontext.Value(bytes.Clone(body))
+		require.NoError(t, v.Format(jsontext.ReorderRawObjects(true)))
+		assert.Equal(t, string(v), string(body), "members in name order")
+	}
+}
+
 func Test_pinOf(t *testing.T) {
 	long := func(last string) *Answer {
 		return &Answer{Output: map[string]any{"x": strings.Repeat("a", 2*maxShown) + last}}
@@ -296,7 +434,10 @@ func Test_pinOf(t *testing.T) {
 }
 
 func Test_parseKnown(t *testing.T) {
-	const pins = "  op: PutItem\n  a: ok 0123456789ab\n"
+	const (
+		pins  = "  op: PutItem\n  a: ok 0123456789ab\n"
+		flaky = "  cases: svc/gen/\n  reason: localstack-flaky\n"
+	)
 
 	tests := []struct {
 		name    string
@@ -315,11 +456,26 @@ func Test_parseKnown(t *testing.T) {
 		{name: "id names a call", give: "- id: a\n" + pins + "  reason: unbuilt\n", wantErr: "<case>#<call>"},
 		{name: "unknown field", give: "- id: a#1\n" + pins + "  reason: unbuilt\n  why: x\n", wantErr: "why"},
 		{name: "pinned", give: "- id: a#1\n  reason: unbuilt\n", wantErr: "op and a must pin"},
+		{name: "header", give: "- header: H\n  a: absent\n  b: x\n  reason: unbuilt\n"},
+		{name: "header pins both", give: "- header: H\n  a: x\n  reason: unbuilt\n", wantErr: "a and b must pin"},
+		{
+			name: "header takes no op", give: "- header: H\n  a: x\n  b: y\n  op: PutItem\n  reason: unbuilt\n",
+			wantErr: "no op",
+		},
+		{name: "pattern", give: "- pattern: 'k: \\{(.*)\\}'\n" + flaky},
+		{name: "pattern group", give: "- pattern: 'k: .*'\n" + flaky, wantErr: "capture group"},
+		{
+			name: "pattern cases", give: "- pattern: '(x)'\n  cases: other/\n  reason: localstack-flaky\n",
+			wantErr: "case prefix of svc",
+		},
+		{name: "flaky is a pattern", give: "- id: a#1\n" + pins + "  reason: localstack-flaky\n", wantErr: "pattern entry"},
+		{name: "pattern is flaky", give: "- pattern: '(x)'\n  cases: svc/\n  reason: unbuilt\n", wantErr: "pattern entry"},
+		{name: "one form", give: "- id: a#1\n  header: H\n" + pins + "  reason: unbuilt\n", wantErr: "exactly one"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseKnown([]byte(tt.give))
+			_, err := parseKnown("svc", []byte(tt.give))
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 
@@ -341,10 +497,6 @@ func Test_committedKnown(t *testing.T) {
 			known, err := loadKnown("known", []string{svc})
 			require.NoError(t, err)
 
-			if len(known) == 0 {
-				return
-			}
-
 			c := build(corpusOptions{generated: defaultGenerated, seedBase: 1})
 			byName := map[string]*Case{}
 
@@ -352,13 +504,29 @@ func Test_committedKnown(t *testing.T) {
 				byName[cs.Name] = cs
 			}
 
+			for _, k := range known.shared {
+				switch {
+				case k.Header != "":
+					compared := slices.ContainsFunc(rulesByService[svc].headers, func(h header) bool { return h.name == k.Header })
+					assert.True(t, compared, "%s: the header is not one the rules compare", k.name())
+				default:
+					assert.True(t, slices.ContainsFunc(slices.Collect(maps.Keys(byName)), func(n string) bool {
+						return strings.HasPrefix(n, k.Cases)
+					}), "%s: no case starts with %s", k.name(), k.Cases)
+				}
+			}
+
+			if len(known.calls) == 0 {
+				return
+			}
+
 			sd := newSide("a", newServer(t, nil))
 			for _, cs := range c.first {
 				newSession(sd, svc).run(t.Context(), cs)
 			}
 
-			for _, id := range slices.Sorted(maps.Keys(known)) {
-				k := known[id]
+			for _, id := range slices.Sorted(maps.Keys(known.calls)) {
+				k := known.calls[id]
 				name, index, _ := strings.Cut(id, "#")
 				cs, ok := byName[name]
 				require.True(t, ok, "%s: no case %s", id, name)

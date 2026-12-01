@@ -14,16 +14,19 @@ const maxPaths = 12
 // Difference is one call whose answers differ, or a call one side made and
 // the other did not.
 type Difference struct {
-	ID      string   `json:"id"`
-	Case    string   `json:"case"`
-	Seed    uint64   `json:"seed,omitzero"`
-	Index   int      `json:"index"`
-	Op      string   `json:"op"`
-	Phase   string   `json:"phase"`
-	Request any      `json:"request,omitzero"`
-	A       *Answer  `json:"a,omitzero"`
-	B       *Answer  `json:"b,omitzero"`
+	ID      string  `json:"id"`
+	Case    string  `json:"case"`
+	Seed    uint64  `json:"seed,omitzero"`
+	Index   int     `json:"index"`
+	Op      string  `json:"op"`
+	Phase   string  `json:"phase"`
+	Request any     `json:"request,omitzero"`
+	A       *Answer `json:"a,omitzero"`
+	B       *Answer `json:"b,omitzero"`
+	// Paths are where the answers differ that no header or pattern entry
+	// covers; Covered are the ones such an entry covers, with its reason.
 	Paths   []string `json:"paths"`
+	Covered []string `json:"covered,omitzero"`
 	// Pin is side a's answer as a known entry names it (pinOf).
 	Pin string `json:"pin"`
 	// Known is the known-differences entry that lists it, if any.

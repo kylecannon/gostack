@@ -19,8 +19,13 @@ const shownPerSignature = 5
 // that differs, and each side's outcome (ok or the error code).
 func signature(d *Difference) string {
 	path := ""
-	if len(d.Paths) > 0 {
+
+	switch {
+	case len(d.Paths) > 0:
 		path = d.Paths[0]
+	case len(d.Covered) > 0:
+		path = d.Covered[0]
+	default:
 	}
 
 	return fmt.Sprintf("%s | %s | a %s, b %s", d.Op, path, outcome(d.A), outcome(d.B))
@@ -85,9 +90,9 @@ func writeReport(w io.Writer, info runInfo, v *verdict) error {
 	if len(v.Stale) > 0 {
 		fmt.Fprint(&b, "## Stale known entries\n\nListed as known, but covering no difference: remove or re-pin them.\n\n")
 
-		byID := func(a, b *staleEntry) int { return cmp.Compare(a.ID, b.ID) }
-		for _, k := range slices.SortedFunc(slices.Values(v.Stale), byID) {
-			fmt.Fprintf(&b, "- `%s` (%s): %s\n", k.ID, k.Reason, k.Why)
+		byName := func(a, b *staleEntry) int { return cmp.Compare(a.name(), b.name()) }
+		for _, k := range slices.SortedFunc(slices.Values(v.Stale), byName) {
+			fmt.Fprintf(&b, "- `%s` (%s): %s\n", k.name(), k.Reason, k.Why)
 		}
 
 		b.WriteString("\n")
@@ -212,7 +217,13 @@ func writeDifference(b *strings.Builder, d *Difference) {
 		fmt.Fprintf(b, ", listed with another pin: op %s, a `%s`", d.Mismatch.Op, d.Mismatch.A)
 	}
 
-	fmt.Fprintf(b, "\n  - differs at: %s\n  - pin: op `%s`, a `%s`\n", strings.Join(d.Paths, "; "), d.Op, d.Pin)
+	fmt.Fprintf(b, "\n  - differs at: %s\n", strings.Join(d.Paths, "; "))
+
+	if len(d.Covered) > 0 {
+		fmt.Fprintf(b, "  - covered by a header or pattern entry: %s\n", strings.Join(d.Covered, "; "))
+	}
+
+	fmt.Fprintf(b, "  - pin: op `%s`, a `%s`\n", d.Op, d.Pin)
 	fmt.Fprintf(b, "  - request: `%s`\n  - a: `%s`\n  - b: `%s`\n\n", compact(d.Request), compact(d.A), compact(d.B))
 }
 
