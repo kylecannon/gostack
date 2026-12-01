@@ -276,11 +276,15 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   before the job fails (Benchmarks, "One rerun before failing"). It compares
   only the packages whose test binary changed, in shards of one job each, and
   passes without comparing when none did (Benchmarks, "Micro benchmarks").
-- **System bench regression** (`bench-system.yml`) runs `bench compare`: a pull
-  request's head against its base on the quick profile, and a scheduled or
-  manual run against the previous passing run on main with the same profile
-  and host fingerprint, which is kept as a workflow artifact. Its latency and
-  throughput limits are tiered the same way (Benchmarks, "Gate tiers").
+- **System bench regression** runs `bench compare`: a pull request's head
+  against its base on the quick profile (`bench-system-pr.yml`), and a
+  scheduled or manual run against the previous passing run on main with the
+  same profile and host fingerprint, which is kept as a workflow artifact
+  (`bench-system.yml`). Both runs' latency and throughput limits are tiered
+  the same way (Benchmarks, "Gate tiers"). The pull request job runs on every
+  pull request and skips the bench when no file under `internal/`, `cmd/`,
+  `api/`, `docker/` or `bench/` changed, nor `go.mod`, `go.sum`, `Makefile`,
+  `.dockerignore` or `bench-system-pr.yml`.
 - **Slower than LocalStack** is not a CI gate. A runner does not run LocalStack
   next to gostack, and a comparison of numbers taken on two hosts measures the
   hosts. The p50 and p99 reductions are shown in `docs/benchmarks.md`, from a run that
