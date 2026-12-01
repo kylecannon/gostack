@@ -54,6 +54,16 @@ type server struct {
 func newServer(t *testing.T) *server {
 	t.Helper()
 
+	s, _ := newServerWithProvider(t)
+
+	return s
+}
+
+// newServerWithProvider is newServer and the provider behind it, for a test
+// that snapshots and restores it.
+func newServerWithProvider(t *testing.T) (*server, *s3.Provider) {
+	t.Helper()
+
 	provider := s3.New(func() s3.Settings { return s3.Settings{LocalstackHost: localstackHost} },
 		blob.NewEphemeral(t.TempDir()))
 	t.Cleanup(func() { provider.Close(context.WithoutCancel(t.Context())) })
@@ -69,7 +79,7 @@ func newServer(t *testing.T) *server {
 	srv := httptest.NewServer(gw.Handler())
 	t.Cleanup(srv.Close)
 
-	return &server{t: t, url: srv.URL}
+	return &server{t: t, url: srv.URL}, provider
 }
 
 // call is one request: signed for S3 in region unless region is empty, sent to

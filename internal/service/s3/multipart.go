@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"hash/crc64"
 	"io"
 	"slices"
 	"strconv"
@@ -81,6 +82,27 @@ type Part struct {
 	// ChecksumAlgorithm is the algorithm of ChecksumValue, "" when the part
 	// was sent without one.
 	ChecksumAlgorithm string
+	// BodyCRC64NVME is the CRC64NVME of the part's body when the part was sent
+	// without a checksum, "" for a part stored before it was kept. A part whose
+	// own algorithm is CRC64NVME keeps it in ChecksumValue. Completion combines
+	// these into the object's checksum instead of hashing the body again. It is not
+	// persisted: a restored part is hashed at completion, so the stored form
+	// reads as it did.
+	BodyCRC64NVME string `json:"-"`
+}
+
+// crc64nvme is the CRC64NVME of the part's body in its wire form, "" when it
+// was not kept.
+func (p *Part) crc64nvme() string {
+	if p.ChecksumAlgorithm == algorithmCRC64NVME {
+		return p.ChecksumValue
+	}
+
+	if p.ChecksumAlgorithm == "" {
+		return p.BodyCRC64NVME
+	}
+
+	return ""
 }
 
 // ObjectPart is where one part of a completed multipart object lies in its
@@ -481,6 +503,9 @@ func partOf(number int32, written *Version) *Part {
 	if written.ChecksumAlgorithm != "" {
 		part.ChecksumAlgorithm = written.ChecksumAlgorithm
 		part.ChecksumValue = written.ChecksumValue
+	} else {
+		// writeBody hashed the body with CRC64NVME, the default.
+		part.BodyCRC64NVME = written.ChecksumValue
 	}
 
 	return part
@@ -531,6 +556,49 @@ func copyBlobs(w io.Writer, readers []io.ReadSeekCloser) error {
 	}
 
 	return nil
+}
+
+// copyBlobsCRC64NVME is copyBlobs for a full-object CRC64NVME: it returns the
+// CRC of the whole body, combined from the CRC each part kept. A part without
+// one is hashed as it is copied, so the answer is the same either way.
+func copyBlobsCRC64NVME(w io.Writer, readers []io.ReadSeekCloser, parts []*Part) (uint64, error) {
+	defer func() {
+		for _, r := range readers {
+			_ = r.Close()
+		}
+	}()
+
+	var total uint64
+
+	for i, r := range readers {
+		var (
+			crc uint64
+			n   int64
+			err error
+		)
+
+		stored, ok := decodeCRC64(parts[i].crc64nvme())
+		if ok {
+			n, err = io.Copy(w, r)
+			crc = stored
+		} else {
+			h := crc64.New(crc64NVMETable)
+			n, err = io.Copy(io.MultiWriter(w, h), r)
+			crc = h.Sum64()
+		}
+
+		if err != nil {
+			return 0, fmt.Errorf("assemble parts: %w", err)
+		}
+
+		if i == 0 {
+			total = crc
+		} else {
+			total = combineCRC64NVME(total, crc, n)
+		}
+	}
+
+	return total, nil
 }
 
 func orNull(s string) string {
