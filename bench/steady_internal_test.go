@@ -204,54 +204,77 @@ func Test_loadgen_heap_fits_the_memory_limit_for_s3(t *testing.T) {
 }
 
 // SQS holds the most: a 1 MiB body in flight on each of 64 workers, in requests
-// and replies. The stub keeps nothing it is sent, so the reading is the load
-// generator's.
+// and replies, over either protocol. The stub keeps nothing it is sent, so the
+// reading is the load generator's.
 func Test_loadgen_heap_fits_the_memory_limit_for_sqs(t *testing.T) {
-	_, c := newFakeSQS(t, payloadBody(payloadMax))
+	for _, proto := range []string{protoJSON, protoQuery} {
+		t.Run(proto, func(t *testing.T) {
+			f, c := newFakeSQS(t, payloadBody(payloadMax))
 
-	var (
-		run runResult
-		err error
-	)
+			var (
+				run runResult
+				err error
+			)
 
-	peak := peakLiveHeap(t, func() {
-		run, err = sqsWorkload{}.Run(t.Context(), c,
-			sqsCellSpec(payloadMax, queueStandard, shapeSingle, protoJSON, "", levelHigh), time.Second)
-	})
+			peak := peakLiveHeap(t, func() {
+				run, err = sqsWorkload{}.Run(t.Context(), c,
+					sqsCellSpec(payloadMax, queueStandard, shapeSingle, proto, "", levelHigh), time.Second)
+			})
 
-	require.NoError(t, err)
-	require.Positive(t, run.Cycles)
-	t.Logf("sqs peak live heap: %d MiB", peak>>20)
-	assert.Less(t, peak, uint64(loadgenMemoryLimit/2), "the limit needs twice the live heap")
+			require.NoError(t, err)
+			require.Positive(t, run.Cycles)
+			require.Positive(t, f.receives.Load())
+			t.Logf("sqs %s peak live heap: %d MiB", proto, peak>>20)
+			assert.Less(t, peak, uint64(loadgenMemoryLimit/2), "the limit needs twice the live heap")
+		})
+	}
+}
+
+// runScripted runs one SQS worker against its own scripted driver until end.
+func runScripted(t *testing.T, gets func(receive int) bool, end time.Time) samples {
+	t.Helper()
+
+	var out samples
+
+	w := &worker{
+		spec: sqsCell{Payload: payloadSmall, Queue: queueStandard, Shape: shapeSingle, Proto: protoJSON, Concurrency: 2},
+		drv:  &scriptedDriver{gets: gets}, queue: "q", entry: message{body: "b"}, out: &out,
+	}
+	w.run(t.Context(), end, 0)
+
+	return out
 }
 
 func Test_sqs_worker_drops_its_first_cycle_once_another_completes(t *testing.T) {
-	const workers = 4
+	out := runScripted(t, func(int) bool { return true }, time.Now().Add(20*time.Millisecond))
 
-	_, c := newFakeSQS(t, payloadBody(payloadSmall))
-
-	run, err := sqsWorkload{}.Run(t.Context(), c,
-		sqsCellSpec(payloadSmall, queueStandard, shapeSingle, protoJSON, "", workers), 50*time.Millisecond)
-	require.NoError(t, err)
-
-	require.Greater(t, run.Cycles, workers, "every worker ran more than one cycle")
-	assert.Equal(t, run.Cycles-workers, run.Ops[opDelete].Count, "each worker's first delete is not timed")
-	assert.Equal(t, 3*workers, run.Untimed, "the first cycle's send, receive and delete of each worker")
+	require.Greater(t, out.cycles, 1)
+	assert.Len(t, out.del, out.cycles-1, "the first delete is not timed")
+	assert.Equal(t, 3, out.untimed, "the first cycle's send, receive and delete")
 }
 
 func Test_sqs_worker_keeps_its_first_cycle_when_no_other_completes(t *testing.T) {
-	const workers = 4
+	out := runScripted(t, func(n int) bool { return n == 1 }, time.Now().Add(20*time.Millisecond))
 
-	f, c := newFakeSQS(t, payloadBody(payloadSmall))
-	f.emptyAfter = workers
+	assert.Equal(t, 1, out.cycles, "only the first receive got a message")
+	assert.Positive(t, out.empty, "later cycles ran and came back empty")
+	assert.Len(t, out.del, 1, "a worker with no later completed cycle keeps its first delete")
+	assert.Zero(t, out.untimed)
+}
 
-	run, err := sqsWorkload{}.Run(t.Context(), c,
-		sqsCellSpec(payloadSmall, queueStandard, shapeSingle, protoJSON, "", workers), 50*time.Millisecond)
-	require.NoError(t, err)
+func Test_sqs_worker_whose_loop_never_runs_keeps_nothing_and_does_not_panic(t *testing.T) {
+	out := runScripted(t, func(int) bool { return true }, time.Now())
 
-	assert.Equal(t, workers, run.Cycles, "only the first receive of each worker got a message")
-	assert.Equal(t, workers, run.Ops[opDelete].Count, "a worker with no later cycle keeps its first delete")
-	assert.Zero(t, run.Untimed)
+	assert.Zero(t, out.cycles)
+	assert.Zero(t, out.untimed)
+	assert.Empty(t, out.del)
+}
+
+func Test_warmupSettled_with_no_warm_timings_keeps_what_it_has(t *testing.T) {
+	kept, untimed := warmupSettled(0, nil, map[string][]time.Duration{"op": nil}, 0)
+
+	assert.Equal(t, map[string][]time.Duration{"op": nil}, kept)
+	assert.Zero(t, untimed)
 }
 
 func Test_limitLoadgenGC_puts_back_what_it_changed(t *testing.T) {

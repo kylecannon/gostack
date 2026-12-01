@@ -641,7 +641,8 @@ operation has 1,000 timings or 15 s have passed, and the result keeps how long
 each run lasted (`seconds`). The load generator runs with `GOGC=off` through
 `debug.SetGCPercent(-1)` and a 1 GiB soft memory limit, over four times its
 live heap at concurrency 64 with 1 MiB bodies (SQS, the heaviest, peaked at
-126 to 227 MiB in the unit test against a stub that keeps nothing), so its own
+126 to 227 MiB over json and 95 to 137 MiB over query, single sends, in the
+unit test against a stub that keeps nothing), so its own
 collections do not add to the tail. That test fails when the live heap reaches
 half the limit. A p99 is a figure only
 over 100 or more timings in every run of an operation (`min_count`); under

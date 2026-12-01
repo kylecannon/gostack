@@ -366,9 +366,10 @@ const (
 	// live, or the collector runs again and again at the limit. The heaviest cell is
 	// SQS at c=64 with 1 MiB bodies: each worker holds a body in a request and a
 	// reply, and the load generator's live heap peaked at 126 to 227 MiB over ten
-	// runs of Test_loadgen_heap_fits_the_memory_limit_for_sqs against a stub that
-	// keeps nothing, with and without -race. S3 at the same size peaked under
-	// 20 MiB. The limit of 1 GiB is over four times the highest of those, and the
+	// json runs of Test_loadgen_heap_fits_the_memory_limit_for_sqs against a stub
+	// that keeps nothing, with and without -race, and at 95 to 137 MiB over six
+	// query runs. The stub answers at once, so long polls do not overlap there.
+	// S3 at the same size peaked under 20 MiB. The limit of 1 GiB is over four times the highest of those, and the
 	// tests fail when a live heap reaches half of it.
 	loadgenMemoryLimit = 1 << 30
 )
@@ -456,8 +457,13 @@ func enoughOps(timings map[string][]time.Duration, minOps int) bool {
 // connection and the first request of a fresh container, so they are dropped
 // and counted in untimed when the worker completed a cycle after it (later >
 // 0). A worker that completed none keeps them, because without them its
-// operations may have no timing at all.
+// operations may have no timing at all. A worker whose loop never ran has no
+// warm timings (warm nil) and keeps what it has.
 func warmupSettled(later int, warm, timings map[string][]time.Duration, untimed int) (map[string][]time.Duration, int) {
+	if warm == nil {
+		return timings, untimed
+	}
+
 	if later > 0 {
 		for _, t := range warm {
 			untimed += len(t)
