@@ -48,9 +48,10 @@ const (
 
 // Known is one entry of known/<service>.yaml, in one of three forms.
 //
-// A call entry (ID) lists one call, by ID, whose answers differ. Op and A pin
-// it to the call's operation and to side a's whole answer, so a regression on
-// side a, or a call that moved to another position, is a new difference.
+// A call entry (ID) lists one call, by ID, whose answers differ. Op, A and B
+// pin it to the call's operation and to each side's whole answer, so a
+// changed answer on either side, or a call that moved to another position, is
+// a new difference.
 //
 // A header entry (Header) lists one response header that differs on every
 // call of the service that sends it. A and B pin each side's value, absent
@@ -213,10 +214,10 @@ func checkCallEntry(e *Known) error {
 	switch {
 	case !strings.Contains(e.ID, "#"):
 		return fmt.Errorf("%w: id must be <case>#<call>", errKnownEntry)
-	case e.Op == "" || e.A == "":
-		return fmt.Errorf("%w: op and a must pin the call (the report prints both)", errKnownEntry)
-	case e.B != "" || e.Cases != "":
-		return fmt.Errorf("%w: a call entry takes no b or cases", errKnownEntry)
+	case e.Op == "" || e.A == "" || e.B == "":
+		return fmt.Errorf("%w: op, a and b must pin the call (the report prints all three)", errKnownEntry)
+	case e.Cases != "":
+		return fmt.Errorf("%w: a call entry takes no cases", errKnownEntry)
 	}
 
 	return nil
@@ -324,27 +325,68 @@ func headerValue(a *Answer, name string) string {
 }
 
 // pattern is the pattern entry that covers what is left of d, if any: d
-// differs only in its error message, and an entry's group holds the same
-// members in another order.
+// differs only in its error message, decoded or on the wire, and in each
+// differing message an entry's group holds the same members in another order.
 func (l *knownList) pattern(d *Difference) *Known {
 	if len(d.Paths) == 0 || d.A.Error == nil || d.B.Error == nil {
 		return nil
 	}
 
+	pairs := make([][2]string, 0, len(d.Paths))
+
 	for _, p := range d.Paths {
-		if p != errorMessage && p != wireMessage && p != wireMessageCaps {
+		a, b, ok := messages(d, p)
+		if !ok {
 			return nil
 		}
+
+		pairs = append(pairs, [2]string{a, b})
 	}
 
 	for _, k := range l.shared {
-		if k.re != nil && strings.HasPrefix(d.Case, k.Cases) && (k.Op == "" || k.Op == d.Op) &&
-			sameMembers(k.re, d.A.Error.Message, d.B.Error.Message) {
+		if k.re == nil || !strings.HasPrefix(d.Case, k.Cases) || (k.Op != "" && k.Op != d.Op) {
+			continue
+		}
+
+		if !slices.ContainsFunc(pairs, func(m [2]string) bool { return !sameMembers(k.re, m[0], m[1]) }) {
 			return k
 		}
 	}
 
 	return nil
+}
+
+// messages returns both sides' message at path p of d: the decoded error's,
+// or the wire body's message member. ok is false for any other path, or for a
+// wire message that is missing or not a string.
+func messages(d *Difference, p string) (a, b string, ok bool) {
+	switch p {
+	case errorMessage:
+		return d.A.Error.Message, d.B.Error.Message, true
+	case wireMessage, wireMessageCaps:
+		key := strings.TrimPrefix(p, ".Wire.Body.")
+		a, okA := wireString(d.A, key)
+		b, okB := wireString(d.B, key)
+
+		return a, b, okA && okB
+	default:
+		return "", "", false
+	}
+}
+
+func wireString(a *Answer, key string) (string, bool) {
+	if a.Wire == nil {
+		return "", false
+	}
+
+	body, ok := a.Wire.Body.(map[string]any)
+	if !ok {
+		return "", false
+	}
+
+	s, ok := body[key].(string)
+
+	return s, ok
 }
 
 // sameMembers reports whether re matches a and b, which are equal outside its
@@ -383,10 +425,13 @@ type staleEntry struct {
 // verdict sorts a run's differences against the known list. New holds the
 // differences with a path no entry covers; Known those fully covered; Stale
 // the entries that could have covered a difference in this run and did not.
+// Idle holds the header and pattern entries that covered nothing in a run
+// over part of the corpus, which says nothing about whether they still hold.
 type verdict struct {
 	New   []*Difference
 	Known []*Difference
 	Stale []*staleEntry
+	Idle  []*staleEntry
 }
 
 func (v *verdict) failed() bool { return len(v.New) > 0 || len(v.Stale) > 0 }
@@ -412,7 +457,7 @@ func judge(diffs []Difference, known *knownList, ran map[string]bool) *verdict {
 
 		k, ok := known.calls[d.ID]
 		switch {
-		case ok && k.Op == d.Op && k.A == d.Pin:
+		case ok && k.Op == d.Op && k.A == d.PinA && k.B == d.PinB:
 			d.Known = k
 			seen[d.ID] = ""
 			v.Known = append(v.Known, d)
@@ -420,7 +465,8 @@ func judge(diffs []Difference, known *knownList, ran map[string]bool) *verdict {
 			continue
 		case ok:
 			d.Mismatch = k
-			seen[d.ID] = fmt.Sprintf("the call is now %s with a %q, the entry pins %s with a %q", d.Op, d.Pin, k.Op, k.A)
+			seen[d.ID] = fmt.Sprintf("the call is now %s with a %q and b %q, the entry pins %s with a %q and b %q",
+				d.Op, d.PinA, d.PinB, k.Op, k.A, k.B)
 		default:
 		}
 
@@ -453,6 +499,23 @@ func judge(diffs []Difference, known *knownList, ran map[string]bool) *verdict {
 	}
 
 	return v
+}
+
+// partial marks v as the verdict of a run over part of the corpus: a header or
+// pattern entry that covered nothing there is idle, not stale. A call entry
+// stays stale, since its own case ran.
+func (v *verdict) partial() {
+	stale := v.Stale[:0]
+
+	for _, e := range v.Stale {
+		if e.ID == "" {
+			v.Idle = append(v.Idle, e)
+		} else {
+			stale = append(stale, e)
+		}
+	}
+
+	v.Stale = stale
 }
 
 // ranUnder reports whether a case whose name starts with prefix ran.

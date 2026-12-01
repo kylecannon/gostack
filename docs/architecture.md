@@ -155,10 +155,12 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   the headers the service's rules name and the JSON body, so a member the SDK
   does not model, or one it decodes to the same value either way, is seen. The
   SDK's input validation is removed and retries are off, so an invalid request
-  reaches the server and every answer is the first. A request body goes out
-  with its JSON members sorted by name: the SDK writes a map in Go's random
-  order, and DynamoDB reports the first bad `ExpressionAttributeValues` member
-  in request order.
+  reaches the server and every answer is the first. A JSON member sent as
+  null differs from one left out. A request body goes out in a fixed order
+  chosen by its Content-Type: a JSON body with its members sorted by name, a
+  form body with its keys sorted; one that does not parse stops the run. The
+  SDK writes a map in Go's random order, and DynamoDB reports the first bad
+  `ExpressionAttributeValues` member in request order.
 - **What is not a comparison.** A call that got no answer from a service (a
   transport error, a timeout, a body the SDK could not read), a setup call that
   failed on both sides and a selection of no case each stop the run with an
@@ -183,22 +185,23 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   A difference with none of those reasons is a gostack bug and is fixed, not
   listed.
   - A call entry (`id: <case>#<call>`) is pinned to the call's operation and
-    to side a's answer (its outcome and a hash of the normalized answer, which
-    the report prints for each difference).
+    to each side's answer (`a`, `b`: its outcome and a hash of the normalized
+    answer, which the report prints for each difference).
   - A header entry (`header`) names one compared response header and each
     side's value (`a`, `b`; `absent` when not sent). It covers that header on
     every call of the service and nothing else on the call.
   - A pattern entry (`pattern`, `cases`, optional `op`) is a regular
     expression with one group over the error message. It covers a call whose
-    only difference is that message, when both messages are equal outside the
+    only difference is that message, decoded or in the wire body, when in
+    each differing one both sides' messages are equal outside the
     group and the group's comma-separated members are the same set: LocalStack
     lists them in an order that changes from process to process.
 
   Header and pattern entries apply first and the report keeps what they
   covered; a call entry covers what is left. `Test_committedKnown` runs each
   listed call against an in-process gostack and checks the case, the call and
-  the pin, that each header is compared, and that each pattern's `cases` names
-  cases that exist.
+  side a's pin, that each header is compared, and that each pattern's `cases`
+  names cases that exist. Side b's pin is checked only by a Docker run.
 - **Report.** `report.md` ranks the new differences by signature (operation,
   first differing path, each side's outcome), then lists every difference by
   operation with its seed, request, both answers and its pin;

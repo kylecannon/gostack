@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"net/url"
+	"strings"
 
 	"github.com/aws/smithy-go/middleware"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
-// sortedBody puts a JSON request body's object members in name order, so a
+// sortedBody puts a request body in a fixed order (sortBody), so a
 // seed sends the same bytes on every run and to both sides. The SDK writes a
 // map's members in Go's random map order, and a server that reports the first
 // bad member in request order (DynamoDB's ExpressionAttributeValues checks)
@@ -33,7 +37,12 @@ func (sortedBody) HandleSerialize(
 			return middleware.SerializeOutput{}, middleware.Metadata{}, fmt.Errorf("read request body: %w", err)
 		}
 
-		req, err = req.SetStream(bytes.NewReader(sortMembers(body)))
+		sorted, err := sortBody(req.Header.Get("Content-Type"), body)
+		if err != nil {
+			return middleware.SerializeOutput{}, middleware.Metadata{}, err
+		}
+
+		req, err = req.SetStream(bytes.NewReader(sorted))
 		if err != nil {
 			return middleware.SerializeOutput{}, middleware.Metadata{}, fmt.Errorf("set request body: %w", err)
 		}
@@ -44,17 +53,44 @@ func (sortedBody) HandleSerialize(
 	return next.HandleSerialize(ctx, in) //nolint:wrapcheck // a middleware passes the rest of the stack's error on as is
 }
 
-// sortMembers reorders body's object members by name and leaves its numbers
-// and strings as written. A body that is not valid JSON is sent as is.
-func sortMembers(body []byte) []byte {
-	v := jsontext.Value(bytes.Clone(body))
+var errRequestBody = errors.New("request body")
 
-	err := v.Format(jsontext.ReorderRawObjects(true))
-	if err != nil {
-		return body
+// sortBody puts body in a fixed order by its media type. A JSON body gets its
+// object members in name order, numbers and strings as written; a form body
+// (the query protocol) gets its keys in name order, each key's values in the
+// order sent. Any other body is sent as is. A JSON or form body that does not
+// parse is an error: sent unsorted it would break the seed's reproduction
+// without a sign.
+func sortBody(contentType string, body []byte) ([]byte, error) {
+	if len(body) == 0 {
+		return body, nil
 	}
 
-	return v
+	media, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return body, nil //nolint:nilerr // a body of no parsable type is not one this sorts
+	}
+
+	switch {
+	case media == "application/json" || strings.HasPrefix(media, "application/x-amz-json-"):
+		v := jsontext.Value(bytes.Clone(body))
+
+		err := v.Format(jsontext.ReorderRawObjects(true))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s does not parse: %w", errRequestBody, media, err)
+		}
+
+		return v, nil
+	case media == "application/x-www-form-urlencoded":
+		form, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s does not parse: %w", errRequestBody, media, err)
+		}
+
+		return []byte(form.Encode()), nil
+	default:
+		return body, nil
+	}
 }
 
 // addSortedBody inserts sortedBody after the operation's serializer.

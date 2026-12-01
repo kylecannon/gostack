@@ -82,21 +82,15 @@ func writeReport(w io.Writer, info runInfo, v *verdict) error {
 	fmt.Fprint(&b, "# Differential parity report\n\n")
 	fmt.Fprintf(&b, "- a: %s\n- b: %s\n- services: %s\n", info.A, info.B, strings.Join(info.Services, ", "))
 	fmt.Fprintf(&b, "- cases: %d, calls per side: %d\n", info.Cases, info.Calls)
-	fmt.Fprintf(&b, "- new differences: %d, known: %d, stale known entries: %d\n\n",
-		len(v.New), len(v.Known), len(v.Stale))
+	fmt.Fprintf(&b, "- new differences: %d, known: %d, stale known entries: %d, idle: %d\n\n",
+		len(v.New), len(v.Known), len(v.Stale), len(v.Idle))
 
 	writeRules(&b, info.Services)
-
-	if len(v.Stale) > 0 {
-		fmt.Fprint(&b, "## Stale known entries\n\nListed as known, but covering no difference: remove or re-pin them.\n\n")
-
-		byName := func(a, b *staleEntry) int { return cmp.Compare(a.name(), b.name()) }
-		for _, k := range slices.SortedFunc(slices.Values(v.Stale), byName) {
-			fmt.Fprintf(&b, "- `%s` (%s): %s\n", k.name(), k.Reason, k.Why)
-		}
-
-		b.WriteString("\n")
-	}
+	writeEntries(&b, "Stale known entries",
+		"Listed as known, but covering no difference: remove or re-pin them.", v.Stale)
+	writeEntries(&b, "Idle known entries",
+		"Header and pattern entries that covered nothing in this run over part of the corpus; "+
+			"only a full run judges them.", v.Idle)
 
 	writeRanked(&b, "New differences, ranked", v.New)
 	writeByOperation(&b, "New differences by operation", v.New)
@@ -108,6 +102,21 @@ func writeReport(w io.Writer, info runInfo, v *verdict) error {
 	}
 
 	return nil
+}
+
+func writeEntries(b *strings.Builder, title, lead string, entries []*staleEntry) {
+	if len(entries) == 0 {
+		return
+	}
+
+	fmt.Fprintf(b, "## %s\n\n%s\n\n", title, lead)
+
+	byName := func(a, b *staleEntry) int { return cmp.Compare(a.name(), b.name()) }
+	for _, k := range slices.SortedFunc(slices.Values(entries), byName) {
+		fmt.Fprintf(b, "- `%s` (%s): %s\n", k.name(), k.Reason, k.Why)
+	}
+
+	b.WriteString("\n")
 }
 
 func writeRules(b *strings.Builder, services []string) {
@@ -214,7 +223,7 @@ func writeDifference(b *strings.Builder, d *Difference) {
 	}
 
 	if d.Mismatch != nil {
-		fmt.Fprintf(b, ", listed with another pin: op %s, a `%s`", d.Mismatch.Op, d.Mismatch.A)
+		fmt.Fprintf(b, ", listed with another pin: op %s, a `%s`, b `%s`", d.Mismatch.Op, d.Mismatch.A, d.Mismatch.B)
 	}
 
 	fmt.Fprintf(b, "\n  - differs at: %s\n", strings.Join(d.Paths, "; "))
@@ -223,7 +232,7 @@ func writeDifference(b *strings.Builder, d *Difference) {
 		fmt.Fprintf(b, "  - covered by a header or pattern entry: %s\n", strings.Join(d.Covered, "; "))
 	}
 
-	fmt.Fprintf(b, "  - pin: op `%s`, a `%s`\n", d.Op, d.Pin)
+	fmt.Fprintf(b, "  - pin: op `%s`, a `%s`, b `%s`\n", d.Op, d.PinA, d.PinB)
 	fmt.Fprintf(b, "  - request: `%s`\n  - a: `%s`\n  - b: `%s`\n\n", compact(d.Request), compact(d.A), compact(d.B))
 }
 
@@ -255,7 +264,7 @@ func compact(v any) string {
 
 // writeJSON writes every difference of the verdict as indented JSON, for tools.
 func writeJSON(w io.Writer, v *verdict) error {
-	doc := map[string]any{"new": v.New, "known": v.Known, "stale": v.Stale}
+	doc := map[string]any{"new": v.New, "known": v.Known, "stale": v.Stale, "idle": v.Idle}
 
 	err := json.MarshalWrite(w, doc, json.Deterministic(true), jsontext.WithIndent("  "))
 	if err != nil {

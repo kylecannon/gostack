@@ -25,10 +25,12 @@
 - id: dynamodb/batch/write-limits#9
   op: BatchWriteItem
   a: ValidationException 12f64fe2c1f9
+  b: InternalError 2c44c36f394d
   reason: localstack-crash
   note: BatchWriteItem with no RequestItems; LocalStack answers 500 InternalError (NoneType has no attribute items)
 - id: dynamodb/transact/write#11
   op: TransactWriteItems
   a: ValidationException d84bb8570dcb
+  b: InternalError 08979231d5a1
   reason: localstack-crash
   note: TransactWriteItems with no TransactItems; LocalStack answers 500 InternalError (NoneType is not iterable)

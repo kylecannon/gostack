@@ -50,8 +50,9 @@ LOCALSTACK_IMAGE ?= gostack-parity-localstack:8b9a79f
 # Differential parity (docs/architecture.md, "Differential parity"). Needs Docker.
 #   make parity-diff                     the same SDK calls against the gostack image and LOCALSTACK_IMAGE;
 #                                        docs/standards.md, "Gates", says when it fails. The gostack image
-#                                        is IMAGE (make image) unless GOSTACK_IMAGE is given, never the
-#                                        published one; SERVICES defaults to dynamodb. Neither image is
+#                                        is IMAGE, built first from this tree by make image, unless
+#                                        GOSTACK_IMAGE is given; never the published one. SERVICES
+#                                        defaults to dynamodb. Neither image is
 #                                        pulled. The report goes to PARITY_DIFF_OUT. PARITY_DIFF_ARGS passes
 #                                        flags, e.g. "-case gen/update -seed 42" to replay one generated case.
 PARITY_DIFF_OUT ?= bin/parity-diff
@@ -263,7 +264,7 @@ parity:
 	parity/run.sh gostack
 	$(if $(filter true,$(CI)),,$(FEATURES_REFRESH))
 
-parity-diff:
+parity-diff: $(if $(filter file,$(origin GOSTACK_IMAGE)),image)
 	go run ./parity/diff -services $(PARITY_DIFF_SERVICES) -a-image $(PARITY_DIFF_IMAGE) \
 		-b-image $(LOCALSTACK_IMAGE) -out $(PARITY_DIFF_OUT) $(PARITY_DIFF_ARGS)
 

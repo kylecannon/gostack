@@ -27,8 +27,9 @@ type Difference struct {
 	// covers; Covered are the ones such an entry covers, with its reason.
 	Paths   []string `json:"paths"`
 	Covered []string `json:"covered,omitzero"`
-	// Pin is side a's answer as a known entry names it (pinOf).
-	Pin string `json:"pin"`
+	// PinA and PinB are each side's answer as a known entry names it (pinOf).
+	PinA string `json:"pin_a"`
+	PinB string `json:"pin_b"`
 	// Known is the known-differences entry that lists it, if any.
 	Known *Known `json:"known,omitzero"`
 	// Mismatch is an entry listed under this ID whose operation or pin no
@@ -71,12 +72,51 @@ func compareCalls(c *Case, a, b []Call) []Difference {
 		}
 
 		if len(d.Paths) > 0 {
-			d.Pin = pinOf(d.A)
+			d.PinA, d.PinB = pinOf(d.A), pinOf(d.B)
 			diffs = append(diffs, d)
 		}
 	}
 
 	return diffs
+}
+
+// diffMaps appends the paths at which two objects differ, member by member in
+// name order.
+func diffMaps(am, bm map[string]any, path string, out []string) []string {
+	keys := make([]string, 0, len(am)+len(bm))
+	for k := range am {
+		keys = append(keys, k)
+	}
+
+	for k := range bm {
+		if _, ok := am[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+
+	slices.Sort(keys)
+
+	for _, k := range keys {
+		av, inA := am[k]
+		bv, inB := bm[k]
+
+		// A JSON null on the wire is a member that was sent; it is not the
+		// absent member it would equal as a value.
+		switch {
+		case inA && !inB && av == nil:
+			out = append(out, path+"."+k+": null on a, absent on b")
+		case inB && !inA && bv == nil:
+			out = append(out, path+"."+k+": absent on a, null on b")
+		default:
+			out = diffPaths(av, bv, path+"."+k, out)
+		}
+
+		if len(out) >= maxPaths {
+			return out
+		}
+	}
+
+	return out
 }
 
 // diffPaths appends the paths at which a and b differ, at most maxPaths.
@@ -89,24 +129,7 @@ func diffPaths(a, b any, path string, out []string) []string {
 	bm, bMap := b.(map[string]any)
 
 	if aMap && bMap {
-		keys := make([]string, 0, len(am)+len(bm))
-		for k := range am {
-			keys = append(keys, k)
-		}
-
-		for k := range bm {
-			if _, ok := am[k]; !ok {
-				keys = append(keys, k)
-			}
-		}
-
-		slices.Sort(keys)
-
-		for _, k := range keys {
-			out = diffPaths(am[k], bm[k], path+"."+k, out)
-		}
-
-		return out
+		return diffMaps(am, bm, path, out)
 	}
 
 	as, aList := a.([]any)

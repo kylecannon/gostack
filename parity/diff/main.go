@@ -70,6 +70,13 @@ type options struct {
 	workers   int
 }
 
+// partial reports a run over anything but the whole default corpus: a -case or
+// -seed filter, or another -generated or -seed-base.
+func (o *options) partial() bool {
+	return o.filter.String() != "" || o.corpus.seed != 0 ||
+		o.corpus.generated != defaultGenerated || o.corpus.seedBase != 1
+}
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -142,6 +149,12 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 		err = errUsage
 
 		_, _ = fmt.Fprintln(stderr, "-seed-base must be 1 or more")
+	case opts.suffix == "":
+		// Without it two runs name their containers alike, and the second
+		// removes the first's.
+		err = errUsage
+
+		_, _ = fmt.Fprintln(stderr, "-name-suffix must not be empty")
 	default:
 	}
 
@@ -189,6 +202,9 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 	slices.SortFunc(diffs, compareDifferences)
 
 	v := judge(diffs, known, ran)
+	if opts.partial() {
+		v.partial()
+	}
 
 	err = writeOutputs(opts.outDir, info, v)
 	if err != nil {
@@ -277,12 +293,7 @@ func openSide(ctx context.Context, label, image, endpoint, suffix string) (*targ
 	t := &target{}
 
 	if image != "" {
-		name := "gostack-parity-diff-" + label
-		if suffix != "" {
-			name += "-" + suffix
-		}
-
-		c, err := startContainer(ctx, name, image)
+		c, err := startContainer(ctx, "gostack-parity-diff-"+label+"-"+suffix, image)
 		if err != nil {
 			return nil, err
 		}
@@ -494,8 +505,8 @@ func writeFile(path string, write func(io.Writer) error) error {
 // differences, the first new ones by ID and seed, and the stale entries.
 func summarize(w io.Writer, info runInfo, v *verdict, dir string) {
 	_, _ = fmt.Fprintf(w, "parity-diff: a %s, b %s: %d cases, %d calls per side\n", info.A, info.B, info.Cases, info.Calls)
-	_, _ = fmt.Fprintf(w, "parity-diff: %d new differences, %d known, %d stale known entries\n",
-		len(v.New), len(v.Known), len(v.Stale))
+	_, _ = fmt.Fprintf(w, "parity-diff: %d new differences, %d known, %d stale known entries, %d idle\n",
+		len(v.New), len(v.Known), len(v.Stale), len(v.Idle))
 
 	for i, r := range ranked(v.New) {
 		if i == shownRanks {
@@ -522,6 +533,10 @@ func summarize(w io.Writer, info runInfo, v *verdict, dir string) {
 
 	for _, k := range v.Stale {
 		_, _ = fmt.Fprintf(w, "stale: %s (%s): %s\n", k.name(), k.Reason, k.Why)
+	}
+
+	for _, k := range v.Idle {
+		_, _ = fmt.Fprintf(w, "idle (part of the corpus ran): %s (%s)\n", k.name(), k.Reason)
 	}
 
 	_, _ = fmt.Fprintf(w, "parity-diff: report %s\n", filepath.Join(dir, "report.md"))

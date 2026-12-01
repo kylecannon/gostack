@@ -28,6 +28,9 @@ const (
 	plantedMessage = "The conditional request failed"
 	// crcHeader is the body checksum a rewritten body no longer matches.
 	crcHeader = "X-Amz-Crc32"
+	json10    = "application/x-amz-json-1.0"
+	// badJSON is a JSON body cut short.
+	badJSON = `{"b":1,`
 )
 
 // newServer serves an in-process gostack with DynamoDB on a loopback port.
@@ -178,7 +181,7 @@ func Test_wire(t *testing.T) {
 		return toTree(Answer{Wire: w})
 	}
 	headers := func(crc, id string) http.Header {
-		h := http.Header{"Content-Type": {"application/x-amz-json-1.0"}, "X-Amzn-Requestid": {id}}
+		h := http.Header{"Content-Type": {json10}, "X-Amzn-Requestid": {id}}
 		if crc != "" {
 			h.Set(crcHeader, crc)
 		}
@@ -250,48 +253,56 @@ func Test_judge(t *testing.T) {
 		caseA = "x/a"
 		idA   = caseA + "#1"
 		idE   = "x/e#1"
+		idF   = "x/f#1"
 		pin   = "ok 0123456789ab"
 		op    = "PutItem"
 		pin2  = "ValidationException ba9876543210"
+		crash = "InternalError 555555555555"
 	)
 
 	body := []string{".Output.Count"}
 	diffs := []Difference{
-		{ID: idA, Case: caseA, Op: op, Pin: pin, Paths: body},
-		{ID: "x/b#2", Case: "x/b", Op: op, Pin: pin, Paths: body},
-		{ID: idE, Case: "x/e", Op: op, Pin: pin2, Paths: body},
+		{ID: idA, Case: caseA, Op: op, PinA: pin, PinB: crash, Paths: body},
+		{ID: "x/b#2", Case: "x/b", Op: op, PinA: pin, PinB: crash, Paths: body},
+		{ID: idE, Case: "x/e", Op: op, PinA: pin2, PinB: crash, Paths: body},
+		{ID: idF, Case: "x/f", Op: op, PinA: pin, PinB: pin2, Paths: body},
 	}
 	known := map[string]*Known{
-		idA:     {ID: idA, Op: op, A: pin, Reason: reasonUnbuilt},
-		"x/c#1": {ID: "x/c#1", Op: op, A: pin, Reason: reasonUnbuilt},
-		"x/d#1": {ID: "x/d#1", Op: op, A: pin, Reason: reasonUnbuilt},
-		idE:     {ID: idE, Op: op, A: pin, Reason: reasonLocalStackCrash},
+		idA:     {ID: idA, Op: op, A: pin, B: crash, Reason: reasonUnbuilt},
+		"x/c#1": {ID: "x/c#1", Op: op, A: pin, B: crash, Reason: reasonUnbuilt},
+		"x/d#1": {ID: "x/d#1", Op: op, A: pin, B: crash, Reason: reasonUnbuilt},
+		idE:     {ID: idE, Op: op, A: pin, B: crash, Reason: reasonLocalStackCrash},
+		idF:     {ID: idF, Op: op, A: pin, B: crash, Reason: reasonLocalStackCrash},
 	}
 
-	v := judge(diffs, &knownList{calls: known}, map[string]bool{caseA: true, "x/b": true, "x/c": true, "x/e": true})
+	ran := map[string]bool{caseA: true, "x/b": true, "x/c": true, "x/e": true, "x/f": true}
+	v := judge(diffs, &knownList{calls: known}, ran)
 
-	require.Len(t, v.New, 2)
+	require.Len(t, v.New, 3)
 	assert.Equal(t, "x/b#2", v.New[0].ID)
 	assert.Equal(t, idE, v.New[1].ID, "side a's answer changed, so the entry does not cover it")
 	assert.Equal(t, known[idE], v.New[1].Mismatch)
+	assert.Equal(t, idF, v.New[2].ID, "side b's answer changed, so the entry does not cover it")
+	assert.Equal(t, known[idF], v.New[2].Mismatch)
 	require.Len(t, v.Known, 1)
 	assert.Equal(t, reasonUnbuilt, v.Known[0].Known.Reason)
-	require.Len(t, v.Stale, 2, "x/d did not run, so its entry is not stale")
+	require.Len(t, v.Stale, 3, "x/d did not run, so its entry is not stale")
 
 	slices.SortFunc(v.Stale, func(a, b *staleEntry) int { return strings.Compare(a.ID, b.ID) })
 	assert.Equal(t, "x/c#1", v.Stale[0].ID)
 	assert.Equal(t, "no longer differs", v.Stale[0].Why)
 	assert.Equal(t, idE, v.Stale[1].ID)
 	assert.Contains(t, v.Stale[1].Why, pin2)
+	assert.Equal(t, idF, v.Stale[2].ID)
+	assert.Contains(t, v.Stale[2].Why, "b \""+pin2)
 	assert.True(t, v.failed())
 	assert.False(t, (&verdict{Known: v.Known}).failed())
 }
 
 func Test_judgeShared(t *testing.T) {
 	const (
-		ct     = "Content-Type"
-		json10 = "application/x-amz-json-1.0"
-		flaky  = "attribute_type, operand type: {"
+		ct    = "Content-Type"
+		flaky = "attribute_type, operand type: {"
 	)
 
 	known, err := parseKnown("x", []byte("- header: "+crcHeader+"\n  a: absent\n  b: <normalized>\n  reason: unbuilt\n"+
@@ -317,17 +328,31 @@ func Test_judgeShared(t *testing.T) {
 		return d
 	}
 	ls := func(msg string) *Answer { return answer("application/json", normalized, msg) }
+	// onWire adds the message the body carried, which may differ from the
+	// decoded one.
+	onWire := func(a *Answer, msg string) *Answer {
+		a.Wire.Body = map[string]any{"__type": "x#ValidationException", "message": msg}
 
-	diffs := []Difference{
-		diff("x/a#1", answer(json10, "", "m"), ls("m")),
-		diff("x/a#2", answer(json10, "", "m"), ls("other")),
-		diff("x/gen/1#1", answer(json10, "", flaky+"A,B,C}"), ls(flaky+"C,A,B}")),
-		diff("x/gen/2#1", answer(json10, "", flaky+"A,B}"), ls(flaky+"A,B,C}")),
-		diff("x/gen/3#1", answer("text/plain", "", "m"), ls("m")),
-		diff("y/a#1", answer(json10, "", "m"), ls("m")),
+		return a
 	}
 
-	v := judge(diffs, list, map[string]bool{"x/a": true, "x/gen/1": true})
+	diffs := func() []Difference {
+		return []Difference{
+			diff("x/a#1", answer(json10, "", "m"), ls("m")),
+			diff("x/a#2", answer(json10, "", "m"), ls("other")),
+			diff("x/gen/1#1", answer(json10, "", flaky+"A,B,C}"), ls(flaky+"C,A,B}")),
+			diff("x/gen/2#1", answer(json10, "", flaky+"A,B}"), ls(flaky+"A,B,C}")),
+			diff("x/gen/3#1", answer("text/plain", "", "m"), ls("m")),
+			diff("x/gen/4#1", onWire(answer(json10, "", flaky+"A,B}"), flaky+"A,B}"),
+				onWire(ls(flaky+"B,A}"), flaky+"B}")),
+			diff("x/gen/5#1", onWire(answer(json10, "", flaky+"A,B}"), flaky+"A,B}"),
+				onWire(ls(flaky+"B,A}"), flaky+"B,A}")),
+			diff("y/a#1", answer(json10, "", "m"), ls("m")),
+		}
+	}
+
+	ran := map[string]bool{"x/a": true, "x/gen/1": true}
+	v := judge(diffs(), list, ran)
 
 	ids := func(ds []*Difference) []string {
 		out := make([]string, len(ds))
@@ -338,16 +363,32 @@ func Test_judgeShared(t *testing.T) {
 		return out
 	}
 
-	assert.Equal(t, []string{"x/a#1", "x/gen/1#1"}, ids(v.Known), "both headers covered; members reordered")
-	assert.Equal(t, []string{"x/a#2", "x/gen/2#1", "x/gen/3#1", "y/a#1"}, ids(v.New))
-	assert.Equal(t, []string{".Error.Message"}, v.New[0].Paths,
+	assert.Equal(t, []string{"x/a#1", "x/gen/1#1", "x/gen/5#1"}, ids(v.Known),
+		"both headers covered; members reordered, decoded and on the wire")
+	assert.Equal(t, []string{"x/a#2", "x/gen/2#1", "x/gen/3#1", "x/gen/4#1", "y/a#1"}, ids(v.New))
+	assert.Equal(t, []string{errorMessage}, v.New[0].Paths,
 		"a header entry covers its header only; the message is still new")
 	assert.Len(t, v.New[0].Covered, 2)
-	assert.Equal(t, []string{".Error.Message"}, v.New[1].Paths, "a missing member is not a reordering")
+	assert.Equal(t, []string{errorMessage}, v.New[1].Paths, "a missing member is not a reordering")
 	assert.Contains(t, v.New[2].Paths, ".Wire.Headers."+ct, "another Content-Type is not the pinned one")
-	assert.Len(t, v.New[3].Paths, 2, "another service's calls are not covered")
+	assert.Equal(t, []string{errorMessage, wireMessage}, v.New[3].Paths,
+		"a wire message missing a member is not covered by a reordered decoded one")
+	assert.Len(t, v.New[4].Paths, 2, "another service's calls are not covered")
 	require.Len(t, v.Stale, 1, "the pattern that matched nothing is stale; both headers and the other pattern hit")
 	assert.Equal(t, "never (x)", v.Stale[0].Pattern)
+	assert.Empty(t, v.Idle)
+
+	// A run over part of the corpus does not judge header and pattern
+	// entries: the one that covered nothing is idle, and the run passes on it.
+	only := []Difference{diffs()[0]}
+	v = judge(only, list, ran)
+	v.partial()
+	assert.Empty(t, v.Stale)
+	require.Len(t, v.Idle, 2, "the attribute_type pattern and the never pattern covered nothing")
+	assert.False(t, v.failed())
+
+	v = judge([]Difference{diffs()[0]}, list, ran)
+	assert.Len(t, v.Stale, 2, "the same run over the whole corpus judges them stale")
 }
 
 // Test_sortedBody checks what the server receives: the same seed sends the
@@ -435,7 +476,7 @@ func Test_pinOf(t *testing.T) {
 
 func Test_parseKnown(t *testing.T) {
 	const (
-		pins  = "  op: PutItem\n  a: ok 0123456789ab\n"
+		pins  = "  op: PutItem\n  a: ok 0123456789ab\n  b: InternalError 0123456789ab\n"
 		flaky = "  cases: svc/gen/\n  reason: localstack-flaky\n"
 	)
 
@@ -455,7 +496,11 @@ func Test_parseKnown(t *testing.T) {
 		},
 		{name: "id names a call", give: "- id: a\n" + pins + "  reason: unbuilt\n", wantErr: "<case>#<call>"},
 		{name: "unknown field", give: "- id: a#1\n" + pins + "  reason: unbuilt\n  why: x\n", wantErr: "why"},
-		{name: "pinned", give: "- id: a#1\n  reason: unbuilt\n", wantErr: "op and a must pin"},
+		{name: "pinned", give: "- id: a#1\n  reason: unbuilt\n", wantErr: "op, a and b must pin"},
+		{
+			name: "b pinned", give: "- id: a#1\n  op: PutItem\n  a: ok 0123456789ab\n  reason: unbuilt\n",
+			wantErr: "op, a and b must pin",
+		},
 		{name: "header", give: "- header: H\n  a: absent\n  b: x\n  reason: unbuilt\n"},
 		{name: "header pins both", give: "- header: H\n  a: x\n  reason: unbuilt\n", wantErr: "a and b must pin"},
 		{
@@ -636,6 +681,80 @@ func Test_diffPaths(t *testing.T) {
 	assert.Empty(t, diffPaths(a, a, "", nil))
 	assert.Equal(t, []string{".x: a has 1 entries, b has 2"},
 		diffPaths(map[string]any{"x": []any{1}}, map[string]any{"x": []any{1, 2}}, "", nil))
+
+	// A wire body that sends a member as null is not one that leaves it out.
+	null := Answer{Wire: &wireAnswer{Status: 200, Body: map[string]any{"Count": nil, "Items": []any{}}}}
+	gone := Answer{Wire: &wireAnswer{Status: 200, Body: map[string]any{"Items": []any{}}}}
+	assert.Equal(t, []string{".Wire.Body.Count: null on a, absent on b"}, diffPaths(toTree(null), toTree(gone), "", nil))
+	assert.Equal(t, []string{".Wire.Body.Count: absent on a, null on b"}, diffPaths(toTree(gone), toTree(null), "", nil))
+	assert.Empty(t, diffPaths(toTree(null), toTree(null), "", nil))
+}
+
+// Test_sortBody checks the request bodies the middleware rewrites: JSON by
+// member name, a form by key, anything else as sent, and a JSON or form body
+// that does not parse is an error rather than an unsorted body.
+func Test_sortBody(t *testing.T) {
+	tests := []struct {
+		name, contentType, give, want, wantErr string
+	}{
+		{
+			name: "json 1.0", contentType: json10, give: `{"b":1.50,"a":{"d":"x","c":[2,1]}}`,
+			want: `{"a":{"c":[2,1],"d":"x"},"b":1.50}`,
+		},
+		{
+			name: "json with charset", contentType: "application/json; charset=utf-8", give: `{"b":1,"a":2}`,
+			want: `{"a":2,"b":1}`,
+		},
+		{
+			name: "json that does not parse", contentType: "application/x-amz-json-1.1", give: badJSON,
+			wantErr: "does not parse",
+		},
+		{
+			name: "form", contentType: "application/x-www-form-urlencoded; charset=utf-8",
+			give: "Version=2010-03-31&Action=Publish&Attr.2=b&Attr.1=a&Attr.1=z",
+			want: "Action=Publish&Attr.1=a&Attr.1=z&Attr.2=b&Version=2010-03-31",
+		},
+		{
+			name: "form that does not parse", contentType: "application/x-www-form-urlencoded", give: "a=%zz",
+			wantErr: "does not parse",
+		},
+		{name: "other type", contentType: "application/octet-stream", give: badJSON, want: badJSON},
+		{name: "empty", contentType: json10, give: "", want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sortBody(tt.contentType, []byte(tt.give))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+		})
+	}
+}
+
+// Test_parseFlags checks that a run always names its containers apart: the
+// suffix defaults to the process id, and an empty one is refused.
+func Test_parseFlags(t *testing.T) {
+	base := []string{"-a-endpoint", "http://a", "-b-endpoint", "http://b"}
+
+	opts, err := parseFlags(base, io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, strconv.Itoa(os.Getpid()), opts.suffix)
+	assert.False(t, opts.partial(), "the default corpus is a full run")
+
+	_, err = parseFlags(append(slices.Clone(base), "-name-suffix", ""), io.Discard)
+	require.ErrorIs(t, err, errUsage)
+
+	for _, extra := range [][]string{{"-case", "gen/update"}, {"-seed", "7"}, {"-generated", "10"}, {"-seed-base", "3"}} {
+		opts, err := parseFlags(append(slices.Clone(base), extra...), io.Discard)
+		require.NoError(t, err)
+		assert.True(t, opts.partial(), "%v runs part of the corpus", extra)
+	}
 }
 
 func Test_tableName(t *testing.T) {
