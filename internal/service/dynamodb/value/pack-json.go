@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 )
@@ -34,7 +33,7 @@ func (k *JSONPacker) Pack(raw []byte) (Packed, bool) {
 	}
 
 	// The scan only reads raw, which the caller does not change meanwhile.
-	sc := jsonScan{k: k, s: stringOf(raw)}
+	sc := jsonScan{k: k, s: string(raw)}
 
 	size, attrs, ok := sc.object(1)
 	if !ok || sc.i != len(sc.s) {
@@ -45,17 +44,6 @@ func (k *JSONPacker) Pack(raw []byte) (Packed, bool) {
 	k.buf = append(k.buf, raw...)
 
 	return Packed(k.buf), true
-}
-
-// stringOf is b as a string, for a caller that only reads it while b does
-// not change.
-func stringOf(b []byte) string {
-	return unsafe.String(unsafe.SliceData(b), len(b)) //nolint:gosec // G103: see above
-}
-
-// bytesOf is s as bytes, for a caller that only reads them.
-func bytesOf(s string) []byte {
-	return unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // G103: see above
 }
 
 // jsonScan reads the json of one item, s, from s[i], adding up the S and N
@@ -242,7 +230,7 @@ func (sc *jsonScan) str() (int, bool) {
 		return 0, false
 	}
 
-	k.quoted = awsjson.AppendQuote(k.quoted[:0], stringOf(k.text))
+	k.quoted = awsjson.AppendQuote(k.quoted[:0], string(k.text))
 
 	return len(k.text), string(k.quoted) == quoted
 }
@@ -281,7 +269,7 @@ func (sc *jsonScan) blob() (int, bool) {
 
 	var err error
 
-	k.text, err = strictBase64.AppendDecode(k.text[:0], bytesOf(text))
+	k.text, err = strictBase64.AppendDecode(k.text[:0], []byte(text))
 	if err != nil {
 		return 0, false
 	}

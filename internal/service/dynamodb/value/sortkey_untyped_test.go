@@ -89,15 +89,14 @@ func Test_SortKeyUntyped_binaryOrderIsUnsignedByteOrder(t *testing.T) {
 	assert.Equal(t, valueOrder(&low, &high), untypedOrder(&low, &high))
 }
 
-func Test_SortKeyUntyped_sharesTheValuesBytes(t *testing.T) {
+func Test_SortKeyUntyped_stringSharesAndBinaryCopies(t *testing.T) {
 	str := sv(strings.Repeat("k", 1000))
 	bin := bv([]byte(strings.Repeat("k", 1000)))
 
 	assert.Same(t, unsafe.StringData(*str.S), unsafe.StringData(value.SortKeyUntyped(&str)))
-	assert.Same(t, unsafe.SliceData(bin.B), unsafe.StringData(value.SortKeyUntyped(&bin)))
+	assert.NotSame(t, unsafe.SliceData(bin.B), unsafe.StringData(value.SortKeyUntyped(&bin)), "a binary key is a copy")
 
 	assert.Zero(t, testing.AllocsPerRun(100, func() { _ = value.SortKeyUntyped(&str) }), "a string key copies nothing")
-	assert.Zero(t, testing.AllocsPerRun(100, func() { _ = value.SortKeyUntyped(&bin) }), "a binary key copies nothing")
 }
 
 func Test_SortKeyUntyped_scalarsAndOthers(t *testing.T) {
