@@ -3,7 +3,7 @@ paths:
   - "parity/**"
   - "docs/features.md"
   - "docs/parity.md"
-verified-at: 3a17405a5815cd544f3478d7c865a3c51e896d95
+verified-at: 6fd637e14032f43a96cdf5652e4e4171ce4e69d1
 ---
 # Parity oracle and differential harness
 Runs LocalStack's own pytest suite against a gostack container and keeps a per-test ledger. Also holds the Go differential harness, which sends the same SDK calls to gostack and LocalStack and compares the answers.
@@ -22,6 +22,6 @@ Runs LocalStack's own pytest suite against a gostack container and keeps a per-t
 - Watch out:
   - `run.sh` refuses a LocalStack checkout that is dirty or not at the pin.
   - A narrowed run (`SERVICES`, `-k`) rewrites only the rows it ran.
-  - In parity-diff, a transport error, a timeout or an empty case selection stops the run; the report still holds the services that finished.
+  - In parity-diff, a transport error or timeout stops the run, keeping the finished services in the report; a `-case` matching nothing writes none.
   - A `fact` is a within-side check, compared like a call but not counted as one.
   - Replay a generated case with `-case gen/<lang> -seed N`.

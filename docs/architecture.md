@@ -186,10 +186,11 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
 - **What is not a comparison.** A call that got no answer from a service (a
   transport error, a timeout, a body the SDK could not read), a setup call that
   failed on both sides and a selection of no case each stop the run with an
-  error, so two dead servers never compare equal. The report and
-  `differences.json` are still written for the services whose corpus finished
-  before the stop, and name the error. A service the `-case` filter leaves no
-  case is neither warmed nor run.
+  error, so two dead servers never compare equal. When a service fails after
+  others finished, the report and `differences.json` are still written for the
+  finished ones; the report names the error, and `differences.json` holds only
+  their differences. A service the `-case` filter leaves no case is neither
+  warmed nor run.
 - **Registration.** Each service registers one descriptor from its own
   `parity/diff/<service>.go` (`parity/diff/service.go`): its name, corpus,
   rules, warm-up and SDK client. The in-process gostack the harness's own
