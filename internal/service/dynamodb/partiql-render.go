@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
+	"github.com/kylecannon/gostack/internal/service/dynamodb/expression"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/partiql"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/value"
 )
@@ -107,6 +108,46 @@ func (r *render) resolve(n *partiql.Node) (api.AttributeValue, error) {
 	return v, nil
 }
 
+// literal is resolve for a value that stands in an expression: it checks a
+// copy and returns the value as written, so a message that quotes it reads
+// "1.0" and "-0" as the image's does (SQ-248 parity-diff r12, BETWEEN). The
+// handler canonicalizes it with the request's other values.
+func (r *render) literal(n *partiql.Node) (api.AttributeValue, error) {
+	v, err := partiql.Value(n, r.params, rootKeyName)
+	if err != nil {
+		return api.AttributeValue{}, statementError(err)
+	}
+
+	c := expression.Copy(&v)
+
+	err = value.Validate(&c)
+	if err != nil {
+		return api.AttributeValue{}, err
+	}
+
+	if v.N != nil && c.N != nil && n.Kind != partiql.KindParam {
+		v.N = new(literalNumber(*v.N, *c.N))
+	}
+
+	return v, nil
+}
+
+// literalNumber is the text the image quotes of a number literal: an Ion
+// decimal as Java's BigDecimal.toPlainString writes it ("1.0" stays, "-0.0" is
+// "0.0"), an integer or a float in canonical form (-0 is "0", 1e2 is "100").
+// A parameter keeps the text it was sent with (SQ-248 parity-diff r13, r14).
+func literalNumber(text, canonical string) string {
+	if strings.ContainsAny(text, "eE") || !strings.Contains(text, ".") {
+		return canonical
+	}
+
+	if canonical == "0" {
+		return strings.TrimPrefix(text, "-")
+	}
+
+	return text
+}
+
 // rootKeyName is where a value outside an INSERT's item stands, for messages.
 const rootKeyName = "root"
 
@@ -123,7 +164,7 @@ func (r *render) leaf(n *partiql.Node) (string, error) {
 	case n.Kind == partiql.KindPath:
 		return r.userPath(n.Path)
 	case partiql.IsValue(n):
-		v, err := r.resolve(n)
+		v, err := r.literal(n)
 		if err != nil {
 			return "", err
 		}
@@ -170,13 +211,40 @@ var (
 	updateFuncs = []string{"list_append", "if_not_exists"}
 )
 
-// call renders a function call of a condition.
+// call renders a function call of a condition. The image converts the literals
+// an unknown function is given before it refuses the name (SQ-248 parity-diff
+// r10).
 func (r *render) call(n *partiql.Node) (string, error) {
 	if !slices.Contains(conditionFuncs, n.Name) {
+		err := r.literals(n.Args)
+		if err != nil {
+			return "", err
+		}
+
 		return "", value.Invalid(msgUnknownFunc + n.Text)
 	}
 
 	return r.callWith(n, r.operand)
+}
+
+// literals converts each value ns holds, at any depth, in the order they are
+// read, and gives the first refusal.
+func (r *render) literals(ns []*partiql.Node) error {
+	for _, n := range ns {
+		var err error
+
+		if partiql.IsValue(n) {
+			_, err = r.resolve(n)
+		} else {
+			err = r.literals(n.Args)
+		}
+
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (*render) callWith(n *partiql.Node, arg func(*partiql.Node) (string, error)) (string, error) {
@@ -310,6 +378,15 @@ func (r *render) update(actions []partiql.Action) (string, []int, error) {
 	clauses := [...]updateClause{{keyword: "SET"}, {keyword: "REMOVE"}, {keyword: "ADD"}, {keyword: "DELETE"}}
 
 	for i, a := range actions {
+		// The image refuses an action's literal as it reads the action, before
+		// the action's own refusals (SQ-248 parity-diff r9).
+		if a.Value != nil {
+			err := partiql.CheckLiteral(a.Value)
+			if err != nil {
+				return "", nil, statementError(err)
+			}
+		}
+
 		which, item, err := r.updateAction(a)
 		if err != nil {
 			return "", nil, err
@@ -369,6 +446,11 @@ func (r *render) setFunc(a partiql.Action) (string, error) {
 	args := a.Value.Args
 	if len(args) != 2 ||
 		args[0].Kind != partiql.KindPath || !slices.Equal(args[0].Path, a.Path) {
+		err := r.setFuncValue(args)
+		if err != nil {
+			return "", err
+		}
+
 		return "", value.Invalid(strings.Replace(msgSetFuncTarget, "%s", strings.ToUpper(a.Value.Name), 1))
 	}
 
@@ -383,6 +465,30 @@ func (r *render) setFunc(a partiql.Action) (string, error) {
 
 	return r.operand(args[1])
 }
+
+// setFuncValue refuses the value argument of a set_add or set_delete whose
+// target is wrong: the image converts it first, so a literal it cannot hold,
+// or MISSING, is refused before the target is (SQ-248 parity-diff r12).
+func (r *render) setFuncValue(args []*partiql.Node) error {
+	if len(args) != setFuncArgs {
+		return nil
+	}
+
+	switch v := args[setFuncArgs-1]; {
+	case v.Kind == partiql.KindMissing:
+		return value.Invalid(msgMissingCompare)
+	case partiql.IsValue(v):
+		_, err := r.resolve(v)
+
+		return err
+	default:
+		return nil
+	}
+}
+
+// setFuncArgs is how many arguments set_add and set_delete take: the target
+// path and the set.
+const setFuncArgs = 2
 
 // isSet reports whether n is a set: a bag, or a parameter that holds one.
 func (r *render) isSet(n *partiql.Node) bool {
@@ -412,7 +518,15 @@ func (r *render) updateValue(n *partiql.Node) (string, error) {
 			return "", value.Invalid(msgUpdateFunc + n.Text)
 		}
 
+		// As in a condition (call), an unknown function's literals are
+		// converted before its name is refused (SQ-248 parity-diff r13, seed
+		// 6868).
 		if !slices.Contains(updateFuncs, n.Name) {
+			err := r.literals(n.Args)
+			if err != nil {
+				return "", err
+			}
+
 			return "", value.Invalid(msgUnknownFunc + n.Text)
 		}
 

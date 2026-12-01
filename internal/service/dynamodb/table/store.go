@@ -42,20 +42,41 @@ func searchFirst(p *partition, sortKey, tie string) int {
 }
 
 // store holds partitions by encoded hash key value. Partitions are kept in a
-// map; order lists their keys sorted, and is rebuilt when a partition has been
-// added since, for a read across partitions.
+// map; order lists their keys in Scan order and is rebuilt when a partition
+// has been added since, for a read across partitions. Scan order is by Digest
+// for the table and a local index, and by valueKey for a global index
+// (byValue), as DynamoDB Local reads them.
 //
 // order is a superset of the keys of parts: a delete that empties a partition
 // drops it from parts but leaves its key in order, so a delete never forces a
 // rebuild. Every walker of order skips a key with no partition.
 type store struct {
-	parts  map[string]*partition
-	order  []string
-	sorted bool
+	parts   map[string]*partition
+	order   []orderKey
+	sorted  bool
+	byValue bool
 }
 
 func newStore() store {
 	return store{parts: make(map[string]*partition), sorted: true}
+}
+
+// newIndexStore is the store of the index spec: by value for a global one.
+func newIndexStore(spec IndexSpec) store {
+	s := newStore()
+	s.byValue = spec.Global
+
+	return s
+}
+
+// search returns the position of the first key of order, which is in Scan
+// order, not before hash.
+func (s *store) search(order []orderKey, hash string) int {
+	if s.byValue {
+		return searchValue(order, hash)
+	}
+
+	return searchHash(order, hash)
 }
 
 func (s *store) get(hash, sortKey, tie string) value.Packed {
@@ -110,12 +131,16 @@ func (s *store) remove(hash, sortKey, tie string) {
 	}
 }
 
-// sortedKeys returns the partition keys in order. It rebuilds the order when a
-// partition was added since the last call, so the caller holds the write lock
-// when needsSort reports true.
-func (s *store) sortedKeys() []string {
+// sortedKeys returns the partition keys in Scan order. It rebuilds the order
+// when a partition was added since the last call, so the caller holds the
+// write lock when needsSort reports true.
+func (s *store) sortedKeys() []orderKey {
 	if !s.sorted {
-		s.order = slices.Sorted(maps.Keys(s.parts))
+		if s.byValue {
+			s.order = valueOrder(maps.Keys(s.parts), len(s.parts))
+		} else {
+			s.order = digestOrder(maps.Keys(s.parts), len(s.parts))
+		}
 		s.sorted = true
 	}
 

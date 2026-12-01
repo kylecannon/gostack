@@ -24,10 +24,20 @@ const (
 	// reasonLocalStackCrash: LocalStack answers a crash (a 500) or a stuck
 	// state, which gostack does not copy (docs/architecture.md, "Parity oracle").
 	reasonLocalStackCrash = "localstack-crash"
+	// reasonLocalStackDefect: LocalStack answers with a wrong detail, such as
+	// a message naming another resource than the one the request names. The
+	// entry's note names the defect.
+	reasonLocalStackDefect = "localstack-defect"
 	// reasonLocalStackFlaky: LocalStack lists the same members in an order
 	// that changes from one LocalStack process to the next. Only a pattern
 	// entry carries it.
 	reasonLocalStackFlaky = "localstack-flaky"
+	// reasonLocalStackUnverified: LocalStack names another of the refusals a
+	// request earns, in an order no AWS document gives and a bounded probe of
+	// the image did not settle. Only a call entry carries it, and both its
+	// pins are error answers, so a change in either side's refusal is a new
+	// difference. The entry's note names the case and the probe.
+	reasonLocalStackUnverified = "localstack-unverified"
 	// reasonUnbuilt: gostack does not implement the operation or option yet.
 	reasonUnbuilt = "unbuilt"
 )
@@ -35,8 +45,13 @@ const (
 // pinHashLen is how many hex digits of the answer's hash a pin keeps.
 const pinHashLen = 12
 
-// absent is a header entry's value for a header the side did not send.
-const absent = "absent"
+// absent is a header or member entry's value for a header or member the side
+// did not send; present is a member entry's value for one it sent, whatever
+// its value.
+const (
+	absent  = "absent"
+	present = "present"
+)
 
 // Paths a difference names for a header and for an error message.
 const (
@@ -46,7 +61,7 @@ const (
 	wireMessageCaps = ".Wire.Body.Message"
 )
 
-// Known is one entry of known/<service>.yaml, in one of three forms.
+// Known is one entry of known/<service>.yaml, in one of four forms.
 //
 // A call entry (ID) lists one call, by ID, whose answers differ. Op, A and B
 // pin it to the call's operation and to each side's whole answer, so a
@@ -57,14 +72,23 @@ const (
 // call of the service that sends it. A and B pin each side's value, absent
 // for a header the side does not send. It covers that header only.
 //
-// A pattern entry (Pattern) lists an error message whose one capture group
-// LocalStack fills with the same members in a varying order. It covers a call
-// of a case under Cases (and of Op, when set) whose only difference is that
-// message, when both sides' messages match, are equal outside the group, and
-// hold the same comma-separated members inside it.
+// A member entry (Member) lists one member of one operation's answer that
+// differs on every call of that operation: Output.<path> for an output
+// member, or Error.Code for the error code. A and B pin each side's value:
+// absent, present (sent, any value) or the value itself. It covers that
+// member, below it, and the same member on the wire (Wire.Body.<path>, or
+// Wire.Body.__type for Error.Code), each only where the side's value there
+// matches its pin.
+//
+// A pattern entry (Pattern), reason localstack-flaky, covers a call of a case
+// under Cases (and of Op, when set) whose only difference is its error
+// message: the pattern's one capture group is what LocalStack fills with the
+// same members in a varying order, and both sides' messages match, are equal
+// outside the group, and hold the same comma-separated members inside it.
 type Known struct {
 	ID       string `json:"id,omitempty"       yaml:"id,omitempty"`
 	Header   string `json:"header,omitempty"   yaml:"header,omitempty"`
+	Member   string `json:"member,omitempty"   yaml:"member,omitempty"`
 	Pattern  string `json:"pattern,omitempty"  yaml:"pattern,omitempty"`
 	Cases    string `json:"cases,omitempty"    yaml:"cases,omitempty"`
 	Op       string `json:"op,omitempty"       yaml:"op,omitempty"`
@@ -84,6 +108,8 @@ func (k *Known) name() string {
 	switch {
 	case k.Header != "":
 		return k.service + " header " + k.Header
+	case k.Member != "":
+		return k.service + " " + k.Op + " member " + k.Member
 	case k.Pattern != "":
 		return k.Cases + " message " + k.Pattern
 	default:
@@ -176,13 +202,16 @@ func parseKnown(svc string, data []byte) ([]*Known, error) {
 
 var errKnownEntry = errors.New("invalid known entry")
 
-var reasons = []string{reasonAWSDocumented, reasonLocalStackCrash, reasonLocalStackFlaky, reasonUnbuilt}
+var reasons = []string{
+	reasonAWSDocumented, reasonLocalStackCrash, reasonLocalStackDefect, reasonLocalStackFlaky,
+	reasonLocalStackUnverified, reasonUnbuilt,
+}
 
 // checkKnown checks one entry's form and reason, and compiles its pattern.
 func checkKnown(e *Known) error {
 	forms := 0
 
-	for _, f := range []string{e.ID, e.Header, e.Pattern} {
+	for _, f := range []string{e.ID, e.Header, e.Member, e.Pattern} {
 		if f != "" {
 			forms++
 		}
@@ -190,14 +219,22 @@ func checkKnown(e *Known) error {
 
 	switch {
 	case forms != 1:
-		return fmt.Errorf("%w: set exactly one of id, header and pattern", errKnownEntry)
+		return fmt.Errorf("%w: set exactly one of id, header, member and pattern", errKnownEntry)
 	case e.Reason == reasonAWSDocumented && e.Document == "":
 		return fmt.Errorf("%w: reason %s needs a document", errKnownEntry, e.Reason)
 	case !slices.Contains(reasons, e.Reason):
-		return fmt.Errorf("%w: reason %q is not %s, %s, %s or %s", errKnownEntry,
-			e.Reason, reasonAWSDocumented, reasonLocalStackCrash, reasonLocalStackFlaky, reasonUnbuilt)
-	case (e.Reason == reasonLocalStackFlaky) != (e.Pattern != ""):
-		return fmt.Errorf("%w: reason %s goes with a pattern entry, and only it", errKnownEntry, reasonLocalStackFlaky)
+		return fmt.Errorf("%w: reason %q is not one of %s", errKnownEntry, e.Reason, strings.Join(reasons, ", "))
+	case e.Reason == reasonLocalStackUnverified && e.Note == "":
+		return fmt.Errorf("%w: reason %s needs a note naming the case and the probe", errKnownEntry, e.Reason)
+	case e.Reason == reasonLocalStackDefect && e.Note == "":
+		return fmt.Errorf("%w: reason %s needs a note naming the defect", errKnownEntry, e.Reason)
+	case e.Reason == reasonLocalStackFlaky && e.Pattern == "":
+		return fmt.Errorf("%w: reason %s goes with a pattern entry", errKnownEntry, reasonLocalStackFlaky)
+	case e.Pattern != "" && e.Reason != reasonLocalStackFlaky:
+		return fmt.Errorf("%w: a pattern entry's reason is %s", errKnownEntry, reasonLocalStackFlaky)
+	case e.Reason == reasonLocalStackUnverified && e.ID == "":
+		return fmt.Errorf("%w: reason %s goes with a call entry, which pins both refusals", errKnownEntry,
+			reasonLocalStackUnverified)
 	}
 
 	switch {
@@ -205,6 +242,8 @@ func checkKnown(e *Known) error {
 		return checkCallEntry(e)
 	case e.Header != "":
 		return checkHeaderEntry(e)
+	case e.Member != "":
+		return checkMemberEntry(e)
 	default:
 		return checkPatternEntry(e)
 	}
@@ -218,9 +257,20 @@ func checkCallEntry(e *Known) error {
 		return fmt.Errorf("%w: op, a and b must pin the call (the report prints all three)", errKnownEntry)
 	case e.Cases != "":
 		return fmt.Errorf("%w: a call entry takes no cases", errKnownEntry)
+	case e.Reason == reasonLocalStackUnverified && (!refusedPin(e.A) || !refusedPin(e.B)):
+		return fmt.Errorf("%w: reason %s lists a call both sides refuse; a %q, b %q", errKnownEntry,
+			reasonLocalStackUnverified, e.A, e.B)
 	}
 
 	return nil
+}
+
+// refusedPin reports whether a call entry's pin is an error answer: an error
+// code and a hash, as pinOf writes them.
+func refusedPin(pin string) bool {
+	code, hash, ok := strings.Cut(pin, " ")
+
+	return ok && code != "" && code != "ok" && code != "none" && hash != "" && !strings.Contains(hash, " ")
 }
 
 func checkHeaderEntry(e *Known) error {
@@ -236,16 +286,41 @@ func checkHeaderEntry(e *Known) error {
 	return nil
 }
 
+// Where a member entry's member is read from.
+const (
+	outputRoot = "Output."
+	errorCode  = "Error.Code"
+)
+
+func checkMemberEntry(e *Known) error {
+	switch {
+	case e.Member != errorCode && (!strings.HasPrefix(e.Member, outputRoot) || e.Member == outputRoot):
+		return fmt.Errorf("%w: member must be %s<path> or %s", errKnownEntry, outputRoot, errorCode)
+	case strings.ContainsAny(e.Member, "[]: "):
+		return fmt.Errorf("%w: member is a path of member names, with no index", errKnownEntry)
+	case e.Op == "":
+		return fmt.Errorf("%w: a member entry names the operation it covers", errKnownEntry)
+	case e.A == "" || e.B == "":
+		return fmt.Errorf("%w: a and b must pin each side's value (%s, %s or the value)", errKnownEntry, absent, present)
+	case e.A == e.B:
+		return fmt.Errorf("%w: a and b are the same value", errKnownEntry)
+	case e.Cases != "":
+		return fmt.Errorf("%w: a member entry covers every call of its operation; it takes no cases", errKnownEntry)
+	}
+
+	return nil
+}
+
 func checkPatternEntry(e *Known) error {
 	re, err := regexp.Compile(e.Pattern)
 
 	switch {
 	case err != nil:
 		return fmt.Errorf("%w: %w", errKnownEntry, err)
-	case re.NumSubexp() != 1:
-		return fmt.Errorf("%w: the pattern needs exactly one capture group, the members that vary", errKnownEntry)
 	case !strings.HasPrefix(e.Cases, e.service+"/"):
 		return fmt.Errorf("%w: cases must name a case prefix of %s", errKnownEntry, e.service)
+	case re.NumSubexp() != 1:
+		return fmt.Errorf("%w: the pattern needs exactly one capture group, the members that vary", errKnownEntry)
 	case e.A != "" || e.B != "":
 		return fmt.Errorf("%w: a pattern entry takes no a or b", errKnownEntry)
 	}
@@ -264,8 +339,14 @@ func (l *knownList) cover(d *Difference, hits map[*Known]bool) {
 
 	var rest []string
 
+	var trees [2]any
+
 	for _, p := range d.Paths {
 		k := l.header(d, p)
+		if k == nil {
+			k = l.member(d, p, &trees)
+		}
+
 		if k == nil {
 			rest = append(rest, p)
 
@@ -309,6 +390,82 @@ func (l *knownList) header(d *Difference, p string) *Known {
 	}
 
 	return nil
+}
+
+// member is the member entry that covers path p of d, if any. trees holds
+// each side's answer as a tree, built on first use.
+func (l *knownList) member(d *Difference, p string, trees *[2]any) *Known {
+	base, _, _ := strings.Cut(p, ": ")
+
+	for _, k := range l.shared {
+		if k.Member == "" || k.Op != d.Op || !strings.HasPrefix(d.Case, k.service+"/") {
+			continue
+		}
+
+		for _, view := range memberViews(k.Member) {
+			if !underPath(base, view) {
+				continue
+			}
+
+			if trees[0] == nil {
+				trees[0], trees[1] = toTree(*d.A), toTree(*d.B)
+			}
+
+			if pinned(trees[0], view, k.A) && pinned(trees[1], view, k.B) {
+				return k
+			}
+		}
+	}
+
+	return nil
+}
+
+// memberViews are the paths, as a difference names them, at which a member
+// entry's member is found: decoded, and on the wire.
+func memberViews(member string) []string {
+	if member == errorCode {
+		return []string{"." + errorCode, ".Wire.Body.__type"}
+	}
+
+	return []string{"." + member, ".Wire.Body." + strings.TrimPrefix(member, outputRoot)}
+}
+
+// underPath reports whether path is root or lies below it.
+func underPath(path, root string) bool {
+	rest, ok := strings.CutPrefix(path, root)
+
+	return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
+}
+
+// pinned reports whether the value at path in tree matches pin.
+func pinned(tree any, path, pin string) bool {
+	v, ok := lookup(tree, path)
+
+	switch pin {
+	case absent:
+		return !ok
+	case present:
+		return ok
+	default:
+		return ok && fmt.Sprint(v) == pin
+	}
+}
+
+// lookup follows a dotted path of member names from tree. ok is false when a
+// member on the way is missing, null or not an object.
+func lookup(tree any, path string) (any, bool) {
+	v := tree
+
+	for name := range strings.SplitSeq(strings.TrimPrefix(path, "."), ".") {
+		m, isMap := v.(map[string]any)
+		if !isMap {
+			return nil, false
+		}
+
+		v = m[name]
+	}
+
+	return v, v != nil
 }
 
 func headerValue(a *Answer, name string) string {
@@ -489,7 +646,7 @@ func judge(diffs []Difference, known *knownList, ran map[string]bool) *verdict {
 
 	for _, k := range known.shared {
 		prefix := k.Cases
-		if k.Header != "" {
+		if k.Header != "" || k.Member != "" {
 			prefix = k.service + "/"
 		}
 

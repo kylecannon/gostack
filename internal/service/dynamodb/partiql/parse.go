@@ -63,6 +63,7 @@ func Parse(src string) (*Statement, error) {
 	}
 
 	s.Params = p.params
+	s.Literal = checkLiterals(s)
 
 	return s, nil
 }
@@ -656,11 +657,14 @@ func (p *parser) bracketStep() (Step, error) {
 // may spell. The last twelve are the image's: it answers each, as a name in a
 // SELECT's list and as an attribute in a WHERE, as not well formed (SQ-418
 // p2c); where else it reserves them, and which other words of the PartiQL
-// grammar it reserves, was not probed.
+// grammar it reserves, was not probed. NOTHING, NO, AT and SIZE are the
+// image's too: a bare one in a SELECT's list, a WHERE, a SET or after a table
+// is not well formed (SQ-248 parity-diff r7). size( stays a call (word).
 var reservedWords = [...]string{
 	"SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "BETWEEN", "IN", "IS", "NULL", "MISSING", "TRUE",
 	"FALSE", "INSERT", "INTO", "VALUE", "UPDATE", "SET", "REMOVE", "DELETE", "RETURNING", "EXISTS", "ORDER",
 	"BY", "ALL", "DISTINCT", "AS", "ASC", "DESC", "LIMIT", "MODIFIED", "OLD", "NEW", "ONLY", "PIVOT", "UNPIVOT",
+	"NOTHING", "NO", "AT", "SIZE",
 }
 
 // reserved reports whether a bare identifier is a keyword of the grammar. It

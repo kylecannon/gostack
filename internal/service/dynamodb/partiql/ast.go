@@ -62,6 +62,11 @@ type Statement struct {
 	// TableAliased is set when the alias is the table's, which a SELECT refuses
 	// before it checks the table's name, where one of its list follows the name.
 	TableAliased bool
+	// Literal is the refusal of a ? or MISSING that a tuple or list literal
+	// holds (checkLiterals), nil for none. The image makes it after the
+	// statement's parameters and its own expressions are checked, so the
+	// caller answers it there.
+	Literal error
 	// Distinct is set on a SELECT DISTINCT, which the image parses and refuses
 	// (MsgDistinct) before anything else of the statement but its mixing with
 	// other statements.

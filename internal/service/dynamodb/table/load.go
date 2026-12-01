@@ -17,9 +17,8 @@ var errNotEmpty = errors.New("load into a table that holds items")
 // Image is a table's items as one moment left them. ImageHeld takes it under
 // the table's lock; Each puts it in order after the lock is released.
 type Image struct {
-	parts  []imagePart
-	items  []value.Packed
-	sorted bool
+	parts []imagePart
+	items []value.Packed
 }
 
 // imagePart is one partition of an Image: its encoded hash value and where
@@ -32,55 +31,40 @@ type imagePart struct {
 // ImageHeld copies one reference per item, partition by partition, and the
 // partitions' keys. The caller holds the table's lock through Lock or
 // ReadLock, for this copy and no longer: stored items are immutable, so the
-// image is one that later writes do not change, and putting it in order,
-// which a table with new partitions needs, waits for Image.Each.
+// image is one that later writes do not change, and putting it in order
+// waits for Image.Each.
 func (t *Table) ImageHeld() Image {
-	img := Image{items: make([]value.Packed, 0, t.count), sorted: t.primary.sorted}
+	img := Image{
+		parts: make([]imagePart, 0, len(t.primary.parts)),
+		items: make([]value.Packed, 0, t.count),
+	}
 
-	visit := func(hash string, p *partition) {
+	// parts holds only partitions with items: a delete that empties one
+	// drops it (see store).
+	for hash, p := range t.primary.parts {
 		start := len(img.items)
 
 		for _, e := range p.entries {
 			img.items = append(img.items, e.item)
 		}
 
-		if !img.sorted {
-			img.parts = append(img.parts, imagePart{hash: hash, start: start, end: len(img.items)})
-		}
-	}
-
-	if img.sorted {
-		// A delete drops an emptied partition from parts but leaves its key
-		// in order until the next rebuild.
-		for _, hash := range t.primary.order {
-			if p := t.primary.parts[hash]; p != nil {
-				visit(hash, p)
-			}
-		}
-	} else {
-		img.parts = make([]imagePart, 0, len(t.primary.parts))
-
-		for hash, p := range t.primary.parts {
-			visit(hash, p)
-		}
+		img.parts = append(img.parts, imagePart{hash: hash, start: start, end: len(img.items)})
 	}
 
 	return img
 }
 
-// Each calls each for the image's items as Scan reads them: partition after
-// partition in the order of their encoded hash values, in range key order
-// within each. It puts the partitions in order rather than copying the items
-// in it, drops its reference to each item once each has it, so a table
-// dropped meanwhile goes as it is written, and stops at the first error each
-// returns. The image is left empty.
+// Each calls each for the image's items partition after partition in the
+// order of their encoded hash values, in range key order within each. That is
+// the snapshot file's order, not Scan's (HashDigest): it costs no digests,
+// and a file saved before Scan took DynamoDB Local's order saves back byte
+// for byte. It puts the partitions in order rather than copying the items in
+// it, drops its reference to each item once each has it, so a table dropped
+// meanwhile goes as it is written, and stops at the first error each returns.
+// The image is left empty.
 func (img *Image) Each(each func(value.Packed) error) error {
 	parts, items := img.parts, img.items
-	if img.sorted {
-		parts = []imagePart{{end: len(items)}}
-	} else {
-		slices.SortFunc(parts, func(a, b imagePart) int { return strings.Compare(a.hash, b.hash) })
-	}
+	slices.SortFunc(parts, func(a, b imagePart) int { return strings.Compare(a.hash, b.hash) })
 
 	*img = Image{}
 

@@ -122,7 +122,7 @@ func (p *Provider) CreateTable(ctx context.Context, in *api.CreateTableInput) (*
 func createdDescription(
 	entry *tableEntry, arn string, in *api.CreateTableInput, sse *api.SSEDescription,
 ) *api.TableDescription {
-	d := entry.description(arn)
+	d := entry.description(arn, descView{kind: viewCreated})
 	d.WarmThroughput = nil
 
 	if in.WarmThroughput != nil {

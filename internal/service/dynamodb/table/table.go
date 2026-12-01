@@ -2,6 +2,7 @@ package table
 
 import (
 	"errors"
+	"iter"
 	"slices"
 	"sort"
 	"strings"
@@ -109,7 +110,7 @@ func New(key KeySchema, indexes []IndexSpec) *Table {
 
 	list := make([]*index, 0, len(indexes))
 	for _, spec := range indexes {
-		list = append(list, &index{spec: spec, data: newStore()})
+		list = append(list, &index{spec: spec, data: newIndexStore(spec)})
 	}
 
 	t.publish(list)
@@ -172,6 +173,22 @@ func (t *Table) IndexesHeld() []IndexSpec {
 	}
 
 	return specs
+}
+
+// Indexes yields the spec of each of the table's indexes, from the list
+// published now, without copying it: a published list and its specs never
+// change. A caller that holds the table's lock through Lock or ReadLock gets
+// the indexes its writes will maintain.
+func (t *Table) Indexes() iter.Seq[*IndexSpec] {
+	list := t.indexList()
+
+	return func(yield func(*IndexSpec) bool) {
+		for _, idx := range list {
+			if !yield(&idx.spec) {
+				return
+			}
+		}
+	}
 }
 
 // GetHeld is Get for a caller that holds the table's lock through Lock or
@@ -330,11 +347,12 @@ func (t *Table) AddIndex(spec IndexSpec) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	idx := &index{spec: spec, data: newStore()}
+	idx := &index{spec: spec, data: newIndexStore(spec)}
 	names := keyNames(t.key, []IndexSpec{spec})
 
-	for _, hash := range t.primary.sortedKeys() {
-		p := t.primary.parts[hash]
+	// The index keeps each of its partitions in order, so the table's
+	// partitions are read in any order.
+	for _, p := range t.primary.parts {
 		if p == nil {
 			continue // a delete emptied it; see store
 		}
@@ -458,10 +476,27 @@ func visitRange(entries []entry, lo, hi int, forward bool, visit func(value.Pack
 }
 
 // Scan reads every item of the table, or of the named index, partition after
-// partition in the order of their encoded hash values and in range key order
-// within each, beginning after the exclusive start key start when it is not
-// nil. visit is as for Range.
+// partition in the order of their hash values' Digests, as DynamoDB Local
+// does, and in range key order within each, beginning after the exclusive
+// start key start when it is not nil. visit is as for Range.
 func (t *Table) Scan(indexName string, start value.Item, visit func(hash string, item value.Packed) bool) error {
+	return t.scanFrom(indexName, start, nil, visit)
+}
+
+// ScanSegment is Scan from the first partition whose Digest is not below
+// from, or after start when that is further: a parallel Scan's segment begins
+// at a digest (SegmentBounds). visit stops it past the segment's end. A global
+// index's partitions are not in Digest order, so there from is ignored and
+// visit picks the segment's items by their table hash key's Digest.
+func (t *Table) ScanSegment(indexName string, start value.Item, from Digest,
+	visit func(hash string, item value.Packed) bool,
+) error {
+	return t.scanFrom(indexName, start, &from, visit)
+}
+
+func (t *Table) scanFrom(indexName string, start value.Item, from *Digest,
+	visit func(hash string, item value.Packed) bool,
+) error {
 	if t.needsSort(indexName) {
 		t.sortKeys(indexName)
 	}
@@ -478,7 +513,7 @@ func (t *Table) Scan(indexName string, start value.Item, visit func(hash string,
 	if data.needsSort() {
 		// A partition was added between the two locks: read the partitions
 		// that were there, as a scan running beside writes may.
-		keys = slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return data.parts[k] == nil })
+		keys = slices.DeleteFunc(slices.Clone(keys), func(k orderKey) bool { return data.parts[k.hash] == nil })
 	}
 
 	first, startSort, startTie := 0, "", ""
@@ -489,10 +524,16 @@ func (t *Table) Scan(indexName string, start value.Item, visit func(hash string,
 		hv := start[key.Hash.Name]
 		startHash = value.KeyString(&hv)
 		startSort, startTie = t.position(indexName, key, start)
-		first = sort.SearchStrings(keys, startHash)
+		first = data.search(keys, startHash)
 	}
 
-	for _, hash := range keys[first:] {
+	if from != nil && !data.byValue {
+		first = max(first, searchDigest(keys, *from))
+	}
+
+	for i := range keys[first:] {
+		hash := keys[first+i].hash
+
 		p := data.parts[hash]
 		if p == nil {
 			continue

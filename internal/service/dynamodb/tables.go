@@ -69,7 +69,7 @@ func (p *Provider) DescribeTable(ctx context.Context, in *api.DescribeTableInput
 		return nil, err
 	}
 
-	d := e.description(c.tableARN(name))
+	d := e.description(c.tableARN(name), descView{kind: viewStored})
 	d.Replicas = p.replicas(c, name)
 
 	return &api.DescribeTableOutput{Table: d}, nil
@@ -105,7 +105,7 @@ func (p *Provider) DeleteTable(ctx context.Context, in *api.DeleteTableInput) (*
 	a.dropReplicas(name)
 	p.settleExpiry()
 
-	d := e.description(c.tableARN(name))
+	d := e.description(c.tableARN(name), descView{kind: viewDeleted})
 	d.TableStatus = new(statusDeleting)
 	d.WarmThroughput = nil
 

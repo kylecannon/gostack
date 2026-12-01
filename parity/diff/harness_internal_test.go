@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"fmt"
+	"hash/crc32"
 	"io"
 	"maps"
 	"net/http"
@@ -59,8 +61,9 @@ func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 }
 
 // plant rewrites one error message in every response body, the scratch build
-// the harness must catch. gostack sends no X-Amz-Crc32, so there is no
-// checksum to drop; Test_wire covers the header.
+// the harness must catch. The SDK checks X-Amz-Crc32 against the body, so
+// the plant sends the checksum of the body it rewrote, as a server with that
+// message would; Test_wire covers the header.
 func plant(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := httptest.NewRecorder()
@@ -68,6 +71,10 @@ func plant(next http.Handler) http.Handler {
 
 		body := bytes.ReplaceAll(rec.Body.Bytes(), []byte(plantedMessage), []byte(plantedMessage+" (planted)"))
 		maps.Copy(w.Header(), rec.Header())
+
+		if rec.Header().Get(crcHeader) != "" {
+			w.Header().Set(crcHeader, strconv.FormatUint(uint64(crc32.ChecksumIEEE(body)), 10))
+		}
 
 		w.Header().Del("Content-Length")
 		w.WriteHeader(rec.Code)
@@ -391,6 +398,150 @@ func Test_judgeShared(t *testing.T) {
 	assert.Len(t, v.Stale, 2, "the same run over the whole corpus judges them stale")
 }
 
+// Test_unverifiedBothRefuse checks that reason localstack-unverified lists
+// one call both sides refuse, pinned to each side's whole refusal: any other
+// entry form with that reason, and a call entry whose pin is not an error
+// code and hash, is refused at load; and a pinned entry stops covering the
+// call once either side's refusal changes.
+func Test_unverifiedBothRefuse(t *testing.T) {
+	const (
+		note     = "  reason: localstack-unverified\n  note: probe\n"
+		callCase = "x/a"
+		callID   = callCase + "#1"
+	)
+
+	call := func(a, b string) string {
+		return "- id: " + callID + "\n  op: Scan\n  a: " + a + "\n  b: " + b + "\n" + note
+	}
+	codes := "  a: ValidationException\n  b: ValidationException\n"
+
+	for name, give := range map[string]string{
+		"a answers":         call("ok 000000000000", "ValidationException 000000000000"),
+		"b answers":         call("ValidationException 000000000000", "ok 000000000000"),
+		"b bare ok":         call("ValidationException 000000000000", "ok"),
+		"b none":            call("ValidationException 000000000000", "none"),
+		"a empty code":      call("' 000000000000'", "ValidationException 000000000000"),
+		"b code, no hash":   call("ValidationException 000000000000", "ValidationException"),
+		"pattern form":      "- pattern: 'p'\n  cases: x/gen/\n  op: Scan\n" + codes + note,
+		"pattern, no codes": "- pattern: '(p)'\n  cases: x/gen/\n" + note,
+		"header entry":      "- header: X-H\n  a: '1'\n  b: '2'\n" + note,
+		"member entry":      "- member: Output.X\n  op: Scan\n  a: absent\n  b: present\n" + note,
+		"member error code": "- member: Error.Code\n  op: Scan\n  a: ValidationException\n  b: InternalFailure\n" + note,
+	} {
+		_, err := parseKnown("x", []byte(give))
+		require.ErrorIs(t, err, errKnownEntry, name)
+	}
+
+	refuse := func(code, msg string) *Answer { return &Answer{Error: &APIError{Code: code, Message: msg}} }
+	a, b := refuse("ValidationException", "first"), refuse("ValidationException", "second")
+
+	known, err := parseKnown("x", []byte(call(pinOf(a), pinOf(b))))
+	require.NoError(t, err)
+
+	list := &knownList{calls: map[string]*Known{known[0].ID: known[0]}}
+	diff := func(a, b *Answer) Difference {
+		d := Difference{ID: callID, Case: callCase, Op: "Scan", A: a, B: b, PinA: pinOf(a), PinB: pinOf(b)}
+		d.Paths = diffPaths(toTree(*a), toTree(*b), "", nil)
+
+		return d
+	}
+	ran := map[string]bool{callCase: true}
+
+	v := judge([]Difference{diff(a, b)}, list, ran)
+	require.Len(t, v.Known, 1, "both pinned refusals")
+	assert.Empty(t, v.Stale)
+
+	v = judge([]Difference{diff(refuse("ValidationException", "another"), b)}, list, ran)
+	assert.Len(t, v.New, 1, "gostack names another refusal: a new difference")
+	assert.Len(t, v.Stale, 1, "and the entry pinned to the old one is stale")
+}
+
+// Test_judgeMember checks a member entry: it covers its member decoded and on
+// the wire, below it too, only for its operation and only where both sides
+// hold the pinned values; anything else on the call stays new; and a call
+// with more differing paths than the list shows is never known.
+func Test_judgeMember(t *testing.T) {
+	const entry = "- member: %s\n  op: %s\n  a: %s\n  b: %s\n  reason: aws-documented\n  document: d\n"
+
+	var yaml strings.Builder
+
+	_, _ = fmt.Fprintf(&yaml, entry, "Output.CC", "DeleteItem", absent, present)
+	_, _ = fmt.Fprintf(&yaml, entry, "Error.Code", "ExecuteStatement", "DupException", "Dup")
+	_, _ = fmt.Fprintf(&yaml, entry, "Output.T.Stamp", "CreateTable", absent, present)
+
+	// Twelve members of UpdateTable that only b sends, each with its entry,
+	// fill the listed paths; a thirteenth difference, uncovered, is cut.
+	wideA, wideB := map[string]any{"Z": "1"}, map[string]any{"Z": "2"}
+	for i := range maxPaths {
+		name := fmt.Sprintf("M%02d", i)
+		wideB[name] = "x"
+		_, _ = fmt.Fprintf(&yaml, entry, "Output."+name, "UpdateTable", absent, present)
+	}
+
+	known, err := parseKnown("x", []byte(yaml.String()))
+	require.NoError(t, err)
+
+	list := &knownList{calls: map[string]*Known{}, shared: known}
+	out := func(body map[string]any) *Answer {
+		return &Answer{Output: body, Wire: &wireAnswer{Status: 200, Body: body}}
+	}
+	fail := func(code string) *Answer {
+		return &Answer{
+			Error: &APIError{Code: code, Message: "m"},
+			Wire:  &wireAnswer{Status: 400, Body: map[string]any{"__type": code, "message": "m"}},
+		}
+	}
+	diff := func(id, op string, a, b *Answer) Difference {
+		name, _, _ := strings.Cut(id, "#")
+		d := Difference{ID: id, Case: name, Op: op, A: a, B: b}
+		d.Paths = capPaths(diffPaths(toTree(*a), toTree(*b), "", nil))
+
+		return d
+	}
+	cc := map[string]any{"CapacityUnits": 1.0}
+
+	diffs := func() []Difference {
+		return []Difference{
+			diff("x/del#1", "DeleteItem", out(map[string]any{}), out(map[string]any{"CC": cc})),
+			diff("x/del#2", "DeleteItem", out(map[string]any{"N": "1"}), out(map[string]any{"CC": cc, "N": "2"})),
+			diff("x/del#3", "PutItem", out(map[string]any{}), out(map[string]any{"CC": cc})),
+			diff("x/del#4", "DeleteItem", out(map[string]any{"CC": cc}), out(map[string]any{"CC": map[string]any{}})),
+			diff("x/dup#1", "ExecuteStatement", fail("DupException"), fail("Dup")),
+			diff("x/dup#2", "ExecuteStatement", fail("DupException"), fail("Other")),
+			diff("x/tab#1", "CreateTable", out(map[string]any{"T": map[string]any{}}),
+				out(map[string]any{"T": map[string]any{"Stamp": 1.0}})),
+			diff("x/tab#2", "UpdateTable", out(wideA), out(wideB)),
+		}
+	}
+
+	ran := map[string]bool{"x/del": true, "x/dup": true, "x/tab": true}
+	v := judge(diffs(), list, ran)
+
+	ids := func(ds []*Difference) []string {
+		out := make([]string, len(ds))
+		for i, d := range ds {
+			out[i] = d.ID
+		}
+
+		return out
+	}
+
+	assert.Equal(t, []string{"x/del#1", "x/dup#1", "x/tab#1"}, ids(v.Known),
+		"a member, decoded and on the wire; an error code and __type; a nested member")
+	assert.Equal(t, []string{"x/del#2", "x/del#3", "x/del#4", "x/dup#2", "x/tab#2"}, ids(v.New))
+	assert.Equal(t, []string{".Output.N", ".Wire.Body.N"}, v.New[0].Paths, "the member entry covers its member only")
+	assert.Len(t, v.New[1].Paths, 2, "another operation's member is not covered")
+	assert.Contains(t, v.New[2].Paths, ".Output.CC.CapacityUnits: only a has it", "a sent it, against the pin absent")
+	assert.Len(t, v.New[3].Paths, 2, "another code is not the pinned one")
+	assert.Equal(t, []string{morePaths}, v.New[4].Paths,
+		"covering every listed path leaves a call whose list was cut new")
+	assert.Empty(t, v.Stale, "the UpdateTable entries covered their paths, though the call stays new")
+
+	// A full run where an operation answers alike leaves its entry stale.
+	v = judge(diffs()[4:5], list, ran)
+	assert.Len(t, v.Stale, 2+maxPaths, "every entry but the error code's")
+}
+
 // Test_sortedBody checks what the server receives: the same seed sends the
 // same bytes on two runs, with every object's members in name order, and
 // gostack reads every request (the content length and signature follow the
@@ -476,8 +627,9 @@ func Test_pinOf(t *testing.T) {
 
 func Test_parseKnown(t *testing.T) {
 	const (
-		pins  = "  op: PutItem\n  a: ok 0123456789ab\n  b: InternalError 0123456789ab\n"
-		flaky = "  cases: svc/gen/\n  reason: localstack-flaky\n"
+		pins    = "  op: PutItem\n  a: ok 0123456789ab\n  b: InternalError 0123456789ab\n"
+		refused = "  op: PutItem\n  a: ValidationException 0123456789ab\n  b: InternalError 0123456789ab\n"
+		flaky   = "  cases: svc/gen/\n  reason: localstack-flaky\n"
 	)
 
 	tests := []struct {
@@ -487,7 +639,17 @@ func Test_parseKnown(t *testing.T) {
 	}{
 		{name: "every reason", give: "- id: a#1\n" + pins + "  reason: unbuilt\n- id: a#2\n" + pins +
 			"  reason: localstack-crash\n- id: a#3\n" + pins +
-			"  reason: aws-documented\n  document: https://docs.aws.amazon.com/x\n"},
+			"  reason: aws-documented\n  document: https://docs.aws.amazon.com/x\n- id: a#4\n" + refused +
+			"  reason: localstack-unverified\n  note: probe\n- id: a#5\n" + pins +
+			"  reason: localstack-defect\n  note: names another index\n"},
+		{
+			name: "defect needs a note", give: "- id: a#1\n" + pins + "  reason: localstack-defect\n",
+			wantErr: "needs a note naming the defect",
+		},
+		{
+			name: "unverified needs a note", give: "- id: a#1\n" + pins + "  reason: localstack-unverified\n",
+			wantErr: "needs a note",
+		},
 		{name: "empty file", give: ""},
 		{name: "unknown reason", give: "- id: a#1\n" + pins + "  reason: flaky\n", wantErr: `reason "flaky"`},
 		{
@@ -516,6 +678,25 @@ func Test_parseKnown(t *testing.T) {
 		{name: "flaky is a pattern", give: "- id: a#1\n" + pins + "  reason: localstack-flaky\n", wantErr: "pattern entry"},
 		{name: "pattern is flaky", give: "- pattern: '(x)'\n  cases: svc/\n  reason: unbuilt\n", wantErr: "pattern entry"},
 		{name: "one form", give: "- id: a#1\n  header: H\n" + pins + "  reason: unbuilt\n", wantErr: "exactly one"},
+		{name: "member", give: "- member: Output.X.Y\n  op: PutItem\n  a: absent\n  b: present\n  reason: unbuilt\n"},
+		{name: "member code", give: "- member: Error.Code\n  op: PutItem\n  a: A\n  b: B\n  reason: unbuilt\n"},
+		{
+			name: "member root", give: "- member: Error.Message\n  op: PutItem\n  a: x\n  b: y\n  reason: unbuilt\n",
+			wantErr: "Output.<path> or Error.Code",
+		},
+		{
+			name: "member index", give: "- member: Output.L[0]\n  op: PutItem\n  a: x\n  b: y\n  reason: unbuilt\n",
+			wantErr: "no index",
+		},
+		{
+			name: "member op", give: "- member: Output.X\n  a: absent\n  b: present\n  reason: unbuilt\n",
+			wantErr: "names the operation",
+		},
+		{
+			name:    "member pins differ",
+			give:    "- member: Output.X\n  op: PutItem\n  a: present\n  b: present\n  reason: unbuilt\n",
+			wantErr: "same value",
+		},
 	}
 
 	for _, tt := range tests {
@@ -570,7 +751,7 @@ func Test_committedKnown(t *testing.T) {
 				newSession(sd, svc).run(t.Context(), cs)
 			}
 
-			for _, id := range slices.Sorted(maps.Keys(known.calls)) {
+			for _, id := range replayOrder(slices.Collect(maps.Keys(known.calls)), c.last) {
 				k := known.calls[id]
 				name, index, _ := strings.Cut(id, "#")
 				cs, ok := byName[name]
@@ -586,6 +767,28 @@ func Test_committedKnown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// replayOrder sorts the call entry ids, those of the corpus's last cases
+// after the rest: the last cases tear the fixtures down, as runAll runs them.
+func replayOrder(ids []string, last []*Case) []string {
+	teardown := map[string]bool{}
+	for _, cs := range last {
+		teardown[cs.Name] = true
+	}
+
+	var before, after []string
+
+	for _, id := range slices.Sorted(slices.Values(ids)) {
+		name, _, _ := strings.Cut(id, "#")
+		if teardown[name] {
+			after = append(after, id)
+		} else {
+			before = append(before, id)
+		}
+	}
+
+	return append(before, after...)
 }
 
 func Test_normalize(t *testing.T) {

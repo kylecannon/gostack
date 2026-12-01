@@ -184,6 +184,10 @@ func (c caller) checkGet(position int, get *api.Get, tables map[string]*tableEnt
 		err = x.done()
 	}
 
+	if err == nil {
+		err = x.checkNested(e.data)
+	}
+
 	if err != nil {
 		return txGet{}, fmt.Errorf("transaction get: %w", err)
 	}

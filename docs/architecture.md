@@ -179,9 +179,15 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   a quarter of the time; a write's key is never broken. A seed reproduces a
   case exactly: the report prints it, and `-case gen/<language> -seed <n>`
   replays it.
-- **Known differences.** `parity/diff/known/<service>.yaml` holds three forms
+- **Known differences.** `parity/diff/known/<service>.yaml` holds four forms
   of entry, each with a reason: `aws-documented` (with the document),
-  `localstack-crash`, `unbuilt`, or `localstack-flaky` (pattern entries only).
+  `localstack-crash`, `localstack-defect` (with a note naming the defect, such
+  as a message that names another resource than the request does), `unbuilt`,
+  `localstack-flaky` (pattern entries only), or `localstack-unverified` (call
+  entries only, with a note naming the case and the probe of the image that
+  did not settle LocalStack's order of refusals; both pins must be an error
+  code and a hash, and any other form or pin with that reason is refused when
+  the file loads).
   A difference with none of those reasons is a gostack bug and is fixed, not
   listed.
   - A call entry (`id: <case>#<call>`) is pinned to the call's operation and
@@ -190,14 +196,23 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   - A header entry (`header`) names one compared response header and each
     side's value (`a`, `b`; `absent` when not sent). It covers that header on
     every call of the service and nothing else on the call.
-  - A pattern entry (`pattern`, `cases`, optional `op`) is a regular
-    expression with one group over the error message. It covers a call whose
-    only difference is that message, decoded or in the wire body, when in
-    each differing one both sides' messages are equal outside the
-    group and the group's comma-separated members are the same set: LocalStack
-    lists them in an order that changes from process to process.
+  - A member entry (`member`, `op`) names one member of one operation's
+    answer, `Output.<path>` or `Error.Code`, and each side's value there
+    (`a`, `b`: `absent`, `present` for any value, or the value). It covers
+    that member and what lies below it, decoded and in the wire body
+    (`Wire.Body.__type` for the code), wherever both sides hold the pinned
+    values, and nothing else on the call. Members are named, never indexed.
+  - A pattern entry (`pattern`, `cases`, optional `op`, reason
+    `localstack-flaky`) is a regular expression over the error message with
+    one group. It covers a call of a case under `cases` whose only difference
+    is that message, decoded or in the wire body, where in each differing
+    message both sides are equal outside the group and the group's
+    comma-separated members are the same set: LocalStack lists them in an
+    order that changes from process to process.
 
-  Header and pattern entries apply first and the report keeps what they
+  A difference lists at most 12 paths; one with more ends its list with a
+  path no entry covers, so it stays new however many listed paths are covered.
+  Header, member and pattern entries apply first and the report keeps what they
   covered; a call entry covers what is left. `Test_committedKnown` runs each
   listed call against an in-process gostack and checks the case, the call and
   side a's pin, that each header is compared, and that each pattern's `cases`
@@ -1355,6 +1370,12 @@ written by hand.
   per-byte quoting loop keeps three values on the stack, and on AMD Zen 3 and
   4 its cost moved up to 38% with a 16-byte change in a caller's frame
   (SQ-455). rest-json and error bodies still go through v2.
+- **X-Amz-Crc32:** DynamoDB answers each request on a writer marked by
+  `awsjson.MarkCRC32`, so `WriteResponse` and `WriteError` send
+  `X-Amz-Crc32`, the CRC32 (IEEE) of the body in decimal, which the AWS SDKs'
+  DynamoDB clients check against the body they read. DynamoDB Streams and the
+  errors the gateway writes before a service is reached send no such header.
+  A test that rewrites a DynamoDB response body recomputes it.
 - **Pre-encoded values:** a json service's `EncodedShapes` option in
   `codegen/cmd/gostack-codegen/config.go` names shapes whose values a
   response can carry already encoded; DynamoDB and DynamoDB Streams name
@@ -3151,12 +3172,18 @@ forwards; batches and transactions are not forwarded.
 
 **Engine.** A `table.Table` keeps its items in partitions: a map from the
 encoded hash key to a slice of entries sorted by range key, binary searched
-for a read or a write. A list of the partition keys in order is rebuilt only
-when a read across partitions (Scan) finds a partition added since. A local or
-global secondary index is a second such store whose entries reference the
-same packed item as the primary; the index list is copy-on-write, published
-through an atomic pointer, so a put's key check reads it without the table
-lock. `Range` reads one partition between bounds a `SortCondition` sets, in
+for a read or a write. A list of the partition keys in Scan order is rebuilt
+only when a read across partitions (Scan) finds a partition added since. The
+table and a local index read their partitions in DynamoDB Local's order: by
+`table.HashDigest`, the SHA-1 of "LocalDdb" and the hash key's bytes (a
+number's `encodeBigDecimal` bytes), compared as bytes. A global index reads
+them in value order of its hash key (`valueKey`). A parallel Scan splits the
+digest into equal ranges, one per segment. A snapshot writes items in encoded
+key order, not Scan order. A local or global secondary index is a second such
+store whose entries reference the same packed item as the primary; the index
+list is copy-on-write, published through an atomic pointer, so a put's key
+check reads it without the table lock and `Table.Indexes` iterates it without
+a copy. `Range` reads one partition between bounds a `SortCondition` sets, in
 either direction, from an exclusive start key; `Scan` walks the partitions in
 order. Both hand the caller whole stored items, and the caller projects.
 

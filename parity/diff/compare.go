@@ -8,8 +8,13 @@ import (
 )
 
 // maxPaths bounds the differing paths a difference lists; the two answers are
-// printed in full anyway.
-const maxPaths = 12
+// printed in full anyway. A difference with more ends its list with
+// morePaths, which no known entry covers, so a call is never judged known on
+// the paths that were listed alone.
+const (
+	maxPaths  = 12
+	morePaths = "more paths differ than are listed"
+)
 
 // Difference is one call whose answers differ, or a call one side made and
 // the other did not.
@@ -68,7 +73,7 @@ func compareCalls(c *Case, a, b []Call) []Difference {
 				d.Paths = append(d.Paths, "request differs (built from an earlier answer)")
 			}
 
-			d.Paths = diffPaths(toTree(a[i].Answer), toTree(b[i].Answer), "", d.Paths)
+			d.Paths = capPaths(diffPaths(toTree(a[i].Answer), toTree(b[i].Answer), "", d.Paths))
 		}
 
 		if len(d.Paths) > 0 {
@@ -78,6 +83,16 @@ func compareCalls(c *Case, a, b []Call) []Difference {
 	}
 
 	return diffs
+}
+
+// capPaths cuts a list diffPaths built to maxPaths, ending it with morePaths
+// when it held more.
+func capPaths(paths []string) []string {
+	if len(paths) > maxPaths {
+		return append(paths[:maxPaths], morePaths)
+	}
+
+	return paths
 }
 
 // diffMaps appends the paths at which two objects differ, member by member in
@@ -111,7 +126,7 @@ func diffMaps(am, bm map[string]any, path string, out []string) []string {
 			out = diffPaths(av, bv, path+"."+k, out)
 		}
 
-		if len(out) >= maxPaths {
+		if len(out) > maxPaths {
 			return out
 		}
 	}
@@ -119,9 +134,10 @@ func diffMaps(am, bm map[string]any, path string, out []string) []string {
 	return out
 }
 
-// diffPaths appends the paths at which a and b differ, at most maxPaths.
+// diffPaths appends the paths at which a and b differ, stopping once it holds
+// more than maxPaths.
 func diffPaths(a, b any, path string, out []string) []string {
-	if len(out) >= maxPaths {
+	if len(out) > maxPaths {
 		return out
 	}
 

@@ -44,14 +44,14 @@ func Test_store_walkersSkipADeadKey(t *testing.T) {
 		imaged = append(imaged, pk(packed))
 		return nil
 	}))
-	require.Equal(t, []string{"a", "c"}, imaged, "ImageHeld")
+	require.Equal(t, []string{"a", "c"}, imaged, "ImageHeld, in encoded hash order")
 
 	var scanned []string
 	require.NoError(t, tbl.Scan("", nil, func(_ string, packed value.Packed) bool {
 		scanned = append(scanned, pk(packed))
 		return true
 	}))
-	require.Equal(t, []string{"a", "c"}, scanned, "Scan")
+	require.Equal(t, []string{"c", "a"}, scanned, "Scan")
 
 	require.NotPanics(t, func() {
 		tbl.AddIndex(IndexSpec{

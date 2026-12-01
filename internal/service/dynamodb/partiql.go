@@ -148,6 +148,11 @@ func parseStatement(src *string, params []api.AttributeValue, exists bool) (*par
 		return nil, parseFailure(err, exists)
 	}
 
+	if stmt.Literal != nil {
+		// The refusal is answered later (refusedInOrder) as a ValidationException.
+		stmt.Literal = statementError(stmt.Literal)
+	}
+
 	if stmt.Kind == partiql.Exists && !exists {
 		return nil, value.Invalid(msgExistsOnlyTx)
 	}
@@ -231,8 +236,9 @@ func (p *Provider) selectItems(
 	}
 
 	// After the token, the image refuses a key attribute with steps below it,
-	// and then an ORDER BY of a path (SQ-418 p4a, p4g).
-	err = selectKeyPaths(stmt, e.data.Key())
+	// a filter value of another type than its attribute's, and then an ORDER
+	// BY of a path (SQ-418 p4a, p4g; SQ-248).
+	err = selectKeyPaths(stmt, e, key, r)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +398,7 @@ func planQuery(where *partiql.Node, key table.KeySchema, r *render) (*queryPlan,
 			rest = slices.Delete(rest, i, i+1)
 		}
 
-		err := checkRangeTypes(rangeCond, rest, key.Range, r)
+		err := checkRangeTypes(rangeCond, key.Range, r)
 		if err != nil {
 			return nil, err
 		}
@@ -450,7 +456,9 @@ type queryPlan struct {
 // startFrom is where the Query of plan starts after q.start, a NextToken that
 // another statement may have given. DynamoDB Local orders the start key with
 // the whole table's keys and reads what follows it that meets the key
-// condition (verification/SQ-229 probe6): from a lower hash key the Query
+// condition (verification/SQ-229 probe6): from a lower hash key, by value
+// and not by the Scan's digest order (token h: a, c and H read none; hh, m
+// and z read all, which no digest order gives), the Query
 // reads all of its own items, from a higher one none, and a start key on
 // either side of the range condition starts at the beginning or reads
 // nothing. ok is false for nothing. A start key the key condition cannot

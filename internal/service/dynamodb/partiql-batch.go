@@ -180,6 +180,11 @@ func parseBatch(reqs []api.BatchStatementRequest) ([]parsedStatement, error) {
 		}
 
 		stmt, err := parseStatement(reqs[i].Statement, reqs[i].Parameters, false)
+		if err == nil && stmt.Literal != nil {
+			// A batch refuses a literal's ? or MISSING as it parses.
+			stmt, err = nil, stmt.Literal
+		}
+
 		if err != nil && messageOf(err) == partiql.MsgVariable {
 			// A batch names a lone name in its own words (verification/SQ-229
 			// probe5).

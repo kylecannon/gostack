@@ -19,6 +19,7 @@ const (
 	keyA1      = "a/1"
 	keyPMinus1 = "p/-1"
 	keyA2      = "a/2"
+	keyC1      = "c/1"
 	keyP10     = "p/10"
 	keyP100    = "p/100"
 	keyP2dot5  = "p/2.5"
@@ -250,14 +251,44 @@ func Test_Table_Scan(t *testing.T) {
 		return got
 	}
 
+	// Partitions come in table.HashDigest order, as DynamoDB Local's: b
+	// (59..), c (b3..), a (ff..).
 	first := scan(nil, 3)
-	assert.Equal(t, []string{keyA1, keyA2, "b/1"}, first)
-	assert.Equal(t, []string{"b/2", "c/1", "c/2"}, scan(value.Item{"pk": s("b"), "sk": n("1")}, 10))
+	assert.Equal(t, []string{"b/1", "b/2", keyC1}, first)
+	assert.Equal(t, []string{"b/2", keyC1, "c/2", keyA1, keyA2}, scan(value.Item{"pk": s("b"), "sk": n("1")}, 10))
 
 	remove(t, tbl, value.Item{"pk": s("b"), "sk": n("1")})
 	remove(t, tbl, value.Item{"pk": s("b"), "sk": n("2")})
-	assert.Equal(t, []string{"c/1", "c/2"}, scan(value.Item{"pk": s("b"), "sk": n("1")}, 10),
+	assert.Equal(t, []string{keyC1, "c/2", keyA1, keyA2}, scan(value.Item{"pk": s("b"), "sk": n("1")}, 10),
 		"a start in a partition that is gone")
+}
+
+// Test_Table_ScanSegment checks a segment's start: the first partition whose
+// digest is not below the given one, or after the start key when further.
+func Test_Table_ScanSegment(t *testing.T) {
+	tbl := composite()
+	for _, pk := range []string{"a", "b", "p", "q"} {
+		put(t, tbl, value.Item{"pk": s(pk), "sk": n("1")})
+	}
+
+	scan := func(start value.Item, from table.Digest) []string {
+		var got []string
+
+		require.NoError(t, tbl.ScanSegment("", start, from, func(_ string, packed value.Packed) bool {
+			got = append(got, *value.Unpack(packed)["pk"].S)
+
+			return true
+		}))
+
+		return got
+	}
+
+	_, last := table.SegmentBounds(0, 2)
+	second, _ := table.SegmentBounds(1, 2)
+
+	assert.Equal(t, []string{"q", "b", "p", "a"}, scan(nil, table.Digest{}))
+	assert.Equal(t, []string{"p", "a"}, scan(nil, second), "segment 1 of 2 starts past %x", last[:2])
+	assert.Equal(t, []string{"a"}, scan(value.Item{"pk": s("p"), "sk": n("1")}, second))
 }
 
 func Test_Table_AddIndexBackfillsAndDropIndex(t *testing.T) {

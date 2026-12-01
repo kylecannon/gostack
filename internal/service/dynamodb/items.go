@@ -61,6 +61,10 @@ func (p *Provider) PutItem(ctx context.Context, in *api.PutItemInput) (*api.PutI
 	}
 
 	guard, err := putGuard(originOf(ctx), in)
+	if err == nil {
+		err = guard.checkNested(e)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +137,10 @@ func (p *Provider) GetItem(ctx context.Context, in *api.GetItemInput) (*api.GetI
 		err = x.done()
 	}
 
+	if err == nil {
+		err = x.checkNested(e.data)
+	}
+
 	if projection == nil {
 		projection = legacy
 	}
@@ -194,6 +202,15 @@ func (p *Provider) DeleteItem(ctx context.Context, in *api.DeleteItemInput) (*ap
 type writeGuard struct {
 	cond      expression.Condition
 	returnOld bool
+	// nested is the top-level names the write's expressions reach below.
+	nested []string
+}
+
+// checkNested refuses a write whose expressions reach below a key attribute
+// of e or of one of its indexes, which DynamoDB Local checks before the
+// condition (checkNested on exprs).
+func (g *writeGuard) checkNested(e *tableEntry) error {
+	return nestedKeyError(g.nested, e.data)
 }
 
 // check evaluates the condition on old, the item stored.
@@ -281,6 +298,9 @@ func deleteGuard(from origin, e *tableEntry, in *api.DeleteItemInput) (*writeGua
 
 	err = g.condition(from, tests, in.ConditionalOperator, in.ConditionExpression,
 		in.ExpressionAttributeNames, in.ExpressionAttributeValues)
+	if err == nil {
+		err = g.checkNested(e)
+	}
 
 	return g, returnOld, err
 }
@@ -296,7 +316,7 @@ func (g *writeGuard) condition(
 		return err
 	}
 
-	g.cond, err = writeCondition(from, src, names, values)
+	g.cond, g.nested, err = writeCondition(from, src, names, values)
 	if legacy != nil {
 		g.cond = legacy
 	}
@@ -313,15 +333,16 @@ func checkConditionUsable(src *string, names map[string]string, values map[strin
 }
 
 // writeCondition parses the ConditionExpression of a PutItem or DeleteItem
-// and checks its placeholders; nil means no condition.
+// and checks its placeholders; nil means no condition. It also returns the
+// top-level names the condition reaches below (writeGuard.nested).
 //
 //nolint:ireturn // the parsed form is the expression package's interface
 func writeCondition(
 	from origin, src *string, names map[string]string, values map[string]api.AttributeValue,
-) (expression.Condition, error) {
+) (expression.Condition, []string, error) {
 	x, err := newExprs(from, names, values, src != nil, src != nil, msgConditionNull)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	cond, err := x.condition(expression.ConditionExpression, src)
@@ -330,10 +351,10 @@ func writeCondition(
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("condition: %w", err)
+		return nil, nil, fmt.Errorf("condition: %w", err)
 	}
 
-	return cond, nil
+	return cond, x.nestedSince(0), nil
 }
 
 // checkCondition evaluates a write's condition on the stored item, old, and

@@ -163,6 +163,8 @@ nothing, gostack follows AWS, and these rows are the places it does.
 | DynamoDB `EnableKinesisStreamingDestination` | `400 ValidationException` "User does not have a permission to use kinesis stream" unless Kinesis has the stream | Takes any stream ARN and stores the destination; nothing is delivered | gostack has no Kinesis to ask |
 | DynamoDB `ListGlobalTables` | Every record, in creation order, ignoring `Limit`, `RegionName` and `ExclusiveStartGlobalTableName` | Sorted by name, filtered by `RegionName`, paged by `Limit` | The API reference |
 | DynamoDB `ReplicaUpdates` that create a replica in the owning region or in a region holding a table of that name | Records it, and `DescribeTable` then lists the owning region twice | `400 ValidationException` "Failed to create a the new replica ... already existed as tables." | The message names the condition |
+| DynamoDB `IndexSizeBytes` of a secondary index in `DescribeTable`, `DeleteTable` and `UpdateTable` | The table's `TableSizeBytes`, for every index | The index's own size: the items it holds, as `ItemCount` counts them. The indexes are still listed in the image's order, which a probe of the image showed is the same in `DescribeTable`, `UpdateTable` and `DeleteTable`, and `CreateTable` still leaves a local index's size out. | botocore `LocalSecondaryIndexDescription.IndexSizeBytes` and `GlobalSecondaryIndexDescription.IndexSizeBytes`: "The total size of the specified index, in bytes" |
+| DynamoDB global index created by `UpdateTable` | `CREATING` with `Backfilling` false in every later answer, `DeleteTable` included; a later `UpdateTable` on the table answers `400 ResourceInUseException` "Can't update table while indexes are in CREATING, isBackfilling=false status" | `CREATING` in the `UpdateTable` answer, `ACTIVE` from the next call on | An index that never leaves `CREATING` is a stuck state |
 | DynamoDB `UpdateTable` called in a replica region | `TableArn` names the owning region | `TableArn` names the caller's region, as `DescribeTable` does there | |
 | DynamoDB PartiQL `INSERT` of a key that exists, through `ExecuteStatement` | `400`, `__type` `DuplicateItem` | `400 DuplicateItemException`, same message | botocore's `ExecuteStatement` error shape is `DuplicateItemException` |
 | DynamoDB `ExecuteStatement` `ConsumedCapacity` and `LastEvaluatedKey` | Never answered | Answered: `ConsumedCapacity` when `ReturnConsumedCapacity` asks, `LastEvaluatedKey` beside a `NextToken` | The `ExecuteStatement` API reference lists both response members |
@@ -451,10 +453,16 @@ differs:
   `ExpressionAttributeValues` keys: gostack names the first in sorted order,
   LocalStack the first in the request's JSON order. The decoded request map
   keeps no order. With one bad key the answers are the same.
-- `Scan` with `Segment` and `TotalSegments` puts an item in the segment that
-  the FNV hash of its partition key picks. Every item is in exactly one
-  segment, as in LocalStack, but which segment holds a given item differs
-  from DynamoDB Local's hash.
+- `Scan` reads a table or a local index in DynamoDB Local's order: by the
+  SHA-1 of "LocalDdb" and the hash key's bytes, then by range key. A parallel
+  `Scan` splits that digest into `TotalSegments` equal ranges, so a segment
+  holds the items DynamoDB Local's does, and an `ExclusiveStartKey` outside
+  its segment is refused with "Exclusive start key must lie within the
+  segment". A global index is read in value order of its hash key, its
+  segments still split by the table's digest. Items with equal hash keys in a
+  global index with no range key are read in table key order, where the
+  image's order is neither that nor the digest's; the parity-diff corpus has
+  no case that shows it.
 - Arithmetic in an update expression stores its result in canonical form:
   `1.5 + 1.5` is `3` and a result of zero is `0`, where DynamoDB Local in the
   LocalStack image writes `3.0` and `0.0`. AWS trims trailing zeroes from
@@ -575,10 +583,15 @@ differs:
   `m.x`, `l[0]`) and a `WHERE` below a key attribute (`id['x']`, `id.x`) are
   refused as the image does, "Argument to ORDER BY must be of type
   VariableReference. Type: PATH" and "Key attributes must be scalars", where
-  the table has the key. The image also reads the key attributes of the table's
-  indexes ("IndexKey: g"), which gostack does not, so `WHERE g['x'] = 'a'` on a
-  table with an index on `g` answers here, and `DELETE ... WHERE id = 'a' AND
-  g['x'] = 'a'` runs. `ORDER BY x` on a non-key attribute answers `200` here,
+  the table has the key. A `SELECT` also refuses a path below a key attribute
+  of one of the table's indexes, in its `WHERE` and its list, with the image's
+  "IndexKey: g". A single `DELETE` or `UPDATE` through `ExecuteStatement` or
+  `BatchExecuteStatement` is refused the same way, by the check `DeleteItem`
+  and `UpdateItem` make, so `DELETE ... WHERE id = 'a' AND g['x'] = 'a'` on a
+  table with an index on `g` answers "IndexKey: g". In `ExecuteTransaction`
+  that write runs: it compiles to `TransactWriteItems`, and DynamoDB Local's
+  `TransactWriteItems` makes no check of paths below a key. No probe of the
+  image covers that case. `ORDER BY x` on a non-key attribute answers `200` here,
   where the image answers "Variable reference x in ORDER BY clause must be part
   of the primary key"; an `ORDER BY` with a `WHERE` that pins no hash key
   answers "Must have at least one non-optional hash key condition in WHERE
@@ -611,11 +624,11 @@ differs:
   index does not project (`AttributesToGet`, `ProjectionExpression`, or
   `Select` `ALL_ATTRIBUTES`) with `ReturnConsumedCapacity` `INDEXES` reports
   the fetched table items' read units under `Table`, plus the index's own.
-  LocalStack reports `Table` 0 and the index's units alone while returning the
-  same attributes. The developer guide's local secondary indexes page says "in
-  addition to the reads from the local secondary index ... you are charged for
-  read capacity units for every base table item fetched", so the document
-  wins.
+  Each fetched item is rounded up to 4 KB on its own, as the developer guide's
+  local secondary indexes page ("The size of each matching item in the base
+  table, with each item individually rounded up to the next 4 KB") and the
+  image's `Query` both charge it: six fetched items cost 3 units. A `Scan` is
+  charged the same way; no differential case covers its capacity.
 - Two document paths that overlap or conflict in an `UpdateExpression` or
   `ProjectionExpression` with three or more paths: the error names, as its
   second path, the first entry of the image's `java.util.HashMap` at each

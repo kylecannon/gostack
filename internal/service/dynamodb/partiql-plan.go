@@ -9,6 +9,7 @@ import (
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/awserr"
+	"github.com/kylecannon/gostack/internal/service/dynamodb/expression"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/partiql"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/table"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/value"
@@ -140,7 +141,17 @@ func isSyntaxError(err error) bool {
 // the read renders it, so that every path to the error quotes the same text,
 // with the same placeholders and operator count, whether the table is there or
 // not.
+//
+// The request's parameters are checked before any of it, an INSERT's included:
+// the image refuses a parameter's duplicates before a duplicate projected name
+// and before a ? that an INSERT's item holds (SQ-248 parity-diff r13, seeds
+// 280, 805, 1825).
 func ownRefusal(stmt *partiql.Statement, params []api.AttributeValue) error {
+	err := checkParams(params)
+	if err != nil {
+		return err
+	}
+
 	if stmt.Kind == partiql.Insert {
 		return aliasRefusal(stmt)
 	}
@@ -149,7 +160,7 @@ func ownRefusal(stmt *partiql.Statement, params []api.AttributeValue) error {
 
 	switch stmt.Kind {
 	case partiql.Select:
-		err := selectHead(stmt, r)
+		err = selectHead(stmt, r)
 		if err != nil {
 			return err
 		}
@@ -160,14 +171,14 @@ func ownRefusal(stmt *partiql.Statement, params []api.AttributeValue) error {
 			return value.Invalid(partiql.MsgAliasing)
 		}
 
-		err := statementName(stmt.Table)
+		err = statementName(stmt.Table)
 		if err != nil {
 			return err
 		}
 	default:
 	}
 
-	err := ownExpressions(stmt, r)
+	err = ownExpressions(stmt, r)
 	if err != nil {
 		return err
 	}
@@ -192,6 +203,15 @@ func selectHead(stmt *partiql.Statement, r *render) error {
 		return err
 	}
 
+	// The image holds a "table"."index" name to the table name's rules, in the
+	// same words (SQ-248 parity-diff r13, seeds 1841, 1960, 2900, 8821, 9822).
+	if stmt.Index != "" {
+		err = statementName(stmt.Index)
+		if err != nil {
+			return err
+		}
+	}
+
 	err = aliasRefusal(stmt)
 	if err != nil {
 		return err
@@ -210,6 +230,10 @@ func ownExpressions(stmt *partiql.Statement, r *render) error {
 		return value.Invalid(msgWhereBoolean)
 	}
 
+	// The WHERE's literals are converted as it is rendered, in the order it
+	// reads them, so a literal that holds a ? or MISSING, or a bag's
+	// duplicates, is refused where the image reads it: after an earlier
+	// MISSING compared, before a later one (SQ-248 parity-diff r10, r11).
 	cond, err := renderCond(stmt.Where, r)
 	if err != nil {
 		return err
@@ -231,6 +255,13 @@ func ownExpressions(stmt *partiql.Statement, r *render) error {
 		update = &text
 	}
 
+	// A literal is refused as the statement is read, before the expressions it
+	// is read to are checked (SQ-248 parity-diff r9: an operand's type, an
+	// overlap).
+	if stmt.Literal != nil {
+		return stmt.Literal
+	}
+
 	err = checkStatementExprs(r.attributeNames(), r.attributeValues(), cond, update, rank, 0)
 	if isSyntaxError(err) {
 		return nil
@@ -239,24 +270,50 @@ func ownExpressions(stmt *partiql.Statement, r *render) error {
 	return err
 }
 
+// checkParams validates a copy of each request parameter, in order. The image
+// refuses a parameter's value before anything of the WHERE that reads it, a
+// literal that holds a ? included (SQ-248 parity-diff r11).
+func checkParams(params []api.AttributeValue) error {
+	for i := range params {
+		v := expression.Copy(&params[i])
+
+		err := value.Validate(&v)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // refusedInOrder runs body, the compile or the read of one statement of an
 // entry point (ExecuteStatement, a batch, a transaction), and answers as the
 // image does: a statement's own mistakes (ownRefusal) before whatever else is
 // wrong with it, a missing table, a missing or ill-typed key, an index or a
 // token. It is the one place that orders them, so no site of the body can leave
-// one out. An alias is refused whatever else is right of the statement; the
-// rest is looked for where body fails, so a statement that is right costs
-// nothing more.
+// one out. A statement with an alias or a refused literal is checked for its
+// own mistakes before body runs, and then the literal's refusal answers, since
+// body would fail on either whatever else is right; any other statement is
+// checked only where body fails, so a statement that is right costs nothing
+// more.
 func refusedInOrder[T any](
 	stmt *partiql.Statement, params []api.AttributeValue, body func() (T, error),
 ) (T, error) {
 	var zero T
 
-	if stmt.Aliased || stmt.TableAliased {
+	if stmt.Aliased || stmt.TableAliased || stmt.Literal != nil {
 		own := ownRefusal(stmt, params)
 		if own != nil {
 			return zero, own
 		}
+	}
+
+	// A literal's refusal follows the statement's own (SQ-248 parity-diff r8:
+	// a parameter's duplicates or empty set, a duplicate projected name, a
+	// SET_ADD's first argument, a table's name) and comes before the table is
+	// looked up.
+	if stmt.Literal != nil {
+		return zero, stmt.Literal
 	}
 
 	v, err := body()
@@ -275,7 +332,7 @@ func refusedInOrder[T any](
 // The refusals of a path that goes below a key attribute, and of an ORDER BY of
 // a path. The key's name follows: " <name>" in a write, ": <name>" in a SELECT.
 const (
-	msgKeyPath   = "Key attributes must be scalars; list random access '[]' and map lookup '.' are not allowed: Key"
+	msgKeyPath   = msgNestedKey + "Key"
 	msgOrderPath = "Argument to ORDER BY must be of type VariableReference. Type: PATH"
 )
 
@@ -295,6 +352,20 @@ func belowKey(n *partiql.Node, names ...string) string {
 	}
 
 	return ""
+}
+
+// namesBelow appends to names the first name of each path of n that has a step
+// below it, in the order n reads them.
+func namesBelow(n *partiql.Node, names []string) []string {
+	if n.Kind == partiql.KindPath && len(n.Path) > 1 {
+		names = append(names, n.Path[0].Name)
+	}
+
+	for _, a := range n.Args {
+		names = namesBelow(a, names)
+	}
+
+	return names
 }
 
 // writeKeyPath is the refusal of a write whose WHERE goes below an attribute of
@@ -321,17 +392,39 @@ func writeKeyPath(where *partiql.Node, key table.KeySchema) error {
 }
 
 // selectKeyPaths is what the image refuses of a SELECT's paths once it has the
-// table and the token: a WHERE that goes below an attribute of the table's key,
-// the hash key's first, then an ORDER BY of a path and not of an attribute
-// (SQ-418 p4a, p4b, p4g). It reads a key's index attributes too, which is
-// left out (docs/compat.md).
-func selectKeyPaths(stmt *partiql.Statement, key table.KeySchema) error {
+// table and the token, in DynamoDB Local's order
+// (SelectStatementProcessor.partiqlSelectStatement): a WHERE that goes below a
+// key attribute of the table or of one of its indexes (nestedKeyError), a
+// filter whose values are not of the defined attributes' types
+// (checkConditionTypes), a projected path below a key attribute, then an ORDER
+// BY of a path and not of an attribute (SQ-418 p4a, p4b, p4g; SQ-248). read is
+// the key the SELECT reads by: the table's or its index's.
+func selectKeyPaths(stmt *partiql.Statement, e *tableEntry, read table.KeySchema, r *render) error {
+	key := e.data.Key()
+
 	if stmt.Where != nil {
-		for _, a := range keyParts(key) {
-			if belowKey(stmt.Where, a.Name) != "" {
-				return value.Invalid(msgKeyPath + ": " + a.Name)
-			}
+		err := nestedKeyError(namesBelow(stmt.Where, nil), e.data)
+		if err != nil {
+			return err
 		}
+
+		err = checkConditionTypes(selectFilter(stmt.Where, read), readKeyAttributes(key, read), r)
+		if err != nil {
+			return err
+		}
+	}
+
+	var projected []string
+
+	for _, p := range stmt.Projection {
+		if len(p) > 1 {
+			projected = append(projected, p[0].Name)
+		}
+	}
+
+	err := nestedKeyError(projected, e.data)
+	if err != nil {
+		return err
 	}
 
 	if len(stmt.OrderBy) > 1 {
@@ -341,21 +434,146 @@ func selectKeyPaths(stmt *partiql.Statement, key table.KeySchema) error {
 	return nil
 }
 
-// checkRangeTypes refuses a Query's range key conditions whose values are not
-// of the range key's type, as DynamoDB Local does: a BETWEEN with the key's
-// message and an IN with the key condition's (verification/SQ-229 probe3).
-func checkRangeTypes(rangeCond *partiql.Node, rest []*partiql.Node, attr table.KeyAttribute, r *render) error {
+// checkRangeTypes refuses a Query's BETWEEN range key condition whose values
+// are not of the range key's type with the key's message, as DynamoDB Local
+// does (verification/SQ-229 probe3). The filter's conditions are
+// checkConditionTypes'.
+func checkRangeTypes(rangeCond *partiql.Node, attr table.KeyAttribute, r *render) error {
 	if rangeCond != nil && rangeCond.Kind == partiql.KindBetween && !ofType(rangeCond.Args[1:], attr.Type, r) {
 		return value.Invalid(msgStatementKeyType + attr.Name)
 	}
 
-	for _, c := range rest {
-		if c.Kind == partiql.KindIn && isAttr(c.Args[0], attr.Name) && !ofType(c.Args[1:], attr.Type, r) {
+	return nil
+}
+
+// selectFilter is what of where DynamoDB Local leaves to a SELECT's filter: all
+// of it for a Scan, what follows the hash key's equality and the range
+// condition for a Query (planQuery).
+func selectFilter(where *partiql.Node, key table.KeySchema) []*partiql.Node {
+	conds := conjuncts(where)
+
+	hash := slices.IndexFunc(conds, func(c *partiql.Node) bool {
+		_, ok := equality(c, key.Hash.Name)
+
+		return ok
+	})
+	if hash < 0 {
+		return conds
+	}
+
+	rest := slices.Delete(slices.Clone(conds), hash, hash+1)
+
+	if key.HasRange() {
+		if i := slices.IndexFunc(rest, func(c *partiql.Node) bool { return isRangeCond(c, key.Range.Name) }); i >= 0 {
+			rest = slices.Delete(rest, i, i+1)
+		}
+	}
+
+	if left := joinAll(rest); left != nil && mentions(left, key.Hash.Name, key.Range.Name) {
+		return conds
+	}
+
+	return rest
+}
+
+// readKeyAttributes is the key attributes a SELECT's filter types are checked
+// against, in DynamoDB Local's order (DataPlaneFunction.getKeyAttributes): the
+// table's hash and range, then those of the index it reads that the table's
+// key does not hold. Attributes that only an index the SELECT does not read
+// keys are not checked.
+func readKeyAttributes(key, read table.KeySchema) []table.KeyAttribute {
+	var attrs []table.KeyAttribute
+
+	for _, k := range [...]table.KeySchema{key, read} {
+		for _, a := range [...]table.KeyAttribute{k.Hash, k.Range} {
+			if a.Name != "" && !slices.ContainsFunc(attrs, func(b table.KeyAttribute) bool { return b.Name == a.Name }) {
+				attrs = append(attrs, a)
+			}
+		}
+	}
+
+	return attrs
+}
+
+// checkConditionTypes refuses a SELECT's filter that compares a key attribute
+// (readKeyAttributes) with a value of another type. DynamoDB Local takes, from
+// each operator of the filter that is no AND, OR or NOT, the first name of its
+// last path and the values it holds, a later operator on the name replacing an
+// earlier one; then, for each key attribute in order, it checks the first
+// value's type (SelectStatementProcessor.checkForAndValidatePossibleKeyConditions,
+// SQ-248). IS NULL holds a NULL. An operator with no value, as IS MISSING, makes
+// DynamoDB Local fail with a 500, and is passed over here.
+func checkConditionTypes(filter []*partiql.Node, attrs []table.KeyAttribute, r *render) error {
+	conds := map[string]*partiql.Node{}
+
+	for _, n := range filter {
+		typeConditions(n, conds)
+	}
+
+	if len(conds) == 0 {
+		return nil
+	}
+
+	for _, d := range attrs {
+		first, ok := conds[d.Name]
+		if !ok || first == nil {
+			continue
+		}
+
+		typ := "NULL"
+
+		if first.Kind != partiql.KindIsNull {
+			v, err := r.resolve(first)
+			if err != nil {
+				continue
+			}
+
+			typ = value.Type(&v)
+		}
+
+		if typ != d.Type {
 			return value.Invalid(msgRangeType)
 		}
 	}
 
 	return nil
+}
+
+// typeConditions records into conds, per name, the first value of the last
+// operator of n on it: the node itself for IS NULL, nil for none.
+func typeConditions(n *partiql.Node, conds map[string]*partiql.Node) {
+	switch n.Kind {
+	case partiql.KindAnd, partiql.KindOr, partiql.KindNot:
+		for _, a := range n.Args {
+			typeConditions(a, conds)
+		}
+
+		return
+	default:
+	}
+
+	var (
+		name  string
+		first *partiql.Node
+	)
+
+	for _, a := range n.Args {
+		switch {
+		case a.Kind == partiql.KindPath:
+			name = a.Path[0].Name
+		case first == nil && partiql.IsValue(a):
+			first = a
+		default:
+		}
+	}
+
+	if n.Kind == partiql.KindIsNull {
+		first = n
+	}
+
+	if name != "" {
+		conds[name] = first
+	}
 }
 
 // ofType reports whether every value of ns is of type typ. A node that is no

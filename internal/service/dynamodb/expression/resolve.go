@@ -110,6 +110,10 @@ func canonical(key string, v *api.AttributeValue) (*api.AttributeValue, error) {
 	return &c, nil
 }
 
+// Copy is a copy of v that value.Validate can put in canonical form without
+// changing v, as deepCopy makes it.
+func Copy(v *api.AttributeValue) api.AttributeValue { return deepCopy(v, 1) }
+
 // deepCopy copies v, the value at level of its nesting, down to the level
 // value.Validate refuses: a value one level past MaxValueDepth is left
 // empty, which Validate refuses all the same, so no copy or walk of a value
@@ -126,8 +130,10 @@ func deepCopy(v *api.AttributeValue, level int) api.AttributeValue {
 		c.N = &n
 	}
 
+	// Clone keeps an empty set empty, not absent, so Validate names it as the
+	// empty number set it is (SQ-248 r7).
 	if v.NS != nil {
-		c.NS = append([]string(nil), v.NS...)
+		c.NS = slices.Clone(v.NS)
 	}
 
 	if v.M != nil {
@@ -212,7 +218,7 @@ func (r *resolver) resolvePath(o *operand) error {
 
 			name, ok := r.subs.Names[key]
 			if !ok {
-				return r.fail("An expression attribute name used in the document path is not defined; attribute name: " + key)
+				return r.fail(msgNoName + key)
 			}
 
 			r.use(key)
@@ -223,6 +229,26 @@ func (r *resolver) resolvePath(o *operand) error {
 	}
 
 	return nil
+}
+
+// msgNoName is the refusal of a "#name" the request does not define.
+const msgNoName = "An expression attribute name used in the document path is not defined; attribute name: "
+
+// undefinedName is the first "#name" of the path o that the request does not
+// define, or "".
+func (r *resolver) undefinedName(o *operand) string {
+	for _, e := range o.elems {
+		if e.tok.kind != tokName {
+			continue
+		}
+
+		key := r.p.text(e.tok)
+		if _, ok := r.subs.Names[key]; !ok {
+			return key
+		}
+	}
+
+	return ""
 }
 
 func (r *resolver) resolveValue(o *operand) error {

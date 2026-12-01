@@ -150,6 +150,12 @@ func Test_attributesToGet_refusals(t *testing.T) {
 			codeValidation, "ExpressionAttributeValues can only be specified when using expressions: FilterExpression is null",
 		},
 		{
+			// SQ-248 r7: an empty filter cannot use values.
+			"scan values empty filter", opScan,
+			`{"TableName":"atg","FilterExpression":"","ExpressionAttributeValues":{":a":{"S":"y"}}}`,
+			codeValidation, "ExpressionAttributeValues can only be specified when using expressions: FilterExpression is null",
+		},
+		{
 			"scan index not holding", opScan, `{"TableName":"atg","IndexName":"ginc","AttributesToGet":["y","x","zz","id"]}`,
 			codeValidation, "One or more parameter values were invalid: Global secondary index ginc does not project [zz, y]",
 		},
