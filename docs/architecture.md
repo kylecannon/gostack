@@ -146,9 +146,12 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   records each image's ID. The run removes only the containers it created, and
   stops with an error when one is no longer running at the end.
 - **Case.** A named sequence of calls for one service, with setup, body and
-  teardown. A hand-written case creates its own table, named from the case, so
-  cases run concurrently. Each case runs on both sides at once, and the calls
-  are compared in order.
+  teardown. A hand-written case creates its own resource (a table, a topic),
+  named from the case, so cases run concurrently; a case that reads what a
+  whole SNS region holds runs in a region of its own. Each case runs on both
+  sides at once, and the calls are compared in order. A create whose answer
+  later calls use (a subscription, a platform endpoint) runs as a setup call
+  even inside the body.
 - **Comparison.** Per call: success or error; for an error, the code, the
   message and the modeled members (`CancellationReasons`, `Item`); for a
   success, the decoded output. The HTTP response is compared too: its status,
@@ -157,11 +160,18 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   JSON body is compared as decoded. A query protocol body (SNS) is XML, which
   `parity/diff/xml.go` decodes to the same kind of tree before any rule runs:
   an element with children becomes an object of them by local name, a
-  repeated name a list in document order, a text-only element its text, an
-  attribute a `@<name>` member (so the root's `xmlns` is compared), and a
-  query protocol map (`<entry><key/><value/></entry>`) an object keyed by
-  each key. Whitespace between elements, the declaration and comments are not
-  compared. An XML error's message sits at `ErrorResponse.Error.Message`. The
+  repeated name a list in document order, a text-only element its text, text
+  beside child elements a `#text` member (and the element stays an object),
+  an attribute a `@<name>` member (so the root's `xmlns` is compared), a
+  query protocol list (a wrapper of `<member>` elements) a list, and a query
+  protocol map (`<entry><key/><value/></entry>`) an object keyed by each key.
+  So a path below `<Op>Response.<Op>Result` is the decoded answer's path. An
+  empty wrapper becomes an empty list where the SDK decoded one, matching the
+  member name without case (`<phoneNumbers/>` is `PhoneNumbers`): XML alone
+  cannot tell it from an empty string. Whitespace between elements, the
+  declaration and comments are not compared; anything else after the root
+  element makes the body text, compared as sent. An XML error's message sits
+  at `ErrorResponse.Error.Message`. The
   SDK's input validation is removed and retries are off, so an invalid request
   reaches the server and every answer is the first. A JSON member sent as
   null differs from one left out. A request body goes out in a fixed order
@@ -175,10 +185,16 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   error, so two dead servers never compare equal.
 - **Normalization.** Every rule is in `parity/diff/normalize.go`, per service
   and anchored to member paths, with its reason; the report lists the ones a
-  run applied. A normalized value is checked for presence only, never for
-  content, with two exceptions that compare part of it. An SNS subscription
-  or platform endpoint ARN has only the random id after its last separator
-  replaced, so the topic or application part is compared. An SNS policy
+  run applied. An SNS rule names its operations and is anchored at the root
+  of the request or decoded answer and at `<Op>Response.<Op>Result` in the
+  XML body, so a user's attribute that happens to be named `NextToken` or
+  `EndpointArn` is compared. A normalized value is checked for presence only,
+  never for content, with three exceptions that compare part of it. A
+  DynamoDB `LatestStreamArn` has only the stream label after `/stream/`
+  replaced, so the table part is compared. An SNS subscription or platform
+  endpoint ARN, in a member or in an error message, has only the random id
+  after its last separator replaced, so the topic or application part is
+  compared. An SNS policy
   attribute (`Policy`, `FilterPolicy`, `DeliveryPolicy` and the rest of
   `Attributes.*Policy` from GetTopicAttributes and GetSubscriptionAttributes)
   is a JSON document in a string; it is parsed and compared as its value,

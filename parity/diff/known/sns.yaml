@@ -42,7 +42,7 @@
   note: PublishBatch with no entries; LocalStack answers 500 InternalError (object of type NoneType has no len())
 - id: sns/publish/batch#7
   op: PublishBatch
-  a: ok 4a43f60495a7
+  a: ok ce25ae191586
   b: InternalError 366c906ca805
   reason: localstack-crash
   note: PublishBatch with an entry that has no Message; LocalStack answers 500 InternalError (object of type NoneType has no len())
@@ -60,8 +60,8 @@
   note: OptInPhoneNumber with no PhoneNumber; LocalStack answers 500 InternalError (expected string or bytes-like object, got NoneType)
 - id: sns/sub/list#8
   op: ListSubscriptions
-  a: ok 4d3823b61b56
-  b: ok 455f6789088d
+  a: ok d1112a667ada
+  b: ok 4d2caa6fd6f4
   reason: aws-documented
   document: >-
     Amazon SNS API Reference, DeleteTopic: "Deletes a topic and all its subscriptions."
@@ -76,7 +76,7 @@
     aws.validated: a token that is not a confirmation token answers InvalidParameter "Invalid token"
   note: >-
     LocalStack answers "Invalid parameter: Token" for a token that is not hex
-- id: sns/platform/applications#8
+- id: sns/platform/applications#10
   op: CreatePlatformApplication
   a: InvalidParameter b91f1aa76616
   b: InvalidParameter 32a14a73b5c8

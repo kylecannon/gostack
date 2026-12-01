@@ -232,7 +232,7 @@ func Test_execute(t *testing.T) {
 func Test_wire(t *testing.T) {
 	s := newSession(&side{label: "a"}, serviceDynamoDB)
 	answer := func(header http.Header, body string) any {
-		w := s.wire("GetItem", &capture{status: http.StatusOK, header: header, body: []byte(body)})
+		w := s.wire("GetItem", &capture{status: http.StatusOK, header: header, body: []byte(body)}, nil)
 
 		return toTree(Answer{Wire: w})
 	}
@@ -875,9 +875,9 @@ func Test_normalize(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, map[string]any{tableID: id}, other[table], "a rule applies to its own service only")
 
-	item := toTree(map[string]any{itemKey: map[string]any{tableID: str("x"), "NextToken": str("y")}})
+	item := toTree(map[string]any{itemKey: map[string]any{tableID: str("x"), memberNextToken: str("y")}})
 	assert.Equal(t, item, normalize("dynamodb", "ExecuteStatement", toTree(map[string]any{
-		itemKey: map[string]any{tableID: str("x"), "NextToken": str("y")},
+		itemKey: map[string]any{tableID: str("x"), memberNextToken: str("y")},
 	})), "an item attribute named like a normalized member is compared")
 
 	responses := map[string]any{"Responses": map[string]any{"t": []any{

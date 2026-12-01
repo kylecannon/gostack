@@ -320,6 +320,16 @@ func Test_Provider_PlatformEndpoint_crud(t *testing.T) {
 	again := c.createEndpoint(app, token1)
 	assert.NotEqual(t, endpoint, again)
 
+	// A call with no Token makes an endpoint with no Token attribute, as
+	// LocalStack's does.
+	var noToken struct {
+		ARN string `xml:"CreatePlatformEndpointResult>EndpointArn"`
+	}
+
+	c.ok(&noToken, "CreatePlatformEndpoint", paramAppARN, app)
+	assert.Equal(t, map[string]string{attrEnabled: textTrue}, c.endpointAttributes(noToken.ARN))
+	c.ok(nil, "DeleteEndpoint", paramEndpointAR, noToken.ARN)
+
 	// An application's endpoints outlive it, and can still be deleted.
 	c.ok(nil, "DeletePlatformApplication", paramAppARN, app)
 	c.fails(http.StatusNotFound, codeNotFound, msgNoApplication, "ListEndpointsByPlatformApplication", paramAppARN, app)
@@ -667,6 +677,15 @@ func Test_Provider_SMS_optOutPages(t *testing.T) {
 	s.ok(&rest, "ListPhoneNumbersOptedOut", "nextToken", page.Next)
 	assert.Equal(t, []string{"+15551000100"}, rest.Numbers)
 	assert.Empty(t, rest.Next)
+}
+
+// An empty opt-out list is still written, as LocalStack writes it.
+func Test_Provider_SMS_optOutEmpty(t *testing.T) {
+	s := newStack(t, nil)
+
+	reply := s.call("ListPhoneNumbersOptedOut")
+	assert.Equal(t, http.StatusOK, reply.status, reply.body)
+	assert.Contains(t, reply.body, "<phoneNumbers/>")
 }
 
 type smsMessages struct {

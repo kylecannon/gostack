@@ -22,9 +22,16 @@ func snsSubscriptionCases() []*Case {
 func subSQSCase() *Case {
 	return topicCase("sns/sub/sqs", nil, func(ctx context.Context, s *Session, arn string) {
 		q := queueARN("q-sub-sqs")
-		sub := subscriptionARN(subscribe(ctx, s, &sns.SubscribeInput{
-			TopicArn: aws.String(arn), Protocol: aws.String(protoSQS), Endpoint: aws.String(q),
-		}), arn)
+
+		var out *sns.SubscribeOutput
+
+		s.setup(func() {
+			out = subscribe(ctx, s, &sns.SubscribeInput{
+				TopicArn: aws.String(arn), Protocol: aws.String(protoSQS), Endpoint: aws.String(q),
+			})
+		})
+
+		sub := subscriptionARN(out, arn)
 
 		subscriptionAttributes(ctx, s, aws.String(sub))
 
@@ -142,7 +149,9 @@ func subListCase() *Case {
 			arn := topicARN(regionListSubs, "t-sub-list")
 
 			_, _ = call(ctx, s, "ListSubscriptions", &sns.ListSubscriptionsInput{}, list)
-			_, _ = call(ctx, s, "CreateTopic", &sns.CreateTopicInput{Name: aws.String("t-sub-list")}, create)
+			s.setup(func() {
+				_, _ = call(ctx, s, "CreateTopic", &sns.CreateTopicInput{Name: aws.String("t-sub-list")}, create)
+			})
 
 			for _, q := range []string{"q2", "q1", "q3"} {
 				_, _ = call(ctx, s, "Subscribe", &sns.SubscribeInput{

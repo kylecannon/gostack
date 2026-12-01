@@ -45,19 +45,21 @@ func platformApplications(ctx context.Context, s *Session) {
 	app := func(name, platform string, attrs map[string]string) *sns.CreatePlatformApplicationInput {
 		return &sns.CreatePlatformApplicationInput{Name: optional(name), Platform: aws.String(platform), Attributes: attrs}
 	}
-	cred := func(v string) map[string]string { return map[string]string{attrCredential: v} }
+	keys := func(v string) map[string]string { return map[string]string{attrPrincipal: "p", attrCredential: v} }
 	arn := platformARN("GCM", appName)
 
 	_, _ = call(ctx, s, "ListPlatformApplications", &sns.ListPlatformApplicationsInput{}, listApps)
+	s.setup(func() { _, _ = call(ctx, s, "CreatePlatformApplication", app(appName, "GCM", keys("key")), createApp) })
 
 	for _, in := range []*sns.CreatePlatformApplicationInput{
-		app(appName, "GCM", cred("key")),
-		app(appName, "GCM", cred("key")),
-		app("app-apns", "APNS", cred("c")),
-		app("app-bogus", "BOGUS", cred("c")),
+		app(appName, "GCM", keys("key")),
+		app("app-apns", "APNS", keys("c")),
+		app("app-credential", "GCM", map[string]string{attrCredential: "c"}),
+		app("app-principal", "GCM", map[string]string{attrPrincipal: "p"}),
+		app("app-bogus", "BOGUS", keys("c")),
 		app("app-noattrs", "GCM", nil),
-		app("bad name!", "GCM", cred("c")),
-		app("", "GCM", cred("c")),
+		app("bad name!", "GCM", keys("c")),
+		app("", "GCM", keys("c")),
 	} {
 		_, _ = call(ctx, s, "CreatePlatformApplication", in, createApp)
 	}
@@ -95,7 +97,11 @@ func platformEndpoints(ctx context.Context, s *Session) {
 		}
 	}
 
-	ep, _ := call(ctx, s, "CreatePlatformEndpoint", endpoint(app, aws.String("device-1"), aws.String("user")), createEP)
+	var ep *sns.CreatePlatformEndpointOutput
+
+	s.setup(func() {
+		ep, _ = call(ctx, s, "CreatePlatformEndpoint", endpoint(app, aws.String("device-1"), aws.String("user")), createEP)
+	})
 
 	for _, in := range []*sns.CreatePlatformEndpointInput{
 		endpoint(app, aws.String("device-1"), nil),
@@ -106,6 +112,8 @@ func platformEndpoints(ctx context.Context, s *Session) {
 		_, _ = call(ctx, s, "CreatePlatformEndpoint", in, createEP)
 	}
 
+	// A side whose create failed while the other's worked goes on with an ARN
+	// of no endpoint, so the difference is reported call by call.
 	epARN := aws.String("arn:aws:sns:" + regionPlatform + ":" + account + ":endpoint/GCM/" + appName + "/none")
 	if ep != nil && ep.EndpointArn != nil {
 		epARN = ep.EndpointArn

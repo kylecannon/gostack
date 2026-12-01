@@ -20,21 +20,23 @@ const (
 
 // Operation, attribute and protocol names the cases send more than once.
 const (
-	opPublish         = "Publish"
-	opPublishBatch    = "PublishBatch"
-	attrDisplayName   = "DisplayName"
-	attrFifoTopic     = "FifoTopic"
-	attrContentDedup  = "ContentBasedDeduplication"
-	attrRawDelivery   = "RawMessageDelivery"
-	attrFilterPolicy  = "FilterPolicy"
-	attrFilterScope   = "FilterPolicyScope"
-	attrRedrivePolicy = "RedrivePolicy"
-	attrCredential    = "PlatformCredential"
-	attrSMSType       = "DefaultSMSType"
-	attrUnknown       = "Nope"
-	valTrue           = "true"
-	valFalse          = "false"
-	protoSQS          = "sqs"
+	opPublish          = "Publish"
+	opPublishBatch     = "PublishBatch"
+	opGetSubAttributes = "GetSubscriptionAttributes"
+	attrDisplayName    = "DisplayName"
+	attrFifoTopic      = "FifoTopic"
+	attrContentDedup   = "ContentBasedDeduplication"
+	attrRawDelivery    = "RawMessageDelivery"
+	attrFilterPolicy   = "FilterPolicy"
+	attrFilterScope    = "FilterPolicyScope"
+	attrRedrivePolicy  = "RedrivePolicy"
+	attrCredential     = "PlatformCredential"
+	attrPrincipal      = "PlatformPrincipal"
+	attrSMSType        = "DefaultSMSType"
+	attrUnknown        = "Nope"
+	valTrue            = "true"
+	valFalse           = "false"
+	protoSQS           = "sqs"
 )
 
 // AWS's documented limits, which the cases probe at and one past.
@@ -160,7 +162,9 @@ func subscribe(ctx context.Context, s *Session, in *sns.SubscribeInput) *sns.Sub
 }
 
 // subscriptionARN is the ARN a Subscribe answered, or a made-up one when it
-// answered none, so the case goes on and the next call still compares.
+// answered none. A Subscribe the later calls need runs as setup, so a refusal
+// on both sides stops the run; one refused on one side only goes on with the
+// made-up ARN, and the calls after it show the difference.
 func subscriptionARN(out *sns.SubscribeOutput, topic string) string {
 	if out == nil || out.SubscriptionArn == nil {
 		return topic + ":00000000-0000-0000-0000-000000000000"
@@ -203,7 +207,7 @@ func untagResource(ctx context.Context, s *Session, arn string, keys ...string) 
 }
 
 func subscriptionAttributes(ctx context.Context, s *Session, arn *string) {
-	_, _ = call(ctx, s, "GetSubscriptionAttributes", &sns.GetSubscriptionAttributesInput{SubscriptionArn: arn},
+	_, _ = call(ctx, s, opGetSubAttributes, &sns.GetSubscriptionAttributesInput{SubscriptionArn: arn},
 		s.side.sns.GetSubscriptionAttributes)
 }
 

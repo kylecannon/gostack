@@ -17,17 +17,25 @@ import (
 // name; a name that repeats becomes a list in document order. An element with
 // text only becomes its text, an empty one "". An attribute becomes a member
 // "@<name>", so a root's xmlns is compared; text beside child elements, if
-// any, is "#text". Whitespace between elements is not compared. A map the
-// query protocol writes as <entry><key/><value/></entry> elements becomes an
-// object keyed by each key, as the SDK decodes it: the protocol documents no
-// order for a map. The XML declaration and comments are not compared.
+// any, is "#text", and such an element stays an object. Whitespace between
+// elements is not compared. A list the query protocol writes as a wrapper of
+// <member> elements becomes a list of them, as the SDK decodes it, so a path
+// below <Op>Response.<Op>Result is the decoded answer's path; an empty
+// wrapper becomes an empty list where the decoded answer holds one
+// (emptyLists), since XML alone cannot tell it from an empty string. A map
+// written as <entry><key/><value/></entry> elements becomes an object keyed
+// by each key, as the SDK decodes it: the protocol documents no order for a
+// map. The XML declaration and comments are not compared; anything else after
+// the root element is a malformed body.
 
-// xmlEntry, xmlKey and xmlValue are the query protocol's map elements.
+// xmlEntry, xmlKey and xmlValue are the query protocol's map elements, and
+// xmlMember its list element.
 const (
-	xmlEntry = "entry"
-	xmlKey   = "key"
-	xmlValue = "value"
-	xmlText  = "#text"
+	xmlEntry  = "entry"
+	xmlKey    = "key"
+	xmlValue  = "value"
+	xmlMember = "member"
+	xmlText   = "#text"
 )
 
 var errXMLBody = errors.New("XML body")
@@ -57,7 +65,37 @@ func xmlTree(body []byte) (any, error) {
 			return nil, err
 		}
 
+		err = xmlEnd(dec)
+		if err != nil {
+			return nil, err
+		}
+
 		return map[string]any{start.Name.Local: root}, nil
+	}
+}
+
+// xmlEnd reads what follows the root element: whitespace, comments and
+// processing instructions only, up to the end of the body.
+func xmlEnd(dec *xml.Decoder) error {
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("%w: after the root element: %w", errXMLBody, err)
+		}
+
+		switch t := tok.(type) {
+		case xml.Comment, xml.ProcInst:
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) != 0 {
+				return fmt.Errorf("%w: text after the root element", errXMLBody)
+			}
+		default:
+			return fmt.Errorf("%w: content after the root element", errXMLBody)
+		}
 	}
 }
 
@@ -147,6 +185,16 @@ func xmlValueOf(children map[string]any, order []string, attrs int, text string)
 
 	if strings.TrimSpace(text) != "" {
 		children[xmlText] = text
+
+		return children
+	}
+
+	if attrs == 0 && len(order) == 1 && order[0] == xmlMember {
+		if list, ok := children[xmlMember].([]any); ok {
+			return list
+		}
+
+		return []any{children[xmlMember]}
 	}
 
 	if m, ok := entryMap(children, order, attrs); ok {
@@ -156,9 +204,74 @@ func xmlValueOf(children map[string]any, order []string, attrs int, text string)
 	return children
 }
 
+// emptyLists gives each empty element under <op>Response.<op>Result the empty
+// list the SDK decoded it to. XML alone cannot tell an empty list wrapper
+// (<Topics/>) from an empty string; the decoded answer can, so such an
+// element compares as [] at the path its members would have. The decoded
+// member is matched by name ignoring case, as the SDK matches it
+// (<phoneNumbers> is PhoneNumbers). A body that is not a query protocol
+// result, such as a JSON body, is left as it is.
+func emptyLists(op string, body map[string]any, decoded any) {
+	result, ok := lookup(body, op+"Response."+op+"Result")
+	if !ok {
+		return
+	}
+
+	shapeEmpty(result, decoded)
+}
+
+func shapeEmpty(wire, decoded any) {
+	switch w := wire.(type) {
+	case map[string]any:
+		d, ok := decoded.(map[string]any)
+		if !ok {
+			return
+		}
+
+		for name, child := range w {
+			dc := memberFold(d, name)
+			text, isText := child.(string)
+
+			if list, isList := dc.([]any); isList && len(list) == 0 && isText && strings.TrimSpace(text) == "" {
+				w[name] = []any{}
+
+				continue
+			}
+
+			shapeEmpty(child, dc)
+		}
+	case []any:
+		d, ok := decoded.([]any)
+		if !ok {
+			return
+		}
+
+		for i := range min(len(w), len(d)) {
+			shapeEmpty(w[i], d[i])
+		}
+	default:
+	}
+}
+
+// memberFold is the member of m named name, ignoring case.
+func memberFold(m map[string]any, name string) any {
+	if v, ok := m[name]; ok {
+		return v
+	}
+
+	for k, v := range m {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+
+	return nil
+}
+
 // entryMap folds an element whose only children are <entry> elements, each
 // one <key> and one <value>, into an object keyed by the keys. ok is false
-// for any other element, or for a key that repeats.
+// for any other element, or for a key that repeats. The caller has already
+// kept an element that holds text beside its children as an object.
 func entryMap(children map[string]any, order []string, attrs int) (map[string]any, bool) {
 	if attrs != 0 || len(order) != 1 || order[0] != xmlEntry {
 		return nil, false
