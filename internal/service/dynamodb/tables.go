@@ -70,6 +70,7 @@ func (p *Provider) DescribeTable(ctx context.Context, in *api.DescribeTableInput
 	}
 
 	d := e.description(c.tableARN(name))
+	storedIndexes(d)
 	d.Replicas = p.replicas(c, name)
 
 	return &api.DescribeTableOutput{Table: d}, nil
@@ -108,6 +109,16 @@ func (p *Provider) DeleteTable(ctx context.Context, in *api.DeleteTableInput) (*
 	d := e.description(c.tableARN(name))
 	d.TableStatus = new(statusDeleting)
 	d.WarmThroughput = nil
+	storedIndexes(d)
+
+	// LocalStack passes DynamoDB Local's answer through, which leaves out an
+	// on-demand global index's ProvisionedThroughput; its DescribeTable puts
+	// it back.
+	if d.BillingModeSummary != nil {
+		for i := range d.GlobalSecondaryIndexes {
+			d.GlobalSecondaryIndexes[i].ProvisionedThroughput = nil
+		}
+	}
 
 	return &api.DeleteTableOutput{TableDescription: d}, nil
 }

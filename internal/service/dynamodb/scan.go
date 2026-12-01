@@ -17,6 +17,7 @@ const (
 	msgSegmentAlone  = "If segment is specified, total segment must also be specified"
 	msgSegmentsAlone = "If total segments is specified, a particular segment must also be specified for this request"
 	msgScanNoIndex   = "The table does not have the specified index: "
+	msgSegmentStart  = "Exclusive start key must lie within the segment"
 )
 
 // maxSegments is the most segments a parallel Scan may have.
@@ -38,6 +39,10 @@ func (p *Provider) Scan(ctx context.Context, in *api.ScanInput) (*api.ScanOutput
 	}
 
 	pg, err := r.read(func(visit func(string, value.Packed) bool) error {
+		if r.segments > 0 {
+			return e.data.ScanSegment(indexName(r.index), r.start, r.seg.first, visit)
+		}
+
 		return e.data.Scan(indexName(r.index), r.start, visit)
 	})
 	if err != nil {
@@ -62,8 +67,10 @@ func (p *Provider) Scan(ctx context.Context, in *api.ScanInput) (*api.ScanOutput
 func (r *reader) scanChecks(in *api.ScanInput) error {
 	hasExpr := in.FilterExpression != nil || in.ProjectionExpression != nil
 
+	// Values need a filter that is not empty: the image answers an empty one
+	// with values as "FilterExpression is null", names as usable (SQ-248 r7).
 	x, err := newExprs(r.from, in.ExpressionAttributeNames, in.ExpressionAttributeValues, hasExpr,
-		in.FilterExpression != nil, "FilterExpression is null")
+		in.FilterExpression != nil && *in.FilterExpression != "", "FilterExpression is null")
 	if err != nil {
 		return err
 	}
@@ -100,6 +107,14 @@ func (r *reader) scanChecks(in *api.ScanInput) error {
 
 	if err == nil {
 		r.segment, r.segments, err = segmentsOf(in.Segment, in.TotalSegments)
+	}
+
+	if err == nil {
+		err = r.checkSegmentStart()
+	}
+
+	if err == nil {
+		err = x.checkNested(r.tableKey, r.data.IndexesHeld)
 	}
 
 	if err == nil && in.AttributesToGet != nil {
@@ -159,6 +174,31 @@ func (p *Provider) scanTarget(ctx context.Context, in *api.ScanInput) (*tableEnt
 	}
 
 	return e, r, nil
+}
+
+// checkSegmentStart refuses a parallel Scan's exclusive start key whose table
+// hash key value's Digest lies outside the segment, as ScanFunction's
+// validateParallelScanExclusiveStartKey does. It reads the table's hash key
+// even on an index Scan (TableInfo.getHashKey), and sets the segment's bounds.
+func (r *reader) checkSegmentStart() error {
+	if r.segments == 0 {
+		return nil
+	}
+
+	s := &scanSegment{name: [1]string{r.tableKey.Hash.Name}}
+	s.first, s.last = table.SegmentBounds(r.segment, r.segments)
+	r.seg = s
+
+	hv, ok := r.start[r.tableKey.Hash.Name]
+	if !ok {
+		return nil
+	}
+
+	if digestPlace(table.HashDigest(value.KeyString(&hv)), s.first, s.last) != 0 {
+		return value.Invalid(msgSegmentStart)
+	}
+
+	return nil
 }
 
 // segmentsOf checks Segment and TotalSegments, which come together, and

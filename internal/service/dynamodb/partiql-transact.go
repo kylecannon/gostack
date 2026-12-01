@@ -92,6 +92,10 @@ func parseTransaction(reqs []api.ParameterizedStatement) (*txStatements, error) 
 		}
 
 		stmt, err := parseStatement(reqs[i].Statement, reqs[i].Parameters, true)
+		if err == nil && stmt.Literal != nil {
+			// A transaction refuses a literal's ? or MISSING as it parses.
+			return nil, stmt.Literal
+		}
 
 		switch {
 		case err != nil && stmt != nil:

@@ -2,11 +2,13 @@ package dynamodb
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/protocol"
+	"github.com/kylecannon/gostack/internal/service/dynamodb/expression"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/stream"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/table"
 )
@@ -375,6 +377,35 @@ func (e *tableEntry) globalIndexes(arn string) []api.GlobalSecondaryIndexDescrip
 	}
 
 	return out
+}
+
+// storedIndexes rewrites the indexes of d, a description in the order the
+// table was created with, as DynamoDB Local describes a table it holds
+// (DescribeTable, DeleteTable): the indexes of each kind in the order of a
+// java.util.HashMap of their names, and each one's IndexSizeBytes the table's
+// TableSizeBytes. ItemCount stays the index's own. LocalStack's own snapshots
+// hold no table with two indexes of a kind or with items, so the image is the
+// reference (SQ-248 parity-diff).
+func storedIndexes(d *api.TableDescription) {
+	local, global := d.LocalSecondaryIndexes, d.GlobalSecondaryIndexes
+
+	byLocal := expression.JavaHashBuckets(len(local))
+	slices.SortStableFunc(local, func(a, b api.LocalSecondaryIndexDescription) int {
+		return byLocal(*a.IndexName) - byLocal(*b.IndexName)
+	})
+
+	byGlobal := expression.JavaHashBuckets(len(global))
+	slices.SortStableFunc(global, func(a, b api.GlobalSecondaryIndexDescription) int {
+		return byGlobal(*a.IndexName) - byGlobal(*b.IndexName)
+	})
+
+	for i := range local {
+		local[i].IndexSizeBytes = new(*d.TableSizeBytes)
+	}
+
+	for i := range global {
+		global[i].IndexSizeBytes = new(*d.TableSizeBytes)
+	}
 }
 
 func throughput(read, write int64) *api.ProvisionedThroughputDescription {

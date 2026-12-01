@@ -4,6 +4,7 @@ package partiql_test
 import (
 	"testing"
 
+	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/partiql"
 	"github.com/stretchr/testify/require"
 )
@@ -80,6 +81,99 @@ func Test_Parse_errors(t *testing.T) {
 	}
 }
 
+// Test_Parse_imageRefusals: statements of SQ-248 parity-diff r7 that the image
+// refuses as it parses, with its message: a bare word it reserves, and a ? or
+// MISSING that a tuple or list literal holds, named under the operand or item
+// value that holds it, before a tuple's duplicate keys are checked.
+func Test_Parse_imageRefusals(t *testing.T) {
+	const malformed = "Statement wasn't well formed, can't be processed: "
+
+	refused := []string{
+		`SELECT "size", nothing FROM "gen" WHERE pk = 'b'`,
+		`SELECT * FROM "gen" WHERE nothing[0] IS NOT MISSING`,
+		`UPDATE "gen-scratch" SET nothing = 1e2 WHERE pk = 'q' AND sk = 1087`,
+		`SELECT pk.l FROM "gen" WHERE size(nothing) > ?`,
+		`SELECT * FROM "gen" WHERE NO`,
+		`SELECT "size" FROM "missing" WHERE nums.x.l IS MISSING OR at`,
+		`UPDATE "gen-scratch"size SET "size" = 1 WHERE pk = 'q'`,
+	}
+
+	for _, src := range refused {
+		_, err := partiql.Parse(src)
+
+		var pe *partiql.Error
+
+		require.ErrorAs(t, err, &pe, src)
+		require.Equal(t, malformed+src, pe.Message)
+	}
+
+	// Quoted, the words are names, and size( is a call.
+	for _, src := range []string{
+		`SELECT "nothing", "size" FROM "gen" WHERE size("nothing") > 1 AND "at" = 1`,
+		`UPDATE "gen-scratch" SET "nothing" = 1 WHERE pk = 'q'`,
+	} {
+		_, err := partiql.Parse(src)
+		require.NoError(t, err, src)
+	}
+
+	cases := []struct{ src, want string }{
+		{
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 16, 'color': {'x': ?}}`,
+			"Unsupported data type: Parameter under key root.x at 1:70:1",
+		},
+		{
+			`SELECT * FROM "gen" WHERE sk IN [{'x': ?}, 'deep']`,
+			"Unsupported data type: Parameter under key root.x at 1:40:1",
+		},
+		{
+			`SELECT * FROM "gen" WHERE sk IN [0, [?, ?]]`,
+			"Unsupported data type: Parameter under key root.0 at 1:38:1",
+		},
+		{
+			`SELECT * FROM "gen" WHERE pk = 'b' OR begins_with("sk".l[0], [null, ['red', ?]])`,
+			"Unsupported data type: Parameter under key root.1.1 at 1:77:1",
+		},
+		{
+			`UPDATE "gen-scratch" SET pk[1] = list_append("size"[0], {'l': [null, ?]}) WHERE pk = 'q'`,
+			"Unsupported data type: Parameter under key root.l.1 at 1:70:1",
+		},
+		{
+			`SELECT * FROM "gen" WHERE sk BETWEEN ? AND [?, 0.0000001]`,
+			"Unsupported data type: Parameter under key root.0 at 1:45:1",
+		},
+		{
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 456, 'l': [1e2, MISSING]}`,
+			"Unsupported data type: LiteralMissing under key root.1 at 1:67:7",
+		},
+		{
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 1306, 'name': {'l': null}, 'name': [MISSING, 'a']}`,
+			"Unsupported data type: LiteralMissing under key root.0 at 1:87:7",
+		},
+	}
+
+	// The statement parses and carries the refusal, which its caller answers
+	// after the statement's own checks.
+	for _, tc := range cases {
+		s, err := partiql.Parse(tc.src)
+		require.NoError(t, err, tc.src)
+
+		var pe *partiql.Error
+
+		require.ErrorAs(t, s.Literal, &pe, tc.src)
+		require.Equal(t, tc.want, pe.Message, tc.src)
+	}
+
+	// A ? that an operand, an item value or a bag holds directly is a value.
+	for _, src := range []string{
+		`INSERT INTO "gen-scratch" VALUE {'pk': ?, 'sk': 1, 's': <<?, 'a'>>}`,
+		`SELECT * FROM "gen" WHERE sk IN [?, 'deep'] AND pk = ?`,
+	} {
+		s, err := partiql.Parse(src)
+		require.NoError(t, err, src)
+		require.NoError(t, s.Literal, src)
+	}
+}
+
 // Test_Value_errors: the item values DynamoDB Local refuses, with their
 // messages and positions (verification/SQ-229 probes 1 and 4).
 func Test_Value_errors(t *testing.T) {
@@ -118,6 +212,65 @@ func Test_Value_errors(t *testing.T) {
 			require.Equal(t, tc.want, pe.Message)
 		})
 	}
+}
+
+// Test_Value_imageOrder: the LocalStack image's answers in SQ-248 parity-diff
+// r15. A repeated key whose value it cannot convert is refused for the value,
+// an operation in a bag for the bag's types, an operation as an item's value
+// by its operator.
+func Test_Value_imageOrder(t *testing.T) {
+	params := []api.AttributeValue{{NULL: new(true)}}
+	cases := []struct{ name, src, want string }{
+		{
+			"seed 3695", `INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 3695, 'flag': ?, 'flag': MISSING}`,
+			"Unsupported data type: MISSING under key root at 1:76:7",
+		},
+		{
+			"seed 4766", `INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 4766, 'bin': {'c': <<1, -0>>}, 'bin': MISSING}`,
+			"Unsupported data type: MISSING under key root at 1:89:7",
+		},
+		{
+			"seed 3225",
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 3225, ` +
+				`'size': <<99999999999999999999999999999999999999 -1>>, 'missing': 'common'}`,
+			"Unsupported data type in Bag. DynamoDB only supports either numbers or strings in bags at 1:106:1",
+		},
+		{
+			"seed 9406",
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 9406, 'l': 999999999999999999999999999999 = 99999999, 'size': ?}`,
+			"Unsupported data type: = under key root at 1:93:1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := partiql.Parse(tc.src)
+			require.NoError(t, err)
+
+			_, err = partiql.Value(s.Value, params, "")
+
+			var pe *partiql.Error
+
+			require.ErrorAs(t, err, &pe)
+			require.Equal(t, tc.want, pe.Message)
+		})
+	}
+}
+
+// Test_Parse_leadingDot: the image reads a number that starts with its point
+// (SQ-248 parity-diff r15, seeds 8035 and 9156); a dot after a name still
+// steps into a path.
+func Test_Parse_leadingDot(t *testing.T) {
+	s, err := partiql.Parse(`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 9156, 'a.b': .0, 'l': <<2, 3,.5>>}`)
+	require.NoError(t, err)
+
+	v, err := partiql.Value(s.Value, nil, "")
+	require.NoError(t, err)
+	require.Equal(t, ".0", *v.M["a.b"].N)
+	require.Equal(t, []string{"2", "3", "0.5"}, v.M["l"].NS)
+
+	_, err = partiql.Parse("SELECT a.5 FROM t")
+	require.Error(t, err)
 }
 
 // Test_Parse_orderGaps: the forms the image takes that the parser once refused

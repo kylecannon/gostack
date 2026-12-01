@@ -145,6 +145,13 @@ func createdDescription(
 		d.SSEDescription = sse
 	}
 
+	// DynamoDB Local answers a new local index without these, and LocalStack
+	// fills them in for a global index only.
+	for i := range d.LocalSecondaryIndexes {
+		index := &d.LocalSecondaryIndexes[i]
+		index.IndexArn, index.IndexSizeBytes, index.ItemCount = nil, nil, nil
+	}
+
 	return d
 }
 

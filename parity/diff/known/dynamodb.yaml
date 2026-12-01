@@ -9,13 +9,94 @@
     AWS JSON 1.0 protocol (https://smithy.io/2.0/aws/protocols/aws-json-1_0-protocol.html),
     whose responses carry Content-Type application/x-amz-json-1.0
   note: LocalStack answers an error with application/json
-- header: X-Amz-Crc32
+- member: Output.ConsumedCapacity
+  op: DeleteItem
   a: absent
-  b: <normalized>
-  reason: unbuilt
-  note: >-
-    gostack sends no body checksum, where DynamoDB and LocalStack send one on every response;
-    left to the DynamoDB depth work
+  b: present
+  reason: aws-documented
+  document: >-
+    specs/botocore/dynamodb/2012-08-10/service-2.json, shape ReturnConsumedCapacity: "NONE - No
+    ConsumedCapacity details are included in the response"
+  note: LocalStack answers DeleteItem with ConsumedCapacity when the request did not ask for it
+- member: Error.Code
+  op: ExecuteStatement
+  a: DuplicateItemException
+  b: DuplicateItem
+  reason: aws-documented
+  document: >-
+    specs/botocore/dynamodb/2012-08-10/service-2.json, error shape DuplicateItemException, the code
+    the SDKs match
+  note: DynamoDB Local sends __type DuplicateItem for a PartiQL INSERT over an existing key
+- member: Output.LastEvaluatedKey
+  op: ExecuteStatement
+  a: present
+  b: absent
+  reason: aws-documented
+  document: >-
+    specs/botocore/dynamodb/2012-08-10/service-2.json, ExecuteStatementOutput member LastEvaluatedKey
+    ("The primary key of the item where the operation stopped")
+  note: LocalStack drops LastEvaluatedKey from ExecuteStatement
+- member: Output.TableDescription.BillingModeSummary.LastUpdateToPayPerRequestDateTime
+  op: CreateTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: &billing >-
+    LocalStack tests/aws/services/dynamodb/test_dynamodb.snapshot.json,
+    TestDynamoDB::test_gsi_with_billing_mode[PAY_PER_REQUEST] create-table-with-gsi (aws.validated
+    2025-10-08), which has neither LastUpdateToPayPerRequestDateTime nor ProvisionedThroughput
+    LastDecreaseDateTime and LastIncreaseDateTime; the test skips them ("LS returns those and not AWS")
+- member: Output.TableDescription.ProvisionedThroughput.LastDecreaseDateTime
+  op: CreateTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: *billing
+- member: Output.TableDescription.ProvisionedThroughput.LastIncreaseDateTime
+  op: CreateTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: *billing
+- member: Output.Table.ProvisionedThroughput.LastDecreaseDateTime
+  op: DescribeTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: *billing
+- member: Output.Table.ProvisionedThroughput.LastIncreaseDateTime
+  op: DescribeTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: *billing
+- member: Output.TableDescription.ProvisionedThroughput.LastDecreaseDateTime
+  op: DeleteTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: &deletetable >-
+    LocalStack tests/aws/services/dynamodb/test_dynamodb.snapshot.json, TestDynamoDB::test_table_crud
+    delete-table (aws.validated): TableId present, TableStatus DELETING, ProvisionedThroughput with
+    neither LastDecreaseDateTime nor LastIncreaseDateTime
+- member: Output.TableDescription.ProvisionedThroughput.LastIncreaseDateTime
+  op: DeleteTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: *deletetable
+- member: Output.TableDescription.TableId
+  op: DeleteTable
+  a: present
+  b: absent
+  reason: aws-documented
+  document: *deletetable
+- member: Output.TableDescription.TableStatus
+  op: DeleteTable
+  a: DELETING
+  b: ACTIVE
+  reason: aws-documented
+  document: *deletetable
 - pattern: 'operator or function: attribute_type, operand type: \{(.*)\}$'
   cases: dynamodb/gen/
   reason: localstack-flaky
@@ -24,13 +105,2968 @@
     LocalStack process; LocalStack against itself differs here
 - id: dynamodb/batch/write-limits#9
   op: BatchWriteItem
-  a: ValidationException 12f64fe2c1f9
+  a: ValidationException ab35c13c1269
   b: InternalError 2c44c36f394d
   reason: localstack-crash
   note: BatchWriteItem with no RequestItems; LocalStack answers 500 InternalError (NoneType has no attribute items)
 - id: dynamodb/transact/write#11
   op: TransactWriteItems
-  a: ValidationException d84bb8570dcb
+  a: ValidationException 82223c7c6f1f
   b: InternalError 08979231d5a1
   reason: localstack-crash
   note: TransactWriteItems with no TransactItems; LocalStack answers 500 InternalError (NoneType is not iterable)
+- id: dynamodb/gen/key-condition/seed=46#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException bc434600e25a
+  reason: aws-documented
+  document: &lsi-fetch >-
+    Amazon DynamoDB Developer Guide, "Local secondary indexes", Attribute projections: a Query on
+    a local secondary index can request attributes that are not projected into the index, and
+    DynamoDB fetches them from the base table
+  note: >-
+    DynamoDB Local refuses a local-index Query whose filter names an attribute the index does
+    not project; gostack filters on the attribute read from the table
+- id: dynamodb/gen/key-condition/seed=91#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 8e683332e892
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=144#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 14286939bc9f
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=207#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=237#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 5344b9d52bbb
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=245#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=266#1
+  op: Query
+  a: ok 454295580c93
+  b: ValidationException 8e683332e892
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=295#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=320#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException bc434600e25a
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=374#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 25ba906b5637
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=503#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=531#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=532#1
+  op: Query
+  a: ok dbd5224cb389
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=655#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=701#1
+  op: Query
+  a: ValidationException c2ef6a289c72
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=723#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 75054517b1e0
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=727#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException a4017571de12
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=775#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 25ba906b5637
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=820#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=830#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=833#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 7a4a686252c6
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=849#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException a523ac160bf3
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=987#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1011#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 7a6ac9f1998b
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1157#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 0b66bebb9afe
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1183#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ce55b6082e5d
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1279#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 25ba906b5637
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1304#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException f6cf4f79c491
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1330#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 8e683332e892
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1384#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1443#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 25ba906b5637
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1452#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException f5656063c7aa
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1498#1
+  op: Query
+  a: ok 71ae763c97ac
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1555#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1599#1
+  op: Query
+  a: ok 2039e8d5ab99
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1624#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 822771460b74
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1659#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1774#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1794#1
+  op: Query
+  a: ok ff9467f483a5
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1956#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException f5656063c7aa
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=1975#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 60f7cf487b24
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2061#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException bc434600e25a
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2108#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2429#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 4515b1301e47
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2484#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2579#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException b31287fcf1bb
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2592#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2616#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException dbf1ddcc1163
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2697#1
+  op: Query
+  a: ok 76d24fc5adaf
+  b: ValidationException 6ab655deb5f0
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2836#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 7a4a686252c6
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2864#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2904#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 47a3652e05ee
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2937#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=2966#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException cdbab757e448
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3004#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 2fe2d1e0bb69
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3008#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ce55b6082e5d
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3135#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3170#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3178#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3269#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException dd6926e28ce2
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3392#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3506#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3626#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 8fd6ad65efd9
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3721#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3858#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ed6b17473fca
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=3927#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException d2d6335fd45b
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4001#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException bc434600e25a
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4020#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 315086b169d0
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4031#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 8e683332e892
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4085#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4143#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4214#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 8fd6ad65efd9
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4301#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 9d493816c6b6
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4421#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 897039b9ea59
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4437#1
+  op: Query
+  a: ok 4701ff6d62c6
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4610#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4692#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException b3d438ac912f
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=4722#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 00e820bb56c8
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5089#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5100#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException bc434600e25a
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5215#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5261#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5292#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 605541e41625
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5294#1
+  op: Query
+  a: ok 027aefde9dfc
+  b: ValidationException 53c344f45664
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5326#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException f5656063c7aa
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5510#1
+  op: Query
+  a: ok e7f04563429d
+  b: ValidationException dbf1ddcc1163
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5656#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5679#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5785#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException c278be1ca8db
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=5822#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 25ba906b5637
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6085#1
+  op: Query
+  a: ok d802412c5970
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6088#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6093#1
+  op: Query
+  a: ok 8884a562f23e
+  b: ValidationException f5656063c7aa
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6306#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6330#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 0716f8481ca2
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6438#1
+  op: Query
+  a: ok 027aefde9dfc
+  b: ValidationException f6cf4f79c491
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6489#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 25ba906b5637
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6561#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException c16d320aa0e1
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6613#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 25ba906b5637
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6751#1
+  op: Query
+  a: ok 027aefde9dfc
+  b: ValidationException f5656063c7aa
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6770#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6788#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException bc434600e25a
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6820#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException f6cf4f79c491
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6851#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 8c9c626cb860
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=6860#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException dd6926e28ce2
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7080#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 13318c815d67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7133#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 0b66bebb9afe
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7224#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7255#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7455#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException cdbab757e448
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7559#1
+  op: Query
+  a: ok 027aefde9dfc
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7560#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7604#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException f6cf4f79c491
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7630#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException e835744e0507
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7656#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 6deb2b5da3c6
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7836#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 822771460b74
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7911#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 822771460b74
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=7958#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8005#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 9e094d57b853
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8027#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 47a3652e05ee
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8053#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException f5656063c7aa
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8080#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException a523ac160bf3
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8159#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8168#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 75054517b1e0
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8225#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 00e820bb56c8
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8241#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException dd6926e28ce2
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8345#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 62a09df3e5c9
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8393#1
+  op: Query
+  a: ok 91aad17e9445
+  b: ValidationException e2f0195d8eb5
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8404#1
+  op: Query
+  a: ok 7793993df98a
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8599#1
+  op: Query
+  a: ok 3fc2c065d835
+  b: ValidationException 7b8ceea5d979
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8636#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 7b8ceea5d979
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8740#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException a1b4bd187b2d
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8867#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8931#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8945#1
+  op: Query
+  a: ok 71ae763c97ac
+  b: ValidationException f6cf4f79c491
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=8946#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException ea036f162ccc
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9008#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 4ca749250c67
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9158#1
+  op: Query
+  a: ok 71ae763c97ac
+  b: ValidationException bc434600e25a
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9216#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9218#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9262#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException dbf1ddcc1163
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9330#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 9d6000143797
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9398#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9402#1
+  op: Query
+  a: ValidationException c2ef6a289c72
+  b: ValidationException 7a6ac9f1998b
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9649#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 898527ebe148
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9665#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 8fd6ad65efd9
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9726#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 53c344f45664
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9764#1
+  op: Query
+  a: ok 6c649ade90c5
+  b: ValidationException 7b8ceea5d979
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9814#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 474cacbf1bb8
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9921#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException 8e683332e892
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/key-condition/seed=9974#1
+  op: Query
+  a: ok df78ae2bd683
+  b: ValidationException cdbab757e448
+  reason: aws-documented
+  document: *lsi-fetch
+- id: dynamodb/gen/partiql/seed=1613#1
+  op: ExecuteStatement
+  a: ok 90782429f856
+  b: InternalFailure 6baef1f33090
+  reason: localstack-crash
+  note: a SELECT whose filter holds IS [NOT] MISSING on a key attribute; DynamoDB Local reads the operator's first value and fails with a 500
+- id: dynamodb/gen/partiql/seed=5141#1
+  op: ExecuteStatement
+  a: ok 09c26e90d140
+  b: InternalFailure 6baef1f33090
+  reason: localstack-crash
+  note: a SELECT whose filter holds IS [NOT] MISSING on a key attribute; DynamoDB Local reads the operator's first value and fails with a 500
+- id: dynamodb/gen/partiql/seed=8410#1
+  op: ExecuteStatement
+  a: ok 09c26e90d140
+  b: InternalFailure 6baef1f33090
+  reason: localstack-crash
+  note: a SELECT whose filter holds IS [NOT] MISSING on a key attribute; DynamoDB Local reads the operator's first value and fails with a 500
+- id: dynamodb/gen/partiql/seed=8874#1
+  op: ExecuteStatement
+  a: ok 2631fceb8108
+  b: InternalFailure 6baef1f33090
+  reason: localstack-crash
+  note: a SELECT whose filter holds IS [NOT] MISSING on a key attribute; DynamoDB Local reads the operator's first value and fails with a 500
+- id: dynamodb/gen/partiql/seed=9474#1
+  op: ExecuteStatement
+  a: ok fa20e5583473
+  b: InternalFailure 6baef1f33090
+  reason: localstack-crash
+  note: a SELECT whose filter holds IS [NOT] MISSING on a key attribute; DynamoDB Local reads the operator's first value and fails with a 500
+- id: dynamodb/gen/partiql/seed=9503#1
+  op: ExecuteStatement
+  a: ValidationException f2388f9d6bbf
+  b: InternalFailure 6baef1f33090
+  reason: localstack-crash
+  note: a SELECT whose filter holds IS [NOT] MISSING on a key attribute; DynamoDB Local reads the operator's first value and fails with a 500
+- id: dynamodb/gen/partiql/seed=17#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: &update-order >-
+    an update that earns two of the path, operand, missing-attribute and 38-digit refusals;
+    the image names one by an order that verification/SQ-248/probe-update-order{,2}-localstack.txt
+    did not settle (it follows neither the text nor the clause, and one pair breaks the
+    attribute-name hash order that fits the rest); gostack names the first its update meets
+- id: dynamodb/gen/partiql/seed=258#2
+  op: ExecuteStatement
+  a: ValidationException 16b68c9d5efe
+  b: ValidationException dfda65b1f601
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=487#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException de98819cdefe
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=658#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=867#2
+  op: ExecuteStatement
+  a: ValidationException ae2828f1837a
+  b: ValidationException de98819cdefe
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=917#2
+  op: ExecuteStatement
+  a: ValidationException ee4fa52b1c17
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=918#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 2ab659ee90af
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1098#2
+  op: ExecuteStatement
+  a: ValidationException ebbc8e4d54b9
+  b: ValidationException f937af1575bf
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1188#2
+  op: ExecuteStatement
+  a: ValidationException 229fcd537275
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1367#2
+  op: ExecuteStatement
+  a: ValidationException 4d6588667d9d
+  b: ValidationException cb915195c623
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1378#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException b99128e8f721
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1417#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException a8602dd5f0ea
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1578#2
+  op: ExecuteStatement
+  a: ValidationException 47114bc3e7b6
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1717#2
+  op: ExecuteStatement
+  a: ValidationException a4c4f6936182
+  b: ValidationException 7b18905e0c78
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1728#2
+  op: ExecuteStatement
+  a: ValidationException 229fcd537275
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2198#2
+  op: ExecuteStatement
+  a: ValidationException ebbc8e4d54b9
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2247#2
+  op: ExecuteStatement
+  a: ValidationException ebbc8e4d54b9
+  b: ValidationException de98819cdefe
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2418#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException b99128e8f721
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2477#2
+  op: ExecuteStatement
+  a: ValidationException acfb1b758dbf
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2498#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 7b18905e0c78
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2517#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2618#2
+  op: ExecuteStatement
+  a: ValidationException ee4fa52b1c17
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2657#2
+  op: ExecuteStatement
+  a: ValidationException 47114bc3e7b6
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2677#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2928#2
+  op: ExecuteStatement
+  a: ValidationException b8da6e12a089
+  b: ValidationException c5c81f6240e1
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3178#2
+  op: ExecuteStatement
+  a: ValidationException ebbc8e4d54b9
+  b: ValidationException dfda65b1f601
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3288#2
+  op: ExecuteStatement
+  a: ValidationException 9830d61854d2
+  b: ValidationException a8602dd5f0ea
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3378#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 7b18905e0c78
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3387#2
+  op: ExecuteStatement
+  a: ValidationException b8da6e12a089
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3687#2
+  op: ExecuteStatement
+  a: ValidationException acfb1b758dbf
+  b: ValidationException 2ab659ee90af
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3708#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException 3202f3a803e7
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3857#2
+  op: ExecuteStatement
+  a: ValidationException 9830d61854d2
+  b: ValidationException b99128e8f721
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3868#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException dc31241ecf07
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3877#2
+  op: ExecuteStatement
+  a: ValidationException b8da6e12a089
+  b: ValidationException a8602dd5f0ea
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4058#2
+  op: ExecuteStatement
+  a: ValidationException 986d1da5f421
+  b: ValidationException dc31241ecf07
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4068#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException cb915195c623
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4207#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException dfda65b1f601
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4257#2
+  op: ExecuteStatement
+  a: ValidationException ee4fa52b1c17
+  b: ValidationException f937af1575bf
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4397#2
+  op: ExecuteStatement
+  a: ValidationException ebbc8e4d54b9
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4417#2
+  op: ExecuteStatement
+  a: ValidationException 9830d61854d2
+  b: ValidationException dc31241ecf07
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4777#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException de98819cdefe
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4917#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4927#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException a8602dd5f0ea
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5008#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5218#2
+  op: ExecuteStatement
+  a: ValidationException a4c4f6936182
+  b: ValidationException 3202f3a803e7
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5248#2
+  op: ExecuteStatement
+  a: ValidationException 9830d61854d2
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5537#2
+  op: ExecuteStatement
+  a: ValidationException 229fcd537275
+  b: ValidationException 3202f3a803e7
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5558#2
+  op: ExecuteStatement
+  a: ValidationException 16b68c9d5efe
+  b: ValidationException 3202f3a803e7
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5848#2
+  op: ExecuteStatement
+  a: ValidationException ee4fa52b1c17
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6068#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException c5c81f6240e1
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6198#2
+  op: ExecuteStatement
+  a: ValidationException acfb1b758dbf
+  b: ValidationException 7b18905e0c78
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6258#2
+  op: ExecuteStatement
+  a: ValidationException ee4fa52b1c17
+  b: ValidationException c5c81f6240e1
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6267#2
+  op: ExecuteStatement
+  a: ValidationException 229fcd537275
+  b: ValidationException a8602dd5f0ea
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6348#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException a8602dd5f0ea
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6467#2
+  op: ExecuteStatement
+  a: ValidationException 9830d61854d2
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6588#2
+  op: ExecuteStatement
+  a: ValidationException 986d1da5f421
+  b: ValidationException a8602dd5f0ea
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6627#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException dfda65b1f601
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6948#2
+  op: ExecuteStatement
+  a: ValidationException 16b68c9d5efe
+  b: ValidationException 2ab659ee90af
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6977#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7237#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7388#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException de98819cdefe
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7478#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 2ab659ee90af
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7508#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException c5c81f6240e1
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7588#2
+  op: ExecuteStatement
+  a: ValidationException ee4fa52b1c17
+  b: ValidationException de98819cdefe
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7778#2
+  op: ExecuteStatement
+  a: ValidationException f6440aec1c22
+  b: ValidationException c5c81f6240e1
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7828#2
+  op: ExecuteStatement
+  a: ValidationException acfb1b758dbf
+  b: ValidationException 7b18905e0c78
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7928#2
+  op: ExecuteStatement
+  a: ValidationException 9830d61854d2
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7977#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7998#2
+  op: ExecuteStatement
+  a: ValidationException 986d1da5f421
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8238#2
+  op: ExecuteStatement
+  a: ValidationException ee4fa52b1c17
+  b: ValidationException c5c81f6240e1
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8318#2
+  op: ExecuteStatement
+  a: ValidationException 229fcd537275
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8407#2
+  op: ExecuteStatement
+  a: ValidationException ee4fa52b1c17
+  b: ValidationException b9e2776b2b33
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8448#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException dc31241ecf07
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8528#2
+  op: ExecuteStatement
+  a: ValidationException 986d1da5f421
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8808#2
+  op: ExecuteStatement
+  a: ValidationException acfb1b758dbf
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8818#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException dfda65b1f601
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8888#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9048#2
+  op: ExecuteStatement
+  a: ValidationException ebbc8e4d54b9
+  b: ValidationException b33a6ae716aa
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9077#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException 2ab659ee90af
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9088#2
+  op: ExecuteStatement
+  a: ValidationException ebbc8e4d54b9
+  b: ValidationException dfda65b1f601
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9278#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException f937af1575bf
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9287#2
+  op: ExecuteStatement
+  a: ValidationException 2219195d85fd
+  b: ValidationException 7b18905e0c78
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9318#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9328#2
+  op: ExecuteStatement
+  a: ValidationException 5ca9148d739a
+  b: ValidationException 3202f3a803e7
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9488#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9608#2
+  op: ExecuteStatement
+  a: ValidationException 229fcd537275
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9658#2
+  op: ExecuteStatement
+  a: ValidationException b8da6e12a089
+  b: ValidationException a8602dd5f0ea
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9688#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 3c214d4dba53
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9717#2
+  op: ExecuteStatement
+  a: ValidationException b8da6e12a089
+  b: ValidationException b99128e8f721
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9918#2
+  op: ExecuteStatement
+  a: ValidationException 2f8ffadada95
+  b: ValidationException 2ab659ee90af
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9967#2
+  op: ExecuteStatement
+  a: ValidationException 5ca9148d739a
+  b: ValidationException d70f58d6c827
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=288#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=307#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=318#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=327#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=648#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=667#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=848#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1248#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1377#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=1917#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2078#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2317#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2437#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2527#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=2907#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3098#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3527#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=3578#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4137#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4387#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4447#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=4808#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5078#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5777#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=5878#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6337#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6607#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=6608#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7138#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=7758#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=8037#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9037#2
+  op: ExecuteStatement
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9317#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9428#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9957#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/partiql/seed=9997#2
+  op: ExecuteStatement
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=33#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=128#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=132#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=138#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=251#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=258#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=480#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=564#2
+  op: UpdateItem
+  a: ValidationException 3885e7142156
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=653#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=709#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=926#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1080#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1113#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1128#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1244#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1263#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1363#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1480#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1489#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1498#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1757#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1793#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1826#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=1878#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2115#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2129#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2138#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2151#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2248#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2290#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2450#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2479#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=2777#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3039#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3052#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3102#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3110#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3158#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3172#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3174#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3248#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3249#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3250#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3258#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3470#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3503#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3711#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3880#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3883#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3970#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=3988#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4052#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4103#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4106#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4181#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4549#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4551#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4630#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4660#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4816#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=4896#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5000#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5014#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5118#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5153#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5334#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5360#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5531#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5546#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5675#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5841#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=5995#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6043#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6080#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6118#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6178#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6421#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6422#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6429#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6473#2
+  op: UpdateItem
+  a: ValidationException 3885e7142156
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6547#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6591#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6805#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6877#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=6951#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7207#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7208#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException f4f67c2a2332
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7272#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7289#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7306#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7404#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException f4f67c2a2332
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7610#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7611#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7618#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7713#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7870#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=7896#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8094#2
+  op: UpdateItem
+  a: ValidationException 3885e7142156
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8310#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException f4f67c2a2332
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8352#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8578#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8587#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8588#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8670#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8685#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8707#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8862#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=8900#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=9276#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=9334#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException f4f67c2a2332
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=9352#2
+  op: UpdateItem
+  a: ValidationException 29c62d1fcda8
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=9404#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 4ad6b4e17815
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=9483#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=9661#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=9721#2
+  op: UpdateItem
+  a: ValidationException ed7a1cfde416
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=9957#2
+  op: UpdateItem
+  a: ValidationException 9a61cebb8cb2
+  b: ValidationException 6742c80daf57
+  reason: localstack-unverified
+  note: *update-order
+- id: dynamodb/gen/update/seed=398#2
+  op: UpdateItem
+  a: ok fbee0a704195
+  b: ok cb153dbd04ac
+  reason: aws-documented
+  document: &number-trim >-
+    Amazon DynamoDB Developer Guide, "Supported data types and naming rules", Number: leading
+    and trailing zeroes are trimmed
+  note: >-
+    DynamoDB Local keeps an UpdateItem number as Java BigDecimal writes it ("1.0", "71.0",
+    "1E+2"); gostack stores the trimmed number, as for PutItem
+- id: dynamodb/gen/update/seed=694#2
+  op: UpdateItem
+  a: ok 45b71caa3087
+  b: ok f5461cc331c9
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=762#2
+  op: UpdateItem
+  a: ok 1da755630883
+  b: ok d59695b04f8c
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=821#2
+  op: UpdateItem
+  a: ok 1c099f68ad18
+  b: ok b94991f7bfb9
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=836#2
+  op: UpdateItem
+  a: ok 49af869e87f7
+  b: ok e280b0e49869
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=866#2
+  op: UpdateItem
+  a: ok 87ec38004362
+  b: ok ed071ef81e43
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=941#2
+  op: UpdateItem
+  a: ok 09006b0b91da
+  b: ok fcd6c7fb75ab
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=966#2
+  op: UpdateItem
+  a: ok 872b989698a4
+  b: ok fb3db56e31fe
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=1462#2
+  op: UpdateItem
+  a: ok d9a38eb2e5b4
+  b: ok afabaa17186c
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=1614#2
+  op: UpdateItem
+  a: ok d44bc8d58ce2
+  b: ok 3393d53110bd
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=1785#2
+  op: UpdateItem
+  a: ok 90ea7dd92ba7
+  b: ok 82a7862c1cb4
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=1825#2
+  op: UpdateItem
+  a: ok 302bfa25db66
+  b: ok bf6ec9ab4090
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=2101#2
+  op: UpdateItem
+  a: ok 9c497f53c97b
+  b: ok 8053043d45db
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=2547#2
+  op: UpdateItem
+  a: ok 5ce0ca369a3c
+  b: ok ec60dad8a3da
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=2584#2
+  op: UpdateItem
+  a: ok 85cf522626a5
+  b: ok d6c1b36e7c96
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=2655#2
+  op: UpdateItem
+  a: ok 2248d5baf22c
+  b: ok a8db4b995b0a
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=3611#2
+  op: UpdateItem
+  a: ok f9eb7008181b
+  b: ok 747564a5a4c1
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=4002#2
+  op: UpdateItem
+  a: ok a260d93098eb
+  b: ok a21f547f9273
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=4196#2
+  op: UpdateItem
+  a: ok 92f5ec3d4be5
+  b: ok 5e55ef74cbaa
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=4628#2
+  op: UpdateItem
+  a: ok 78c021772d83
+  b: ok cbf8f0952370
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=4667#2
+  op: UpdateItem
+  a: ok 5f27cb1fc1db
+  b: ok 4453d536f81e
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=4674#2
+  op: UpdateItem
+  a: ok 1f2abb01aa57
+  b: ok a457ed1618a4
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=4758#2
+  op: UpdateItem
+  a: ok cfe1d2f9cedc
+  b: ok 811e7a9917a7
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=4953#2
+  op: UpdateItem
+  a: ok fe6b3381f1e8
+  b: ok 43992a0f0a58
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=5252#2
+  op: UpdateItem
+  a: ok 6fad63005d17
+  b: ok eb9f50723b5e
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=5254#2
+  op: UpdateItem
+  a: ok 6feb797dece1
+  b: ok 3ac1bdd6ecb8
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=5295#2
+  op: UpdateItem
+  a: ok 838286406a23
+  b: ok a4e42989f1e0
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=5620#2
+  op: UpdateItem
+  a: ok f5406f34e49f
+  b: ok 3f4c3a34ed49
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=5894#2
+  op: UpdateItem
+  a: ok feb2cb7a56d1
+  b: ok f85c91ad80e4
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=6239#2
+  op: UpdateItem
+  a: ok 3c872bb4f61e
+  b: ok 5bfaa2077206
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=6332#2
+  op: UpdateItem
+  a: ok bca4888c8a32
+  b: ok 75a499e9e969
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=6439#2
+  op: UpdateItem
+  a: ok 5a62ac110bf1
+  b: ok 63585261a9fa
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=6674#2
+  op: UpdateItem
+  a: ok 9cd5be614914
+  b: ok 742d8f97233d
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=6734#2
+  op: UpdateItem
+  a: ok f024a4367a0d
+  b: ok 33391a1804d9
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=7160#2
+  op: UpdateItem
+  a: ok f7483bb6c46b
+  b: ok 1ecb6e77413b
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=7319#2
+  op: UpdateItem
+  a: ok 0042bbb90a13
+  b: ok 4a460c474bed
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=8253#2
+  op: UpdateItem
+  a: ok a5d38183211c
+  b: ok b2479b35119f
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=8422#2
+  op: UpdateItem
+  a: ok d7a9a50b452c
+  b: ok 3a0ed06aab33
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=8532#2
+  op: UpdateItem
+  a: ok be5cbe527ab1
+  b: ok 6c3cfd53c0f7
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=8702#2
+  op: UpdateItem
+  a: ok 7768fc84ddbc
+  b: ok dafefba03adb
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=9221#2
+  op: UpdateItem
+  a: ok 6f3490bf3b86
+  b: ok 52cec569f375
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=9353#2
+  op: UpdateItem
+  a: ok 6aa600f8507f
+  b: ok 46038c85b55b
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/update/seed=9995#2
+  op: UpdateItem
+  a: ok 5c12a68d56f1
+  b: ok 537f0494158d
+  reason: aws-documented
+  document: *number-trim
+- id: dynamodb/gen/fixture-teardown#1
+  op: DeleteTable
+  a: ok 4409abbb6a29
+  b: ok 04cb2413dc1f
+  reason: aws-documented
+  document: &table-size >-
+    Amazon DynamoDB API Reference, TableDescription: TableSizeBytes and IndexSizeBytes are
+    updated approximately every six hours, so recent changes might not be reflected
+  note: >-
+    DynamoDB Local counts a number by its own stored encoding; gostack sums the item sizes
+    AWS documents, as for capacity and limits
+- id: dynamodb/legacy/attribute-updates#16
+  op: DeleteTable
+  a: ok 5d63b3ffe7e7
+  b: ok 963e33800938
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/numbers/14#5
+  op: DeleteTable
+  a: ok 8ffe7c75b227
+  b: ok 058b46944c51
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/numbers/15#5
+  op: DeleteTable
+  a: ok 6d2d4f20135f
+  b: ok adbecbc1cb29
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/numbers/18#5
+  op: DeleteTable
+  a: ok 5368d6f4544a
+  b: ok 1f72a6441d7b
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/numbers/21#5
+  op: DeleteTable
+  a: ok 942f9a4231fe
+  b: ok 0a5c3b0cfe05
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/numbers/8#5
+  op: DeleteTable
+  a: ok 21962b118cf0
+  b: ok 3a096e717438
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/sets/add-delete#13
+  op: DeleteTable
+  a: ok a4c952859a32
+  b: ok 0ee67904451d
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/sets/conditions#6
+  op: DeleteTable
+  a: ok 5715c8d0232e
+  b: ok 4ec6ee2bdef8
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/sets/round-trip#4
+  op: DeleteTable
+  a: ok 0505df4b5bde
+  b: ok 415b71101125
+  reason: aws-documented
+  document: *table-size
+- id: dynamodb/pagination/query-limit-1#25
+  op: Query
+  a: ok 759f4056ce03
+  b: ok 0f84daf4090e
+  reason: aws-documented
+  document: &empty-page >-
+    Amazon DynamoDB Developer Guide, "DynamoDB read and write operations", Query and Scan: a
+    read is charged its minimum read units even if no data exists
+  note: DynamoDB Local reports 0 units for a page that read no item; gostack reports 0.5
+- id: dynamodb/pagination/query-limit-1-backward#25
+  op: Query
+  a: ok fec890e809f7
+  b: ok 488e35c2edd3
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/pagination/query-limit-10#16
+  op: Query
+  a: ok 5a9df6745cf2
+  b: ok 8b8f63e114af
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/pagination/query-limit-10-backward#16
+  op: Query
+  a: ok 449e64550c38
+  b: ok 22f424933bdb
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/pagination/query-limit-2#20
+  op: Query
+  a: ok 084dc1beec1c
+  b: ok 3d2fe1dd0fa1
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/pagination/query-limit-2-backward#20
+  op: Query
+  a: ok ad9b427b757a
+  b: ok de7501aeabb4
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/pagination/query-limit-5#17
+  op: Query
+  a: ok d0012e7f67f6
+  b: ok d6c58fa242a3
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/pagination/query-limit-5-backward#17
+  op: Query
+  a: ok bcc96ded4e21
+  b: ok a3dbd0e29a0e
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/pagination/scan-limit-1#28
+  op: Scan
+  a: ok ec14d4248728
+  b: ok 636d7e0132fa
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/pagination/scan-limit-13#16
+  op: Scan
+  a: ok 49d2b353671e
+  b: ok 66d6a82e8b42
+  reason: aws-documented
+  document: *empty-page
+- id: dynamodb/transact/write#4
+  op: TransactWriteItems
+  a: ok 6985313b176a
+  b: ok 6a12139b180e
+  reason: aws-documented
+  document: &transact-capacity >-
+    Amazon DynamoDB Developer Guide, "Amazon DynamoDB Transactions: How it works", capacity
+    management: each item of a transaction costs two writes (docs/compat.md, consumed capacity
+    of a transaction)
+  note: DynamoDB Local collapses equal per-action amounts; gostack sums twice each action
+- id: dynamodb/transact/write#12
+  op: TransactWriteItems
+  a: ok d46488689d11
+  b: ok 6a12139b180e
+  reason: aws-documented
+  document: *transact-capacity
+- id: dynamodb/legacy/attribute-updates#13
+  op: UpdateItem
+  a: ok 6c7801ed23f0
+  b: ok 09e4d5181bbf
+  reason: aws-documented
+  document: >-
+    Amazon DynamoDB API Reference, AttributeValueUpdate, Action: PUT is the default; the AWS
+    SDK for Go v2 leaves an empty Action off the wire (checked for this ticket)
+  note: DynamoDB Local ignores an AttributeUpdates entry with no Action; gostack puts the value
+- id: dynamodb/index/gInc-all_attributes#8
+  op: Query
+  a: ValidationException 316a72a5bc67
+  b: ValidationException bd8d22c79109
+  reason: localstack-defect
+  note: &id-index >-
+    LocalStack provider.py (query) names the index id-index in its Select ALL_ATTRIBUTES
+    refusal whatever index was queried; gostack names the queried index
+- id: dynamodb/index/gKeys-all_attributes#8
+  op: Query
+  a: ValidationException 3458cb367fd8
+  b: ValidationException bd8d22c79109
+  reason: localstack-defect
+  note: *id-index
+- id: dynamodb/batch/get-16mb#47
+  op: BatchGetItem
+  a: ok cd9dfdde9a81
+  b: ok ade05947b64f
+  reason: aws-documented
+  document: &batch-partial >-
+    Amazon DynamoDB API Reference, BatchGetItem: a result over 16 MB is partial, the rest in
+    UnprocessedKeys, and DynamoDB returns items in no particular order
+  note: >-
+    DynamoDB Local leaves the keys its hash order reaches last; gostack leaves the last keys
+    of the request. Both return 41 of the 45 items
+- id: dynamodb/batch/get-16mb#48
+  op: BatchGetItem
+  a: ok ff501115b99d
+  b: ok 14c0f40209d8
+  reason: aws-documented
+  document: *batch-partial
+- id: dynamodb/gen/partiql/seed=227#2
+  op: ExecuteStatement
+  a: ValidationException 0d7a096a50e8
+  b: ValidationException 40bbe271f714
+  reason: localstack-unverified
+  note: >-
+    seed 227: an UPDATE whose second SET ends in a dangling '='; the image names an UNKNOWN token at 1:102, gostack refuses the statement as not well formed; one row, order not probed
+- id: dynamodb/gen/partiql/seed=493#1
+  op: ExecuteStatement
+  a: ValidationException 8e9d996c8870
+  b: ValidationException ae01abe88433
+  reason: localstack-unverified
+  note: >-
+    seed 493: a chained comparison '= [2] = ?' in WHERE; the image converts the SS parameter first (Parameter under key root.1), gostack refuses the statement as not well formed; one row, order not probed
+- id: dynamodb/gen/partiql/seed=520#1
+  op: ExecuteStatement
+  a: ValidationException 5dda086cf7e1
+  b: ValidationException e7400c692bd5
+  reason: localstack-unverified
+  note: >-
+    seed 520: WHERE NOT on a bare path at the end of the statement; the image answers 'The argument to NOT must be a Type or Expression', gostack a syntax error at EOF; partiql_wrap_test.go and partiql_parse_review_test.go pin gostack's answer for bare operands elsewhere, so the image's rule is narrower than one row shows
+- id: dynamodb/gen/partiql/seed=634#1
+  op: ExecuteStatement
+  a: ValidationException 5dda086cf7e1
+  b: ValidationException 201797a312e6
+  reason: localstack-unverified
+  note: >-
+    seed 634: OR with a truncated function name ending the statement; the image answers 'The arguments to AND/OR must be Expressions', gostack a syntax error at EOF; existing tests pin gostack's answer for bare operands under AND
+- id: dynamodb/gen/partiql/seed=644#1
+  op: ExecuteStatement
+  a: ValidationException 142441f13a3e
+  b: ValidationException a2593854fc9b
+  reason: localstack-unverified
+  note: >-
+    seed 644: begins_with on a number range key with a string plus IS NOT MISSING; the image names the key data type, gostack the condition parameter type; one row, order not probed
+- id: dynamodb/gen/partiql/seed=1611#1
+  op: ExecuteStatement
+  a: ValidationException 5dda086cf7e1
+  b: ValidationException 201797a312e6
+  reason: localstack-unverified
+  note: >-
+    seed 1611: AND with a truncated function name ending the statement; the image answers 'The arguments to AND/OR must be Expressions', gostack a syntax error at EOF; existing tests pin gostack's answer for bare operands under AND
+- id: dynamodb/gen/partiql/seed=3192#1
+  op: ExecuteStatement
+  a: ValidationException 308231bc3b33
+  b: ValidationException f81af9db10ec
+  reason: localstack-unverified
+  note: >-
+    seed 3192: BETWEEN of mixed types on a global index key; the image quotes the N parameter as sent (1.0), gostack canonical (1); one row, the index-key path not probed
+- id: dynamodb/gen/partiql/seed=3252#1
+  op: ExecuteStatement
+  a: ValidationException 52be152b6d1d
+  b: ValidationException 201797a312e6
+  reason: localstack-unverified
+  note: >-
+    seed 3252: AND with a truncated function name ending the statement; the image answers 'The arguments to AND/OR must be Expressions', gostack a syntax error at EOF; existing tests pin gostack's answer for bare operands under AND
+- id: dynamodb/gen/partiql/seed=5444#1
+  op: ExecuteStatement
+  a: ValidationException b109e49467b7
+  b: ValidationException cf637490802f
+  reason: localstack-unverified
+  note: >-
+    seed 5444: a comparison in the SELECT list; the image answers 'Unexpected path component at 1:25:1', gostack refuses the statement as not well formed; one row, not probed
+- id: dynamodb/gen/partiql/seed=5801#1
+  op: ExecuteStatement
+  a: ValidationException bb00ae9ad09d
+  b: ValidationException 71f4307c971f
+  reason: localstack-unverified
+  note: >-
+    seed 5801: 'WHEREpk' run together; the image reads it as something that needs EXISTS and answers 'EXISTS can only be used in ExecuteTransaction write requests.', gostack refuses the statement as not well formed; one row, not probed
+- id: dynamodb/gen/partiql/seed=6038#2
+  op: ExecuteStatement
+  a: ValidationException 2b832c3b4e3e
+  b: ValidationException 2fb998508041
+  reason: localstack-unverified
+  note: >-
+    seed 6038: 'set_add = (...)' in a SET value; the image answers 'Unsupported data type: Path under key root.0', gostack refuses the statement as not well formed; one row, not probed
+- id: dynamodb/gen/partiql/seed=6600#1
+  op: ExecuteStatement
+  a: ValidationException 0f63f3b80f99
+  b: ValidationException 71f4307c971f
+  reason: localstack-unverified
+  note: >-
+    seed 6600: 'WHE,RE' after the table name; the image answers 'EXISTS can only be used in ExecuteTransaction write requests.', gostack refuses the statement as not well formed; one row, not probed
+- id: dynamodb/gen/partiql/seed=7737#2
+  op: ExecuteStatement
+  a: ValidationException 7b300b0ae397
+  b: ValidationException 2d7f035d5e10
+  reason: localstack-unverified
+  note: >-
+    seed 7737: AND inside list_append in a SET value; the image answers 'Unsupported operator in Update Expression. Operator: and', gostack refuses the parameter in a later list literal first; one row, order not probed
+- id: dynamodb/gen/partiql/seed=7807#2
+  op: ExecuteStatement
+  a: ValidationException cc282f39633f
+  b: ValidationException 8294493cd9be
+  reason: localstack-unverified
+  note: >-
+    seed 7807: SET_ADD with a string second argument; the image's message carries no position here where SQ-229 probe5 showed one, gostack adds the first argument's position; one row, not probed

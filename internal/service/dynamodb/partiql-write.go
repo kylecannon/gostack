@@ -264,6 +264,12 @@ func (w *writeStatement) compileInsert(stmt *partiql.Statement, key table.KeySch
 		return statementError(err)
 	}
 
+	// The image refuses an item attribute named '' as it would a path step
+	// (SQ-248 parity-diff r15, seed 2306), before PutItem's own check.
+	if _, ok := item.M[""]; ok {
+		return value.Invalid(msgEmptyComponent)
+	}
+
 	err = checkKeyTypes(item.M, key, true)
 	if err != nil {
 		return err

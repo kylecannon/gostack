@@ -525,11 +525,21 @@ func (p *parser) parsePath() (*operand, error) {
 			p.next()
 
 			t := p.peek()
-			if t.kind != tokIdent && t.kind != tokName {
+			if t.kind != tokIdent && t.kind != tokName && t.kind != tokValue {
 				return nil, p.syntaxError()
 			}
 
-			o.elems = append(o.elems, rawElem{tok: p.next()})
+			// DynamoDB Local's grammar takes a :value after a dot as a
+			// #name, which no request defines: m.:k answers "attribute
+			// name: :k" (verification/SQ-248 probe-dotvalue). With :k
+			// defined as a value the image fails with "Internal server
+			// error"; gostack keeps the undefined-name answer.
+			t = p.next()
+			if t.kind == tokValue {
+				t.kind = tokName
+			}
+
+			o.elems = append(o.elems, rawElem{tok: t})
 		case tokLBracket:
 			p.next()
 

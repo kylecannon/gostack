@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/awserr"
@@ -171,7 +172,7 @@ func newReader(e *tableEntry, spec *table.IndexSpec, limit *int32, consistent *b
 		return nil, err
 	}
 
-	r := &reader{tableKey: e.data.Key(), key: e.data.Key(), limit: n, consistent: consistent}
+	r := &reader{tableKey: e.data.Key(), data: e.data, key: e.data.Key(), limit: n, consistent: consistent}
 	if spec != nil {
 		r.index, r.key = spec, spec.Key
 	}
@@ -273,6 +274,10 @@ func (r *reader) parseQuery(in *api.QueryInput) (*expression.KeyText, error) {
 		err = x.done()
 	}
 
+	if err == nil {
+		err = x.checkNested(r.tableKey, r.data.IndexesHeld)
+	}
+
 	return text, err
 }
 
@@ -326,8 +331,10 @@ func (r *reader) queryKey(text *expression.KeyText) (expression.KeyCondition, er
 func (r *reader) checkFilterKeys() error {
 	names := expression.Names(r.filter)
 
-	for _, name := range names {
-		if name == r.key.Hash.Name || name == r.key.Range.Name {
+	// DynamoDB Local walks the key schema, so it names the hash key when the
+	// filter reads both (SQ-248 parity-diff r12, key-condition seed 7531).
+	for _, name := range []string{r.key.Hash.Name, r.key.Range.Name} {
+		if name != "" && slices.Contains(names, name) {
 			return value.Invalid(msgFilterOnKey + name)
 		}
 	}

@@ -227,12 +227,14 @@ func isScalar(t string) bool {
 func (r *resolver) checkBetween(c *cond) error {
 	const name = "BETWEEN"
 
-	err := r.distinct(name, c.operands)
+	// DynamoDB Local refuses an operand's type before a repeated first operand
+	// (SQ-248 parity-diff r12, update seed 2836).
+	err := r.scalarOperands(name, c.operands)
 	if err != nil {
 		return err
 	}
 
-	err = r.scalarOperands(name, c.operands)
+	err = r.distinct(name, c.operands)
 	if err != nil {
 		return err
 	}

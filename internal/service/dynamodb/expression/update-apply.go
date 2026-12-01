@@ -122,7 +122,7 @@ func applySplicing(
 		return item, "", err
 	}
 
-	err = u.checkKey(key)
+	err = u.CheckKey(key)
 	if err != nil {
 		return nil, "", err
 	}
@@ -279,7 +279,7 @@ func readStored(
 // applyStored applies the update to item, unpacked from the item stored at
 // key, nil when there is none.
 func (u *UpdateExpr) applyStored(key, item value.Item) (value.Item, error) {
-	err := u.checkKey(key)
+	err := u.CheckKey(key)
 	if err != nil {
 		return nil, err
 	}
@@ -312,11 +312,28 @@ func (u *UpdateExpr) written(names []string) []string {
 // stack; an update that writes more lists them on the heap.
 const writtenInline = 8
 
-// checkKey refuses an update of an attribute of key.
-func (u *UpdateExpr) checkKey(key value.Item) error {
+// CheckKey refuses an update of an attribute of key, or of a path below one
+// (LocalDBValidatorUtils.validateThatKeyAttributesNotUpdated).
+func (u *UpdateExpr) CheckKey(key value.Item) error {
 	for _, path := range u.paths {
 		if _, ok := key[path[0].Name]; ok {
 			return value.Invalid(msgUpdateKey + path[0].Name + msgUpdateKeyTail)
+		}
+	}
+
+	return nil
+}
+
+// CheckKeySchema is CheckKey for the key attributes names, in the order of the
+// table's key schema: validateThatKeyAttributesNotUpdated walks the schema,
+// so it names the hash key when an update writes both (SQ-248 parity-diff
+// r12, update seed 3865). An empty name is skipped.
+func (u *UpdateExpr) CheckKeySchema(names ...string) error {
+	for _, name := range names {
+		for _, path := range u.paths {
+			if name != "" && path[0].Name == name {
+				return value.Invalid(msgUpdateKey + name + msgUpdateKeyTail)
+			}
 		}
 	}
 

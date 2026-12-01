@@ -575,10 +575,11 @@ differs:
   `m.x`, `l[0]`) and a `WHERE` below a key attribute (`id['x']`, `id.x`) are
   refused as the image does, "Argument to ORDER BY must be of type
   VariableReference. Type: PATH" and "Key attributes must be scalars", where
-  the table has the key. The image also reads the key attributes of the table's
-  indexes ("IndexKey: g"), which gostack does not, so `WHERE g['x'] = 'a'` on a
-  table with an index on `g` answers here, and `DELETE ... WHERE id = 'a' AND
-  g['x'] = 'a'` runs. `ORDER BY x` on a non-key attribute answers `200` here,
+  the table has the key. A `SELECT` also refuses a path below a key attribute
+  of one of the table's indexes, in its `WHERE` and its list, with the image's
+  "IndexKey: g". A write reads only the table's key here, where the image also
+  reads its indexes' keys, so `DELETE ... WHERE id = 'a' AND g['x'] = 'a'` on a
+  table with an index on `g` runs. `ORDER BY x` on a non-key attribute answers `200` here,
   where the image answers "Variable reference x in ORDER BY clause must be part
   of the primary key"; an `ORDER BY` with a `WHERE` that pins no hash key
   answers "Must have at least one non-optional hash key condition in WHERE
@@ -611,11 +612,11 @@ differs:
   index does not project (`AttributesToGet`, `ProjectionExpression`, or
   `Select` `ALL_ATTRIBUTES`) with `ReturnConsumedCapacity` `INDEXES` reports
   the fetched table items' read units under `Table`, plus the index's own.
-  LocalStack reports `Table` 0 and the index's units alone while returning the
-  same attributes. The developer guide's local secondary indexes page says "in
-  addition to the reads from the local secondary index ... you are charged for
-  read capacity units for every base table item fetched", so the document
-  wins.
+  Each fetched item is rounded up to 4 KB on its own, as the developer guide's
+  local secondary indexes page ("The size of each matching item in the base
+  table, with each item individually rounded up to the next 4 KB") and the
+  image's `Query` both charge it: six fetched items cost 3 units. A `Scan` is
+  charged the same way; no differential case covers its capacity.
 - Two document paths that overlap or conflict in an `UpdateExpression` or
   `ProjectionExpression` with three or more paths: the error names, as its
   second path, the first entry of the image's `java.util.HashMap` at each

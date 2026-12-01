@@ -179,9 +179,13 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   a quarter of the time; a write's key is never broken. A seed reproduces a
   case exactly: the report prints it, and `-case gen/<language> -seed <n>`
   replays it.
-- **Known differences.** `parity/diff/known/<service>.yaml` holds three forms
+- **Known differences.** `parity/diff/known/<service>.yaml` holds four forms
   of entry, each with a reason: `aws-documented` (with the document),
-  `localstack-crash`, `unbuilt`, or `localstack-flaky` (pattern entries only).
+  `localstack-crash`, `localstack-defect` (with a note naming the defect, such
+  as a message that names another resource than the request does), `unbuilt`,
+  `localstack-flaky` (pattern entries only), or `localstack-unverified` (with a
+  note naming the case and the probe of the image that did not settle
+  LocalStack's order of refusals).
   A difference with none of those reasons is a gostack bug and is fixed, not
   listed.
   - A call entry (`id: <case>#<call>`) is pinned to the call's operation and
@@ -190,6 +194,12 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   - A header entry (`header`) names one compared response header and each
     side's value (`a`, `b`; `absent` when not sent). It covers that header on
     every call of the service and nothing else on the call.
+  - A member entry (`member`, `op`) names one member of one operation's
+    answer, `Output.<path>` or `Error.Code`, and each side's value there
+    (`a`, `b`: `absent`, `present` for any value, or the value). It covers
+    that member and what lies below it, decoded and in the wire body
+    (`Wire.Body.__type` for the code), wherever both sides hold the pinned
+    values, and nothing else on the call. Members are named, never indexed.
   - A pattern entry (`pattern`, `cases`, optional `op`) is a regular
     expression with one group over the error message. It covers a call whose
     only difference is that message, decoded or in the wire body, when in
@@ -197,7 +207,9 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
     group and the group's comma-separated members are the same set: LocalStack
     lists them in an order that changes from process to process.
 
-  Header and pattern entries apply first and the report keeps what they
+  A difference lists at most 12 paths; one with more ends its list with a
+  path no entry covers, so it stays new however many listed paths are covered.
+  Header, member and pattern entries apply first and the report keeps what they
   covered; a call entry covers what is left. `Test_committedKnown` runs each
   listed call against an in-process gostack and checks the case, the call and
   side a's pin, that each header is compared, and that each pattern's `cases`

@@ -217,6 +217,10 @@ func (c caller) checkBatchGetTable(name string, request api.KeysAndAttributes) (
 		err = x.done()
 	}
 
+	if err == nil {
+		err = x.checkNested(e.data.Key(), e.data.IndexesHeld)
+	}
+
 	if err != nil {
 		return batchGet{}, fmt.Errorf("batch get: %w", err)
 	}
