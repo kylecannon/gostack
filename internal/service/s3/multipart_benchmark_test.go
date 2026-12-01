@@ -164,58 +164,52 @@ func must(b *testing.B, err error) {
 	}
 }
 
-// BenchmarkCompleteMultipartUpload times the completion of a 64 MiB object
-// alone, over 2, 8 and 13 parts. The upload and its parts are made with the
-// timer stopped. Completing an upload that named no checksum assembles the
-// parts and makes the full-object CRC64NVME, which is what this measures.
+// BenchmarkCompleteMultipartUpload times the completion of a 5 MiB part and a
+// 1 KiB tail alone. The upload and its parts are made with the timer stopped.
+// Completing an upload that named no checksum assembles the parts and makes
+// the full-object CRC64NVME from the parts' own, which is what this measures.
+//
+// The cell was 64 MiB over 2, 8 and 13 parts, which does not fit
+// docs/standards.md, "Benchmarks": every part but the last is 5 MiB at least,
+// so the smallest completion that takes two parts is this one. It took
+// 4.9 ms an operation on a darwin/arm64 laptop (the slowest of three
+// runs at 500 ms). The 64 MiB layouts are in BenchmarkCombineCRC64NVME, which
+// times the combine alone.
 func BenchmarkCompleteMultipartUpload(b *testing.B) {
-	const objectSize = 64 << 20
+	sizes := []int{5 << 20, 1 << 10}
 
-	for _, count := range []int{2, 8, 13} {
-		// Every part but the last holds 5 MiB at least, so 13 parts are twelve
-		// of 5 MiB and the 4 MiB left.
-		per := max(objectSize/count, 5<<20)
-		sizes := make([]int, count)
+	b.Run("size=5MiB/parts=2", func(b *testing.B) {
+		url := benchServer(b)
+		benchSend(b, http.MethodPut, url+"/bench", nil, nil)
 
-		for i := range sizes {
-			sizes[i] = per
-		}
+		body := bytes.Repeat([]byte("p"), sizes[0])
 
-		sizes[count-1] = objectSize - per*(count-1)
+		b.SetBytes(int64(sizes[0] + sizes[1]))
+		b.ReportAllocs()
 
-		b.Run(fmt.Sprintf("size=64MiB/parts=%d", count), func(b *testing.B) {
-			url := benchServer(b)
-			benchSend(b, http.MethodPut, url+"/bench", nil, nil)
+		for b.Loop() {
+			b.StopTimer()
 
-			body := bytes.Repeat([]byte("p"), per)
-
-			b.SetBytes(objectSize)
-			b.ReportAllocs()
-
-			for b.Loop() {
-				b.StopTimer()
-
-				var started struct {
-					UploadID string `xml:"UploadId"`
-				}
-
-				must(b, xml.Unmarshal(benchSend(b, http.MethodPost, url+"/bench/key?uploads", nil, nil), &started))
-
-				var parts bytes.Buffer
-
-				parts.WriteString("<CompleteMultipartUpload>")
-
-				for n, size := range sizes {
-					target := fmt.Sprintf("%s/bench/key?partNumber=%d&uploadId=%s", url, n+1, started.UploadID)
-					etag := benchPut(b, target, nil, body[:size])
-					fmt.Fprintf(&parts, "<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>", n+1, etag)
-				}
-
-				parts.WriteString("</CompleteMultipartUpload>")
-				b.StartTimer()
-
-				benchSend(b, http.MethodPost, url+"/bench/key?uploadId="+started.UploadID, nil, parts.Bytes())
+			var started struct {
+				UploadID string `xml:"UploadId"`
 			}
-		})
-	}
+
+			must(b, xml.Unmarshal(benchSend(b, http.MethodPost, url+"/bench/key?uploads", nil, nil), &started))
+
+			var parts bytes.Buffer
+
+			parts.WriteString("<CompleteMultipartUpload>")
+
+			for n, size := range sizes {
+				target := fmt.Sprintf("%s/bench/key?partNumber=%d&uploadId=%s", url, n+1, started.UploadID)
+				etag := benchPut(b, target, nil, body[:size])
+				fmt.Fprintf(&parts, "<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>", n+1, etag)
+			}
+
+			parts.WriteString("</CompleteMultipartUpload>")
+			b.StartTimer()
+
+			benchSend(b, http.MethodPost, url+"/bench/key?uploadId="+started.UploadID, nil, parts.Bytes())
+		}
+	})
 }
