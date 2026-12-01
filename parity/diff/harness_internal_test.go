@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/gateway"
+	"github.com/kylecannon/gostack/internal/inproc"
 	"github.com/kylecannon/gostack/internal/service"
 	"github.com/kylecannon/gostack/internal/service/dynamodb"
 	"github.com/kylecannon/gostack/internal/service/sns"
@@ -37,16 +38,19 @@ const (
 	badJSON = `{"b":1,`
 )
 
-// newServer serves an in-process gostack with DynamoDB, SNS and SQS (which
-// SNS delivers to through the in-process client) on a loopback port, bound as
-// cmd/gostack binds them. wrap, when set, sits between the client and the
-// gateway.
+// newServer serves an in-process gostack with DynamoDB, SNS and SQS on a
+// loopback port, wired as cmd/gostack's start wires them: SNS's protocol
+// routes (the signing certificate) are mounted, and the services call each
+// other through an in-process hub on the gateway's internal handler, so SNS
+// delivers to SQS. wrap, when set, sits between the client and the gateway;
+// the services' own calls do not pass through it.
 func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	t.Helper()
 
+	topics := sns.New(nil, func(string) {})
 	regs := []service.Registration{
 		dynamodb.New(func() dynamodb.Settings { return dynamodb.Settings{} }, func(string) {}).Registration(),
-		sns.New(nil, func(string) {}).Registration(),
+		topics.Registration(),
 		sqs.New(nil, func(string) {}).Registration(),
 	}
 
@@ -57,17 +61,19 @@ func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	}
 
 	gw, err := gateway.New(
-		func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }, regs, nil, nil,
+		func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} },
+		regs, topics.MountProtocol, nil,
 	)
 	require.NoError(t, err)
 
-	h := gw.Handler()
+	hub := inproc.NewHub(gw.InternalHandler())
 	for _, r := range regs {
 		if r.Bind != nil {
-			r.Bind(h)
+			r.Bind(hub)
 		}
 	}
 
+	h := gw.Handler()
 	if wrap != nil {
 		h = wrap(h)
 	}
@@ -78,16 +84,24 @@ func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	return srv.URL
 }
 
-// plant rewrites one error message in every response body, the scratch build
-// the harness must catch. The SDK checks X-Amz-Crc32 against the body, so
-// the plant sends the checksum of the body it rewrote, as a server with that
-// message would; Test_wire covers the header.
-func plant(next http.Handler) http.Handler {
+// plant rewrites plantedMessage in every response body, the scratch build the
+// harness must catch.
+func plant(next http.Handler) http.Handler { return plantMessage(plantedMessage)(next) }
+
+// plantMessage rewrites one error message in every response body, JSON or
+// XML. The SDK checks X-Amz-Crc32 against a JSON body, so the plant sends the
+// checksum of the body it rewrote, as a server with that message would;
+// Test_wire covers the header.
+func plantMessage(msg string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler { return planted(next, msg) }
+}
+
+func planted(next http.Handler, msg string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := httptest.NewRecorder()
 		next.ServeHTTP(rec, r)
 
-		body := bytes.ReplaceAll(rec.Body.Bytes(), []byte(plantedMessage), []byte(plantedMessage+" (planted)"))
+		body := bytes.ReplaceAll(rec.Body.Bytes(), []byte(msg), []byte(msg+" (planted)"))
 		maps.Copy(w.Header(), rec.Header())
 
 		if rec.Header().Get(crcHeader) != "" {
@@ -102,10 +116,10 @@ func plant(next http.Handler) http.Handler {
 
 // runAgainst runs the harness on two endpoints with the given case filter and
 // generated count, and returns the verdict.
-func runAgainst(t *testing.T, a, b, filter string, generated int) *verdict {
+func runAgainst(t *testing.T, svc, a, b, filter string, generated int) *verdict {
 	t.Helper()
 
-	opts := testOptions(t, a, b, filter, generated)
+	opts := testOptions(t, svc, a, b, filter, generated)
 
 	v, err := execute(t.Context(), opts, io.Discard, io.Discard)
 	require.NoError(t, err)
@@ -117,11 +131,11 @@ func runAgainst(t *testing.T, a, b, filter string, generated int) *verdict {
 	return v
 }
 
-func testOptions(t *testing.T, a, b, filter string, generated int) *options {
+func testOptions(t *testing.T, svc, a, b, filter string, generated int) *options {
 	t.Helper()
 
 	return &options{
-		services: []string{"dynamodb"}, aEndpoint: a, bEndpoint: b, workers: 4,
+		services: []string{svc}, aEndpoint: a, bEndpoint: b, workers: 4,
 		knownDir: t.TempDir(), outDir: t.TempDir(), filter: regexp.MustCompile(filter),
 		corpus: corpusOptions{generated: generated, seedBase: 1},
 	}
@@ -145,18 +159,35 @@ func dead(next http.Handler) http.Handler {
 }
 
 func Test_execute(t *testing.T) {
-	t.Run("two servers of one build differ nowhere", func(t *testing.T) {
-		v := runAgainst(t, newServer(t, nil), newServer(t, nil), "", 40)
+	for _, svc := range slices.Sorted(maps.Keys(corpusBuilders)) {
+		t.Run("two servers of one build differ nowhere in "+svc, func(t *testing.T) {
+			v := runAgainst(t, svc, newServer(t, nil), newServer(t, nil), "", 40)
+
+			for _, d := range v.New {
+				t.Errorf("%s %s: %v", d.ID, d.Op, d.Paths)
+			}
+
+			assert.Empty(t, v.Stale)
+		})
+	}
+
+	t.Run("a planted message in an XML body is found", func(t *testing.T) {
+		const msg = "Topic does not exist"
+
+		v := runAgainst(t, serviceSNS, newServer(t, nil), newServer(t, plantMessage(msg)), "sns/publish/standard", 0)
+
+		require.NotEmpty(t, v.New)
 
 		for _, d := range v.New {
-			t.Errorf("%s %s: %v", d.ID, d.Op, d.Paths)
+			require.NotNil(t, d.B.Error, d.ID)
+			assert.Contains(t, compact(d.B.Error), "(planted)", d.ID)
+			assert.Equal(t, []string{".Error.Message", wireMessageXML}, d.Paths, d.ID)
 		}
-
-		assert.Empty(t, v.Stale)
 	})
 
 	t.Run("a planted message is found", func(t *testing.T) {
-		v := runAgainst(t, newServer(t, nil), newServer(t, plant), "transact|legacy/expected|gen/condition", 40)
+		v := runAgainst(t, serviceDynamoDB, newServer(t, nil), newServer(t, plant),
+			"transact|legacy/expected|gen/condition", 40)
 
 		require.NotEmpty(t, v.New)
 
@@ -181,14 +212,14 @@ func Test_execute(t *testing.T) {
 	})
 
 	t.Run("two dead servers are a run error, not a match", func(t *testing.T) {
-		opts := testOptions(t, newServer(t, dead), newServer(t, dead), "legacy/expected", 0)
+		opts := testOptions(t, serviceDynamoDB, newServer(t, dead), newServer(t, dead), "legacy/expected", 0)
 
 		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
 		require.ErrorIs(t, err, errNoAnswer)
 	})
 
 	t.Run("a filter that selects nothing is an error", func(t *testing.T) {
-		opts := testOptions(t, "http://127.0.0.1:1", "http://127.0.0.1:1", "no such case", 0)
+		opts := testOptions(t, serviceDynamoDB, "http://127.0.0.1:1", "http://127.0.0.1:1", "no such case", 0)
 
 		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
 		require.ErrorIs(t, err, errNoCases)
