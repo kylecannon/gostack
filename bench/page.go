@@ -485,8 +485,8 @@ func (d pageData) summary(b *strings.Builder) {
 	b.WriteString("## Summary\n\n")
 	b.WriteString("A reduction column is the median of the reductions of the comparisons counted beside it, " +
 		"then the comparison with the largest reduction and the one with the smallest (Best and Worst). The " +
-		"p50 columns use the p50 latencies and the p99 columns the p99 latencies; a comparison with no " +
-		"positive p50 (or p99) on either target is not counted in those columns. Peak RSS is the highest peak of any " +
+		"p50 columns use the p50 latencies and the p99 columns the p99 latencies; a comparison where either " +
+		"target has no positive p50 (or p99) is not counted in those columns. Peak RSS is the highest peak of any " +
 		"compared cell.\n\n")
 	b.WriteString("| Service | Result | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | " +
 		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | " +

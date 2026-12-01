@@ -89,7 +89,7 @@ func Test_page_lists_a_service_with_no_result_as_not_measured(t *testing.T) {
 	page := renderResults(t, dir)
 
 	assert.Contains(t, page, "| s3 | 2026-11-18 | 25.0% (6) |")
-	assert.Contains(t, page, "| sqs | not measured yet | n/a |")
+	assert.Contains(t, page, "| sqs | not measured yet |"+strings.Repeat(" n/a |", 9)+"\n")
 	assert.Contains(t, page, "| dynamodb | not measured yet | n/a |")
 	assert.NotContains(t, page, "## sqs", "a service with no result has no section")
 	assert.Contains(t, page, "## s3\n")
@@ -156,11 +156,14 @@ func Test_page_p99_reduction_has_its_own_cell_and_summary_median(t *testing.T) {
 	assert.Contains(t, page, "| get | 64 | 0.10 | 0.40 | 0.10 | 0.00 | 0.0% | n/a |")
 
 	// Summary: five p99 ratios (0.5, 0.5, 1, 1, 3) with the median 1, so 0.0%;
-	// the p50 median stays 25.0% over its six, and Best and Worst are p50.
+	// the p50 median stays 25.0% over its six, and each Best and Worst comes from
+	// its own percentile.
 	assert.Contains(t, page, "| s3 | 2026-11-18 | 25.0% (6) | 50.0% `s3/objects/persist=off/payload=64KiB/c=1` put | "+
 		"0.0% `s3/objects/persist=off/payload=64KiB/c=64` get | 0.0% (5) | "+
 		"50.0% `s3/objects/persist=off/payload=64KiB/c=16` put | -200.0% `s3/objects/persist=off/payload=64KiB/c=1` put | ")
-	assert.Contains(t, page, "| Best (p50) | Worst (p50) |")
+	assert.Contains(t, page, "| p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | "+
+		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) |")
+	assert.Contains(t, page, "| p50 reduction | p99 reduction |\n")
 }
 
 func Test_page_without_localstack_shows_gostack_alone(t *testing.T) {
@@ -172,7 +175,7 @@ func Test_page_without_localstack_shows_gostack_alone(t *testing.T) {
 	page := renderResults(t, dir)
 
 	assert.Contains(t, page, "| s3 | 2026-11-18 | n/a | n/a | n/a | n/a | n/a | n/a | 50.0 MiB / n/a |")
-	assert.Contains(t, page, "| put | 16 | 1.00 | 4.00 | n/a | n/a | n/a |")
+	assert.Contains(t, page, "| put | 16 | 1.00 | 4.00 | n/a | n/a | n/a | n/a |\n")
 	assert.NotContains(t, page, "| s3 | localstack |", "a target with no agentic result has no row")
 }
 
