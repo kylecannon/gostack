@@ -1403,8 +1403,8 @@ written by hand.
   into a reused buffer, given back only after the body's `Write` returned, so
   that a large body called for again does not grow its buffer from nothing
   each time. Each keeps small buffers in a `sync.Pool` and large ones in a
-  mutex-held set under a byte cap, which a cleanup run by every GC cycle
-  empties once the set has gone unused long enough.
+  mutex-held set under a byte cap, which a cleanup run at GC cycles empties
+  once the set has gone unused long enough.
 
   | | json (`internal/protocol/awsjson/buffers.go`) | query (`internal/protocol/query/buffers.go`) |
   | --- | --- | --- |
@@ -1412,6 +1412,7 @@ written by hand.
   | Large set cap | 32 MiB, plus the largest buffer given back past 32 MiB | 4 MiB; a buffer is dropped when it would take the set past 4 MiB, or is under 128 KiB |
   | Take | the top of the stack, else the one past 32 MiB, before the body's size is known | the smallest held buffer that fits, once the response outgrows 64 KiB |
   | Idle drop | at the 2nd collection after the last take or give | at the 4th collection after the last take or give |
+  | Cleanup runs | at every collection once a buffer was first given back, for the life of the process, a known gap with a follow-up | at every collection while the set holds a buffer; the next kept buffer starts it again |
   | Not given back | none: a buffer goes back whatever the `Write` returned, a known gap with a follow-up | a buffer the response outgrew, and every buffer of a response whose `Write` failed |
 
   The query set is smaller and slower to drop, for two measured reasons. A

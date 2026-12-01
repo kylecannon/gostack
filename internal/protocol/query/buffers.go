@@ -42,14 +42,16 @@ const (
 
 // largeBuffers holds bufs, held bytes in all. idle counts the collections
 // since the last take or give. paused stops the collections from dropping
-// buffers, for tests that call dropIdle themselves.
+// buffers, for tests that call dropIdle themselves. armed is whether a
+// collection will run sweepLarge: it is while bufs holds a buffer, so that a
+// server with nothing held runs no cleanup at each collection.
 var largeBuffers struct {
 	mu     sync.Mutex
 	bufs   [][]byte
 	held   int
 	idle   int
 	paused bool
-	sweep  sync.Once
+	armed  bool
 }
 
 // takeLarge returns an empty buffer that holds at least need bytes: the
@@ -89,18 +91,26 @@ func takeLarge(need int) []byte {
 // minLargeBuffer, which a buffer past maxSmallBuffer can be when the appends
 // of tags grew it and not grow, or when largeBuffers cannot hold it within
 // maxLargeHeld. Only a buffer it keeps counts as a give for the idle count, so
-// a stream of buffers it drops does not keep the held ones alive.
+// a stream of buffers it drops does not keep the held ones alive. A kept
+// buffer arms the sweep when none is armed.
 func putLarge(buf []byte) {
-	largeBuffers.sweep.Do(armSweep)
+	arm := false
+
 	largeBuffers.mu.Lock()
 
 	if size := cap(buf); size >= minLargeBuffer && largeBuffers.held+size <= maxLargeHeld {
 		largeBuffers.bufs = append(largeBuffers.bufs, buf[:0])
 		largeBuffers.held += size
 		largeBuffers.idle = 0
+		arm = !largeBuffers.armed
+		largeBuffers.armed = true
 	}
 
 	largeBuffers.mu.Unlock()
+
+	if arm {
+		armSweep()
+	}
 }
 
 // gcMark is an object whose collection marks the end of a GC cycle. It holds a
@@ -113,21 +123,33 @@ func armSweep() {
 	runtime.AddCleanup(&gcMark{}, sweepLarge, struct{}{})
 }
 
-// sweepLarge runs sweep, then waits for the next collection.
+// sweepLarge runs sweep, then waits for the next collection while largeBuffers
+// still holds a buffer. With none held it stops, and the next kept buffer arms
+// it again: each armed collection allocates the next gcMark, which in a
+// process that once gave a buffer back would otherwise go on for its life.
 func sweepLarge(struct{}) {
-	sweep()
-	armSweep()
+	if sweep() {
+		armSweep()
+	}
 }
 
-// sweep runs dropIdle for a collection, unless largeBuffers is paused.
-func sweep() {
+// sweep runs dropIdle for a collection, unless largeBuffers is paused, and
+// reports whether it still holds a buffer. When it holds none it is disarmed
+// in the same critical section, so a putLarge either sees it armed and the
+// buffer it adds keeps it so, or sees it disarmed and arms it.
+func sweep() (again bool) {
 	largeBuffers.mu.Lock()
 
 	if !largeBuffers.paused {
 		dropIdleLocked()
 	}
 
+	again = len(largeBuffers.bufs) > 0
+	largeBuffers.armed = again
+
 	largeBuffers.mu.Unlock()
+
+	return again
 }
 
 // dropIdle counts a collection, and drops the buffers held once

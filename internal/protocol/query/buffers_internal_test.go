@@ -222,6 +222,45 @@ func Test_sweep_collectionsDropIdleBuffers(t *testing.T) {
 	}, 10*time.Second, 10*time.Millisecond, "collections did not drop an idle buffer")
 }
 
+// armedLarge reports whether a collection will run sweepLarge.
+func armedLarge() bool {
+	largeBuffers.mu.Lock()
+	defer largeBuffers.mu.Unlock()
+
+	return largeBuffers.armed
+}
+
+// Once the collections have emptied the set, they stop running its sweep: a
+// sweep armed for good would allocate at every collection of a server that
+// gave a buffer back once. The next kept give arms it again, and the
+// collections drop that buffer too.
+//
+//nolint:paralleltest // shares largeBuffers
+func Test_sweep_disarmsWhenEmptyAndRearmsOnAKeptGive(t *testing.T) {
+	resetLarge()
+
+	largeBuffers.mu.Lock()
+	paused := largeBuffers.paused
+	largeBuffers.mu.Unlock()
+	require.False(t, paused)
+
+	for round := range 2 {
+		putLarge(make([]byte, 0, 1<<20))
+		require.True(t, armedLarge(), "round %d: a kept give left the sweep disarmed", round)
+
+		assert.Eventually(t, func() bool {
+			runtime.GC()
+
+			caps, _ := heldLarge()
+
+			return len(caps) == 0 && !armedLarge()
+		}, 10*time.Second, 10*time.Millisecond, "round %d: the sweep stayed armed with nothing held", round)
+	}
+
+	putLarge(make([]byte, 0, minLargeBuffer-1))
+	assert.False(t, armedLarge(), "a dropped give armed the sweep")
+}
+
 // The buffers go after idleCollections collections in a row with no take or
 // give, and a take or give in between starts the count again.
 //
