@@ -7,7 +7,8 @@ name: release
 #                  (--version prints main-<7 hex>)
 #   v* tag:        :<version>, :latest, :<version>-slim, :latest-slim, :slim
 #                  (--version prints the tag)
-# :latest and :slim move only on a tag.
+# :latest and :slim move only on a pushed tag; :edge only to main's current head.
+# A manual run publishes from main only.
 on:
   push:
     branches: [main]
@@ -18,10 +19,12 @@ on:
 permissions:
   contents: read
 
-# One run per ref. A newer push to a pull request replaces the older run;
-# a publishing run is never cancelled half way.
+# A newer push to a pull request replaces its older run. Every other run has
+# a group of its own, so no merge to main is cancelled or left out: each one
+# publishes its :sha tag, and :edge moves only while main still points at the
+# commit being published (the last step of the publish job).
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # GitHub runs a bare bash step with -e only. Naming the shell adds -o pipefail,
@@ -32,8 +35,9 @@ defaults:
 
 env:
   IMAGE: ghcr.io/kylecannon/gostack
-  # Publishing happens on main and on tags, never on a pull request.
-  PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'true' || 'false' }}
+  # Publishing happens on main and on a pushed v* tag. A pull request, a manual
+  # run on another branch and a manual run on a tag publish nothing.
+  PUBLISH: ${{ ((github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) && 'true' || 'false' }}
 
 jobs:
   build:
@@ -58,14 +62,19 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
+      # No git credential on disk: this job runs the pull request's own Makefile
+      # while its token can write packages.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # The same pin the Makefile uses: the toolchain line of go.mod.
       - id: pin
         run: echo "toolchain=$(make -s toolchain)" >> "$GITHUB_OUTPUT"
 
-      # What `gostack --version` must print: the tag, main-<sha7>, or pr-<number>.
+      # What `gostack --version` must print: the tag, main-<sha7>, pr-<number>,
+      # or dev-<sha7> for a manual run on another branch.
       - id: version
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -74,16 +83,21 @@ jobs:
             version="$GITHUB_REF_NAME"
           elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             version="pr-$PR_NUMBER"
-          else
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
             version="main-${GITHUB_SHA::7}"
+          else
+            version="dev-${GITHUB_SHA::7}"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # The OCI labels (source, revision, version, created) each image carries.
+      # The OCI labels (source, revision, created, and a version that reads what
+      # `gostack --version` prints) each image carries.
       - id: labels
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=${{ steps.version.outputs.version }}
 
       # Pull request: build into the local image store, publish nothing.
       - name: build (not published)
@@ -159,7 +173,7 @@ jobs:
   merge:
     name: publish ${{ matrix.variant }}
     needs: build
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    if: (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -173,7 +187,6 @@ jobs:
           - variant: slim
             suffix: '-slim'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -187,8 +200,8 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/digests
 
-      # The sha tag comes first: it is the one checked below on main. edge and
-      # sha belong to branch pushes; the version and latest tags to tags.
+      # sha belongs to main; the version and latest tags to a v* tag. :edge is
+      # not here: the last step moves it.
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -197,7 +210,6 @@ jobs:
             latest=false
           tags: |
             type=sha,prefix=sha-,format=short,suffix=${{ matrix.suffix }},enable=${{ github.ref_type == 'branch' }}
-            type=raw,value=edge${{ matrix.suffix }},enable={{is_default_branch}}
             type=semver,pattern={{version}},suffix=${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
             type=raw,value=latest${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
             type=raw,value=slim,enable=${{ github.ref_type == 'tag' && matrix.variant == 'slim' }}
@@ -210,11 +222,19 @@ jobs:
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
             $(printf "$IMAGE@sha256:%s " *)
 
-      # The first tag: sha-<7 hex> on main, the version on a tag.
+      # The tag the checks read: :sha-<7 hex> on main, the version tag on a v*
+      # tag (semver sorts first among metadata-action's tags).
       - id: first
         env:
           META_JSON: ${{ steps.meta.outputs.json }}
-        run: echo "tag=$(jq -r '.tags[0]' <<< "$META_JSON")" >> "$GITHUB_OUTPUT"
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$(jq -r '.tags[0]' <<< "$META_JSON")
+          else
+            tag="$IMAGE:sha-${GITHUB_SHA::7}$SUFFIX"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: inspect the manifest
         env:
@@ -244,3 +264,19 @@ jobs:
           got=$(docker run --rm "$REF" --version)
           echo "got=$got want=$want"
           test "$got" = "$want"
+
+      # :edge follows main's head. A run whose commit is no longer the head (a
+      # later merge, or a re-run of an older run) leaves it where it is.
+      - name: move :edge
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.first.outputs.tag }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main is at $head, not $GITHUB_SHA: :edge$SUFFIX stays"
+            exit 0
+          fi
+          docker buildx imagetools create -t "$IMAGE:edge$SUFFIX" "$REF"
