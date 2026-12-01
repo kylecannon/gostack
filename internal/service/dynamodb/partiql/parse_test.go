@@ -80,6 +80,95 @@ func Test_Parse_errors(t *testing.T) {
 	}
 }
 
+// Test_Parse_imageRefusals: statements of SQ-248 parity-diff r7 that the image
+// refuses as it parses, with its message: a bare word it reserves, and a ? or
+// MISSING that a tuple or list literal holds, named under the operand or item
+// value that holds it, before a tuple's duplicate keys are checked.
+func Test_Parse_imageRefusals(t *testing.T) {
+	const malformed = "Statement wasn't well formed, can't be processed: "
+
+	refused := []string{
+		`SELECT "size", nothing FROM "gen" WHERE pk = 'b'`,
+		`SELECT * FROM "gen" WHERE nothing[0] IS NOT MISSING`,
+		`UPDATE "gen-scratch" SET nothing = 1e2 WHERE pk = 'q' AND sk = 1087`,
+		`SELECT pk.l FROM "gen" WHERE size(nothing) > ?`,
+		`SELECT * FROM "gen" WHERE NO`,
+		`SELECT "size" FROM "missing" WHERE nums.x.l IS MISSING OR at`,
+		`UPDATE "gen-scratch"size SET "size" = 1 WHERE pk = 'q'`,
+	}
+
+	for _, src := range refused {
+		_, err := partiql.Parse(src)
+
+		var pe *partiql.Error
+
+		require.ErrorAs(t, err, &pe, src)
+		require.Equal(t, malformed+src, pe.Message)
+	}
+
+	// Quoted, the words are names, and size( is a call.
+	for _, src := range []string{
+		`SELECT "nothing", "size" FROM "gen" WHERE size("nothing") > 1 AND "at" = 1`,
+		`UPDATE "gen-scratch" SET "nothing" = 1 WHERE pk = 'q'`,
+	} {
+		_, err := partiql.Parse(src)
+		require.NoError(t, err, src)
+	}
+
+	cases := []struct{ src, want string }{
+		{
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 16, 'color': {'x': ?}}`,
+			"Unsupported data type: Parameter under key root.x at 1:70:1",
+		},
+		{
+			`SELECT * FROM "gen" WHERE sk IN [{'x': ?}, 'deep']`,
+			"Unsupported data type: Parameter under key root.x at 1:40:1",
+		},
+		{
+			`SELECT * FROM "gen" WHERE sk IN [0, [?, ?]]`,
+			"Unsupported data type: Parameter under key root.0 at 1:38:1",
+		},
+		{
+			`SELECT * FROM "gen" WHERE pk = 'b' OR begins_with("sk".l[0], [null, ['red', ?]])`,
+			"Unsupported data type: Parameter under key root.1.1 at 1:77:1",
+		},
+		{
+			`UPDATE "gen-scratch" SET pk[1] = list_append("size"[0], {'l': [null, ?]}) WHERE pk = 'q'`,
+			"Unsupported data type: Parameter under key root.l.1 at 1:70:1",
+		},
+		{
+			`SELECT * FROM "gen" WHERE sk BETWEEN ? AND [?, 0.0000001]`,
+			"Unsupported data type: Parameter under key root.0 at 1:45:1",
+		},
+		{
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 456, 'l': [1e2, MISSING]}`,
+			"Unsupported data type: LiteralMissing under key root.1 at 1:67:7",
+		},
+		{
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 1306, 'name': {'l': null}, 'name': [MISSING, 'a']}`,
+			"Unsupported data type: LiteralMissing under key root.0 at 1:87:7",
+		},
+	}
+
+	for _, tc := range cases {
+		_, err := partiql.Parse(tc.src)
+
+		var pe *partiql.Error
+
+		require.ErrorAs(t, err, &pe, tc.src)
+		require.Equal(t, tc.want, pe.Message, tc.src)
+	}
+
+	// A ? that an operand, an item value or a bag holds directly is a value.
+	for _, src := range []string{
+		`INSERT INTO "gen-scratch" VALUE {'pk': ?, 'sk': 1, 's': <<?, 'a'>>}`,
+		`SELECT * FROM "gen" WHERE sk IN [?, 'deep'] AND pk = ?`,
+	} {
+		_, err := partiql.Parse(src)
+		require.NoError(t, err, src)
+	}
+}
+
 // Test_Value_errors: the item values DynamoDB Local refuses, with their
 // messages and positions (verification/SQ-229 probes 1 and 4).
 func Test_Value_errors(t *testing.T) {

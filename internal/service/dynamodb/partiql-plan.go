@@ -297,6 +297,20 @@ func belowKey(n *partiql.Node, names ...string) string {
 	return ""
 }
 
+// namesBelow appends to names the first name of each path of n that has a step
+// below it, in the order n reads them.
+func namesBelow(n *partiql.Node, names []string) []string {
+	if n.Kind == partiql.KindPath && len(n.Path) > 1 {
+		names = append(names, n.Path[0].Name)
+	}
+
+	for _, a := range n.Args {
+		names = namesBelow(a, names)
+	}
+
+	return names
+}
+
 // writeKeyPath is the refusal of a write whose WHERE goes below an attribute of
 // the table's key, which the image makes before it asks for the key's equality
 // (SQ-418 p4b b-*), nil when it does not.
@@ -321,17 +335,43 @@ func writeKeyPath(where *partiql.Node, key table.KeySchema) error {
 }
 
 // selectKeyPaths is what the image refuses of a SELECT's paths once it has the
-// table and the token: a WHERE that goes below an attribute of the table's key,
-// the hash key's first, then an ORDER BY of a path and not of an attribute
-// (SQ-418 p4a, p4b, p4g). It reads a key's index attributes too, which is
-// left out (docs/compat.md).
-func selectKeyPaths(stmt *partiql.Statement, key table.KeySchema) error {
+// table and the token, in DynamoDB Local's order
+// (SelectStatementProcessor.partiqlSelectStatement): a WHERE that goes below a
+// key attribute of the table or of one of its indexes (nestedKeyError), a
+// filter whose values are not of the defined attributes' types
+// (checkConditionTypes), a projected path below a key attribute, then an ORDER
+// BY of a path and not of an attribute (SQ-418 p4a, p4b, p4g; SQ-248). read is
+// the key the SELECT reads by: the table's or its index's.
+func selectKeyPaths(stmt *partiql.Statement, e *tableEntry, read table.KeySchema, r *render) error {
+	key, indexes := e.data.Key(), e.data.IndexesHeld
+
 	if stmt.Where != nil {
-		for _, a := range keyParts(key) {
-			if belowKey(stmt.Where, a.Name) != "" {
-				return value.Invalid(msgKeyPath + ": " + a.Name)
-			}
+		err := nestedKeyError(namesBelow(stmt.Where, nil), key, indexes)
+		if err != nil {
+			return err
 		}
+
+		e.mu.RLock()
+		defs := e.meta.Attributes
+		e.mu.RUnlock()
+
+		err = checkConditionTypes(selectFilter(stmt.Where, read), defs, r)
+		if err != nil {
+			return err
+		}
+	}
+
+	var projected []string
+
+	for _, p := range stmt.Projection {
+		if len(p) > 1 {
+			projected = append(projected, p[0].Name)
+		}
+	}
+
+	err := nestedKeyError(projected, key, indexes)
+	if err != nil {
+		return err
 	}
 
 	if len(stmt.OrderBy) > 1 {
@@ -341,21 +381,131 @@ func selectKeyPaths(stmt *partiql.Statement, key table.KeySchema) error {
 	return nil
 }
 
-// checkRangeTypes refuses a Query's range key conditions whose values are not
-// of the range key's type, as DynamoDB Local does: a BETWEEN with the key's
-// message and an IN with the key condition's (verification/SQ-229 probe3).
-func checkRangeTypes(rangeCond *partiql.Node, rest []*partiql.Node, attr table.KeyAttribute, r *render) error {
+// checkRangeTypes refuses a Query's BETWEEN range key condition whose values
+// are not of the range key's type with the key's message, as DynamoDB Local
+// does (verification/SQ-229 probe3). The filter's conditions are
+// checkConditionTypes'.
+func checkRangeTypes(rangeCond *partiql.Node, attr table.KeyAttribute, r *render) error {
 	if rangeCond != nil && rangeCond.Kind == partiql.KindBetween && !ofType(rangeCond.Args[1:], attr.Type, r) {
 		return value.Invalid(msgStatementKeyType + attr.Name)
 	}
 
-	for _, c := range rest {
-		if c.Kind == partiql.KindIn && isAttr(c.Args[0], attr.Name) && !ofType(c.Args[1:], attr.Type, r) {
+	return nil
+}
+
+// selectFilter is what of where DynamoDB Local leaves to a SELECT's filter: all
+// of it for a Scan, what follows the hash key's equality and the range
+// condition for a Query (planQuery).
+func selectFilter(where *partiql.Node, key table.KeySchema) []*partiql.Node {
+	conds := conjuncts(where)
+
+	hash := slices.IndexFunc(conds, func(c *partiql.Node) bool {
+		_, ok := equality(c, key.Hash.Name)
+
+		return ok
+	})
+	if hash < 0 {
+		return conds
+	}
+
+	rest := slices.Delete(slices.Clone(conds), hash, hash+1)
+
+	if key.HasRange() {
+		if i := slices.IndexFunc(rest, func(c *partiql.Node) bool { return isRangeCond(c, key.Range.Name) }); i >= 0 {
+			rest = slices.Delete(rest, i, i+1)
+		}
+	}
+
+	if left := joinAll(rest); left != nil && mentions(left, key.Hash.Name, key.Range.Name) {
+		return conds
+	}
+
+	return rest
+}
+
+// checkConditionTypes refuses a SELECT's filter that compares an attribute the
+// table defines with a value of another type. DynamoDB Local takes, from each
+// operator of the filter that is no AND, OR or NOT, the first name of its last
+// path and the values it holds, a later operator on the name replacing an
+// earlier one; then, for each attribute definition in order, it checks the
+// first value's type (SelectStatementProcessor.checkForAndValidatePossibleKeyConditions,
+// SQ-248). IS NULL holds a NULL. An operator with no value, as IS MISSING, makes
+// DynamoDB Local fail with a 500, and is passed over here.
+func checkConditionTypes(filter []*partiql.Node, defs []api.AttributeDefinition, r *render) error {
+	conds := map[string]*partiql.Node{}
+
+	for _, n := range filter {
+		typeConditions(n, conds)
+	}
+
+	if len(conds) == 0 {
+		return nil
+	}
+
+	for _, d := range defs {
+		if d.AttributeName == nil || d.AttributeType == nil {
+			continue
+		}
+
+		first, ok := conds[*d.AttributeName]
+		if !ok || first == nil {
+			continue
+		}
+
+		typ := "NULL"
+
+		if first.Kind != partiql.KindIsNull {
+			v, err := r.resolve(first)
+			if err != nil {
+				continue
+			}
+
+			typ = value.Type(&v)
+		}
+
+		if typ != *d.AttributeType {
 			return value.Invalid(msgRangeType)
 		}
 	}
 
 	return nil
+}
+
+// typeConditions records into conds, per name, the first value of the last
+// operator of n on it: the node itself for IS NULL, nil for none.
+func typeConditions(n *partiql.Node, conds map[string]*partiql.Node) {
+	switch n.Kind {
+	case partiql.KindAnd, partiql.KindOr, partiql.KindNot:
+		for _, a := range n.Args {
+			typeConditions(a, conds)
+		}
+
+		return
+	default:
+	}
+
+	var (
+		name  string
+		first *partiql.Node
+	)
+
+	for _, a := range n.Args {
+		switch {
+		case a.Kind == partiql.KindPath:
+			name = a.Path[0].Name
+		case first == nil && partiql.IsValue(a):
+			first = a
+		default:
+		}
+	}
+
+	if n.Kind == partiql.KindIsNull {
+		first = n
+	}
+
+	if name != "" {
+		conds[name] = first
+	}
 }
 
 // ofType reports whether every value of ns is of type typ. A node that is no

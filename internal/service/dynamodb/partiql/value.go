@@ -66,16 +66,104 @@ func Value(n *Node, params []api.AttributeValue, under string) (api.AttributeVal
 	}
 }
 
-// unsupported refuses n as a value: an INSERT's item names a path or MISSING.
-// DynamoDB Local names the token at the item's top level and the node kind
-// below it.
+// unsupported refuses n as a value: an INSERT's item names a path or MISSING,
+// or a tuple or list holds a ? or MISSING. DynamoDB Local names the token at
+// the item's top level and the node kind below it.
 func unsupported(n *Node, under string) error {
 	what := n.Text
-	if under != rootKey && n.Kind == KindPath {
-		what = "VariableReference"
+
+	if under != rootKey {
+		switch n.Kind {
+		case KindPath:
+			what = "VariableReference"
+		case KindMissing:
+			what = "LiteralMissing"
+		case KindParam:
+			what = "Parameter"
+		default:
+		}
 	}
 
 	return atError(msgUnsupportedType+what+" under key "+under, n.At)
+}
+
+// checkLiterals refuses the first ? or MISSING that a tuple or list literal
+// holds, in the order the statement reads them. DynamoDB Local converts each
+// literal operand, and each value of an INSERT's item, as it parses, so this
+// comes before the table is looked up and before a tuple's duplicate keys
+// (SQ-248 parity-diff r7). A bag keeps its own check (bagValue).
+func checkLiterals(s *Statement) error {
+	if s.Kind == Insert && s.Value != nil && s.Value.Kind == KindTuple {
+		return checkOperands(s.Value.Args)
+	}
+
+	for _, a := range s.Actions {
+		if a.Value == nil {
+			continue
+		}
+
+		err := checkOperand(a.Value)
+		if err != nil {
+			return err
+		}
+	}
+
+	if s.Where == nil {
+		return nil
+	}
+
+	return checkOperand(s.Where)
+}
+
+func checkOperands(ns []*Node) error {
+	for _, n := range ns {
+		err := checkOperand(n)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// checkOperand walks an expression to the literals it holds, each of which
+// stands under "root".
+func checkOperand(n *Node) error {
+	switch n.Kind {
+	case KindTuple, KindList:
+		return checkHeld(n, rootKey)
+	case KindBag:
+		return nil
+	default:
+		return checkOperands(n.Args)
+	}
+}
+
+// checkHeld refuses a ? or MISSING among what the tuple or list n holds, under
+// the name n stands under.
+func checkHeld(n *Node, under string) error {
+	for i, a := range n.Args {
+		next := under + "." + strconv.Itoa(i)
+		if n.Kind == KindTuple {
+			next = under + "." + n.Keys[i]
+		}
+
+		var err error
+
+		switch a.Kind {
+		case KindParam, KindMissing:
+			err = unsupported(a, next)
+		case KindTuple, KindList:
+			err = checkHeld(a, next)
+		default:
+		}
+
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func literal(l Literal) api.AttributeValue {

@@ -231,8 +231,9 @@ func (p *Provider) selectItems(
 	}
 
 	// After the token, the image refuses a key attribute with steps below it,
-	// and then an ORDER BY of a path (SQ-418 p4a, p4g).
-	err = selectKeyPaths(stmt, e.data.Key())
+	// a filter value of another type than its attribute's, and then an ORDER
+	// BY of a path (SQ-418 p4a, p4g; SQ-248).
+	err = selectKeyPaths(stmt, e, key, r)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +393,7 @@ func planQuery(where *partiql.Node, key table.KeySchema, r *render) (*queryPlan,
 			rest = slices.Delete(rest, i, i+1)
 		}
 
-		err := checkRangeTypes(rangeCond, rest, key.Range, r)
+		err := checkRangeTypes(rangeCond, key.Range, r)
 		if err != nil {
 			return nil, err
 		}
