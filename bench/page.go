@@ -456,11 +456,10 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 		"way from the p99 latencies. gostack is the " +
 		"full image; the slim image is in the full reports. Latency is the median over the runs of a cell, in " +
 		"milliseconds. A comparison is one operation of one cell with persistence off and no memory limit, timed " +
-		"on both targets. A worker's first cycle is not timed. A cell at c=1 runs until its slowest operation has " +
-		"1,000 timings or 30 s have passed; the others run 2 s.\n\n")
+		"on both targets. The Method column says how the cells of a result were timed.\n\n")
 
 	if len(d.used) > 0 {
-		b.WriteString("| Result | Commit | Host | Profile | Services |\n|---|---|---|---|---|\n")
+		b.WriteString("| Result | Commit | Host | Profile | Method | Services |\n|---|---|---|---|---|---|\n")
 
 		for _, r := range d.used {
 			var services []string
@@ -476,8 +475,8 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 				state = "dirty tree"
 			}
 
-			fmt.Fprintf(b, "| [`%s`](%s) | `%s` | %s | %s, %s | %s |\n", r.name, resultLink(linkDir, r.name), r.rep.Commit,
-				r.rep.Host.Fingerprint, r.rep.Profile, state, strings.Join(services, ", "))
+			fmt.Fprintf(b, "| [`%s`](%s) | `%s` | %s | %s, %s | %s | %s |\n", r.name, resultLink(linkDir, r.name),
+				r.rep.Commit, r.rep.Host.Fingerprint, r.rep.Profile, state, r.rep.method(), strings.Join(services, ", "))
 		}
 
 		b.WriteString("\n")
@@ -504,8 +503,9 @@ func (d pageData) summary(b *strings.Builder) {
 		"then the comparison with the largest reduction and the one with the smallest (Best and Worst). The " +
 		"p50 columns use the p50 latencies and the p99 columns the p99 latencies; a comparison where either " +
 		"target has no positive p50 (or p99), or has a run with fewer than 100 timings of the operation for its p99, is " +
-		"not counted in those columns; a p99 over fewer than 100 timings is the run's maximum and reads " +
-		"`max <value>`. Peak RSS is the highest peak of any compared cell.\n\n")
+		"not counted in those columns. A p99 over fewer than 100 timings in some run is that run's maximum and reads " +
+		"`max <value>`; a side whose every run had 100 prints its p99 plain even when the other side's reads " +
+		"`max`, and the reduction of that comparison is n/a. Peak RSS is the highest peak of any compared cell.\n\n")
 	b.WriteString("| Service | Result | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | " +
 		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | " +
 		"Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |\n")
@@ -839,4 +839,22 @@ func (d pageData) agentic(b *strings.Builder) {
 	b.WriteString("| Service | Target | Cycles | c | Total time | Cycle p50 / p99 | Errors | RSS before | Peak RSS |\n")
 	b.WriteString("|---|---|---:|---:|---:|---:|---:|---:|---:|\n")
 	b.WriteString(strings.Join(rows, "\n") + "\n\n")
+}
+
+// method says how the cells of a report were timed. A result that records
+// min_count or seconds was measured with each worker's first cycle left out of
+// the timings (unless it was the only one) and a c=1 cell run until its slowest
+// operation had c1MinOps timings or c1MaxDuration passed; an older one timed
+// every cycle and ran each cell for the same time, which the result holds.
+func (r report) method() string {
+	for _, t := range r.Targets {
+		for _, c := range t.Cells {
+			if c.Seconds != (spread{}) {
+				return fmt.Sprintf("first cycle untimed; c=1 to %d timings or %.0f s, the rest %.0f s",
+					c1MinOps, c1MaxDuration.Seconds(), r.Settings.CellSeconds)
+			}
+		}
+	}
+
+	return fmt.Sprintf("first cycle timed; every cell %.0f s", r.Settings.CellSeconds)
 }

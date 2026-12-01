@@ -226,7 +226,9 @@ func between(body []byte, open, closing string) string {
 
 // recorder collects what one worker timed.
 type recorder struct {
-	timings  map[string][]time.Duration
+	timings map[string][]time.Duration
+	// untimed is the operations of a first cycle whose timings were dropped.
+	untimed  int
 	failed   map[string]int
 	firstErr error
 	cycles   int
@@ -275,8 +277,9 @@ type loop struct {
 }
 
 // run runs cycle on every worker until the deadline. A cycle in flight at the
-// deadline finishes and counts. Each worker's first cycle runs and counts as a
-// cycle, but its timings are dropped (dropWarmup). A one-worker cell with a
+// deadline finishes and counts. A worker's first cycle runs and counts as a
+// cycle, but its timings are dropped when the worker runs another (see
+// warmupHeld); a worker that ran one cycle keeps them. A one-worker cell with a
 // loadLimit in ctx ends when the cell's slowest timed operation has the limit's
 // operations, or at the limit's duration.
 func (l loop) run(ctx context.Context, cycle func(ctx context.Context, worker int, rec *recorder)) (runResult, error) {
@@ -292,15 +295,24 @@ func (l loop) run(ctx context.Context, cycle func(ctx context.Context, worker in
 		rec := &recs[i]
 
 		wg.Go(func() {
-			for first := true; time.Now().Before(end) && ctx.Err() == nil; first = false {
+			var (
+				ran  int
+				warm map[string][]time.Duration
+			)
+
+			defer func() { rec.timings, rec.untimed = warmupSettled(ran, warm, rec.timings, rec.untimed) }()
+
+			for time.Now().Before(end) && ctx.Err() == nil {
 				if rec.failures() > maxWorkerErrors || enoughOps(rec.timings, minOps) {
 					return
 				}
 
 				cycle(ctx, i, rec)
 
-				if first {
-					dropWarmup(rec.timings)
+				ran++
+
+				if ran == 1 {
+					warm, rec.timings = rec.timings, map[string][]time.Duration{}
 				}
 			}
 		})
@@ -321,6 +333,7 @@ func (l loop) fold(recs []recorder, elapsed time.Duration) (runResult, error) {
 
 	for i := range recs {
 		run.Cycles += recs[i].cycles
+		run.Untimed += recs[i].untimed
 
 		if first == nil {
 			first = recs[i].firstErr

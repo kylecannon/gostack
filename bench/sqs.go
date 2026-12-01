@@ -474,11 +474,48 @@ type samples struct {
 	failed             [3]int
 	empty              int
 	cycles             int
+	// untimed is the operations of the first cycle, whose timings were dropped.
+	untimed int
 }
 
 // timings are the worker's timed operations, by name.
 func (s *samples) timings() map[string][]time.Duration {
 	return map[string][]time.Duration{opSend: s.send, opReceive: s.receive, opDelete: s.del}
+}
+
+// settleWarmup puts the worker's timings in order once its loop has ended; warm
+// holds those of its first cycle (warmupSettled).
+func (s *samples) settleWarmup(ran int, warm map[string][]time.Duration) {
+	kept, untimed := warmupSettled(ran, warm, s.timings(), s.untimed)
+	s.send, s.receive, s.del, s.untimed = kept[opSend], kept[opReceive], kept[opDelete], untimed
+}
+
+// run is the worker's loop: cycles until end, or until the cell has enough
+// timings (minOps) or the worker fails too often. The first cycle is not timed
+// (warmupSettled).
+func (w *worker) run(ctx context.Context, end time.Time, minOps int) {
+	var (
+		ran  int
+		warm map[string][]time.Duration
+	)
+
+	defer func() { w.out.settleWarmup(ran, warm) }()
+
+	for time.Now().Before(end) && ctx.Err() == nil {
+		if w.out.failed[0]+w.out.failed[1]+w.out.failed[2] > maxWorkerErrors ||
+			enoughOps(w.out.timings(), minOps) {
+			return
+		}
+
+		w.cycle(ctx)
+
+		ran++
+
+		if ran == 1 {
+			warm = w.out.timings()
+			w.out.send, w.out.receive, w.out.del = nil, nil, nil
+		}
+	}
 }
 
 // worker is one goroutine of a cell.
@@ -655,21 +692,7 @@ func runCell(ctx context.Context, endpoint string, spec sqsCell, duration time.D
 	for i := range spec.Concurrency {
 		w := &worker{spec: spec, drv: drv, queue: *created.QueueUrl, id: i, entry: entry, out: &results[i]}
 
-		wg.Go(func() {
-			for first := true; time.Now().Before(end) && ctx.Err() == nil; first = false {
-				if w.out.failed[0]+w.out.failed[1]+w.out.failed[2] > maxWorkerErrors ||
-					enoughOps(w.out.timings(), minOps) {
-					return
-				}
-
-				w.cycle(ctx)
-
-				// The first cycle is not timed (dropWarmup).
-				if first {
-					w.out.send, w.out.receive, w.out.del = nil, nil, nil
-				}
-			}
-		})
+		wg.Go(func() { w.run(ctx, end, minOps) })
 	}
 
 	wg.Wait()
@@ -695,6 +718,7 @@ func summarize(results []samples, elapsed time.Duration) (runResult, error) {
 		del = append(del, s.del...)
 		empty += s.empty
 		run.Cycles += s.cycles
+		run.Untimed += s.untimed
 
 		for i, f := range s.failed {
 			failed[i] += f

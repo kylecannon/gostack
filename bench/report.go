@@ -135,8 +135,9 @@ type cellResult struct {
 	Seconds      spread              `json:"seconds,omitzero"`
 	Ops          map[string]opSpread `json:"ops"`
 	CyclesPerSec spread              `json:"cycles_per_sec"`
-	// OpsPerSec counts every timed operation of every kind, so a cycle of a put
-	// and a get is two.
+	// OpsPerSec counts every operation of every kind, so a cycle of a put and a
+	// get is two, and includes those of each worker's first cycle, which ran in
+	// the window and whose timings were dropped.
 	OpsPerSec        spread `json:"ops_per_sec"`
 	BaselineRSSBytes spread `json:"baseline_rss_bytes"`
 	PeakRSSBytes     spread `json:"peak_rss_bytes"`
@@ -160,6 +161,10 @@ type cellResult struct {
 	// without a bump: a file without it has no failed runs, and no field changed its
 	// meaning.
 	FailedRuns []string `json:"failed_runs,omitempty"`
+	// Warnings names each run that completed cycles and has no timing of an
+	// operation it did not fail (untimedOps). Such a run is left out of that
+	// operation's p50 and p99. The field was added to schema 3 without a bump.
+	Warnings []string `json:"warnings,omitempty"`
 	// OOMKilled counts the runs whose container the kernel killed for going over
 	// its memory limit (Spec.Memory). Each is in FailedRuns too. A cell none of
 	// whose runs completed keeps the memory its failed runs reached in
@@ -267,6 +272,7 @@ func summarizeCell(spec cellSpec, runs []runResult) cellResult {
 		}
 	}
 
+	cell.Warnings = untimedOps(runs)
 	cell.Seconds = spreadOf(secs)
 	cell.CyclesPerSec, cell.OpsPerSec = spreadOf(rate), spreadOf(opsRate)
 	cell.BaselineRSSBytes, cell.PeakRSSBytes, cell.CPUPercent = spreadOf(base), spreadOf(peak), spreadOf(cpu)
@@ -275,11 +281,32 @@ func summarizeCell(spec cellSpec, runs []runResult) cellResult {
 	return cell
 }
 
+// untimedOps names the runs that completed cycles and timed an operation not at
+// all, without failing it.
+func untimedOps(runs []runResult) []string {
+	var out []string
+
+	for i, run := range runs {
+		if run.Cycles == 0 {
+			continue
+		}
+
+		for _, name := range slices.Sorted(maps.Keys(run.Ops)) {
+			if stats := run.Ops[name]; stats.Count == 0 && stats.Errors == 0 {
+				out = append(out, fmt.Sprintf("run %d: %d cycles completed with no timing of %s", i+1, run.Cycles, name))
+			}
+		}
+	}
+
+	return out
+}
+
 // foldOp folds the latency of one operation over the runs that timed it.
 func foldOp(runs []runResult, name string) opSpread {
 	var (
 		out      opSpread
 		p50, p99 []float64
+		first    = true
 	)
 
 	for _, run := range runs {
@@ -291,8 +318,16 @@ func foldOp(runs []runResult, name string) opSpread {
 		out.Count += stats.Count
 		out.Errors += stats.Errors
 
-		if len(p50) == 0 || stats.Count < out.MinCount {
+		if first || stats.Count < out.MinCount {
 			out.MinCount = stats.Count
+		}
+
+		first = false
+
+		// A run with no timings has no percentile, and its zeros are not a
+		// latency of zero: they stay out of the spread (see cellResult.Warnings).
+		if stats.Count == 0 {
+			continue
 		}
 
 		p50 = append(p50, float64(stats.P50us))
@@ -310,7 +345,7 @@ func (r runResult) opsPerSec() float64 {
 		return 0
 	}
 
-	total := 0
+	total := r.Untimed
 	for _, stats := range r.Ops {
 		total += stats.Count
 	}
@@ -498,7 +533,7 @@ func (r report) markdown() string {
 	fmt.Fprintf(&b, "Host: %s, kernel %s, %.1f GiB.\n\n", r.Host.Fingerprint, r.Host.Kernel,
 		float64(r.Host.MemoryBytes)/bytesPerGiB)
 	fmt.Fprintf(&b, "Every cell ran %d times of %.0f s (a c=1 cell, until its slowest operation had 1,000 timings or "+
-		"30 s), each time against a fresh container. Numbers are the median of the runs, with the range in the JSON. "+
+		"15 s), each time against a fresh container. Numbers are the median of the runs, with the range in the JSON. "+
 		"Memory is the resident set of the container (anon plus mapped file pages). CPU is a percentage of one core.\n\n",
 		r.Settings.Reps, r.Settings.CellSeconds)
 

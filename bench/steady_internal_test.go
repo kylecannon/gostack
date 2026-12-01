@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"net/http/httptest"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/gateway"
+	"github.com/kylecannon/gostack/internal/service"
+	sqsprovider "github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -48,15 +53,12 @@ func Test_loop_does_not_time_a_workers_first_cycle(t *testing.T) {
 	assert.Less(t, run.Ops["op"].P99us, int64(10_000), "the cold cycle sleeps 20 ms")
 }
 
-// assertTimed checks that a short run timed an operation. A worker's first cycle
-// is not timed, so a run that finished one cycle a worker, a large body on a busy
-// machine, has nothing to show yet.
+// assertTimed checks that a short run timed an operation. A worker that ran more
+// than one cycle has the timings of the others, and one that ran one keeps them.
 func assertTimed(t *testing.T, run runResult, cell cellSpec, stats opStats, op string) {
 	t.Helper()
 
-	if run.Cycles > cell.Concurrency {
-		assert.Positive(t, stats.Count, "%s timed no %s", cell.id(), op)
-	}
+	assert.Positive(t, stats.Count, "%s timed no %s (%d cycles)", cell.id(), op, run.Cycles)
 }
 
 // slowCycle times a fast operation three times and a slow one once.
@@ -116,7 +118,7 @@ func Test_loop_ignores_the_limit_with_more_than_one_worker(t *testing.T) {
 
 func Test_a_c1_cell_runs_by_timings_and_the_rest_by_time(t *testing.T) {
 	spec := objectsCell(s3Payload64KiB, "", levelLow)
-	assert.Equal(t, []string{"-min-ops", "1000", "-max-duration", "30s"}, spec.loadLimitArgs())
+	assert.Equal(t, []string{"-min-ops", "1000", "-max-duration", "15s"}, spec.loadLimitArgs())
 	assert.Equal(t, c1MaxDuration, spec.runLimit(2*time.Second))
 
 	spec.Concurrency = levelMid
@@ -138,14 +140,19 @@ func Test_summarizeCell_keeps_the_fewest_timings_of_a_run_and_the_run_length(t *
 	assert.InDelta(t, 4, cell.Seconds.Median, 0)
 }
 
-// The load generator runs with the collector off and a soft limit, so the limit
-// has to sit above what its heaviest cell keeps live. This runs that cell, 64
-// workers on 1 MiB bodies, against an in-process S3 stub and reads the heap after
-// a collection every few milliseconds.
-func Test_loadgen_heap_fits_the_memory_limit(t *testing.T) {
-	_, c := newFakeS3(t)
+// peakLiveHeap runs fn and returns the largest heap, in bytes, live after a
+// collection, read every few milliseconds while it ran, less what was live
+// before it started (the rest of the test binary's leftovers).
+func peakLiveHeap(t *testing.T, fn func()) uint64 {
+	t.Helper()
 
-	var peak atomic.Uint64
+	var (
+		peak atomic.Uint64
+		base runtime.MemStats
+	)
+
+	runtime.GC() //nolint:revive // a live-heap reading needs a collection first
+	runtime.ReadMemStats(&base)
 
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -170,13 +177,113 @@ func Test_loadgen_heap_fits_the_memory_limit(t *testing.T) {
 		}
 	}()
 
-	run, err := objectsWorkload{}.Run(t.Context(), c, objectsCell(s3Payload1MiB, "", levelHigh), time.Second)
-
+	fn()
 	close(stop)
 	<-done
 
+	return peak.Load() - min(peak.Load(), base.HeapAlloc)
+}
+
+// The load generator runs with the collector off and a soft limit, so the limit
+// has to sit above what its heaviest cells keep live. This runs the 1 MiB cells
+// at 64 workers against in-process stubs, under -race, and reads the heap after a
+// collection every few milliseconds. The server's own allocations are in the
+// same process, so the figure is an upper bound on the load generator's.
+func Test_loadgen_heap_fits_the_memory_limit_for_s3(t *testing.T) {
+	_, c := newFakeS3(t)
+
+	var (
+		run runResult
+		err error
+	)
+
+	peak := peakLiveHeap(t, func() {
+		run, err = objectsWorkload{}.Run(t.Context(), c, objectsCell(s3Payload1MiB, "", levelHigh), time.Second)
+	})
+
 	require.NoError(t, err)
 	require.Positive(t, run.Cycles)
-	t.Logf("peak live heap: %d MiB", peak.Load()>>20)
-	assert.Less(t, peak.Load(), uint64(loadgenMemoryLimit/2), "the limit needs twice the live heap")
+	t.Logf("s3 peak live heap: %d MiB", peak>>20)
+	assert.Less(t, peak, uint64(loadgenMemoryLimit/2), "the limit needs twice the live heap")
+}
+
+func Test_loadgen_heap_fits_the_memory_limit_for_sqs(t *testing.T) {
+	g, err := gateway.New(
+		func() gateway.Settings { return gateway.Settings{Listen: []string{listenAll}} },
+		[]service.Registration{sqsprovider.New(nil, nil).Registration()}, nil, nil,
+	)
+	require.NoError(t, err)
+
+	srv := httptest.NewServer(g.Handler())
+	t.Cleanup(srv.Close)
+
+	var run runResult
+
+	peak := peakLiveHeap(t, func() {
+		run, err = sqsWorkload{}.Run(t.Context(), client{endpoint: srv.URL},
+			sqsCellSpec(payloadMax, queueStandard, shapeSingle, protoJSON, "", levelHigh), time.Second)
+	})
+
+	require.NoError(t, err)
+	require.Positive(t, run.Cycles)
+	t.Logf("sqs peak live heap: %d MiB", peak>>20)
+	// SQS holds the most: a 1 MiB body in flight on each of 64 workers, in
+	// requests and replies, with the server in this process as well.
+	assert.Less(t, peak, uint64(loadgenMemoryLimit*7/8), "the limit needs headroom over the live heap")
+}
+
+func Test_limitLoadgenGC_puts_back_what_it_changed(t *testing.T) {
+	before := debug.SetGCPercent(100)
+	limit := debug.SetMemoryLimit(-1)
+
+	t.Cleanup(func() {
+		debug.SetGCPercent(before)
+		debug.SetMemoryLimit(limit)
+	})
+
+	restore := limitLoadgenGC()
+
+	assert.Equal(t, -1, debug.SetGCPercent(-1), "the collector is off")
+	assert.Equal(t, int64(loadgenMemoryLimit), debug.SetMemoryLimit(loadgenMemoryLimit))
+
+	restore()
+
+	assert.Equal(t, 100, debug.SetGCPercent(100), "restore puts the percent back")
+}
+
+func Test_loop_keeps_the_timings_of_a_worker_that_ran_one_cycle(t *testing.T) {
+	l := loop{workers: 2, duration: 10 * time.Millisecond, ops: []string{"op"}}
+
+	run, err := l.run(t.Context(), func(_ context.Context, _ int, rec *recorder) {
+		rec.measure("op", func() error {
+			time.Sleep(40 * time.Millisecond)
+
+			return nil
+		})
+		rec.cycles++
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 2, run.Cycles)
+	assert.Equal(t, 2, run.Ops["op"].Count, "each worker ran one cycle, so its timing stays")
+	assert.Zero(t, run.Untimed)
+}
+
+func Test_summarizeCell_keeps_a_run_without_timings_out_of_the_spread(t *testing.T) {
+	runs := []runResult{
+		{Cycles: 4, Ops: map[string]opStats{"op": {Count: 200, P50us: 100, P99us: 300}}},
+		{Cycles: 4, Ops: map[string]opStats{"op": {}}},
+	}
+
+	cell := summarizeCell(objectsCell(s3Payload64KiB, "", levelLow), runs)
+
+	assert.InDelta(t, 100, cell.Ops["op"].P50us.Min, 0, "the run with no timings is not a latency of zero")
+	assert.Zero(t, cell.Ops["op"].MinCount)
+	assert.Equal(t, []string{"run 2: 4 cycles completed with no timing of op"}, cell.Warnings)
+}
+
+func Test_opsPerSec_counts_the_untimed_operations(t *testing.T) {
+	run := runResult{Seconds: 2, Untimed: 4, Ops: map[string]opStats{"op": {Count: 6}}}
+
+	assert.InDelta(t, 5, run.opsPerSec(), 0)
 }

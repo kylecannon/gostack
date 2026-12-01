@@ -57,8 +57,12 @@ type usage struct {
 // timed, by name, and the whole cycles it completed. Counters are the workload's
 // own tallies, such as receives that came back empty.
 type runResult struct {
-	Seconds      float64            `json:"seconds"`
-	Cycles       int                `json:"cycles"`
+	Seconds float64 `json:"seconds"`
+	Cycles  int     `json:"cycles"`
+	// Untimed is the operations of each worker's first cycle, which ran and whose
+	// timings were dropped; opsPerSec counts them, the window they ran in being
+	// part of Seconds.
+	Untimed      int                `json:"untimed,omitempty"`
 	CyclesPerSec float64            `json:"cycles_per_sec"`
 	Counters     map[string]int     `json:"counters,omitempty"`
 	Ops          map[string]opStats `json:"ops"`
@@ -214,7 +218,8 @@ func cellCommand(ctx context.Context, args []string) (runResult, error) {
 		return runResult{}, err
 	}
 
-	limitLoadgenGC()
+	restoreGC := limitLoadgenGC()
+	defer restoreGC()
 
 	if req.minOps > 0 {
 		ctx = withLoadLimit(ctx, loadLimit{minOps: req.minOps, maxDuration: req.maxDuration})
@@ -349,23 +354,32 @@ const (
 	// comes first. A p99 over fewer than 100 timings is the run's maximum, and one
 	// second is too short to reach 1,000 for a slow operation.
 	c1MinOps      = 1000
-	c1MaxDuration = 30 * time.Second
+	c1MaxDuration = 15 * time.Second
 
 	// loadgenMemoryLimit is the soft memory limit of a cell's load generator, which
 	// runs with the collector off (limitLoadgenGC) so its own pauses stay out of the
 	// timings of the target. With the collector off the heap grows to the limit
-	// before a collection runs. The live heap at c=64 with 1 MiB bodies, each worker
-	// putting and getting a 1 MiB body, peaked at 23 MiB (measured by
-	// Test_loadgen_heap_fits_the_memory_limit, with the stub server's own
-	// allocations in the same process, under -race), so the limit of 512 MiB holds with more than twenty times
-	// twice that as headroom.
+	// before a collection runs, so the limit has to sit well above what stays
+	// live, or the collector runs again and again at the limit. The heaviest cell is
+	// SQS at c=64 with 1 MiB bodies: each worker holds a body in a request and a
+	// reply, and the live heap peaked at 220 to 333 MiB over twelve runs of
+	// Test_loadgen_heap_fits_the_memory_limit_for_sqs, with the server's own heap
+	// in the same process and under -race, so the load generator alone holds
+	// less. S3 at the same size peaked at 0 to 19 MiB. The limit of 512 MiB leaves
+	// at least 179 MiB over the highest of those.
 	loadgenMemoryLimit = 512 << 20
 )
 
 // limitLoadgenGC turns the collector off and holds the heap at loadgenMemoryLimit.
-func limitLoadgenGC() {
-	debug.SetGCPercent(-1)
-	debug.SetMemoryLimit(loadgenMemoryLimit)
+// It returns a function that puts back what it changed.
+func limitLoadgenGC() (restore func()) {
+	percent := debug.SetGCPercent(-1)
+	limit := debug.SetMemoryLimit(loadgenMemoryLimit)
+
+	return func() {
+		debug.SetGCPercent(percent)
+		debug.SetMemoryLimit(limit)
+	}
 }
 
 // loadLimit ends a one-worker cell by the operations it has timed.
@@ -434,9 +448,24 @@ func enoughOps(timings map[string][]time.Duration, minOps int) bool {
 	return len(slowest) >= minOps
 }
 
-// dropWarmup empties the timings of a worker's first cycle. The cycle ran, and
-// what it did to the target stays; the timing of a cold connection or a cold
-// first request is not the steady state a cell reports.
-func dropWarmup(timings map[string][]time.Duration) {
-	clear(timings)
+// warmupSettled is a worker's timings once its loop has ended. The timings of
+// its first cycle, warm, were set aside when the cycle ended: they hold a cold
+// connection and the first request of a fresh container, so they are dropped
+// when the worker ran another cycle (ran > 1) and counted in untimed. A worker
+// that ran one cycle keeps them, because without them its operation has no
+// timing at all.
+func warmupSettled(ran int, warm, timings map[string][]time.Duration, untimed int) (map[string][]time.Duration, int) {
+	if ran != 1 {
+		for _, t := range warm {
+			untimed += len(t)
+		}
+
+		return timings, untimed
+	}
+
+	for op, t := range timings {
+		warm[op] = append(warm[op], t...)
+	}
+
+	return warm, untimed
 }

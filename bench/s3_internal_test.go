@@ -177,10 +177,9 @@ func Test_objects_cell_puts_and_gets_the_payload_it_puts(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Positive(t, run.Cycles)
-	// Each worker's first cycle is not timed.
-	timed := run.Cycles - cell.Concurrency
-	assert.Equal(t, timed, run.Ops[opPutObject].Count)
-	assert.Equal(t, timed, run.Ops[opGetObject].Count, "a cycle is one put and one get")
+	// A worker's first cycle is not timed when it ran another.
+	assert.Equal(t, 2*run.Cycles, run.Ops[opPutObject].Count+run.Ops[opGetObject].Count+run.Untimed)
+	assert.Equal(t, run.Ops[opPutObject].Count, run.Ops[opGetObject].Count, "a cycle is one put and one get")
 	assert.Zero(t, run.Ops[opPutObject].Errors+run.Ops[opGetObject].Errors)
 	assert.Equal(t, fake.total, fake.signed, "every request names the s3 signing name")
 
@@ -215,13 +214,13 @@ func Test_listing_cell_pages_through_every_key(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Positive(t, run.Cycles)
-	assert.Equal(t, 3*(run.Cycles-spec.Concurrency), run.Ops[opList].Count, "2500 keys is three pages of 1000")
+	assert.Equal(t, 3*run.Cycles, run.Ops[opList].Count+run.Untimed, "2500 keys is three pages of 1000")
 	assert.Zero(t, run.Ops[opList].Errors)
 
 	run, err = listingWorkload{}.Run(t.Context(), c, listingCell(2500, modeDelimiter, "", 2), testRun)
 
 	require.NoError(t, err)
-	assert.Equal(t, run.Cycles-2, run.Ops[opList].Count, "the 100 prefixes fit one page")
+	assert.Equal(t, run.Cycles, run.Ops[opList].Count+run.Untimed, "the 100 prefixes fit one page")
 	assert.Zero(t, run.Ops[opList].Errors, "100 common prefixes were found")
 }
 
@@ -247,9 +246,12 @@ func Test_multipart_cell_uploads_parts_and_completes(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Positive(t, run.Cycles)
-	assert.Equal(t, run.Cycles-cell.Concurrency, run.Ops[opCreate].Count)
-	assert.Equal(t, 2*(run.Cycles-cell.Concurrency), run.Ops[opPart].Count)
-	assert.Equal(t, run.Cycles-cell.Concurrency, run.Ops[opComplete].Count)
+	// A cycle is a create, two parts and a complete; a worker's first cycle is
+	// untimed when it ran another.
+	timed := run.Ops[opCreate].Count + run.Ops[opPart].Count + run.Ops[opComplete].Count
+	assert.Equal(t, 4*run.Cycles, timed+run.Untimed)
+	assert.Equal(t, 2*run.Ops[opCreate].Count, run.Ops[opPart].Count)
+	assert.Equal(t, run.Ops[opCreate].Count, run.Ops[opComplete].Count)
 
 	for _, objects := range fake.buckets {
 		for _, size := range objects {
