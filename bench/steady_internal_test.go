@@ -223,47 +223,62 @@ func Test_loadgen_heap_fits_the_memory_limit_for_sqs(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Positive(t, run.Cycles)
-			require.Positive(t, f.receives.Load())
+			require.Positive(t, f.receives[proto].Load(), "the cell spoke %s", proto)
 			t.Logf("sqs %s peak live heap: %d MiB", proto, peak>>20)
 			assert.Less(t, peak, uint64(loadgenMemoryLimit/2), "the limit needs twice the live heap")
 		})
 	}
 }
 
-// runScripted runs one SQS worker against its own scripted driver until end.
-func runScripted(t *testing.T, gets func(receive int) bool, end time.Time) samples {
+// runScripted runs one SQS worker against its own scripted driver for exactly
+// cycles cycles: the driver cancels the context at that receive. A cycles of
+// zero runs none, with the context cancelled before the loop starts.
+func runScripted(t *testing.T, gets func(receive int) bool, cycles int) samples {
 	t.Helper()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	if cycles == 0 {
+		cancel()
+	}
 
 	var out samples
 
 	w := &worker{
 		spec: sqsCell{Payload: payloadSmall, Queue: queueStandard, Shape: shapeSingle, Proto: protoJSON, Concurrency: 2},
-		drv:  &scriptedDriver{gets: gets}, queue: "q", entry: message{body: "b"}, out: &out,
+		drv:  &scriptedDriver{gets: gets, stopAt: cycles, cancel: cancel}, queue: "q", entry: message{body: "b"},
+		out: &out,
 	}
-	w.run(t.Context(), end, 0)
+	w.run(ctx, time.Now().Add(time.Hour), 0)
 
 	return out
 }
 
 func Test_sqs_worker_drops_its_first_cycle_once_another_completes(t *testing.T) {
-	out := runScripted(t, func(int) bool { return true }, time.Now().Add(20*time.Millisecond))
+	out := runScripted(t, func(int) bool { return true }, 5)
 
-	require.Greater(t, out.cycles, 1)
-	assert.Len(t, out.del, out.cycles-1, "the first delete is not timed")
+	assert.Equal(t, 5, out.cycles)
+	assert.Len(t, out.del, 4, "the first delete is not timed")
 	assert.Equal(t, 3, out.untimed, "the first cycle's send, receive and delete")
+
+	run, err := summarize([]samples{out, out}, time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, 8, run.Ops[opDelete].Count, "the run carries each worker's timed deletes")
+	assert.Equal(t, 6, run.Untimed, "and each worker's untimed operations")
 }
 
 func Test_sqs_worker_keeps_its_first_cycle_when_no_other_completes(t *testing.T) {
-	out := runScripted(t, func(n int) bool { return n == 1 }, time.Now().Add(20*time.Millisecond))
+	out := runScripted(t, func(n int) bool { return n == 1 }, 5)
 
 	assert.Equal(t, 1, out.cycles, "only the first receive got a message")
-	assert.Positive(t, out.empty, "later cycles ran and came back empty")
+	assert.Equal(t, 4, out.empty, "the four later cycles came back empty")
 	assert.Len(t, out.del, 1, "a worker with no later completed cycle keeps its first delete")
 	assert.Zero(t, out.untimed)
 }
 
 func Test_sqs_worker_whose_loop_never_runs_keeps_nothing_and_does_not_panic(t *testing.T) {
-	out := runScripted(t, func(int) bool { return true }, time.Now())
+	out := runScripted(t, func(int) bool { return true }, 0)
 
 	assert.Zero(t, out.cycles)
 	assert.Zero(t, out.untimed)

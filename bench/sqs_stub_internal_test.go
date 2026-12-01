@@ -26,7 +26,8 @@ type fakeSQS struct {
 	sendMD5   string
 	jsonReply []byte
 	formReply []byte
-	receives  atomic.Int64
+	// receives counts the receives that came over each protocol.
+	receives map[string]*atomic.Int64
 }
 
 func newFakeSQS(t *testing.T, body string) (*fakeSQS, client) {
@@ -47,7 +48,10 @@ func newFakeSQS(t *testing.T, body string) (*fakeSQS, client) {
 	form.WriteString(xmlEscape(body))
 	form.WriteString("</Body></Message></ReceiveMessageResult></ReceiveMessageResponse>")
 
-	f := &fakeSQS{sendMD5: digest, jsonReply: jsonReply, formReply: form.Bytes()}
+	f := &fakeSQS{
+		sendMD5: digest, jsonReply: jsonReply, formReply: form.Bytes(),
+		receives: map[string]*atomic.Int64{protoJSON: {}, protoQuery: {}},
+	}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 
@@ -75,7 +79,7 @@ func (f *fakeSQS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "SendMessage":
 		_, _ = fmt.Fprintf(w, `{"MessageId":"m","MD5OfMessageBody":%q}`, f.sendMD5)
 	case "ReceiveMessage":
-		f.receives.Add(1)
+		f.receives[protoJSON].Add(1)
 		_, _ = w.Write(f.jsonReply)
 	default:
 		_, _ = io.WriteString(w, `{}`)
@@ -92,7 +96,7 @@ func (f *fakeSQS) serveForm(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 
 	if string(head) == "Action=ReceiveMessage" {
-		f.receives.Add(1)
+		f.receives[protoQuery].Add(1)
 		_, _ = w.Write(f.formReply)
 
 		return
@@ -102,10 +106,14 @@ func (f *fakeSQS) serveForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // scriptedDriver is one worker's own driver: its receives return a message
-// while gets says so, so a test decides each worker's cycles without sharing
-// a count across workers.
+// while gets says so, and its receive number stopAt cancels the worker's
+// context, so the cycle it is in finishes and the loop runs no other. A test
+// then decides each worker's cycles exactly, with no clock and no count shared
+// across workers.
 type scriptedDriver struct {
 	receives int
+	stopAt   int
+	cancel   context.CancelFunc
 	gets     func(receive int) bool
 }
 
@@ -113,6 +121,10 @@ func (*scriptedDriver) send(context.Context, string, []message) error { return n
 
 func (d *scriptedDriver) receive(context.Context, string, int, int) ([]string, error) {
 	d.receives++
+	if d.receives == d.stopAt {
+		d.cancel()
+	}
+
 	if d.gets(d.receives) {
 		return []string{"h"}, nil
 	}
