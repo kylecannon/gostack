@@ -322,7 +322,7 @@ parity/                      runner Dockerfile, pytest_gostack.py, exclusions/, 
 bench/                       system workloads (Go + aws-sdk-go-v2), results/*.json
 docker/                      Dockerfile (full), Dockerfile.slim
 docs/                        architecture.md, standards.md, parity.md and features.md (generated), compat.md (env vars)
-.github/workflows/           ci.yml, parity.yml, fuzz.yml, bench.yml, bench-system.yml, release.yml
+.github/workflows/           ci.yml, parity.yml, fuzz.yml, bench.yml, bench-system.yml, bench-system-pr.yml, release.yml
 AGENTS.md, CLAUDE.md, Makefile, .golangci.yml, .agentic-quality
 ```
 
@@ -2115,6 +2115,11 @@ Tests split along the same line:
   python3, awscli, awslocal. `:slim` is the static binary on distroless. Both
   create the marker files LocalStack's Dockerfile creates (lines 74 and 179):
   `/tmp/localstack/.marker` and `/usr/lib/localstack/.community-version`.
+  A merge to `main` publishes `:edge`, `:edge-slim`, `:sha-<7 hex>` and
+  `:sha-<7 hex>-slim`; `gostack --version` there prints `main-<7 hex>`. A `v*`
+  tag publishes `:<version>`, `:latest`, `:<version>-slim`, `:latest-slim` and
+  `:slim`. `:latest` and `:slim` move only on a tag. Pull requests build both
+  images and publish nothing.
 - **Container detection.** `internal/config` mirrors LocalStack's `in_docker()`
   (`config.py`), in the same order. The first check that answers decides:
   1. `OVERRIDE_IN_DOCKER`, when set, wins.
