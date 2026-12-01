@@ -63,18 +63,12 @@ func Pack(item Item) (Packed, error) {
 			return "", err
 		}
 
-		// The item is copied to its own size either way. Slack past
-		// packSlack, from many small values or escaped control bytes, means
-		// the buffer is the pool's, for the next large item; a buffer that
-		// the estimate held closely, as it does a large string or binary
-		// value, is dropped.
-		if cap(buf)-len(packed) > len(packed)/packSlack {
-			*bp = buf
+		// The item is copied to its own size either way, and the buffer
+		// goes to the pool, so the next large item takes it instead of
+		// allocating one.
+		*bp = buf
 
-			return Packed(packed), nil
-		}
-
-		return Packed(string(packed)), nil
+		return Packed(packed), nil
 	}
 
 	buf, packed, err := packInto((*bp)[:0], item, size, shape.scalars, estimate)
@@ -135,12 +129,10 @@ const (
 // size. So an item whose json Pack estimates at packOwnBuffer or more, past
 // which the runtime gives each allocation pages of its own, and which the
 // pooled buffer cannot hold, is encoded into a buffer of its own, with room
-// for the longest header, packHeaderMax. That buffer is kept as the Packed
-// when the slack the estimate left is at most a packSlack-th of it.
+// for the longest header, packHeaderMax, which then replaces the pooled one.
 const (
 	packOwnBuffer = 32 << 10
 	packHeaderMax = 3 * binary.MaxVarintLen64
-	packSlack     = 16
 )
 
 // packShape is what one walk of an item finds: the count of its S and N
@@ -283,15 +275,10 @@ func (p Packed) JSON() string {
 	return string(p[p.header().body:])
 }
 
-// Encoded is the item's json as a response's pre-encoded member takes it, a
-// copy the caller owns.
+// Encoded is the item's json as a response's pre-encoded member takes it. It
+// shares p's bytes, which are never written.
 func (p Packed) Encoded() awsjson.Encoded {
-	j := p.JSON()
-	if j == "" {
-		return nil
-	}
-
-	return []byte(j)
+	return awsjson.Encoded(p.JSON())
 }
 
 // Unpack decodes p into a fresh item, nil for no item. Its strings share the
@@ -308,7 +295,7 @@ func Unpack(p Packed) Item {
 }
 
 // UnpackJSON decodes the json of an item as Encoded returns it.
-func UnpackJSON(j []byte) Item {
+func UnpackJSON(j awsjson.Encoded) Item {
 	if len(j) == 0 {
 		return nil
 	}

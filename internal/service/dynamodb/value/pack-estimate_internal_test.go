@@ -132,7 +132,7 @@ func Test_Pack_largeItemAllocatesAtMostTwiceItsSize(t *testing.T) {
 			// The runtime rounds a large allocation up to whole pages.
 			const page = 8 << 10
 
-			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(2*(len(packed)+len(packed)/packSlack)+page),
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(2*(len(packed)+len(packed)/16)+page),
 				"%s: Pack allocated more than the buffer and a copy", c.name)
 		}
 

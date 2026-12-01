@@ -116,7 +116,7 @@ func Test_record_writesTheTypedBytes(t *testing.T) {
 		got.Records = append(got.Records, rec)
 
 		typed := record(info, &c.rec)
-		typed.Dynamodb.NewImageJSON, typed.Dynamodb.OldImageJSON = nil, nil
+		typed.Dynamodb.NewImageJSON, typed.Dynamodb.OldImageJSON = "", ""
 		typed.Dynamodb.NewImage = item(dec.View(c.rec.New, nil))
 		typed.Dynamodb.OldImage = item(dec.View(c.rec.Old, nil))
 		want.Records = append(want.Records, typed)

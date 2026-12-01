@@ -71,7 +71,7 @@ func (w *Writer) Raw(s string) {
 // values"). The bytes are the caller's and never checked: they must be exactly
 // one json value, written as encoding/json/v2 would write the typed value.
 // Empty is no value: null inside a list or a map, and an absent member.
-type Encoded []byte
+type Encoded string
 
 // EncodedMember appends the name of a member written from its encoded sibling,
 // a json text as Raw takes, and marks the value as holding one: see Result.

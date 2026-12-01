@@ -101,7 +101,7 @@ func encodedCases() []encodedCase {
 			},
 			encoded: &dynamodb.ScanOutput{
 				ItemsJSON: []awsjson.Encoded{
-					awsjson.Encoded(flatJSON), awsjson.Encoded(nestedJSON), awsjson.Encoded(numJSON), nil,
+					awsjson.Encoded(flatJSON), awsjson.Encoded(nestedJSON), awsjson.Encoded(numJSON), "",
 				},
 				ScannedCount: new(int32(4)),
 			},
@@ -172,7 +172,7 @@ func TestEncodedMatchesTypedManyAttributes(t *testing.T) {
 	require.NoError(t, err)
 
 	encoded, err := (&dynamodb.BatchGetItemOutput{ResponsesJSON: map[string][]awsjson.Encoded{
-		"t1": {itemJSON, itemJSON}, "t2": {itemJSON},
+		"t1": {awsjson.Encoded(itemJSON), awsjson.Encoded(itemJSON)}, "t2": {awsjson.Encoded(itemJSON)},
 	}}).AppendJSON(nil)
 	require.NoError(t, err)
 
@@ -189,11 +189,11 @@ func TestEncodedPrecedence(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"Item":`+flatJSON+`}`, string(both))
 
-	empty, err := (&dynamodb.GetItemOutput{Item: numItem, ItemJSON: awsjson.Encoded{}}).AppendJSON(nil)
+	empty, err := (&dynamodb.GetItemOutput{Item: numItem, ItemJSON: awsjson.Encoded("")}).AppendJSON(nil)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"Item":`+numJSON+`}`, string(empty))
 
-	none, err := (&dynamodb.GetItemOutput{ItemJSON: awsjson.Encoded{}}).AppendJSON(nil)
+	none, err := (&dynamodb.GetItemOutput{ItemJSON: awsjson.Encoded("")}).AppendJSON(nil)
 	require.NoError(t, err)
 	require.Equal(t, `{}`, string(none))
 }
