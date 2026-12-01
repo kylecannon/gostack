@@ -2077,6 +2077,11 @@ Tests split along the same line:
   python3, awscli, awslocal. `:slim` is the static binary on distroless. Both
   create the marker files LocalStack's Dockerfile creates (lines 74 and 179):
   `/tmp/localstack/.marker` and `/usr/lib/localstack/.community-version`.
+  A merge to `main` publishes `:edge`, `:edge-slim`, `:sha-<7 hex>` and
+  `:sha-<7 hex>-slim`; `gostack --version` there prints `main-<7 hex>`. A `v*`
+  tag publishes `:<version>`, `:latest`, `:<version>-slim`, `:latest-slim` and
+  `:slim`. `:latest` and `:slim` move only on a tag. Pull requests build both
+  images and publish nothing.
 - **Container detection.** `internal/config` mirrors LocalStack's `in_docker()`
   (`config.py`), in the same order. The first check that answers decides:
   1. `OVERRIDE_IN_DOCKER`, when set, wins.

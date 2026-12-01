@@ -1,14 +1,28 @@
 name: release
 
-# A v* tag publishes the full and slim images to ghcr.io, for amd64 and arm64:
-#   ghcr.io/kylecannon/gostack:<version>, :latest
-#   ghcr.io/kylecannon/gostack:<version>-slim, :latest-slim, :slim
+# Every event builds the full and slim images natively for linux/amd64 and
+# linux/arm64. What each event publishes to ghcr.io/kylecannon/gostack:
+#   pull request:  nothing. The images are built, loaded and checked with --version.
+#   merge to main: :edge, :sha-<7 hex>, :edge-slim, :sha-<7 hex>-slim
+#                  (--version prints main-<7 hex>)
+#   v* tag:        :<version>, :latest, :<version>-slim, :latest-slim, :slim
+#                  (--version prints the tag)
+# :latest and :slim move only on a tag.
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# One run per ref. A newer push to a pull request replaces the older run;
+# a publishing run is never cancelled half way.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # GitHub runs a bare bash step with -e only. Naming the shell adds -o pipefail,
 # so a failing command on the left of a pipe fails the step.
@@ -18,16 +32,140 @@ defaults:
 
 env:
   IMAGE: ghcr.io/kylecannon/gostack
+  # Publishing happens on main and on tags, never on a pull request.
+  PUBLISH: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'true' || 'false' }}
 
 jobs:
-  images:
-    runs-on: ubuntu-latest
+  build:
+    name: build ${{ matrix.variant }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      # Only the push steps use it; none of them runs on a pull request.
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, slim]
+        arch: [amd64, arm64]
+        include:
+          - variant: full
+            dockerfile: docker/Dockerfile
+          - variant: slim
+            dockerfile: docker/Dockerfile.slim
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+
+      # The same pin the Makefile uses: the toolchain line of go.mod.
+      - id: pin
+        run: echo "toolchain=$(make -s toolchain)" >> "$GITHUB_OUTPUT"
+
+      # What `gostack --version` must print: the tag, main-<sha7>, or pr-<number>.
+      - id: version
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            version="pr-$PR_NUMBER"
+          else
+            version="main-${GITHUB_SHA::7}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Pull request: build into the local image store, publish nothing.
+      - name: build (not published)
+        if: env.PUBLISH != 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          push: false
+          tags: gostack-check:${{ matrix.variant }}-${{ matrix.arch }}
+          build-args: |
+            GOTOOLCHAIN=${{ steps.pin.outputs.toolchain }}
+            VERSION=${{ steps.version.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.variant }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.variant }}-${{ matrix.arch }},mode=max
+
+      - name: check --version
+        if: env.PUBLISH != 'true'
+        env:
+          WANT: ${{ steps.version.outputs.version }}
+          IMAGE_REF: gostack-check:${{ matrix.variant }}-${{ matrix.arch }}
+        run: |
+          got=$(docker run --rm "$IMAGE_REF" --version)
+          echo "got=$got want=$WANT"
+          test "$got" = "$WANT"
+
+      # Main or tag: push the image by digest. The merge job joins the
+      # architectures into one manifest and applies the tags.
+      - name: log in to ghcr.io
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: build and push by digest
+        id: push
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          build-args: |
+            GOTOOLCHAIN=${{ steps.pin.outputs.toolchain }}
+            VERSION=${{ steps.version.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.variant }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.variant }}-${{ matrix.arch }},mode=max
+
+      - name: export digest
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: upload digest
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.variant }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: publish ${{ matrix.variant }}
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            suffix: ''
+          - variant: slim
+            suffix: '-slim'
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -35,55 +173,66 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # The same pin the Makefile uses: the toolchain line of go.mod.
-      - id: pin
-        run: echo "toolchain=$(make -s toolchain)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: digests-${{ matrix.variant }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
 
-      - id: full
+      # The sha tag comes first: it is the one checked below on main. edge and
+      # sha belong to branch pushes; the version and latest tags to tags.
+      - id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
           flavor: |
             latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=raw,value=latest
+            type=sha,prefix=sha-,format=short,suffix=${{ matrix.suffix }},enable=${{ github.ref_type == 'branch' }}
+            type=raw,value=edge${{ matrix.suffix }},enable={{is_default_branch}}
+            type=semver,pattern={{version}},suffix=${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=latest${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
+            type=raw,value=slim,enable=${{ github.ref_type == 'tag' && matrix.variant == 'slim' }}
 
-      - id: slim
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            latest=false
-          tags: |
-            type=semver,pattern={{version}},suffix=-slim
-            type=raw,value=latest-slim
-            type=raw,value=slim
+      - name: create the multi-arch manifest
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          # shellcheck disable=SC2046
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf "$IMAGE@sha256:%s " *)
 
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.full.outputs.tags }}
-          labels: ${{ steps.full.outputs.labels }}
-          build-args: |
-            GOTOOLCHAIN=${{ steps.pin.outputs.toolchain }}
-            VERSION=${{ github.ref_name }}
-          cache-from: type=gha,scope=full
-          cache-to: type=gha,scope=full,mode=max
+      # The first tag: sha-<7 hex> on main, the version on a tag.
+      - id: first
+        env:
+          META_JSON: ${{ steps.meta.outputs.json }}
+        run: echo "tag=$(jq -r '.tags[0]' <<< "$META_JSON")" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile.slim
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.slim.outputs.tags }}
-          labels: ${{ steps.slim.outputs.labels }}
-          build-args: |
-            GOTOOLCHAIN=${{ steps.pin.outputs.toolchain }}
-            VERSION=${{ github.ref_name }}
-          cache-from: type=gha,scope=slim
-          cache-to: type=gha,scope=slim,mode=max
+      - name: inspect the manifest
+        env:
+          REF: ${{ steps.first.outputs.tag }}
+        run: |
+          docker buildx imagetools inspect "$REF"
+          platforms=$(docker buildx imagetools inspect "$REF" --format '{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}')
+          echo "platforms: $platforms"
+          for want in linux/amd64 linux/arm64; do
+            case " $platforms " in
+              *" $want "*) ;;
+              *) echo "::error::$want is missing from $REF"; exit 1 ;;
+            esac
+          done
+
+      # Pull that tag on this amd64 runner and run it.
+      - name: check --version of the published image
+        env:
+          REF: ${{ steps.first.outputs.tag }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            want="$GITHUB_REF_NAME"
+          else
+            want="main-${GITHUB_SHA::7}"
+          fi
+          docker pull "$REF"
+          got=$(docker run --rm "$REF" --version)
+          echo "got=$got want=$want"
+          test "$got" = "$want"
