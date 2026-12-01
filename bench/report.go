@@ -106,10 +106,14 @@ func (s spread) zero() bool { return s == spread{} }
 
 // opSpread is the latency of one operation over the runs of a cell.
 type opSpread struct {
-	Count  int    `json:"count"`
-	Errors int    `json:"errors"`
-	P50us  spread `json:"p50_us"`
-	P99us  spread `json:"p99_us"`
+	Count int `json:"count"`
+	// MinCount is the timings of the run that had the fewest. A p99 is reported only
+	// over runs with at least minP99Samples (p99Reliable). A file written before the
+	// field has none, and its p99 is read as the maximum it may be.
+	MinCount int    `json:"min_count,omitempty"`
+	Errors   int    `json:"errors"`
+	P50us    spread `json:"p50_us"`
+	P99us    spread `json:"p99_us"`
 }
 
 // cellResult is every run of one cell. Ops holds each operation the workload
@@ -122,9 +126,13 @@ type opSpread struct {
 // where they held nothing. compare reads none of the new fields, and does not
 // read the figures of a cell with a problem.
 type cellResult struct {
-	ID           string              `json:"id"`
-	Spec         cellSpec            `json:"spec"`
-	Runs         int                 `json:"runs"`
+	ID   string   `json:"id"`
+	Spec cellSpec `json:"spec"`
+	Runs int      `json:"runs"`
+	// Seconds is how long a run of the cell lasted. A one-worker cell ends when its
+	// slowest operation has c1MinOps timings or after c1MaxDuration, so this varies;
+	// the other cells run for the same time. It was added to schema 3 without a bump.
+	Seconds      spread              `json:"seconds,omitzero"`
 	Ops          map[string]opSpread `json:"ops"`
 	CyclesPerSec spread              `json:"cycles_per_sec"`
 	// OpsPerSec counts every timed operation of every kind, so a cycle of a put
@@ -235,7 +243,10 @@ func summarizeCell(spec cellSpec, runs []runResult) cellResult {
 	rate, opsRate, base := make([]float64, 0, n), make([]float64, 0, n), make([]float64, 0, n)
 	peak, usage, cpu := make([]float64, 0, n), make([]float64, 0, n), make([]float64, 0, n)
 
+	secs := make([]float64, 0, n)
+
 	for i, run := range runs {
+		secs = append(secs, run.Seconds)
 		rate = append(rate, run.CyclesPerSec)
 		opsRate = append(opsRate, run.opsPerSec())
 		base = append(base, float64(run.Usage.BaselineRSSBytes))
@@ -256,6 +267,7 @@ func summarizeCell(spec cellSpec, runs []runResult) cellResult {
 		}
 	}
 
+	cell.Seconds = spreadOf(secs)
 	cell.CyclesPerSec, cell.OpsPerSec = spreadOf(rate), spreadOf(opsRate)
 	cell.BaselineRSSBytes, cell.PeakRSSBytes, cell.CPUPercent = spreadOf(base), spreadOf(peak), spreadOf(cpu)
 	cell.PeakUsageBytes = spreadOf(usage)
@@ -278,6 +290,10 @@ func foldOp(runs []runResult, name string) opSpread {
 
 		out.Count += stats.Count
 		out.Errors += stats.Errors
+
+		if len(p50) == 0 || stats.Count < out.MinCount {
+			out.MinCount = stats.Count
+		}
 
 		p50 = append(p50, float64(stats.P50us))
 		p99 = append(p99, float64(stats.P99us))
@@ -481,9 +497,10 @@ func (r report) markdown() string {
 	fmt.Fprintf(&b, "# System benchmark %s, %s, %s profile (%s)\n\n", r.Date, r.Commit, r.Profile, state)
 	fmt.Fprintf(&b, "Host: %s, kernel %s, %.1f GiB.\n\n", r.Host.Fingerprint, r.Host.Kernel,
 		float64(r.Host.MemoryBytes)/bytesPerGiB)
-	fmt.Fprintf(&b, "Every cell ran %d times of %.0f s, each time against a fresh container. Numbers are the median of "+
-		"the runs, with the range in the JSON. Memory is the resident set of the container (anon plus mapped file "+
-		"pages). CPU is a percentage of one core.\n\n", r.Settings.Reps, r.Settings.CellSeconds)
+	fmt.Fprintf(&b, "Every cell ran %d times of %.0f s (a c=1 cell, until its slowest operation had 1,000 timings or "+
+		"30 s), each time against a fresh container. Numbers are the median of the runs, with the range in the JSON. "+
+		"Memory is the resident set of the container (anon plus mapped file pages). CPU is a percentage of one core.\n\n",
+		r.Settings.Reps, r.Settings.CellSeconds)
 
 	r.memoryNote(&b)
 	r.footprintTable(&b)

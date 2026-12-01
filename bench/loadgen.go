@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -177,6 +178,9 @@ func parseCell(args []string) (cellRequest, error) {
 	flags.StringVar(&spec.Workload, "workload", spec.Workload, "the service's workload")
 	flags.IntVar(&spec.Payload, "payload", payloadSmall, "body bytes")
 	flags.IntVar(&spec.Concurrency, "concurrency", 1, "concurrent workers")
+	flags.IntVar(&req.minOps, "min-ops", 0,
+		"end a one-worker cell when its slowest timed operation has this many timings (0: run the duration)")
+	flags.DurationVar(&req.maxDuration, "max-duration", c1MaxDuration, "with -min-ops, the longest a one-worker cell runs")
 	flags.Var(&options, "opt", "an axis of the workload, key=value; repeat for each (sqs: queue, shape, proto)")
 
 	err := flags.Parse(args)
@@ -194,6 +198,9 @@ type cellRequest struct {
 	cell     cellSpec
 	endpoint string
 	duration time.Duration
+	// minOps and maxDuration end a one-worker cell by its timed operations (loadLimit).
+	minOps      int
+	maxDuration time.Duration
 }
 
 func cellCommand(ctx context.Context, args []string) (runResult, error) {
@@ -205,6 +212,12 @@ func cellCommand(ctx context.Context, args []string) (runResult, error) {
 	wl, err := findWorkload(req.cell.Service, req.cell.Workload)
 	if err != nil {
 		return runResult{}, err
+	}
+
+	limitLoadgenGC()
+
+	if req.minOps > 0 {
+		ctx = withLoadLimit(ctx, loadLimit{minOps: req.minOps, maxDuration: req.maxDuration})
 	}
 
 	res, err := wl.Run(ctx, client{endpoint: req.endpoint}, req.cell, req.duration)
@@ -328,4 +341,102 @@ func percentile(sorted []time.Duration, pct int) time.Duration {
 	rank := int(math.Ceil(float64(pct) / percentScale * float64(len(sorted))))
 
 	return sorted[min(max(rank, 1), len(sorted))-1]
+}
+
+const (
+	// c1MinOps and c1MaxDuration end a one-worker cell: it runs until its slowest
+	// timed operation has c1MinOps timings or c1MaxDuration has passed, whichever
+	// comes first. A p99 over fewer than 100 timings is the run's maximum, and one
+	// second is too short to reach 1,000 for a slow operation.
+	c1MinOps      = 1000
+	c1MaxDuration = 30 * time.Second
+
+	// loadgenMemoryLimit is the soft memory limit of a cell's load generator, which
+	// runs with the collector off (limitLoadgenGC) so its own pauses stay out of the
+	// timings of the target. With the collector off the heap grows to the limit
+	// before a collection runs. The live heap at c=64 with 1 MiB bodies, each worker
+	// putting and getting a 1 MiB body, peaked at 23 MiB (measured by
+	// Test_loadgen_heap_fits_the_memory_limit, with the stub server's own
+	// allocations in the same process, under -race), so the limit of 512 MiB holds with more than twenty times
+	// twice that as headroom.
+	loadgenMemoryLimit = 512 << 20
+)
+
+// limitLoadgenGC turns the collector off and holds the heap at loadgenMemoryLimit.
+func limitLoadgenGC() {
+	debug.SetGCPercent(-1)
+	debug.SetMemoryLimit(loadgenMemoryLimit)
+}
+
+// loadLimit ends a one-worker cell by the operations it has timed.
+type loadLimit struct {
+	minOps      int
+	maxDuration time.Duration
+}
+
+type loadLimitKey struct{}
+
+// withLoadLimit carries a loadLimit to the loop that runs the cell.
+func withLoadLimit(ctx context.Context, l loadLimit) context.Context {
+	return context.WithValue(ctx, loadLimitKey{}, l)
+}
+
+// runWindow is how long a run of workers lasts, and the operations of the slowest
+// timed one at which it ends early (0: it never does). Only a one-worker run with
+// a loadLimit ends by operations; every other run lasts the duration.
+func runWindow(ctx context.Context, duration time.Duration, workers int) (time.Duration, int) {
+	l, ok := ctx.Value(loadLimitKey{}).(loadLimit)
+	if !ok || workers != 1 {
+		return duration, 0
+	}
+
+	return l.maxDuration, l.minOps
+}
+
+// enoughOps reports whether the slowest timed operation, the one with the highest
+// mean, has at least minOps timings. minOps of 0 is never enough.
+func enoughOps(timings map[string][]time.Duration, minOps int) bool {
+	if minOps <= 0 {
+		return false
+	}
+
+	// The slowest operation has no more timings than the largest set: until one
+	// has minOps, none is enough, and the means need not be summed.
+	most := 0
+	for _, t := range timings {
+		most = max(most, len(t))
+	}
+
+	if most < minOps {
+		return false
+	}
+
+	var (
+		slowest   []time.Duration
+		slowestMu time.Duration
+	)
+
+	for _, t := range timings {
+		if len(t) == 0 {
+			continue
+		}
+
+		var sum time.Duration
+		for _, d := range t {
+			sum += d
+		}
+
+		if mean := sum / time.Duration(len(t)); mean > slowestMu {
+			slowest, slowestMu = t, mean
+		}
+	}
+
+	return len(slowest) >= minOps
+}
+
+// dropWarmup empties the timings of a worker's first cycle. The cycle ran, and
+// what it did to the target stays; the timing of a cold connection or a cold
+// first request is not the steady state a cell reports.
+func dropWarmup(timings map[string][]time.Duration) {
+	clear(timings)
 }

@@ -275,11 +275,15 @@ type loop struct {
 }
 
 // run runs cycle on every worker until the deadline. A cycle in flight at the
-// deadline finishes and counts.
+// deadline finishes and counts. Each worker's first cycle runs and counts as a
+// cycle, but its timings are dropped (dropWarmup). A one-worker cell with a
+// loadLimit in ctx ends when the cell's slowest timed operation has the limit's
+// operations, or at the limit's duration.
 func (l loop) run(ctx context.Context, cycle func(ctx context.Context, worker int, rec *recorder)) (runResult, error) {
 	recs := make([]recorder, l.workers)
+	window, minOps := runWindow(ctx, l.duration, l.workers)
 	started := time.Now()
-	end := started.Add(l.duration)
+	end := started.Add(window)
 
 	var wg sync.WaitGroup
 
@@ -288,12 +292,16 @@ func (l loop) run(ctx context.Context, cycle func(ctx context.Context, worker in
 		rec := &recs[i]
 
 		wg.Go(func() {
-			for time.Now().Before(end) && ctx.Err() == nil {
-				if rec.failures() > maxWorkerErrors {
+			for first := true; time.Now().Before(end) && ctx.Err() == nil; first = false {
+				if rec.failures() > maxWorkerErrors || enoughOps(rec.timings, minOps) {
 					return
 				}
 
 				cycle(ctx, i, rec)
+
+				if first {
+					dropWarmup(rec.timings)
+				}
 			}
 		})
 	}

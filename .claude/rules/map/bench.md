@@ -2,7 +2,7 @@
 paths:
   - "bench/**"
   - "docs/benchmarks.md"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: 9be0193ff77376a561fc2d999ef02c5ccb01c1df
 ---
 # Benchmarks
 The system benchmark (container workloads against gostack, gostack-slim and LocalStack), the CI regression gate, the committed results, and the generated `docs/benchmarks.md`.
@@ -16,6 +16,7 @@ The system benchmark (container workloads against gostack, gostack-slim and Loca
     - `make bench-ab` interleaves base and head runs.
     - `bench join` merges the shard outputs.
     - `benchstat` feeds `bench gate`, with tier limits from `headline.yaml` and accepted regressions from `accepted.yaml`.
+- Cells: a worker's first cycle is not timed; a c=1 cell ends at 1,000 timings of its slowest op or 30 s (`loadLimit`, `loop.run`, `runCell`); the loadgen runs with GC off under a soft limit (`limitLoadgenGC`); `opSpread.MinCount` under 100 makes the page print `max <p99>` and skip the reduction.
 - Touches: Docker; the LocalStack image the parity card uses; `docs/benchmarks.md`; `docs/standards.md` (Benchmarks, Gate tiers); `.github/workflows/bench.yml` and `bench-system.yml`.
 - Watch out:
   - A `headline.yaml` entry that matches no row of its package fails the gate.

@@ -476,6 +476,11 @@ type samples struct {
 	cycles             int
 }
 
+// timings are the worker's timed operations, by name.
+func (s *samples) timings() map[string][]time.Duration {
+	return map[string][]time.Duration{opSend: s.send, opReceive: s.receive, opDelete: s.del}
+}
+
 // worker is one goroutine of a cell.
 type worker struct {
 	spec    sqsCell
@@ -641,8 +646,9 @@ func runCell(ctx context.Context, endpoint string, spec sqsCell, duration time.D
 	body := payloadBody(spec.entryBytes())
 	entry := message{body: body, escaped: url.QueryEscape(body)}
 	results := make([]samples, spec.Concurrency)
+	window, minOps := runWindow(ctx, duration, spec.Concurrency)
 	started := time.Now()
-	end := started.Add(duration)
+	end := started.Add(window)
 
 	var wg sync.WaitGroup
 
@@ -650,12 +656,18 @@ func runCell(ctx context.Context, endpoint string, spec sqsCell, duration time.D
 		w := &worker{spec: spec, drv: drv, queue: *created.QueueUrl, id: i, entry: entry, out: &results[i]}
 
 		wg.Go(func() {
-			for time.Now().Before(end) && ctx.Err() == nil {
-				if w.out.failed[0]+w.out.failed[1]+w.out.failed[2] > maxWorkerErrors {
+			for first := true; time.Now().Before(end) && ctx.Err() == nil; first = false {
+				if w.out.failed[0]+w.out.failed[1]+w.out.failed[2] > maxWorkerErrors ||
+					enoughOps(w.out.timings(), minOps) {
 					return
 				}
 
 				w.cycle(ctx)
+
+				// The first cycle is not timed (dropWarmup).
+				if first {
+					w.out.send, w.out.receive, w.out.del = nil, nil, nil
+				}
 			}
 		})
 	}
