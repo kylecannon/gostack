@@ -3,6 +3,7 @@ package dynamodb
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/protocol/constraint"
@@ -27,6 +28,9 @@ type exprs struct {
 	subs expression.Substitutions
 	used map[string]struct{}
 	from origin
+	// nested is, per expression in the order parsed, the top-level names its
+	// paths reach below (checkNested).
+	nested [][]string
 }
 
 // origin is who wrote the expressions of a request: a caller, whose every
@@ -156,6 +160,8 @@ func (x *exprs) condition(kind expression.Kind, src *string) (expression.Conditi
 		return nil, fmt.Errorf("%s: %w", kind, err)
 	}
 
+	x.addNested(expression.NestedNames(c))
+
 	return c, nil
 }
 
@@ -176,6 +182,8 @@ func (x *exprs) projection(src *string) (expression.Projection, error) {
 	if err != nil {
 		return nil, fmt.Errorf("projection: %w", err)
 	}
+
+	x.addNested(expression.NestedPaths(p.Paths()))
 
 	return p, nil
 }
@@ -202,6 +210,8 @@ func (x *exprs) updateRanked(src *string, rank []int) (*expression.UpdateExpr, e
 		return nil, fmt.Errorf("update: %w", err)
 	}
 
+	x.addNested(u.NestedNames())
+
 	return u, nil
 }
 
@@ -212,6 +222,8 @@ func (x *exprs) keyConditionText(src string) (*expression.KeyText, error) {
 	if err != nil {
 		return nil, fmt.Errorf("key condition: %w", err)
 	}
+
+	x.addNested(kc.NestedNames())
 
 	return kc, nil
 }
@@ -224,6 +236,80 @@ func (x *exprs) done() error {
 	}
 
 	return nil
+}
+
+// msgNestedKey is DynamoDB Local's refusal of a path below a key attribute; the
+// table's key attribute follows as "Key: <name>", an index's as "IndexKey:
+// <name>".
+const msgNestedKey = "Key attributes must be scalars; list random access '[]' and map lookup '.' are not allowed: "
+
+// addNested records the names one expression reaches below, when there are any.
+func (x *exprs) addNested(names []string) {
+	if len(names) > 0 {
+		x.nested = append(x.nested, names)
+	}
+}
+
+// checkNested refuses a path, in any expression parsed so far, that reaches
+// below a key attribute of the table or of one of its indexes. DynamoDB Local
+// checks each expression in turn, and for each walks the table's key schema,
+// then each local index's, then each global index's, refusing the first key
+// attribute the expression reaches below
+// (LocalDBValidatorUtils.validateNoNestedAccessToKeyAttributeInExpression).
+func (x *exprs) checkNested(key table.KeySchema, indexes func() []table.IndexSpec) error {
+	for _, names := range x.nested {
+		err := nestedKeyError(names, key, indexes)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// allNested is the names every expression parsed so far reaches below, as
+// one set: UpdateItem, PutItem and DeleteItem check their expressions together.
+func (x *exprs) allNested() []string {
+	return slices.Concat(x.nested...)
+}
+
+// nestedKeyError is checkNested's refusal for one set of names. indexes is
+// called only when names is not empty.
+func nestedKeyError(names []string, key table.KeySchema, indexes func() []table.IndexSpec) error {
+	if len(names) == 0 {
+		return nil
+	}
+
+	if name := firstKeyIn(names, key); name != "" {
+		return value.Invalid(msgNestedKey + "Key: " + name)
+	}
+
+	specs := indexes()
+
+	for _, global := range []bool{false, true} {
+		for i := range specs {
+			if specs[i].Global != global {
+				continue
+			}
+
+			if name := firstKeyIn(names, specs[i].Key); name != "" {
+				return value.Invalid(msgNestedKey + "IndexKey: " + name)
+			}
+		}
+	}
+
+	return nil
+}
+
+// firstKeyIn is the first attribute of key, hash then range, that names holds.
+func firstKeyIn(names []string, key table.KeySchema) string {
+	for _, attr := range []string{key.Hash.Name, key.Range.Name} {
+		if attr != "" && slices.Contains(names, attr) {
+			return attr
+		}
+	}
+
+	return ""
 }
 
 // enumError is the generated-validation message for one enum member.

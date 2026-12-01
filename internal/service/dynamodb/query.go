@@ -171,7 +171,7 @@ func newReader(e *tableEntry, spec *table.IndexSpec, limit *int32, consistent *b
 		return nil, err
 	}
 
-	r := &reader{tableKey: e.data.Key(), key: e.data.Key(), limit: n, consistent: consistent}
+	r := &reader{tableKey: e.data.Key(), data: e.data, key: e.data.Key(), limit: n, consistent: consistent}
 	if spec != nil {
 		r.index, r.key = spec, spec.Key
 	}
@@ -271,6 +271,10 @@ func (r *reader) parseQuery(in *api.QueryInput) (*expression.KeyText, error) {
 
 	if err == nil {
 		err = x.done()
+	}
+
+	if err == nil {
+		err = x.checkNested(r.tableKey, r.data.IndexesHeld)
 	}
 
 	return text, err

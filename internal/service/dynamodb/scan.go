@@ -102,6 +102,10 @@ func (r *reader) scanChecks(in *api.ScanInput) error {
 		r.segment, r.segments, err = segmentsOf(in.Segment, in.TotalSegments)
 	}
 
+	if err == nil {
+		err = x.checkNested(r.tableKey, r.data.IndexesHeld)
+	}
+
 	if err == nil && in.AttributesToGet != nil {
 		err = r.attributesToGet(in.AttributesToGet)
 	}

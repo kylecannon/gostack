@@ -648,7 +648,8 @@ func (a *txAction) checkKey() error {
 // the transaction with that one reason.
 func (a *txAction) parse(from origin, r *txRequest) error {
 	if a.op != opUpdate {
-		cond, err := writeCondition(from, r.condition, r.names, r.values)
+		// DynamoDB Local's TransactWriteItems makes no nested key check.
+		cond, _, err := writeCondition(from, r.condition, r.names, r.values)
 		if err != nil {
 			return err
 		}
@@ -658,7 +659,8 @@ func (a *txAction) parse(from origin, r *txRequest) error {
 		return nil
 	}
 
-	update, cond, err := updateExpressions(from, &api.UpdateItemInput{
+	// DynamoDB Local's TransactWriteItems makes no nested key check.
+	update, guard, err := updateExpressions(from, &api.UpdateItemInput{
 		UpdateExpression: r.update, ConditionExpression: r.condition,
 		ExpressionAttributeNames: r.names, ExpressionAttributeValues: r.values,
 	}, nil)
@@ -666,7 +668,7 @@ func (a *txAction) parse(from origin, r *txRequest) error {
 		return err
 	}
 
-	a.update, a.condition = update, cond
+	a.update, a.condition = update, guard.cond
 
 	if update == nil {
 		return nil

@@ -44,8 +44,10 @@ const (
 type reader struct {
 	name     string // the table's, as ConsumedCapacity names it
 	tableKey table.KeySchema
-	index    *table.IndexSpec // nil for the table
-	key      table.KeySchema  // of the table or index read
+	// data is the table read, whose index list checkNested walks.
+	data  *table.Table
+	index *table.IndexSpec // nil for the table
+	key   table.KeySchema  // of the table or index read
 
 	selectMode string
 	filter     expression.Condition

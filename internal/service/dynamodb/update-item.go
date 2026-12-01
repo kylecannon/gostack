@@ -128,12 +128,17 @@ func planUpdate(from origin, e *tableEntry, in *api.UpdateItemInput) (*updatePla
 		return nil, fmt.Errorf("item: %w", err)
 	}
 
-	plan.update, plan.guard.cond, err = updateExpressions(from, in, tests)
+	plan.update, plan.guard, err = updateExpressions(from, in, tests)
 	if err != nil {
 		return nil, err
 	}
 
 	plan.guard.returnOld, err = returnOnConditionFailure(in.ReturnValuesOnConditionCheckFailure)
+	if err != nil {
+		return nil, err
+	}
+
+	err = plan.guard.checkNested(e)
 	if err != nil {
 		return nil, err
 	}
@@ -144,27 +149,26 @@ func planUpdate(from origin, e *tableEntry, in *api.UpdateItemInput) (*updatePla
 // updateExpressions checks an UpdateItem's ConditionalOperator against the
 // tests of its Expected, then parses its UpdateExpression and its
 // ConditionExpression and checks their placeholders, as DynamoDB Local orders
-// them.
-//
-//nolint:ireturn // the parsed condition is the expression package's interface
+// them. It returns the condition, and the top-level names the two expressions
+// reach below, as a writeGuard.
 func updateExpressions(
 	from origin, in *api.UpdateItemInput, tests []expression.LegacyTest,
-) (*expression.UpdateExpr, expression.Condition, error) {
+) (*expression.UpdateExpr, writeGuard, error) {
 	legacy, err := expectedCondition(tests, in.ConditionalOperator)
 	if err != nil {
-		return nil, nil, err
+		return nil, writeGuard{}, err
 	}
 
 	hasExpr := in.UpdateExpression != nil || in.ConditionExpression != nil
 
 	x, err := newExprs(from, in.ExpressionAttributeNames, in.ExpressionAttributeValues, hasExpr, hasExpr, msgUpdateNull)
 	if err != nil {
-		return nil, nil, err
+		return nil, writeGuard{}, err
 	}
 
 	update, err := x.update(in.UpdateExpression)
 	if err != nil {
-		return nil, nil, fmt.Errorf("update: %w", err)
+		return nil, writeGuard{}, fmt.Errorf("update: %w", err)
 	}
 
 	cond, err := x.condition(expression.ConditionExpression, in.ConditionExpression)
@@ -173,14 +177,14 @@ func updateExpressions(
 	}
 
 	if err != nil {
-		return nil, nil, fmt.Errorf("update: %w", err)
+		return nil, writeGuard{}, fmt.Errorf("update: %w", err)
 	}
 
 	if legacy != nil {
 		cond = legacy
 	}
 
-	return update, cond, nil
+	return update, writeGuard{cond: cond, nested: x.allNested()}, nil
 }
 
 // updateReturnValues checks UpdateItem's ReturnValues, any of the five.
