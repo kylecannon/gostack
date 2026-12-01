@@ -485,8 +485,8 @@ func (s *samples) timings() map[string][]time.Duration {
 
 // settleWarmup puts the worker's timings in order once its loop has ended; warm
 // holds those of its first cycle (warmupSettled).
-func (s *samples) settleWarmup(ran int, warm map[string][]time.Duration) {
-	kept, untimed := warmupSettled(ran, warm, s.timings(), s.untimed)
+func (s *samples) settleWarmup(later int, warm map[string][]time.Duration) {
+	kept, untimed := warmupSettled(later, warm, s.timings(), s.untimed)
 	s.send, s.receive, s.del, s.untimed = kept[opSend], kept[opReceive], kept[opDelete], untimed
 }
 
@@ -495,11 +495,11 @@ func (s *samples) settleWarmup(ran int, warm map[string][]time.Duration) {
 // (warmupSettled).
 func (w *worker) run(ctx context.Context, end time.Time, minOps int) {
 	var (
-		ran  int
-		warm map[string][]time.Duration
+		started, later int
+		warm           map[string][]time.Duration
 	)
 
-	defer func() { w.out.settleWarmup(ran, warm) }()
+	defer func() { w.out.settleWarmup(later, warm) }()
 
 	for time.Now().Before(end) && ctx.Err() == nil {
 		if w.out.failed[0]+w.out.failed[1]+w.out.failed[2] > maxWorkerErrors ||
@@ -507,13 +507,19 @@ func (w *worker) run(ctx context.Context, end time.Time, minOps int) {
 			return
 		}
 
+		done := w.out.cycles
+
 		w.cycle(ctx)
 
-		ran++
+		started++
 
-		if ran == 1 {
+		switch {
+		case started == 1:
 			warm = w.out.timings()
 			w.out.send, w.out.receive, w.out.del = nil, nil, nil
+		case w.out.cycles > done:
+			later++
+		default:
 		}
 	}
 }

@@ -91,9 +91,10 @@
 // maximum below 100 timings, so docs/benchmarks.md shows it as "max <value>" for
 // a side with a run under 100, prints it plain for a side whose every run had
 // 100, and counts a comparison in its p99 columns only when both sides did. A
-// run that completed cycles and has no timing of an operation is named in
-// cells[].warnings and left out of that operation's spread. The load generator
-// runs with its collector off under a 512 MiB soft memory limit, so its own
+// run that completed cycles and has no timing of an operation it did not fail
+// is named in cells[].warnings and in the result's problems, and is left out of
+// that operation's spread. The load generator
+// runs with its collector off under a 1 GiB soft memory limit, so its own
 // pauses do not land in the timings.
 //
 // # The S3 matrix

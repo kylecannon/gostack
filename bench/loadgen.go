@@ -67,6 +67,9 @@ type runResult struct {
 	Counters     map[string]int     `json:"counters,omitempty"`
 	Ops          map[string]opStats `json:"ops"`
 	Usage        usage              `json:"usage,omitzero"`
+	// rep is the repetition this run was of the cell, from 1, which the runner
+	// sets; 0 when nothing set it.
+	rep int
 	// ItemsFilled is the items the server had acknowledged when a workload that
 	// fills its target first stopped filling: all of them in a run that completed,
 	// and how far it got in one that failed.
@@ -362,12 +365,12 @@ const (
 	// before a collection runs, so the limit has to sit well above what stays
 	// live, or the collector runs again and again at the limit. The heaviest cell is
 	// SQS at c=64 with 1 MiB bodies: each worker holds a body in a request and a
-	// reply, and the live heap peaked at 220 to 333 MiB over twelve runs of
-	// Test_loadgen_heap_fits_the_memory_limit_for_sqs, with the server's own heap
-	// in the same process and under -race, so the load generator alone holds
-	// less. S3 at the same size peaked at 0 to 19 MiB. The limit of 512 MiB leaves
-	// at least 179 MiB over the highest of those.
-	loadgenMemoryLimit = 512 << 20
+	// reply, and the load generator's live heap peaked at 126 to 227 MiB over ten
+	// runs of Test_loadgen_heap_fits_the_memory_limit_for_sqs against a stub that
+	// keeps nothing, with and without -race. S3 at the same size peaked under
+	// 20 MiB. The limit of 1 GiB is over four times the highest of those, and the
+	// tests fail when a live heap reaches half of it.
+	loadgenMemoryLimit = 1 << 30
 )
 
 // limitLoadgenGC turns the collector off and holds the heap at loadgenMemoryLimit.
@@ -451,11 +454,11 @@ func enoughOps(timings map[string][]time.Duration, minOps int) bool {
 // warmupSettled is a worker's timings once its loop has ended. The timings of
 // its first cycle, warm, were set aside when the cycle ended: they hold a cold
 // connection and the first request of a fresh container, so they are dropped
-// when the worker ran another cycle (ran > 1) and counted in untimed. A worker
-// that ran one cycle keeps them, because without them its operation has no
-// timing at all.
-func warmupSettled(ran int, warm, timings map[string][]time.Duration, untimed int) (map[string][]time.Duration, int) {
-	if ran != 1 {
+// and counted in untimed when the worker completed a cycle after it (later >
+// 0). A worker that completed none keeps them, because without them its
+// operations may have no timing at all.
+func warmupSettled(later int, warm, timings map[string][]time.Duration, untimed int) (map[string][]time.Duration, int) {
+	if later > 0 {
 		for _, t := range warm {
 			untimed += len(t)
 		}

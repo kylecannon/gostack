@@ -8,8 +8,8 @@ A reduction is how much lower gostack's p50 latency is than LocalStack's, as a p
 
 | Result | Commit | Host | Profile | Method | Services |
 |---|---|---|---|---|---|
-| [`2026-11-18-3971cef`](../bench/results/2026-11-18-3971cef.md) | `3971cef` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | first cycle timed; every cell 2 s | s3 |
-| [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md) | `188f7c49` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | first cycle timed; every cell 2 s | dynamodb, kms, secretsmanager, sns, sqs, ssm |
+| [`2026-11-18-3971cef`](../bench/results/2026-11-18-3971cef.md) | `3971cef` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | first cycle timed; every cell 2 s; no timing counts, so every p99 is a run's maximum | s3 |
+| [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md) | `188f7c49` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | first cycle timed; every cell 2 s; no timing counts, so every p99 is a run's maximum | dynamodb, kms, secretsmanager, sns, sqs, ssm |
 
 Not drawn on:
 
@@ -18,7 +18,7 @@ Not drawn on:
 
 ## Summary
 
-A reduction column is the median of the reductions of the comparisons counted beside it, then the comparison with the largest reduction and the one with the smallest (Best and Worst). The p50 columns use the p50 latencies and the p99 columns the p99 latencies; a comparison where either target has no positive p50 (or p99), or has a run with fewer than 100 timings of the operation for its p99, is not counted in those columns. A p99 over fewer than 100 timings in some run is that run's maximum and reads `max <value>`; a side whose every run had 100 prints its p99 plain even when the other side's reads `max`, and the reduction of that comparison is n/a. Peak RSS is the highest peak of any compared cell.
+A reduction column is the median of the reductions of the comparisons counted beside it, then the comparison with the largest reduction and the one with the smallest (Best and Worst). The p50 columns use the p50 latencies and the p99 columns the p99 latencies; a comparison where either target has no positive p50 (or p99), or has a run with fewer than 100 timings of the operation for its p99, is not counted in those columns. A p99 over fewer than 100 timings in some run is that run's maximum and reads `max <value>`; a side whose every run had 100 prints its p99 plain even when the other side's reads `max`, and the reduction of that comparison is n/a. A result that kept no timing counts shows every p99 as `max`, and its Method says so. Peak RSS is the highest peak of any compared cell.
 
 | Service | Result | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |
 |---|---|---:|---|---|---:|---|---|---:|---:|---:|

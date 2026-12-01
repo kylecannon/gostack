@@ -635,13 +635,15 @@ LocalStack image. Measured:
 - image size.
 
 A cell is 3 runs of 2 s, each in a container of its own. A worker's first cycle
-runs but is not timed, unless the worker ran no other (then it keeps its
+runs but is not timed, unless the worker completed no other (then it keeps its
 timings, and a worker's untimed operations still count in `ops_per_sec`). A concurrency 1 cell runs until its slowest timed
 operation has 1,000 timings or 15 s have passed, and the result keeps how long
 each run lasted (`seconds`). The load generator runs with `GOGC=off` through
-`debug.SetGCPercent(-1)` and a 512 MiB soft memory limit, which holds at
-concurrency 64 with 1 MiB bodies (SQS, the heaviest, peaked at 220 to 333 MiB
-live in the unit test with the server in the same process, under `-race`), so its own collections do not add to the tail. A p99 is a figure only
+`debug.SetGCPercent(-1)` and a 1 GiB soft memory limit, over four times its
+live heap at concurrency 64 with 1 MiB bodies (SQS, the heaviest, peaked at
+126 to 227 MiB in the unit test against a stub that keeps nothing), so its own
+collections do not add to the tail. That test fails when the live heap reaches
+half the limit. A p99 is a figure only
 over 100 or more timings in every run of an operation (`min_count`); under
 that it is the run's maximum, and `docs/benchmarks.md` writes `max <value>`
 for that side. A side whose every run had 100 prints its p99 plain, but the

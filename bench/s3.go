@@ -278,8 +278,8 @@ type loop struct {
 
 // run runs cycle on every worker until the deadline. A cycle in flight at the
 // deadline finishes and counts. A worker's first cycle runs and counts as a
-// cycle, but its timings are dropped when the worker runs another (see
-// warmupHeld); a worker that ran one cycle keeps them. A one-worker cell with a
+// cycle, but its timings are dropped when the worker completes another (see
+// warmupSettled); a worker that completed no other keeps them. A one-worker cell with a
 // loadLimit in ctx ends when the cell's slowest timed operation has the limit's
 // operations, or at the limit's duration.
 func (l loop) run(ctx context.Context, cycle func(ctx context.Context, worker int, rec *recorder)) (runResult, error) {
@@ -296,23 +296,29 @@ func (l loop) run(ctx context.Context, cycle func(ctx context.Context, worker in
 
 		wg.Go(func() {
 			var (
-				ran  int
-				warm map[string][]time.Duration
+				started, later int
+				warm           map[string][]time.Duration
 			)
 
-			defer func() { rec.timings, rec.untimed = warmupSettled(ran, warm, rec.timings, rec.untimed) }()
+			defer func() { rec.timings, rec.untimed = warmupSettled(later, warm, rec.timings, rec.untimed) }()
 
 			for time.Now().Before(end) && ctx.Err() == nil {
 				if rec.failures() > maxWorkerErrors || enoughOps(rec.timings, minOps) {
 					return
 				}
 
+				done := rec.cycles
+
 				cycle(ctx, i, rec)
 
-				ran++
+				started++
 
-				if ran == 1 {
+				switch {
+				case started == 1:
 					warm, rec.timings = rec.timings, map[string][]time.Duration{}
+				case rec.cycles > done:
+					later++
+				default:
 				}
 			}
 		})

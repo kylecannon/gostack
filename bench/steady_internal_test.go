@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net/http/httptest"
 	"runtime"
 	"runtime/debug"
 	"sync"
@@ -10,9 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kylecannon/gostack/internal/gateway"
-	"github.com/kylecannon/gostack/internal/service"
-	sqsprovider "github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -207,34 +203,62 @@ func Test_loadgen_heap_fits_the_memory_limit_for_s3(t *testing.T) {
 	assert.Less(t, peak, uint64(loadgenMemoryLimit/2), "the limit needs twice the live heap")
 }
 
+// SQS holds the most: a 1 MiB body in flight on each of 64 workers, in requests
+// and replies. The stub keeps nothing it is sent, so the reading is the load
+// generator's.
 func Test_loadgen_heap_fits_the_memory_limit_for_sqs(t *testing.T) {
-	g, err := gateway.New(
-		func() gateway.Settings { return gateway.Settings{Listen: []string{listenAll}} },
-		[]service.Registration{sqsprovider.New(nil, nil).Registration()}, nil, nil,
+	_, c := newFakeSQS(t, payloadBody(payloadMax))
+
+	var (
+		run runResult
+		err error
 	)
-	require.NoError(t, err)
-
-	srv := httptest.NewServer(g.Handler())
-	t.Cleanup(srv.Close)
-
-	var run runResult
 
 	peak := peakLiveHeap(t, func() {
-		run, err = sqsWorkload{}.Run(t.Context(), client{endpoint: srv.URL},
+		run, err = sqsWorkload{}.Run(t.Context(), c,
 			sqsCellSpec(payloadMax, queueStandard, shapeSingle, protoJSON, "", levelHigh), time.Second)
 	})
 
 	require.NoError(t, err)
 	require.Positive(t, run.Cycles)
 	t.Logf("sqs peak live heap: %d MiB", peak>>20)
-	// SQS holds the most: a 1 MiB body in flight on each of 64 workers, in
-	// requests and replies, with the server in this process as well.
-	assert.Less(t, peak, uint64(loadgenMemoryLimit*7/8), "the limit needs headroom over the live heap")
+	assert.Less(t, peak, uint64(loadgenMemoryLimit/2), "the limit needs twice the live heap")
+}
+
+func Test_sqs_worker_drops_its_first_cycle_once_another_completes(t *testing.T) {
+	const workers = 4
+
+	_, c := newFakeSQS(t, payloadBody(payloadSmall))
+
+	run, err := sqsWorkload{}.Run(t.Context(), c,
+		sqsCellSpec(payloadSmall, queueStandard, shapeSingle, protoJSON, "", workers), 50*time.Millisecond)
+	require.NoError(t, err)
+
+	require.Greater(t, run.Cycles, workers, "every worker ran more than one cycle")
+	assert.Equal(t, run.Cycles-workers, run.Ops[opDelete].Count, "each worker's first delete is not timed")
+	assert.Equal(t, 3*workers, run.Untimed, "the first cycle's send, receive and delete of each worker")
+}
+
+func Test_sqs_worker_keeps_its_first_cycle_when_no_other_completes(t *testing.T) {
+	const workers = 4
+
+	f, c := newFakeSQS(t, payloadBody(payloadSmall))
+	f.emptyAfter = workers
+
+	run, err := sqsWorkload{}.Run(t.Context(), c,
+		sqsCellSpec(payloadSmall, queueStandard, shapeSingle, protoJSON, "", workers), 50*time.Millisecond)
+	require.NoError(t, err)
+
+	assert.Equal(t, workers, run.Cycles, "only the first receive of each worker got a message")
+	assert.Equal(t, workers, run.Ops[opDelete].Count, "a worker with no later cycle keeps its first delete")
+	assert.Zero(t, run.Untimed)
 }
 
 func Test_limitLoadgenGC_puts_back_what_it_changed(t *testing.T) {
+	const setLimit = 3 << 30
+
 	before := debug.SetGCPercent(100)
-	limit := debug.SetMemoryLimit(-1)
+	limit := debug.SetMemoryLimit(setLimit)
 
 	t.Cleanup(func() {
 		debug.SetGCPercent(before)
@@ -249,6 +273,7 @@ func Test_limitLoadgenGC_puts_back_what_it_changed(t *testing.T) {
 	restore()
 
 	assert.Equal(t, 100, debug.SetGCPercent(100), "restore puts the percent back")
+	assert.Equal(t, int64(setLimit), debug.SetMemoryLimit(-1), "restore puts the memory limit back")
 }
 
 func Test_loop_keeps_the_timings_of_a_worker_that_ran_one_cycle(t *testing.T) {

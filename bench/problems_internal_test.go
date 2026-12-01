@@ -217,6 +217,35 @@ func Test_noteCell_records_each_operation_that_errored(t *testing.T) {
 	assert.Empty(t, clean.Problems)
 }
 
+func Test_noteCell_puts_each_warning_in_problems_and_compare_passes_it(t *testing.T) {
+	cell := goodCell()
+	cell.Warnings = []string{"run 3: 4 cycles completed with no timing of " + opDelete}
+
+	var target targetResult
+
+	target.noteCell(cell)
+
+	assert.Equal(t, []string{cellProblemPrefix + cell.ID + ": " + cell.Warnings[0]}, target.Problems)
+
+	head := reportOf([]cellResult{cell}, func(t *targetResult) { t.Problems = target.Problems })
+
+	_, err := compared(t, reportOf([]cellResult{goodCell()}, nil), head)
+	require.NoError(t, err, "the run is already out of the spread, so the warning alone fails nothing")
+}
+
+func Test_untimedOps_names_a_run_by_its_repetition(t *testing.T) {
+	untimed := runResult{Cycles: 4, Ops: map[string]opStats{"op": {}}}
+	untimed.rep = 3
+	timed := runResult{Cycles: 4, Ops: map[string]opStats{"op": {Count: 10}}}
+	timed.rep = 1
+
+	assert.Equal(t, []string{"run 3: 4 cycles completed with no timing of op"},
+		untimedOps([]runResult{timed, untimed}), "the second completed run was the third repetition")
+
+	failedOp := runResult{Cycles: 4, Ops: map[string]opStats{"op": {Errors: 2}}}
+	assert.Empty(t, untimedOps([]runResult{failedOp}), "an operation that failed is named by its errors instead")
+}
+
 func Test_failed_runs_are_a_compatible_addition_to_schema_3(t *testing.T) {
 	raw, err := json.Marshal(goodCell())
 	require.NoError(t, err)

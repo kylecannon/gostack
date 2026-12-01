@@ -505,7 +505,8 @@ func (d pageData) summary(b *strings.Builder) {
 		"target has no positive p50 (or p99), or has a run with fewer than 100 timings of the operation for its p99, is " +
 		"not counted in those columns. A p99 over fewer than 100 timings in some run is that run's maximum and reads " +
 		"`max <value>`; a side whose every run had 100 prints its p99 plain even when the other side's reads " +
-		"`max`, and the reduction of that comparison is n/a. Peak RSS is the highest peak of any compared cell.\n\n")
+		"`max`, and the reduction of that comparison is n/a. A result that kept no timing counts shows every p99 as " +
+		"`max`, and its Method says so. Peak RSS is the highest peak of any compared cell.\n\n")
 	b.WriteString("| Service | Result | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | " +
 		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | " +
 		"Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |\n")
@@ -841,20 +842,18 @@ func (d pageData) agentic(b *strings.Builder) {
 	b.WriteString(strings.Join(rows, "\n") + "\n\n")
 }
 
-// method says how the cells of a report were timed. A result that records
-// min_count or seconds was measured with each worker's first cycle left out of
-// the timings (unless it was the only one) and a c=1 cell run until its slowest
-// operation had c1MinOps timings or c1MaxDuration passed; an older one timed
-// every cycle and ran each cell for the same time, which the result holds.
+// method says how the cells of a report were timed, from what the result
+// recorded. A result with c1_min_ops was measured with each worker's first cycle
+// left out of the timings (unless no later cycle completed) and a c=1 cell run
+// until its slowest operation had that many timings or c1_max_seconds passed.
+// An older one timed every cycle, ran each cell for cell_seconds, and kept no
+// timing counts, so each of its p99s is a run's maximum.
 func (r report) method() string {
-	for _, t := range r.Targets {
-		for _, c := range t.Cells {
-			if c.Seconds != (spread{}) {
-				return fmt.Sprintf("first cycle untimed; c=1 to %d timings or %.0f s, the rest %.0f s",
-					c1MinOps, c1MaxDuration.Seconds(), r.Settings.CellSeconds)
-			}
-		}
+	if s := r.Settings; s.C1MinOps > 0 {
+		return fmt.Sprintf("first cycle untimed; c=1 to %d timings or %.0f s, the rest %.0f s",
+			s.C1MinOps, s.C1MaxSeconds, s.CellSeconds)
 	}
 
-	return fmt.Sprintf("first cycle timed; every cell %.0f s", r.Settings.CellSeconds)
+	return fmt.Sprintf("first cycle timed; every cell %.0f s; no timing counts, so every p99 is a run's maximum",
+		r.Settings.CellSeconds)
 }

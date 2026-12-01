@@ -71,18 +71,23 @@ type hostInfo struct {
 }
 
 type settings struct {
-	Profile          string   `json:"profile"`
-	Services         []string `json:"services,omitempty"`
-	Notes            []string `json:"notes,omitempty"`
-	StartupRuns      int      `json:"startup_runs"`
-	FirstUseRuns     int      `json:"first_use_runs,omitempty"`
-	IdleRuns         int      `json:"idle_runs"`
-	SettleSeconds    float64  `json:"settle_seconds"`
-	IdleSeconds      float64  `json:"idle_seconds"`
-	CellSeconds      float64  `json:"cell_seconds"`
-	Reps             int      `json:"reps"`
-	Cycles           int      `json:"cycles"`
-	CycleConcurrency int      `json:"cycle_concurrency"`
+	Profile       string   `json:"profile"`
+	Services      []string `json:"services,omitempty"`
+	Notes         []string `json:"notes,omitempty"`
+	StartupRuns   int      `json:"startup_runs"`
+	FirstUseRuns  int      `json:"first_use_runs,omitempty"`
+	IdleRuns      int      `json:"idle_runs"`
+	SettleSeconds float64  `json:"settle_seconds"`
+	IdleSeconds   float64  `json:"idle_seconds"`
+	CellSeconds   float64  `json:"cell_seconds"`
+	// C1MinOps and C1MaxSeconds are when a c=1 cell ended: its slowest
+	// operation had this many timings, or this long passed. A result from
+	// before they were kept has neither.
+	C1MinOps         int     `json:"c1_min_ops,omitempty"`
+	C1MaxSeconds     float64 `json:"c1_max_seconds,omitempty"`
+	Reps             int     `json:"reps"`
+	Cycles           int     `json:"cycles"`
+	CycleConcurrency int     `json:"cycle_concurrency"`
 }
 
 // spread is the minimum, median and maximum of the runs of one measurement.
@@ -162,8 +167,9 @@ type cellResult struct {
 	// meaning.
 	FailedRuns []string `json:"failed_runs,omitempty"`
 	// Warnings names each run that completed cycles and has no timing of an
-	// operation it did not fail (untimedOps). Such a run is left out of that
-	// operation's p50 and p99. The field was added to schema 3 without a bump.
+	// operation it did not fail (untimedOps), by its repetition number. Such a
+	// run is left out of that operation's p50 and p99, and noteCell puts each
+	// warning in Problems. The field was added to schema 3 without a bump.
 	Warnings []string `json:"warnings,omitempty"`
 	// OOMKilled counts the runs whose container the kernel killed for going over
 	// its memory limit (Spec.Memory). Each is in FailedRuns too. A cell none of
@@ -291,9 +297,14 @@ func untimedOps(runs []runResult) []string {
 			continue
 		}
 
+		number := run.rep
+		if number == 0 {
+			number = i + 1
+		}
+
 		for _, name := range slices.Sorted(maps.Keys(run.Ops)) {
 			if stats := run.Ops[name]; stats.Count == 0 && stats.Errors == 0 {
-				out = append(out, fmt.Sprintf("run %d: %d cycles completed with no timing of %s", i+1, run.Cycles, name))
+				out = append(out, fmt.Sprintf("run %d: %d cycles completed with no timing of %s", number, run.Cycles, name))
 			}
 		}
 	}
@@ -403,7 +414,8 @@ func (t *targetResult) problem(what string, err error) {
 const cellProblemPrefix = "cell "
 
 // noteCell records in Problems what went wrong in a cell: no completed run, runs
-// that failed, and every operation that reported errors.
+// that failed, every operation that reported errors, and every run that timed
+// an operation not at all (Warnings).
 func (t *targetResult) noteCell(c cellResult) {
 	switch {
 	case c.Problem != "":
@@ -419,6 +431,10 @@ func (t *targetResult) noteCell(c cellResult) {
 			t.Problems = append(t.Problems, fmt.Sprintf("%s%s: %s: %d errors in %d operations over %d runs",
 				cellProblemPrefix, c.ID, name, op.Errors, op.Count+op.Errors, c.Runs))
 		}
+	}
+
+	for _, w := range c.Warnings {
+		t.Problems = append(t.Problems, cellProblemPrefix+c.ID+": "+w)
 	}
 }
 
@@ -532,10 +548,10 @@ func (r report) markdown() string {
 	fmt.Fprintf(&b, "# System benchmark %s, %s, %s profile (%s)\n\n", r.Date, r.Commit, r.Profile, state)
 	fmt.Fprintf(&b, "Host: %s, kernel %s, %.1f GiB.\n\n", r.Host.Fingerprint, r.Host.Kernel,
 		float64(r.Host.MemoryBytes)/bytesPerGiB)
-	fmt.Fprintf(&b, "Every cell ran %d times of %.0f s (a c=1 cell, until its slowest operation had 1,000 timings or "+
-		"15 s), each time against a fresh container. Numbers are the median of the runs, with the range in the JSON. "+
-		"Memory is the resident set of the container (anon plus mapped file pages). CPU is a percentage of one core.\n\n",
-		r.Settings.Reps, r.Settings.CellSeconds)
+	fmt.Fprintf(&b, "Every cell ran %d times, each time against a fresh container (%s). Numbers are the median of "+
+		"the runs, with the range in the JSON. Memory is the resident set of the container (anon plus mapped file "+
+		"pages). CPU is a percentage of one core.\n\n",
+		r.Settings.Reps, r.method())
 
 	r.memoryNote(&b)
 	r.footprintTable(&b)

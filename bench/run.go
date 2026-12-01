@@ -708,6 +708,7 @@ func (r *runner) header(ctx context.Context) (report, error) {
 			StartupRuns: r.opts.startupRuns, FirstUseRuns: r.opts.firstUseRuns, IdleRuns: r.opts.idleRuns,
 			SettleSeconds: r.opts.settle.Seconds(), IdleSeconds: r.opts.idle.Seconds(),
 			CellSeconds: r.opts.duration.Seconds(), Reps: r.opts.reps,
+			C1MinOps: c1MinOps, C1MaxSeconds: c1MaxDuration.Seconds(),
 			Cycles: r.opts.cycles, CycleConcurrency: r.opts.cycleConcurrency,
 		},
 	}
@@ -1047,6 +1048,7 @@ func (r *runner) cell(ctx context.Context, sides []target, spec cellSpec) []cell
 			return
 		}
 
+		run.rep = rep + 1
 		runs[s] = append(runs[s], run)
 	})
 
