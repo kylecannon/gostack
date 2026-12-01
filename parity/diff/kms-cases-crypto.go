@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
+	"github.com/aws/smithy-go"
 )
 
 // grantee is the principal the grant cases name.
@@ -152,7 +156,7 @@ func rotationCase() *Case {
 			s.side.kms().DisableKeyRotation)
 		status(id)
 
-		signing := createKey(ctx, s, specKey(types.KeySpecRsa2048, types.KeyUsageTypeSignVerify))
+		signing := createKey(ctx, s, second(specKey(types.KeySpecRsa2048, types.KeyUsageTypeSignVerify)))
 		enable(signing, nil)
 		status(signing)
 		status(noKey)
@@ -189,7 +193,7 @@ func contextCase() *Case {
 func encryptCase() *Case {
 	return keyCase("kms/crypto/encrypt", nil, func(ctx context.Context, s *Session, id string) {
 		blob := encrypt(ctx, s, plain(id))
-		other := createKey(ctx, s, &kms.CreateKeyInput{})
+		other := createKey(ctx, s, second(&kms.CreateKeyInput{}))
 
 		decrypt(ctx, s, &kms.DecryptInput{CiphertextBlob: blob})
 		decrypt(ctx, s, &kms.DecryptInput{CiphertextBlob: blob, KeyId: aws.String(id)})
@@ -209,14 +213,21 @@ func encryptCase() *Case {
 	})
 }
 
-// dataKeyCase generates data keys of each size form and reads one back by
-// re-encrypting it, since its plaintext is random.
+// dataKeyCase generates data keys of each size form, compared by length, and
+// reads one back by re-encrypting it and by decrypting it on the side that
+// made it, since its plaintext is random.
 func dataKeyCase() *Case {
 	return keyCase("kms/crypto/data-key", nil, func(ctx context.Context, s *Session, id string) {
+		var first *kms.GenerateDataKeyOutput
+
 		gen := func(in *kms.GenerateDataKeyInput) []byte {
 			out, _ := call(ctx, s, opGenDataKey, in, s.side.kms().GenerateDataKey)
 			if out == nil {
 				return nil
+			}
+
+			if first == nil {
+				first = out
 			}
 
 			return out.CiphertextBlob
@@ -239,7 +250,46 @@ func dataKeyCase() *Case {
 			s.side.kms().GenerateRandom)
 		_, _ = call(ctx, s, opGenRandom, &kms.GenerateRandomInput{NumberOfBytes: aws.Int32(0)},
 			s.side.kms().GenerateRandom)
+		gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), NumberOfBytes: aws.Int32(dataKeyBytes)})
+		_, _ = call(ctx, s, opGenRandom, &kms.GenerateRandomInput{NumberOfBytes: aws.Int32(randomBytes)},
+			s.side.kms().GenerateRandom)
+		s.fact("GenerateDataKey's ciphertext decrypts to its plaintext", decryptsTo(ctx, s, first))
 	})
+}
+
+// The sizes other than 32 bytes the data key case asks for.
+const (
+	dataKeyBytes = 64
+	randomBytes  = 16
+)
+
+// decryptsTo decrypts a data key's ciphertext on the side that generated it,
+// unrecorded, since the plaintext is random, and answers whether it is the
+// plaintext the side returned with it: "matches", "differs", the error's code,
+// or "no data key" when GenerateDataKey answered none.
+func decryptsTo(ctx context.Context, s *Session, key *kms.GenerateDataKeyOutput) string {
+	if key == nil {
+		return "no data key"
+	}
+
+	out, err := s.side.kms().Decrypt(ctx, &kms.DecryptInput{CiphertextBlob: key.CiphertextBlob})
+	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
+		return apiErr.ErrorCode()
+	}
+
+	if err != nil {
+		if s.fatal == nil {
+			s.fatal = fmt.Errorf("%w: side %s, %s: %w", errNoAnswer, s.side.label, opDecrypt, err)
+		}
+
+		return "no answer"
+	}
+
+	if bytes.Equal(out.Plaintext, key.Plaintext) {
+		return "matches"
+	}
+
+	return "differs"
 }
 
 // reEncrypt moves blob from source to dest. It names SourceKeyId, which
@@ -258,7 +308,7 @@ func reEncrypt(ctx context.Context, s *Session, blob []byte, source, dest string
 // reEncryptCase moves a ciphertext to another key and decrypts it there.
 func reEncryptCase() *Case {
 	return keyCase("kms/crypto/re-encrypt", nil, func(ctx context.Context, s *Session, id string) {
-		dest := createKey(ctx, s, &kms.CreateKeyInput{})
+		dest := createKey(ctx, s, second(&kms.CreateKeyInput{}))
 		blob := encrypt(ctx, s, plain(id))
 
 		moved := reEncrypt(ctx, s, blob, id, dest)
@@ -283,8 +333,11 @@ func signCase() *Case {
 		Name: "kms/crypto/sign",
 		Body: func(ctx context.Context, s *Session) {
 			rsa := createKey(ctx, s, specKey(types.KeySpecRsa2048, types.KeyUsageTypeSignVerify))
-			ecc := createKey(ctx, s, specKey(types.KeySpecEccNistP256, types.KeyUsageTypeSignVerify))
+			ecc := createKey(ctx, s, second(specKey(types.KeySpecEccNistP256, types.KeyUsageTypeSignVerify)))
 			digest := sha256.Sum256([]byte("m"))
+			// pss is the RSASSA_PSS signature of "m", which the negative
+			// Verify calls at the end reuse.
+			var pss []byte
 
 			for _, tc := range []struct {
 				key  string
@@ -299,6 +352,10 @@ func signCase() *Case {
 				sig := sign(ctx, s, &kms.SignInput{
 					KeyId: aws.String(tc.key), SigningAlgorithm: tc.alg, MessageType: tc.kind, Message: tc.msg,
 				})
+				if tc.alg == types.SigningAlgorithmSpecRsassaPssSha256 {
+					pss = sig
+				}
+
 				verify(ctx, s, &kms.VerifyInput{
 					KeyId: aws.String(tc.key), SigningAlgorithm: tc.alg, MessageType: tc.kind, Message: tc.msg, Signature: sig,
 				})
@@ -314,8 +371,41 @@ func signCase() *Case {
 				KeyId: aws.String(rsa), SigningAlgorithm: types.SigningAlgorithmSpecRsassaPssSha256,
 				MessageType: types.MessageTypeDigest, Message: []byte("short"),
 			})
+
+			for _, in := range []*kms.VerifyInput{
+				// A corrupted signature.
+				{
+					KeyId: aws.String(rsa), SigningAlgorithm: types.SigningAlgorithmSpecRsassaPssSha256, Message: []byte("m"),
+					Signature: corrupt(pss),
+				},
+				// The other key's signature.
+				{
+					KeyId: aws.String(ecc), SigningAlgorithm: types.SigningAlgorithmSpecEcdsaSha256, Message: []byte("m"),
+					Signature: pss,
+				},
+				// A signature checked under another algorithm than the one that made it.
+				{
+					KeyId: aws.String(rsa), SigningAlgorithm: types.SigningAlgorithmSpecRsassaPkcs1V15Sha256,
+					Message: []byte("m"), Signature: pss,
+				},
+			} {
+				verify(ctx, s, in)
+			}
 		},
 	}
+}
+
+// corrupt is sig with its last byte flipped, or a one-byte signature when
+// Sign answered none.
+func corrupt(sig []byte) []byte {
+	if len(sig) == 0 {
+		return []byte{1}
+	}
+
+	out := bytes.Clone(sig)
+	out[len(out)-1] ^= 0xff
+
+	return out
 }
 
 func sign(ctx context.Context, s *Session, in *kms.SignInput) []byte {

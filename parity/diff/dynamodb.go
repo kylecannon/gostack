@@ -70,7 +70,7 @@ func (sd *side) ddb() *dynamodb.Client {
 // dynamodbCorpus is DynamoDB's corpus: the hand-written cases, then the
 // generated ones over the fixed tables that first builds and last removes.
 func dynamodbCorpus(opts corpusOptions) *corpus {
-	c := &corpus{service: serviceDynamoDB}
+	c := &corpus{}
 	c.cases = append(c.cases, handWritten()...)
 
 	if opts.generated > 0 || opts.seed != 0 {

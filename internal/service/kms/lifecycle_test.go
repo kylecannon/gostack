@@ -118,6 +118,9 @@ func Test_keyStates(t *testing.T) {
 	// The model requires Description; LocalStack stores a missing one as None.
 	s.fails("UpdateKeyDescription", map[string]any{fieldKeyID: id}, "ValidationException",
 		"1 validation error detected: Value null at 'description' failed to satisfy constraint: Member must not be null")
+	// The request is validated before the key is looked up.
+	s.fails("UpdateKeyDescription", map[string]any{fieldKeyID: "invalid"}, "ValidationException",
+		"1 validation error detected: Value null at 'description' failed to satisfy constraint: Member must not be null")
 	meta, ok = s.ok("DescribeKey", key)["KeyMetadata"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, valueNew, meta[fieldDescription])

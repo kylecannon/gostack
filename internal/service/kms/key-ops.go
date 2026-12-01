@@ -168,19 +168,20 @@ func (p *Provider) UpdateKeyDescription(
 		return nil, err
 	}
 
-	k, err := p.resolveLocal(rc, in.KeyId)
-	if err != nil {
-		return nil, err
-	}
-
 	// LocalStack stores a missing Description as None, which DescribeKey then
-	// leaves out; the model requires the member, so it is refused.
+	// leaves out; the model requires the member, so it is refused, before the
+	// key is looked up, as AWS validates a request before it reads one.
 	if in.Description == nil {
 		var r constraint.Report
 
 		r.Null(nil, "description")
 
 		return nil, validation(r.Message())
+	}
+
+	k, err := p.resolveLocal(rc, in.KeyId)
+	if err != nil {
+		return nil, err
 	}
 
 	err = k.update(allowManage, func() { k.description = *in.Description })

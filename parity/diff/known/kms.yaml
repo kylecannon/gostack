@@ -44,8 +44,8 @@
   note: LocalStack sends Truncated only when it is true
 - id: kms/alias/crud#15
   op: ListAliases
-  a: ok fcd787431899
-  b: ok 1c24fbefdfa0
+  a: ok 452f7fc2fc12
+  b: ok de849dc94176
   reason: aws-documented
   document: >-
     ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
@@ -54,8 +54,8 @@
     LocalStack leaves out LastUpdatedDate and a false Truncated
 - id: kms/alias/crud#16
   op: ListAliases
-  a: ok c713dc92e6f6
-  b: ok 250358a6acb4
+  a: ok 0e7d41a6d2fa
+  b: ok eef6ad7697c5
   reason: aws-documented
   document: >-
     ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
@@ -64,18 +64,38 @@
     LocalStack leaves out LastUpdatedDate and a false Truncated
 - id: kms/alias/list#4
   op: ListAliases
-  a: ok b78f1bdfa29e
-  b: ok 0f7b524cd73a
+  a: ok 9926a8548f96
+  b: ok 2f35fce761d2
   reason: aws-documented
   document: >-
     ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
     "Truncated": false; botocore AliasListEntry.LastUpdatedDate
   note: >-
     LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/crypto/data-key#13
+  op: GenerateDataKey
+  a: ok ea588728186e
+  b: ok ce47f7956177
+  reason: aws-documented
+  document: >-
+    GenerateDataKey API reference: NumberOfBytes "Specifies the length of the data key in bytes"
+    (docs/compat.md, KMS, the KeySpec and NumberOfBytes row)
+  note: >-
+    NumberOfBytes 64: gostack's data key is 64 bytes, LocalStack's 32, since it reads neither member
+- id: kms/crypto/data-key#3
+  op: GenerateDataKey
+  a: ok bc0058317c9c
+  b: ok ce47f7956177
+  reason: aws-documented
+  document: >-
+    GenerateDataKey API reference: KeySpec AES_128 is "a 128-bit symmetric key" (docs/compat.md, KMS,
+    the KeySpec and NumberOfBytes row)
+  note: >-
+    KeySpec AES_128: gostack's data key is 16 bytes, LocalStack's 32, since it reads neither member
 - id: kms/crypto/data-key#6
   op: GenerateDataKey
   a: ValidationException c852799f075c
-  b: ok 6c77b3175312
+  b: ok ce47f7956177
   reason: aws-documented
   document: >-
     GenerateDataKey API reference: "You must specify either the KeySpec or the NumberOfBytes parameter
@@ -86,7 +106,7 @@
 - id: kms/crypto/data-key#7
   op: GenerateDataKey
   a: ValidationException fe71ed2ebe6a
-  b: ok 6c77b3175312
+  b: ok ce47f7956177
   reason: aws-documented
   document: >-
     GenerateDataKey API reference: "You must specify either the KeySpec or the NumberOfBytes parameter
@@ -97,7 +117,7 @@
 - id: kms/crypto/data-key#8
   op: GenerateDataKey
   a: ValidationException ac3c940a62d2
-  b: ok 6c77b3175312
+  b: ok ce47f7956177
   reason: aws-documented
   document: >-
     GenerateDataKey API reference: "You must specify either the KeySpec or the NumberOfBytes parameter
@@ -115,7 +135,7 @@
     len())
 - id: kms/crypto/re-encrypt#10
   op: ReEncrypt
-  a: ok 3a5f2ec3534a
+  a: ok ac52b8d67285
   b: InternalError 68a8589948c1
   reason: localstack-crash
   note: >-
@@ -144,8 +164,8 @@
     algorithm's digest size."
 - id: kms/grant/crud#4
   op: ListGrants
-  a: ok b74d4eb07c32
-  b: ok 65cd7d4278fe
+  a: ok f1a4233d5ff5
+  b: ok ea7cde5dbf46
   reason: aws-documented
   document: >-
     ListGrants API reference, Example Response: each grant carries "IssuingAccount":
@@ -154,8 +174,8 @@
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
 - id: kms/grant/crud#5
   op: ListGrants
-  a: ok b53532a4db29
-  b: ok 2788fe6228aa
+  a: ok 8e60be7abe37
+  b: ok 8b5d0b29fec4
   reason: aws-documented
   document: >-
     ListGrants API reference, Example Response: each grant carries "IssuingAccount":
@@ -164,8 +184,8 @@
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
 - id: kms/grant/crud#6
   op: ListGrants
-  a: ok b74d4eb07c32
-  b: ok 65cd7d4278fe
+  a: ok f1a4233d5ff5
+  b: ok ea7cde5dbf46
   reason: aws-documented
   document: >-
     ListGrants API reference, Example Response: each grant carries "IssuingAccount":
@@ -174,8 +194,8 @@
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
 - id: kms/grant/crud#7
   op: ListRetirableGrants
-  a: ok b53532a4db29
-  b: ok 2788fe6228aa
+  a: ok 8e60be7abe37
+  b: ok 8b5d0b29fec4
   reason: aws-documented
   document: >-
     ListGrants API reference, Example Response: each grant carries "IssuingAccount":
@@ -185,18 +205,21 @@
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
 - id: kms/grant/invalid#2
   op: CreateGrant
-  a: ValidationError c5eb37ab0097
+  a: ValidationException 3fe2bbe024c0
   b: ok 48817bbcf88a
   reason: aws-documented
   document: >-
     specs/botocore/kms/2014-11-01/service-2.json, CreateGrantRequest required KeyId, GranteePrincipal
-    and Operations
+    and Operations; KMS API reference, Common Errors: ValidationException, "The input fails to satisfy
+    the constraints specified by an AWS service" (docs/compat.md, KMS, the UpdateKeyDescription and
+    CreateGrant missing-member row)
   note: >-
-    CreateGrant with no GranteePrincipal; the image passes the missing member to _validate_grant_request
-    as None, so its "not in data" check never fires and it stores a grant with no grantee
+    CreateGrant with no GranteePrincipal: gostack answers ValidationException "Value null at
+    'granteePrincipal'"; the image passes the missing member to _validate_grant_request as None, so its
+    "not in data" check never fires and it stores a grant with no grantee
 - id: kms/grant/invalid#3
   op: CreateGrant
-  a: ValidationError c5eb37ab0097
+  a: ValidationException bd1f825f5917
   b: InternalError 8f3eb0a278b9
   reason: localstack-crash
   note: >-
@@ -204,14 +227,17 @@
     iterable)
 - id: kms/grant/invalid#4
   op: CreateGrant
-  a: ValidationError d6cc20cfcc0c
+  a: ValidationException 27ba6449ab79
   b: ValidationError 5b6f277a7704
   reason: aws-documented
   document: >-
-    botocore GrantOperation enum (docs/compat.md, KMS, the CreateGrant Operations row)
+    botocore GrantOperation enum; KMS API reference, Common Errors: ValidationException, "The input
+    fails to satisfy the constraints specified by an AWS service" (docs/compat.md, KMS, the CreateGrant
+    Operations row)
   note: >-
-    LocalStack's message prints the literal ['Operations'] where the value belongs and lists its own
-    VALID_OPERATIONS
+    gostack answers ValidationException with the enum message in the model's form; LocalStack answers
+    its own ValidationError, whose message prints the literal ['Operations'] where the value belongs
+    and lists its own VALID_OPERATIONS
 - id: kms/grant/invalid#8
   op: RetireGrant
   a: InvalidGrantTokenException 9a69320f907c
@@ -222,8 +248,8 @@
     base64-encoded string)
 - id: kms/key/create#7
   op: CreateKey
-  a: ok 3a1cb55cfbbb
-  b: ok 46c440a318c9
+  a: ok e13e2733b779
+  b: ok 59643125e9b3
   reason: aws-documented
   document: >-
     botocore KeyMetadata.KeyAgreementAlgorithms: present only when KeyUsage is KEY_AGREEMENT
@@ -232,8 +258,8 @@
     LocalStack leaves KeyAgreementAlgorithms out
 - id: kms/key/create-invalid#6
   op: CreateKey
-  a: ok 1c3559a7b055
-  b: ok 201787bf14a2
+  a: ok 3bd21662e2ff
+  b: ok 721c6843aeea
   reason: localstack-defect
   note: >-
     CreateKey ECC_NIST_P256 with ENCRYPT_DECRYPT: LocalStack lists RSAES_OAEP_SHA_1 and
@@ -241,8 +267,8 @@
     ECC ENCRYPT_DECRYPT row)
 - id: kms/key/describe#13
   op: DescribeKey
-  a: NotFoundException 6de9c718f74e
-  b: InternalError b9269a20654c
+  a: NotFoundException fbbc883e85cc
+  b: InternalError 269a69109b66
   reason: localstack-crash
   note: >-
     DescribeKey of an ARN that names neither a key nor an alias; LocalStack answers 500 InternalError
@@ -267,8 +293,8 @@
     UpdateKeyDescription with no Description; LocalStack stores None
 - id: kms/key/description#7
   op: DescribeKey
-  a: ok 8f159d21c0ed
-  b: ok 976c7155aafc
+  a: ok 4b4244aa2a62
+  b: ok 06de206da7c5
   reason: aws-documented
   document: >-
     specs/botocore/kms/2014-11-01/service-2.json, UpdateKeyDescriptionRequest required KeyId and
@@ -298,8 +324,8 @@
     EnableKeyRotation on an RSA_2048 key; LocalStack records it
 - id: kms/key/rotation#12
   op: GetKeyRotationStatus
-  a: ok 655d613f1239
-  b: ok a573b830aecb
+  a: ok 8af21bc9ac83
+  b: ok fbb51393437e
   reason: aws-documented
   document: >-
     EnableKeyRotation API reference: "You cannot enable automatic rotation of asymmetric KMS keys";

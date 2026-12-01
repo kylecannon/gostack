@@ -148,7 +148,8 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
 - **Case.** A named sequence of calls for one service, with setup, body and
   teardown. A hand-written case creates its own resource (a table, a topic),
   named from the case, so cases run concurrently; a case that reads what a
-  whole SNS region holds runs in a region of its own. Each case runs on both
+  whole SNS or KMS region holds (ListTopics, ListKeys, ListAliases) runs in a
+  region of its own. Each case runs on both
   sides at once, and the calls are compared in order. A create whose answer
   later calls use (a subscription, a platform endpoint) runs as a setup call
   even inside the body.
@@ -198,8 +199,19 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   its reason; the report lists the ones a run applied. An SNS rule names its operations and is anchored at the root
   of the request or decoded answer and at `<Op>Response.<Op>Result` in the
   XML body, so a user's attribute that happens to be named `NextToken` or
-  `EndpointArn` is compared. A normalized value is checked for presence only,
-  never for content, with three exceptions that compare part of it. A
+  `EndpointArn` is compared. One rule is not member-anchored: KMS's key id
+  rule rewrites every key id in every string of a request, answer, wire body
+  or error message, since a key id sits inside ARNs, lists and messages. It
+  writes an id a CreateKey of the same case answered as that call's label,
+  `<key@#N>` (`mrk-<key@#N>` for a multi-Region key), from a per-case table
+  each side keeps (`Session.labels`), so an answer that names a case's other
+  key differs; an id no call of the case created is normalized. A normalized
+  value is checked for presence only, never for content, with these
+  exceptions that compare part of it. A KMS key id leaves the rest of its ARN
+  or string compared. KMS's random bytes from GenerateDataKey,
+  GenerateRandom and GenerateMac are compared by length (`<N bytes>`), and a
+  case checks on each side that a data key's ciphertext decrypts to its
+  plaintext and records the outcome as a compared `fact`. A
   DynamoDB `LatestStreamArn` has only the stream label after `/stream/`
   replaced, so the table part is compared. An SNS subscription or platform
   endpoint ARN, in a member or in an error message, has only the random id

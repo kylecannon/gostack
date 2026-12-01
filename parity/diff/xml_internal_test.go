@@ -160,9 +160,9 @@ func Test_snsRules(t *testing.T) {
 
 	assert.Equal(t,
 		"Invalid parameter: Token Reason: Endpoint "+masked+" already exists with the same Token (planted)",
-		normalizeMessage(serviceSNS,
+		normalizeMessage(serviceSNS, nil,
 			"Invalid parameter: Token Reason: Endpoint "+endpoint+" already exists with the same Token (planted)"))
-	assert.Equal(t, "Topic does not exist", normalizeMessage(serviceSNS, "Topic does not exist"))
+	assert.Equal(t, "Topic does not exist", normalizeMessage(serviceSNS, nil, "Topic does not exist"))
 }
 
 func Test_canonicalJSON(t *testing.T) {

@@ -108,7 +108,7 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 	fs.SetOutput(stderr)
 
 	opts := &options{}
-	services := fs.String("services", "dynamodb", "comma-separated services to run")
+	selected := fs.String("services", strings.Join(registered(), ","), "comma-separated services to run")
 	filter := fs.String("case", "", "run only the cases whose name matches this regexp")
 
 	fs.StringVar(&opts.aImage, "a-image", "", "image for side a (gostack); started in a container")
@@ -129,7 +129,7 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 		return nil, fmt.Errorf("parse flags: %w", err)
 	}
 
-	opts.services = strings.Split(*services, ",")
+	opts.services = strings.Split(*selected, ",")
 	opts.filter, err = regexp.Compile(*filter)
 
 	switch {
@@ -269,11 +269,11 @@ func buildCorpora(opts *options) ([]*corpus, error) {
 
 	for _, svc := range opts.services {
 		reg, ok := services[svc]
-		if !ok {
+		if !ok || reg.corpus == nil {
 			return nil, fmt.Errorf("no corpus for service %q", svc)
 		}
 
-		c := reg.corpus(opts.corpus).filter(opts.filter)
+		c := reg.build(opts.corpus).filter(opts.filter)
 		total += len(c.cases)
 		corpora = append(corpora, c)
 	}
@@ -365,7 +365,9 @@ func newSide(label, endpoint string) *side {
 
 	sd := &side{label: label, endpoint: endpoint, clients: make(map[string]any, len(services))}
 	for name, s := range services {
-		sd.clients[name] = s.client(cfg)
+		if s.client != nil {
+			sd.clients[name] = s.client(cfg)
+		}
 	}
 
 	return sd

@@ -52,6 +52,10 @@ func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	)
 
 	for _, name := range slices.Sorted(maps.Keys(services)) {
+		if services[name].gostack == nil {
+			continue
+		}
+
 		g := services[name].gostack()
 
 		for _, r := range g.regs {
@@ -176,7 +180,7 @@ func dead(next http.Handler) http.Handler {
 }
 
 func Test_execute(t *testing.T) {
-	for _, svc := range slices.Sorted(maps.Keys(services)) {
+	for _, svc := range registered() {
 		t.Run("two servers of one build differ nowhere in "+svc, func(t *testing.T) {
 			v := runAgainst(t, svc, newServer(t, nil), newServer(t, nil), "", 40)
 
@@ -647,7 +651,7 @@ func Test_sortedBody(t *testing.T) {
 	}
 
 	sd := newSide("a", newServer(t, record))
-	c := services[serviceDynamoDB].corpus(corpusOptions{generated: 40, seedBase: 1})
+	c := services[serviceDynamoDB].build(corpusOptions{generated: 40, seedBase: 1})
 
 	for _, cs := range c.first {
 		newSession(sd, serviceDynamoDB).run(t.Context(), cs)
@@ -803,7 +807,11 @@ func Test_committedKnown(t *testing.T) {
 			known, err := loadKnown("known", []string{svc})
 			require.NoError(t, err)
 
-			c := reg.corpus(corpusOptions{generated: defaultGenerated, seedBase: 1})
+			c := reg.build(corpusOptions{generated: defaultGenerated, seedBase: 1})
+			if c == nil {
+				t.Skip("no corpus")
+			}
+
 			byName := map[string]*Case{}
 
 			for _, cs := range c.all() {

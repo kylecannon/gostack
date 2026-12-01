@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json/v2"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -36,10 +38,15 @@ type serviceRules struct {
 	// headers are the response headers compared; any other header is not.
 	headers []header
 	// message rewrites an error message before it is compared, for a service
-	// whose messages embed generated ids; nil compares it as sent. messageWhy
-	// says why.
-	message    func(string) string
+	// whose messages embed generated ids, by the session's labels; nil
+	// compares it as sent. messageWhy says why.
+	message    func(l labels, msg string) string
 	messageWhy string
+	// created, when set, names the resource a call created from the call's
+	// raw answer: its id, and the noun its label uses. The session labels
+	// that id by the call (Session.label), so a rule can tell two created
+	// resources apart without comparing their random ids.
+	created func(op string, out any) (id, noun string)
 	// wire names, by operation, the members of a query protocol result whose
 	// XML element is not the decoded member's name: SNS's model names some
 	// members in lower case (<nextToken>, <isOptedOut>), and the SDK decodes
@@ -55,13 +62,26 @@ type serviceRules struct {
 // folded into the list (xml.go). A segment is a path.Match pattern, and **
 // matches any number of segments. members are anchored member paths of a
 // result (resultRule). ops, when set, limits the rule to those operations.
+// A rule has apply, or labelled when it reads the session's labels.
 type rule struct {
-	ops     []string
-	paths   []string
-	members []string
-	why     string
-	apply   func(v any) any
+	ops      []string
+	paths    []string
+	members  []string
+	why      string
+	apply    func(v any) any
+	labelled func(l labels, v any) any
 }
+
+// labels maps each id a session's calls created to its label, "<noun@#N>"
+// where N is the creating call's index in the case, as callID numbers it.
+// Both sides make the same calls in the same order, so the same label names
+// the resource each side created at that call, and a later answer naming the
+// other side's other resource differs. An id no call of the session created
+// has no label.
+type labels map[string]string
+
+// labelOf is the label of the resource call index created, as a noun.
+func labelOf(noun string, index int) string { return "<" + noun + "@#" + strconv.Itoa(index) + ">" }
 
 // header is a response header the wire comparison reads. A normalized header
 // is checked for presence only.
@@ -166,6 +186,23 @@ func canonicalJSON(v any) any {
 // replace normalizes any present value.
 func replace(any) any { return normalized }
 
+// byteCount replaces random bytes, a base64 string in a decoded answer and in
+// a wire body alike, with their length: "<N bytes>". The bytes are not
+// compared; how many there are is.
+func byteCount(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return normalized
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return normalized
+	}
+
+	return "<" + strconv.Itoa(len(raw)) + " bytes>"
+}
+
 // streamLabel replaces the label after "/stream/" in a stream ARN.
 func streamLabel(v any) any {
 	s, ok := v.(string)
@@ -194,20 +231,25 @@ func sortList(v any) any {
 }
 
 // normalize applies the rules of service and op to a tree in place and
-// returns it. The tree's root is a request, a decoded answer, a wire body or
-// an error's members.
+// returns it, with no labels. The tree's root is a request, a decoded answer,
+// a wire body or an error's members.
 func normalize(service, op string, v any) any {
-	return rulesOf(service).walk(op, nil, v)
+	return rulesOf(service).walk(nil, op, nil, v)
 }
 
-func (sr *serviceRules) walk(op string, at []string, v any) any {
+// normalize applies the session's service rules with its labels.
+func (s *Session) normalize(op string, v any) any {
+	return rulesOf(s.service).walk(s.labels, op, nil, v)
+}
+
+func (sr *serviceRules) walk(l labels, op string, at []string, v any) any {
 	switch x := v.(type) {
 	case time.Time:
 		return "<timestamp>"
 	case map[string]any:
 		for k, child := range x {
 			p := slices.Concat(at, []string{k})
-			x[k] = sr.apply(op, p, sr.walk(op, p, child))
+			x[k] = sr.apply(l, op, p, sr.walk(l, op, p, child))
 		}
 
 		if sr != nil && sr.sets != "" {
@@ -217,7 +259,7 @@ func (sr *serviceRules) walk(op string, at []string, v any) any {
 		return x
 	case []any:
 		for i, child := range x {
-			x[i] = sr.walk(op, at, child)
+			x[i] = sr.walk(l, op, at, child)
 		}
 
 		return x
@@ -227,7 +269,7 @@ func (sr *serviceRules) walk(op string, at []string, v any) any {
 }
 
 // apply runs the first rule whose paths match at.
-func (sr *serviceRules) apply(op string, at []string, v any) any {
+func (sr *serviceRules) apply(l labels, op string, at []string, v any) any {
 	if sr == nil {
 		return v
 	}
@@ -237,21 +279,39 @@ func (sr *serviceRules) apply(op string, at []string, v any) any {
 			continue
 		}
 
-		for _, p := range r.paths {
-			if matchPath(strings.Split(p, "."), at) {
-				return r.apply(v)
-			}
-		}
-
-		for _, m := range r.members {
-			if matchPath(strings.Split(m, "."), at) ||
-				matchPath(strings.Split(resultPath(op)+"."+sr.wireName(op, m), "."), at) {
-				return r.apply(v)
-			}
+		if r.matches(sr, op, at) {
+			return r.run(l, v)
 		}
 	}
 
 	return v
+}
+
+// matches reports whether one of the rule's paths or members names at.
+func (r *rule) matches(sr *serviceRules, op string, at []string) bool {
+	for _, p := range r.paths {
+		if matchPath(strings.Split(p, "."), at) {
+			return true
+		}
+	}
+
+	for _, m := range r.members {
+		if matchPath(strings.Split(m, "."), at) ||
+			matchPath(strings.Split(resultPath(op)+"."+sr.wireName(op, m), "."), at) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// run rewrites v with the rule's labelled function when it has one.
+func (r *rule) run(l labels, v any) any {
+	if r.labelled != nil {
+		return r.labelled(l, v)
+	}
+
+	return r.apply(v)
 }
 
 // matchPath reports whether the segments of a pattern match a path.
@@ -300,12 +360,12 @@ func sortSet(m map[string]any) {
 	}
 }
 
-// normalizeMessage applies the service's message rewrite.
-func normalizeMessage(service, msg string) string {
+// normalizeMessage applies the service's message rewrite with labels l.
+func normalizeMessage(service string, l labels, msg string) string {
 	sr := rulesOf(service)
 	if sr == nil || sr.message == nil {
 		return msg
 	}
 
-	return sr.message(msg)
+	return sr.message(l, msg)
 }

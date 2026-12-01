@@ -61,7 +61,7 @@ func (sd *side) kms() *kms.Client {
 // a whole region holds (ListKeys, ListAliases) runs in a region of its own,
 // since the other cases run concurrently in region.
 func kmsCorpus(corpusOptions) *corpus {
-	c := &corpus{service: serviceKMS}
+	c := &corpus{}
 	c.cases = append(c.cases, kmsKeyCases()...)
 	c.cases = append(c.cases, kmsAliasCases()...)
 	c.cases = append(c.cases, kmsTagCases()...)
@@ -160,6 +160,16 @@ func specKey(spec types.KeySpec, usage types.KeyUsageType) *kms.CreateKeyInput {
 	return &kms.CreateKeyInput{KeySpec: spec, KeyUsage: usage}
 }
 
+// second is in with the Description of a case's second key, so an answer
+// that names the other of a case's two keys differs in its description as
+// well as its label.
+func second(in *kms.CreateKeyInput) *kms.CreateKeyInput {
+	out := *in
+	out.Description = aws.String("the case's second key")
+
+	return &out
+}
+
 func describeKey(ctx context.Context, s *Session, id string) {
 	_, _ = call(ctx, s, opDescribeKey, &kms.DescribeKeyInput{KeyId: aws.String(id)}, s.side.kms().DescribeKey)
 }
@@ -201,46 +211,67 @@ const (
 var kmsKeyID = regexp.MustCompile(
 	`\b(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mrk-[0-9a-f]{32})\b`)
 
-// keyIDs replaces every key id in a string, as a member, an ARN or a list of
-// them, and leaves the rest of the string compared; noKey, the id no side
-// holds, is kept.
-func keyIDs(v any) any {
+// keyIDs writes every key id in a string, as a member, an ARN or a list of
+// them, as kmsMessage does, and leaves the rest of the string compared.
+func keyIDs(l labels, v any) any {
 	s, ok := v.(string)
 	if !ok {
 		return v
 	}
 
-	return kmsMessage(s)
+	return kmsMessage(l, s)
 }
 
-// kmsMessage replaces every key id in an error message, as keyIDs does in a
-// member.
-func kmsMessage(msg string) string {
+// kmsMessage writes every key id in a string as the label of the CreateKey
+// call of the case that answered it, "<key@#N>" (mrk-<key@#N> for a
+// multi-Region key), and any other key id as normalized; noKey, the id no
+// side holds, is kept.
+func kmsMessage(l labels, msg string) string {
 	return kmsKeyID.ReplaceAllStringFunc(msg, func(id string) string {
-		if id == noKey {
-			return id
-		}
+		label, ok := l[id]
 
-		return normalized
+		switch {
+		case id == noKey:
+			return id
+		case !ok:
+			return normalized
+		case strings.HasPrefix(id, mrkPrefix):
+			return mrkPrefix + label
+		default:
+			return label
+		}
 	})
 }
 
+// mrkPrefix starts a multi-Region key's id.
+const mrkPrefix = "mrk-"
+
+// kmsCreated names the key a CreateKey answered, labelled "key".
+func kmsCreated(op string, out any) (id, noun string) {
+	created, ok := out.(*kms.CreateKeyOutput)
+	if op != opCreateKey || !ok || created == nil || created.KeyMetadata == nil {
+		return "", ""
+	}
+
+	return aws.ToString(created.KeyMetadata.KeyId), "key"
+}
+
 // kmsRules is KMS's normalization (normalize.go). Every body is JSON, so a
-// member's wire path is its decoded path.
+// member's wire path is its decoded path. The first rule that matches a path
+// applies.
 var kmsRules = &serviceRules{
 	fields: []rule{
 		{paths: []string{"**.*Date"}, apply: replace, why: whyKMSDate},
 		{
-			paths: []string{
-				"CiphertextBlob", "Signature", "Mac", "PublicKey", "PrivateKeyCiphertextBlob", "PrivateKeyPlaintext",
-			},
-			apply: replace, why: whyKMSRandom,
+			ops:   []string{opGenDataKey, opGenRandom},
+			paths: []string{"Plaintext"}, apply: byteCount,
+			why: "a random data key or random bytes, compared by length; Decrypt's plaintext is compared",
 		},
 		{
-			ops:   []string{opGenDataKey, "GenerateDataKeyPair", opGenRandom},
-			paths: []string{"Plaintext"}, apply: replace,
-			why: "a random data key or random bytes; Decrypt's plaintext is compared",
+			ops: []string{opGenerateMac}, paths: []string{"Mac"}, apply: byteCount,
+			why: "a MAC of a random key, compared by length",
 		},
+		{paths: []string{"CiphertextBlob", "Signature", "Mac"}, apply: replace, why: whyKMSRandom},
 		{
 			paths: []string{"**.CurrentKeyMaterialId", "**.KeyMaterialId"}, apply: replace,
 			why: "a digest of the key's random material",
@@ -252,9 +283,10 @@ var kmsRules = &serviceRules{
 				"spacing and member order, and AWS documents neither",
 		},
 		{
-			paths: []string{"**"}, apply: keyIDs,
+			paths: []string{"**"}, labelled: keyIDs,
 			why: "a key id is a random UUID chosen at CreateKey, mrk- and 32 hex digits for a multi-Region key; " +
-				"it is replaced wherever it appears, and the rest of an ARN or string is compared",
+				"wherever it appears it is written as the CreateKey call of the case that answered it, <key@#N>, " +
+				"so two keys of a case are told apart, and the rest of an ARN or string is compared",
 		},
 	},
 	headers: []header{
@@ -262,5 +294,6 @@ var kmsRules = &serviceRules{
 		requestIDHeader,
 	},
 	message:    kmsMessage,
-	messageWhy: "a key id is replaced; the rest of the message is compared",
+	messageWhy: "a key id is written as its CreateKey call's label; the rest of the message is compared",
+	created:    kmsCreated,
 }

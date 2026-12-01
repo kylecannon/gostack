@@ -89,7 +89,7 @@ func (sd *side) sns() *sns.Client {
 // ListPlatformApplications, GetSMSAttributes) runs in a region of its own,
 // since the other cases run concurrently in region.
 func snsCorpus(corpusOptions) *corpus {
-	c := &corpus{service: serviceSNS}
+	c := &corpus{}
 	c.cases = append(c.cases, snsTopicCases()...)
 	c.cases = append(c.cases, snsSubscriptionCases()...)
 	c.cases = append(c.cases, snsPublishCases()...)
@@ -347,4 +347,6 @@ var snsARNTail = regexp.MustCompile(
 // snsMessage replaces the random tail of each subscription or endpoint ARN an
 // error message names ("Endpoint <arn> already exists ..."), as the ARN rules
 // do in a member; the rest of the message is compared.
-func snsMessage(msg string) string { return snsARNTail.ReplaceAllString(msg, "${1}"+normalized) }
+func snsMessage(_ labels, msg string) string {
+	return snsARNTail.ReplaceAllString(msg, "${1}"+normalized)
+}

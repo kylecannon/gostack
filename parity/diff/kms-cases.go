@@ -210,7 +210,7 @@ func aliasCase() *Case {
 	alias := aliasName(name, "")
 
 	return keyCase(name, nil, func(ctx context.Context, s *Session, id string) {
-		other := createKey(ctx, s, &kms.CreateKeyInput{})
+		other := createKey(ctx, s, second(&kms.CreateKeyInput{}))
 		update := func(target string) {
 			_, _ = call(ctx, s, "UpdateAlias",
 				&kms.UpdateAliasInput{AliasName: aws.String(alias), TargetKeyId: aws.String(target)}, s.side.kms().UpdateAlias)
