@@ -234,7 +234,7 @@ func dataKeyCase() *Case {
 		_, _ = call(ctx, s, "GenerateDataKeyWithoutPlaintext",
 			&kms.GenerateDataKeyWithoutPlaintextInput{KeyId: aws.String(id), KeySpec: types.DataKeySpecAes256},
 			s.side.kms().GenerateDataKeyWithoutPlaintext)
-		reEncrypt(ctx, s, blob, id)
+		reEncrypt(ctx, s, blob, id, id)
 		_, _ = call(ctx, s, opGenRandom, &kms.GenerateRandomInput{NumberOfBytes: aws.Int32(sha256.Size)},
 			s.side.kms().GenerateRandom)
 		_, _ = call(ctx, s, opGenRandom, &kms.GenerateRandomInput{NumberOfBytes: aws.Int32(0)},
@@ -242,9 +242,12 @@ func dataKeyCase() *Case {
 	})
 }
 
-func reEncrypt(ctx context.Context, s *Session, blob []byte, dest string) []byte {
-	out, _ := call(ctx, s, opReEncrypt,
-		&kms.ReEncryptInput{CiphertextBlob: blob, DestinationKeyId: aws.String(dest)}, s.side.kms().ReEncrypt)
+// reEncrypt moves blob from source to dest. It names SourceKeyId, which
+// LocalStack needs for a symmetric blob (it answers 500 without one).
+func reEncrypt(ctx context.Context, s *Session, blob []byte, source, dest string) []byte {
+	out, _ := call(ctx, s, opReEncrypt, &kms.ReEncryptInput{
+		CiphertextBlob: blob, SourceKeyId: aws.String(source), DestinationKeyId: aws.String(dest),
+	}, s.side.kms().ReEncrypt)
 	if out == nil {
 		return nil
 	}
@@ -258,16 +261,17 @@ func reEncryptCase() *Case {
 		dest := createKey(ctx, s, &kms.CreateKeyInput{})
 		blob := encrypt(ctx, s, plain(id))
 
-		moved := reEncrypt(ctx, s, blob, dest)
+		moved := reEncrypt(ctx, s, blob, id, dest)
 		decrypt(ctx, s, &kms.DecryptInput{CiphertextBlob: moved})
 		decrypt(ctx, s, &kms.DecryptInput{CiphertextBlob: moved, KeyId: aws.String(id)})
-		reEncrypt(ctx, s, blob, noKey)
+		reEncrypt(ctx, s, blob, id, noKey)
+		reEncrypt(ctx, s, blob, dest, dest)
 		_, _ = call(ctx, s, opReEncrypt, &kms.ReEncryptInput{
-			CiphertextBlob: blob, DestinationKeyId: aws.String(dest), SourceKeyId: aws.String(dest),
+			CiphertextBlob: blob, SourceKeyId: aws.String(id), DestinationKeyId: aws.String(dest),
+			DestinationEncryptionContext: map[string]string{"a": "1"},
 		}, s.side.kms().ReEncrypt)
 		_, _ = call(ctx, s, opReEncrypt, &kms.ReEncryptInput{
 			CiphertextBlob: blob, DestinationKeyId: aws.String(dest),
-			DestinationEncryptionContext: map[string]string{"a": "1"},
 		}, s.side.kms().ReEncrypt)
 	})
 }

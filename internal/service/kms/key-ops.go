@@ -7,6 +7,7 @@ import (
 
 	api "github.com/kylecannon/gostack/internal/api/kms"
 	"github.com/kylecannon/gostack/internal/protocol"
+	"github.com/kylecannon/gostack/internal/protocol/constraint"
 )
 
 const (
@@ -172,7 +173,17 @@ func (p *Provider) UpdateKeyDescription(
 		return nil, err
 	}
 
-	err = k.update(allowManage, func() { k.description = deref(in.Description) })
+	// LocalStack stores a missing Description as None, which DescribeKey then
+	// leaves out; the model requires the member, so it is refused.
+	if in.Description == nil {
+		var r constraint.Report
+
+		r.Null(nil, "description")
+
+		return nil, validation(r.Message())
+	}
+
+	err = k.update(allowManage, func() { k.description = *in.Description })
 	if err != nil {
 		return nil, err
 	}

@@ -260,7 +260,8 @@ func aliasFormsCase() *Case {
 			_, _ = call(ctx, s, "EnableKey", &kms.EnableKeyInput{KeyId: aws.String(ref)}, s.side.kms().EnableKey)
 			_, _ = call(ctx, s, "ListResourceTags", &kms.ListResourceTagsInput{KeyId: aws.String(ref)},
 				s.side.kms().ListResourceTags)
-			_, _ = call(ctx, s, "GetKeyPolicy", &kms.GetKeyPolicyInput{KeyId: aws.String(ref)},
+			_, _ = call(ctx, s, "GetKeyPolicy",
+				&kms.GetKeyPolicyInput{KeyId: aws.String(ref), PolicyName: aws.String("default")},
 				s.side.kms().GetKeyPolicy)
 		}
 
