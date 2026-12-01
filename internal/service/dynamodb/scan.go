@@ -67,8 +67,10 @@ func (p *Provider) Scan(ctx context.Context, in *api.ScanInput) (*api.ScanOutput
 func (r *reader) scanChecks(in *api.ScanInput) error {
 	hasExpr := in.FilterExpression != nil || in.ProjectionExpression != nil
 
+	// Values need a filter that is not empty: the image answers an empty one
+	// with values as "FilterExpression is null", names as usable (SQ-248 r7).
 	x, err := newExprs(r.from, in.ExpressionAttributeNames, in.ExpressionAttributeValues, hasExpr,
-		in.FilterExpression != nil, "FilterExpression is null")
+		in.FilterExpression != nil && *in.FilterExpression != "", "FilterExpression is null")
 	if err != nil {
 		return err
 	}

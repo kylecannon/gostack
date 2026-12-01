@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/expression"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/value"
 	"github.com/stretchr/testify/require"
@@ -152,4 +153,17 @@ func Test_ApplyStored_ReadDecides(t *testing.T) {
 	got, err = expression.ApplyStored(key, "", none)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"pk":{"S":"k"}}`, updateJSON(t, got))
+}
+
+// Test_values_emptySetNamed: an empty number set among the values is named as
+// one, as DynamoDB Local names it, not as a value with no member: the copy
+// Validate checks keeps it empty (SQ-248 r7).
+func Test_values_emptySetNamed(t *testing.T) {
+	t.Parallel()
+
+	subs := expression.Substitutions{Values: map[string]api.AttributeValue{":v": {NS: []string{}}}}
+
+	_, err := expression.ParseUpdate("ADD nums :v", subs, nil)
+	require.EqualError(t, err, "ValidationException: ExpressionAttributeValues contains invalid value: "+
+		"One or more parameter values were invalid: An number set  may not be empty for key :v")
 }

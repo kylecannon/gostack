@@ -126,8 +126,10 @@ func deepCopy(v *api.AttributeValue, level int) api.AttributeValue {
 		c.N = &n
 	}
 
+	// Clone keeps an empty set empty, not absent, so Validate names it as the
+	// empty number set it is (SQ-248 r7).
 	if v.NS != nil {
-		c.NS = append([]string(nil), v.NS...)
+		c.NS = slices.Clone(v.NS)
 	}
 
 	if v.M != nil {
