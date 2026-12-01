@@ -322,7 +322,7 @@ parity/                      runner Dockerfile, pytest_gostack.py, exclusions/, 
 bench/                       system workloads (Go + aws-sdk-go-v2), results/*.json
 docker/                      Dockerfile (full), Dockerfile.slim
 docs/                        architecture.md, standards.md, parity.md and features.md (generated), compat.md (env vars)
-.github/workflows/           ci.yml, parity.yml, fuzz.yml, bench.yml, bench-system.yml, release.yml
+.github/workflows/           ci.yml, parity.yml, fuzz.yml, bench.yml, bench-system.yml, bench-system-pr.yml, release.yml
 AGENTS.md, CLAUDE.md, Makefile, .golangci.yml, .agentic-quality
 ```
 

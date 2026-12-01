@@ -8,11 +8,11 @@ paths:
   - "scripts/**"
   - "tools/**"
   - "/.golangci.yml"
-verified-at: 9be0193ff77376a561fc2d999ef02c5ccb01c1df
+verified-at: a052501367d4945c9942fa15ef9f16405779b780
 ---
 # Build, images and CI
 The Makefile that pins and runs the Go toolchain, the two container images, the CI workflows, helper scripts and the separate golangci-lint module.
-- Entry points: `Makefile`, `docker/Dockerfile` (full image), `docker/Dockerfile.slim`, `.github/workflows/{ci,parity,bench,bench-system,fuzz,release}.yml`, `scripts/go-packages.sh`, `scripts/writeback-fault.sh`, `tools/go.mod`, `.golangci.yml`.
+- Entry points: `Makefile`, `docker/Dockerfile` (full image), `docker/Dockerfile.slim`, `.github/workflows/{ci,parity,bench,bench-system,bench-system-pr,fuzz,release}.yml`, `scripts/go-packages.sh`, `scripts/writeback-fault.sh`, `tools/go.mod`, `.golangci.yml`.
 - How it works:
   - The Makefile reads the toolchain from `go.mod` and exports `GOTOOLCHAIN`. It refuses to run when `go.mod` pins none. Lint runs as `go tool -modfile=tools/go.mod golangci-lint`.
   - `ci.yml` jobs:

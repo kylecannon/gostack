@@ -2,7 +2,7 @@
 paths:
   - "bench/**"
   - "docs/benchmarks.md"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: a052501367d4945c9942fa15ef9f16405779b780
 ---
 # Benchmarks
 The system benchmark (container workloads against gostack, gostack-slim and LocalStack), the CI regression gate, the committed results, and the generated `docs/benchmarks.md`.
@@ -16,7 +16,7 @@ The system benchmark (container workloads against gostack, gostack-slim and Loca
     - `make bench-ab` interleaves base and head runs.
     - `bench join` merges the shard outputs.
     - `benchstat` feeds `bench gate`, with tier limits from `headline.yaml` and accepted regressions from `accepted.yaml`.
-- Touches: Docker; the LocalStack image the parity card uses; `docs/benchmarks.md`; `docs/standards.md` (Benchmarks, Gate tiers); `.github/workflows/bench.yml` and `bench-system.yml`.
+- Touches: Docker; the LocalStack image the parity card uses; `docs/benchmarks.md`; `docs/standards.md` (Benchmarks, Gate tiers); `.github/workflows/bench.yml`, `bench-system.yml` (scheduled and manual) and `bench-system-pr.yml` (the pull request gate).
 - Watch out:
   - A `headline.yaml` entry that matches no row of its package fails the gate.
   - `bench-ab` and `bench-select` run `bench-build` with `-C <tree>`, so each tree builds with its own pinned toolchain.

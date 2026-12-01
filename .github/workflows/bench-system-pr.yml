@@ -1,0 +1,156 @@
+name: bench-system-pr
+
+# The system bench's pull request gate (docs/standards.md, "Benchmarks";
+# bench/doc.go). The scheduled and manual runs are bench-system.yml.
+#
+# A pull request builds the base and the head image on the same runner, runs the
+# quick profile for gostack alone against both in one `bench run -base-image`,
+# which alternates the two images in every repeated measurement, and compares
+# the two results with `bench compare`, which fails the job when a gostack cell
+# regressed with non-overlapping runs and bench/accepted.yaml does not hold it.
+# The limits depend on the cell's tier (bench/headline.yaml, built into
+# `bench compare`); docs/standards.md, "Gate tiers", states them. Both result
+# files are uploaded and the comparison goes to the step summary. The
+# checkout the comparison runs in has its full history, because the
+# accepted list asks git whether the base and the head hold an entry's commit.
+#
+# The job starts on every pull request, so main's branch protection can require
+# it. Its first step reads the pull request's files and skips the rest when no
+# measured path changed; the job then passes. A failure of that step fails the
+# job, so it never reads as a skip.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# GitHub runs a bare bash step with -e only. Naming the shell adds -o pipefail,
+# so a failing command on the left of a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pull-request:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The paths the bench measures: product code, the embedded OpenAPI file,
+      # the images and their recipe, the bench and the module. A renamed file
+      # counts under its old path too. A listing shorter than the pull request's
+      # file count (the API stops at 3000) runs the bench rather than skip it.
+      - name: Decide whether the bench runs
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
+        run: |
+          # One line per file: its path, then its old path when renamed.
+          rows=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+            --jq '.[] | [.filename, (.previous_filename // "")] | @tsv')
+          listed=$(grep -c . <<< "$rows" || true)
+          paths=$(tr '\t' '\n' <<< "$rows")
+          if [ "$listed" -lt "$CHANGED" ] \
+            || grep -qE '^(internal|cmd|api|docker|bench)/|^(go\.mod|go\.sum|Makefile|\.dockerignore)$' <<< "$paths"; then
+            echo "bench=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "bench=false" >> "$GITHUB_OUTPUT"
+            echo "no measured path changed; the bench did not run" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.files.outputs.bench == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          fetch-depth: 0
+      - uses: actions/checkout@v7
+        if: steps.files.outputs.bench == 'true'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: actions/setup-go@v7
+        if: steps.files.outputs.bench == 'true'
+        with:
+          go-version-file: head/go.mod
+          cache: true
+          cache-dependency-path: |
+            head/go.sum
+            base/go.sum
+      # Main has no image until the pull request that adds docker/Dockerfile
+      # merges. A base without one leaves nothing to measure, so the job says so
+      # in the summary and skips the steps below, which keeps it green.
+      - name: Check that the base has an image
+        id: base
+        if: steps.files.outputs.bench == 'true'
+        run: |
+          if [ -f base/docker/Dockerfile ]; then
+            echo "image=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=false" >> "$GITHUB_OUTPUT"
+            echo "base has no image to measure; nothing to compare" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # The head's Makefile and Dockerfile logic builds both trees, so a base
+      # that predates a Make target is still measured.
+      - name: Build the base image
+        if: steps.base.outputs.image == 'true'
+        working-directory: base
+        run: make -f ../head/Makefile image IMAGE=gostack:base
+      - name: Build the head image
+        if: steps.base.outputs.image == 'true'
+        working-directory: head
+        run: make image IMAGE=gostack:head
+      # One run measures both images with the head's load generator. It alternates
+      # them in every repeated measurement (base head, head base, ...), and the
+      # round count runs on from one cell to the next, so which side goes first
+      # alternates across cells too. A runner that slows down or speeds up during
+      # the job moves both sides alike.
+      # The base's result goes under base/ and the head's under head/. Each cell
+      # runs five times a side, not the default three: compare fails a metric
+      # whose ranges do not overlap, which three runs a side of pure noise do
+      # once in C(6,3) = 20 orderings and five once in C(10,5) = 252. The time to
+      # the first signed SNS publish is not judged by ranges: a key generation
+      # spreads too widely for them. It keeps its own runs, -first-use-runs (30
+      # a side, not -reps), and fails on a rank-sum test of them (bench/doc.go,
+      # "The gate").
+      - name: Measure the base and the head
+        if: steps.base.outputs.image == 'true'
+        working-directory: head
+        run: |
+          go run ./bench run -profile quick -targets gostack -reps 5 \
+            -base-image gostack:base -base-commit "$BASE_SHA" -base-out "$RUNNER_TEMP/base" \
+            -gostack-image gostack:head -commit "$HEAD_SHA" -out "$RUNNER_TEMP/head"
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Compare
+        if: steps.base.outputs.image == 'true'
+        working-directory: head
+        run: |
+          base=$(ls "$RUNNER_TEMP"/base/*.json)
+          head=$(ls "$RUNNER_TEMP"/head/*.json)
+          status=0
+          # The base's headline list as well as the head's, so a pull request
+          # cannot loosen its own gate by dropping a cell. The base has no such
+          # file until the pull request that adds it has merged.
+          headline=()
+          if [ -f "$GITHUB_WORKSPACE/base/bench/headline.yaml" ]; then
+            headline=(-base-headline "$GITHUB_WORKSPACE/base/bench/headline.yaml")
+          fi
+          go run ./bench compare -accepted bench/accepted.yaml "${headline[@]}" -base "$base" -head "$head" 2>&1 \
+            | tee "$RUNNER_TEMP/compare.md" || status=$?
+          cat "$RUNNER_TEMP/compare.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.base.outputs.image == 'true'
+        with:
+          name: bench-system-pull-request
+          path: |
+            ${{ runner.temp }}/base/*.json
+            ${{ runner.temp }}/head/*.json
+            ${{ runner.temp }}/compare.md
+
