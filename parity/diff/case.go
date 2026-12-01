@@ -227,24 +227,33 @@ func (s *Session) wire(op string, got *capture) *wireAnswer {
 	}
 
 	if m, ok := body.(map[string]any); ok {
-		for _, k := range []string{"message", "Message"} {
-			if msg, ok := m[k].(string); ok {
-				m[k] = normalizeMessage(s.service, msg)
-			}
-		}
-
-		if e, ok := lookup(m, xmlErrorPath); ok {
-			if em, ok := e.(map[string]any); ok {
-				if msg, ok := em["Message"].(string); ok {
-					em["Message"] = normalizeMessage(s.service, msg)
-				}
-			}
-		}
+		normalizeMessages(s.service, m)
 	}
 
 	w.Body = normalize(s.service, op, body)
 
 	return w
+}
+
+// normalizeMessages normalizes the message members of an error body: at the
+// top of a JSON body, and under ErrorResponse.Error in a query protocol XML
+// body.
+func normalizeMessages(service string, m map[string]any) {
+	holders := []map[string]any{m}
+
+	if e, ok := lookup(m, xmlErrorPath); ok {
+		if em, ok := e.(map[string]any); ok {
+			holders = append(holders, em)
+		}
+	}
+
+	for _, h := range holders {
+		for _, k := range []string{"message", "Message"} {
+			if msg, ok := h[k].(string); ok {
+				h[k] = normalizeMessage(service, msg)
+			}
+		}
+	}
 }
 
 // xmlErrorPath is where a query protocol error body holds its Code and

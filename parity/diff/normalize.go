@@ -104,11 +104,11 @@ var rulesByService = map[string]*serviceRules{
 				why: "a random id per request, in the XML body",
 			},
 			{
-				ops: []string{"Publish", "PublishBatch"}, paths: []string{"**.MessageId"}, apply: replace,
+				ops: []string{opPublish, opPublishBatch}, paths: []string{"**.MessageId"}, apply: replace,
 				why: "a random UUID per message",
 			},
 			{
-				ops: []string{"Publish", "PublishBatch"}, paths: []string{"**.SequenceNumber"}, apply: replace,
+				ops: []string{opPublish, opPublishBatch}, paths: []string{"**.SequenceNumber"}, apply: replace,
 				why: "a per-process counter that concurrent cases draw from in any order",
 			},
 			{

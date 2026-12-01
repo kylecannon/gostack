@@ -29,14 +29,16 @@ func Test_xmlTree(t *testing.T) {
 	got, err := xmlTree([]byte(body))
 	require.NoError(t, err)
 
+	const member, arn = "member", "TopicArn"
+
 	want := map[string]any{"GetTopicAttributesResponse": map[string]any{
 		"@xmlns": snsNS,
 		"GetTopicAttributesResult": map[string]any{
 			"Attributes": map[string]any{"a": "", "b": "2"},
-			"Topics": map[string]any{"member": []any{
-				map[string]any{"TopicArn": "x"}, map[string]any{"TopicArn": "y"},
+			"Topics": map[string]any{member: []any{
+				map[string]any{arn: "x"}, map[string]any{arn: "y"},
 			}},
-			"One":   map[string]any{"member": map[string]any{"TopicArn": "z"}},
+			"One":   map[string]any{member: map[string]any{arn: "z"}},
 			"Empty": "",
 		},
 		"ResponseMetadata": map[string]any{"RequestId": "r1"},
@@ -106,13 +108,15 @@ func Test_wireSNS(t *testing.T) {
 	}
 	const topic = "arn:aws:sns:us-east-1:000000000000:t"
 
-	subA := snsAnswer(t, "Subscribe", http.StatusOK, headers("r"), sub(topic+":11111111-2222"))
-	assert.Empty(t, diffPaths(subA, snsAnswer(t, "Subscribe", http.StatusOK, headers("r"), sub(topic+":33333333-4444")), "", nil))
-	assert.NotEmpty(t, diffPaths(subA, snsAnswer(t, "Subscribe", http.StatusOK, headers("r"), sub(topic+"2:11111111-2222")), "", nil),
+	subscribed := func(arn string) any {
+		return snsAnswer(t, "Subscribe", http.StatusOK, headers("r"), sub(arn))
+	}
+
+	subA := subscribed(topic + ":11111111-2222")
+	assert.Empty(t, diffPaths(subA, subscribed(topic+":33333333-4444"), "", nil))
+	assert.NotEmpty(t, diffPaths(subA, subscribed(topic+"2:11111111-2222"), "", nil),
 		"the topic part of a subscription ARN is compared")
-	assert.NotEmpty(t, diffPaths(
-		snsAnswer(t, "Subscribe", http.StatusOK, headers("r"), sub("pending confirmation")),
-		snsAnswer(t, "Subscribe", http.StatusOK, headers("r"), sub("PendingConfirmation")), "", nil))
+	assert.NotEmpty(t, diffPaths(subscribed("pending confirmation"), subscribed("PendingConfirmation"), "", nil))
 }
 
 // Test_knownXML checks that a member entry and a pattern entry read a query

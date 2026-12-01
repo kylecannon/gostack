@@ -18,6 +18,40 @@ const (
 	account = "000000000000"
 )
 
+// Operation, attribute and protocol names the cases send more than once.
+const (
+	opPublish         = "Publish"
+	opPublishBatch    = "PublishBatch"
+	attrDisplayName   = "DisplayName"
+	attrFifoTopic     = "FifoTopic"
+	attrContentDedup  = "ContentBasedDeduplication"
+	attrRawDelivery   = "RawMessageDelivery"
+	attrFilterPolicy  = "FilterPolicy"
+	attrFilterScope   = "FilterPolicyScope"
+	attrRedrivePolicy = "RedrivePolicy"
+	attrCredential    = "PlatformCredential"
+	attrSMSType       = "DefaultSMSType"
+	attrUnknown       = "Nope"
+	valTrue           = "true"
+	valFalse          = "false"
+	protoSQS          = "sqs"
+)
+
+// AWS's documented limits, which the cases probe at and one past.
+const (
+	topicNameMax    = 256
+	tagKeyMax       = 128
+	tagValueMax     = 256
+	tagsMax         = 50
+	subjectMax      = 100
+	messageMax      = 256 * 1024
+	attrNameMax     = 256
+	messageAttrsMax = 10
+	batchIDMax      = 80
+	batchEntriesMax = 10
+	fifoIDMax       = 128
+)
+
 // snsCorpus is SNS's corpus: hand-written cases only. A case that lists
 // what a whole region holds (ListTopics, ListSubscriptions,
 // ListPlatformApplications, GetSMSAttributes) runs in a region of its own,
@@ -103,7 +137,7 @@ func setTopicAttribute(ctx context.Context, s *Session, arn, name string, value 
 // suffix through fifo), teardown deletes it.
 func topicCase(name string, attrs map[string]string, body func(ctx context.Context, s *Session, arn string)) *Case {
 	topic := snsName(name)
-	if attrs["FifoTopic"] == "true" {
+	if attrs[attrFifoTopic] == valTrue {
 		topic += ".fifo"
 	}
 
@@ -151,4 +185,67 @@ func tags(n int) []types.Tag {
 	}
 
 	return out
+}
+
+func tagResource(ctx context.Context, s *Session, arn string, ts []types.Tag) {
+	_, _ = call(ctx, s, "TagResource", &sns.TagResourceInput{ResourceArn: aws.String(arn), Tags: ts},
+		s.side.sns.TagResource)
+}
+
+func listTags(ctx context.Context, s *Session, arn string) {
+	_, _ = call(ctx, s, "ListTagsForResource", &sns.ListTagsForResourceInput{ResourceArn: aws.String(arn)},
+		s.side.sns.ListTagsForResource)
+}
+
+func untagResource(ctx context.Context, s *Session, arn string, keys ...string) {
+	_, _ = call(ctx, s, "UntagResource", &sns.UntagResourceInput{ResourceArn: aws.String(arn), TagKeys: keys},
+		s.side.sns.UntagResource)
+}
+
+func subscriptionAttributes(ctx context.Context, s *Session, arn *string) {
+	_, _ = call(ctx, s, "GetSubscriptionAttributes", &sns.GetSubscriptionAttributesInput{SubscriptionArn: arn},
+		s.side.sns.GetSubscriptionAttributes)
+}
+
+func setSubscriptionAttribute(ctx context.Context, s *Session, arn, name string, value *string) {
+	_, _ = call(ctx, s, "SetSubscriptionAttributes", &sns.SetSubscriptionAttributesInput{
+		SubscriptionArn: aws.String(arn), AttributeName: aws.String(name), AttributeValue: value,
+	}, s.side.sns.SetSubscriptionAttributes)
+}
+
+func unsubscribe(ctx context.Context, s *Session, arn *string) {
+	_, _ = call(ctx, s, "Unsubscribe", &sns.UnsubscribeInput{SubscriptionArn: arn}, s.side.sns.Unsubscribe)
+}
+
+func subscriptionsByTopic(ctx context.Context, s *Session, arn string) {
+	_, _ = call(ctx, s, "ListSubscriptionsByTopic", &sns.ListSubscriptionsByTopicInput{TopicArn: aws.String(arn)},
+		s.side.sns.ListSubscriptionsByTopic)
+}
+
+func confirm(ctx context.Context, s *Session, arn string, token *string) {
+	_, _ = call(ctx, s, "ConfirmSubscription", &sns.ConfirmSubscriptionInput{TopicArn: aws.String(arn), Token: token},
+		s.side.sns.ConfirmSubscription)
+}
+
+func publish(ctx context.Context, s *Session, in *sns.PublishInput) {
+	_, _ = call(ctx, s, opPublish, in, s.side.sns.Publish)
+}
+
+// message is a Publish to arn of a one-letter message, with opts applied.
+func message(arn string, opts ...func(*sns.PublishInput)) *sns.PublishInput {
+	in := &sns.PublishInput{TopicArn: aws.String(arn), Message: aws.String("m")}
+	for _, o := range opts {
+		o(in)
+	}
+
+	return in
+}
+
+func publishBatch(ctx context.Context, s *Session, arn string, entries ...types.PublishBatchRequestEntry) {
+	_, _ = call(ctx, s, opPublishBatch,
+		&sns.PublishBatchInput{TopicArn: aws.String(arn), PublishBatchRequestEntries: entries}, s.side.sns.PublishBatch)
+}
+
+func entry(id, msg string) types.PublishBatchRequestEntry {
+	return types.PublishBatchRequestEntry{Id: aws.String(id), Message: aws.String(msg)}
 }

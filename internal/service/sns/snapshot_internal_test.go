@@ -521,3 +521,30 @@ func Test_restore_keeps_every_value(t *testing.T) {
 	require.NoError(t, p.Restore(&file))
 	assert.Equal(t, want, p.save())
 }
+
+// taggedBeforeNoValue is a snapshot in the format written before a tag could
+// be stored without a value: a tag with a value and one with an empty value.
+const taggedBeforeNoValue = `{"v":1,"data":{"sequence":0,"states":[],"accounts":[{"account":"000000000000",` +
+	`"tags":[{"arn":"arn:aws:sns:us-east-1:000000000000:t","tags":[{"key":"k","value":"v"},` +
+	`{"key":"e","value":""}]}]}]}}`
+
+// Test_restore_of_a_snapshot_without_noValue checks that the noValue tag
+// field left the format compatible: a snapshot written before it restores
+// and saves to the same bytes, and a tag stored without a value saves the
+// field and restores to a tag that is still listed without one.
+func Test_restore_of_a_snapshot_without_noValue(t *testing.T) {
+	p := fuzzProvider()
+	require.NoError(t, p.Restore(strings.NewReader(taggedBeforeNoValue)))
+	saved := bytes.TrimSpace(snapshotOf(t, p))
+	assert.True(t, bytes.Equal([]byte(taggedBeforeNoValue), saved), "not saved byte for byte: %s", saved)
+
+	const arn = "arn:aws:sns:us-east-1:000000000000:t"
+
+	p.accounts.Get("000000000000", accountRegion).update(arn, []tag{{key: "bare", noValue: true}})
+	saved = snapshotOf(t, p)
+	assert.Contains(t, string(saved), `{"key":"bare","value":"","noValue":true}`)
+
+	again := fuzzProvider()
+	require.NoError(t, again.Restore(bytes.NewReader(saved)))
+	assert.Contains(t, again.accounts.Get("000000000000", accountRegion).list(arn), tag{key: "bare", noValue: true})
+}
