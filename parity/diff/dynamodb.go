@@ -345,8 +345,8 @@ var dynamodbRules = &serviceRules{
 	},
 	sets: "DynamoDB documents a set as unordered, and each server keeps its own order",
 	headers: []header{
-		{name: "Content-Type", why: "compared"},
-		{name: "X-Amzn-Requestid", normalize: true, why: "a random id per request"},
+		contentTypeHeader,
+		requestIDHeader,
 		{
 			name: "X-Amz-Crc32", normalize: true,
 			why: "the CRC32 of the body, which carries normalized values, so it cannot match across servers",

@@ -71,6 +71,13 @@ type header struct {
 	why       string
 }
 
+// The headers every service compares: its Content-Type as sent, and its
+// request id for presence only.
+var (
+	contentTypeHeader = header{name: "Content-Type", why: "compared"}
+	requestIDHeader   = header{name: "X-Amzn-Requestid", normalize: true, why: "a random id per request"}
+)
+
 // memberNextToken is the continuation member of a paged answer.
 const memberNextToken = "NextToken"
 

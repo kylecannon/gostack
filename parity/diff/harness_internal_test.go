@@ -229,6 +229,19 @@ func Test_execute(t *testing.T) {
 		assert.Positive(t, top, "a difference in the top-level error message")
 	})
 
+	t.Run("a KMS key id differs once its rule is dropped", func(t *testing.T) {
+		saved := kmsRules.fields
+		t.Cleanup(func() { kmsRules.fields = saved })
+
+		kmsRules.fields = slices.DeleteFunc(slices.Clone(saved), func(r rule) bool { return slices.Contains(r.paths, "**") })
+		v := runAgainst(t, serviceKMS, newServer(t, nil), newServer(t, nil), "kms/key/describe", 0)
+
+		require.NotEmpty(t, v.New)
+		assert.True(t, slices.ContainsFunc(v.New, func(d *Difference) bool {
+			return d.Op == opCreateKey && slices.Contains(d.Paths, ".Output.KeyMetadata.KeyId")
+		}), "two servers' key ids are told apart")
+	})
+
 	t.Run("two dead servers are a run error, not a match", func(t *testing.T) {
 		opts := testOptions(t, serviceDynamoDB, newServer(t, dead), newServer(t, dead), "legacy/expected", 0)
 

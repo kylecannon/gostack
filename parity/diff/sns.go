@@ -318,8 +318,8 @@ var snsRules = &serviceRules{
 				"json.dumps spacing and member order, and AWS documents neither"),
 	},
 	headers: []header{
-		{name: "Content-Type", why: "compared"},
-		{name: "X-Amzn-Requestid", normalize: true, why: "a random id per request"},
+		contentTypeHeader,
+		requestIDHeader,
 	},
 	wire: map[string]map[string]string{
 		"CheckIfPhoneNumberIsOptedOut": {"IsOptedOut": "isOptedOut"},
