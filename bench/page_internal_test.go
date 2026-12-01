@@ -100,7 +100,7 @@ func Test_page_lists_a_service_with_no_result_as_not_measured(t *testing.T) {
 	assert.Contains(t, empty, "No committed result has an agentic workload.")
 }
 
-func Test_page_headline_is_the_median_of_the_p50_ratios_with_the_cells_at_each_end(t *testing.T) {
+func Test_page_headline_is_the_median_of_the_p50_reductions_with_the_cells_at_each_end(t *testing.T) {
 	dir := t.TempDir()
 	// put is 0.5 of LocalStack's at every level and get is 1.0, so six ratios.
 	writeResult(t, dir, s3PageReport("2026-11-18", "10:00:00Z", "aaa1111", 1000, 2000))
@@ -177,7 +177,7 @@ func Test_page_takes_the_newest_result_of_a_service(t *testing.T) {
 	newest := s3PageReport("2026-11-18", "11:00:00Z", "aaa1111", 1000, 10_000)
 
 	// The ratio of put is 0.5, 0.25 and 0.1 respectively, and get is 1.0.
-	wantRatio := map[string]string{
+	wantReduction := map[string]string{
 		nameOlder:   "25.0% (6)",
 		nameSameDay: "37.5% (6)",
 		nameNewest:  "45.0% (6)",
@@ -203,7 +203,7 @@ func Test_page_takes_the_newest_result_of_a_service(t *testing.T) {
 
 			page := renderResults(t, dir)
 
-			assert.Contains(t, page, "| s3 | "+tt.want[:10]+" | "+wantRatio[tt.want]+" |")
+			assert.Contains(t, page, "| s3 | "+tt.want[:10]+" | "+wantReduction[tt.want]+" |")
 			assert.Contains(t, page, "Result [`"+tt.want+"`]")
 
 			for _, rep := range tt.give {
@@ -371,6 +371,7 @@ func Test_reductionText_is_the_percentage_gostack_is_faster(t *testing.T) {
 		{"faster", 0.012, "98.8%"},
 		{"half", 0.559, "44.1%"},
 		{"slower is negative", 3.226, "-222.6%"},
+		{"ten times slower", 10, "-900.0%"},
 		{"equal", 1.0, zeroReduction},
 		{"rounds to equal, never negative zero", 1.0004, zeroReduction},
 		{"rounds to a hundred, never zero latency", 0.0004, ">99.9%"},

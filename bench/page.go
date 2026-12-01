@@ -311,7 +311,7 @@ func (p pairedCell) ratios() []opRatio {
 
 	for _, op := range p.gostack.opNames() {
 		got, want := p.gostack.Ops[op], p.reference.Ops[op]
-		if got.Count == 0 || want.Count == 0 || got.P50us.Median <= 0 || want.P50us.Median <= 0 {
+		if got.Count == 0 || want.Count == 0 || !(got.P50us.Median > 0 && want.P50us.Median > 0) {
 			continue
 		}
 
@@ -416,7 +416,8 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 		"measurement: another host gives other numbers, and results taken on different hosts are not comparable "+
 		"with each other.\n\n", linkDir)
 	b.WriteString("A reduction is how much lower gostack's p50 latency is than LocalStack's, as a percentage of " +
-		"LocalStack's; a negative reduction means gostack is slower. gostack is the " +
+		"LocalStack's; a negative reduction means gostack is slower: " +
+		"-100.0% is twice LocalStack's p50 and -900.0% ten times. gostack is the " +
 		"full image; the slim image is in the full reports. Latency is the median over the runs of a cell, in " +
 		"milliseconds. A comparison is one operation of one cell with persistence off and no memory limit, timed " +
 		"on both targets.\n\n")
@@ -676,13 +677,13 @@ func opRow(b *strings.Builder, op string, p pairedCell) {
 		want = p.reference.Ops[op]
 	}
 
-	ratio := noValue
+	reduction := noValue
 	if want.Count > 0 && want.P50us.Median > 0 && got.P50us.Median > 0 {
-		ratio = reductionText(got.P50us.Median / want.P50us.Median)
+		reduction = reductionText(got.P50us.Median / want.P50us.Median)
 	}
 
 	fmt.Fprintf(b, "| %s | %d | %s | %s | %s | %s | %s |\n", op, p.gostack.Spec.Concurrency,
-		latency(got, got.P50us), latency(got, got.P99us), latency(want, want.P50us), latency(want, want.P99us), ratio)
+		latency(got, got.P50us), latency(got, got.P99us), latency(want, want.P50us), latency(want, want.P99us), reduction)
 }
 
 // latency is a latency of an operation in milliseconds, or n/a when the
