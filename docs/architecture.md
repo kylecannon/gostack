@@ -1399,15 +1399,31 @@ written by hand.
   json with v2's for the typed value. `BenchmarkEncode*` in
   `internal/api/dynamodb` writes GetItem, Query, BatchGetItem and
   TransactGetItems outputs in both forms.
-- **JSON response buffers** (`internal/protocol/awsjson/buffers.go`): a
-  generated encoder writes into a reused buffer, given back once the body is
-  written. A buffer of up to 256 KiB goes to a `sync.Pool`. Larger ones go
-  to a stack that holds at most 32 MiB of them, and apart from it the
-  largest buffer given back that is bigger than 32 MiB, so that one large
-  body called for again does not grow its buffer from nothing each time.
-  Every GC cycle a cleanup checks whether a json response took or gave back
-  a large buffer since the cycle before; when none did, it drops them all,
-  so an idle server holds them for at most two collections.
+- **Response buffers.** The json and query protocols each write a response
+  into a reused buffer, given back only after the body's `Write` returned, so
+  that a large body called for again does not grow its buffer from nothing
+  each time. Each keeps small buffers in a `sync.Pool` and large ones in a
+  mutex-held set under a byte cap, which a cleanup run at GC cycles empties
+  once the set has gone unused long enough.
+
+  | | json (`internal/protocol/awsjson/buffers.go`) | query (`internal/protocol/query/buffers.go`) |
+  | --- | --- | --- |
+  | Small, in a `sync.Pool` | up to 256 KiB | up to 64 KiB, kept by the pooled `Writer` |
+  | Large set cap | 32 MiB, plus the largest buffer given back past 32 MiB | 4 MiB; a buffer is dropped when it would take the set past 4 MiB, or is under 128 KiB |
+  | Take | the top of the stack, else the one past 32 MiB, before the body's size is known | the smallest held buffer that fits, once the response outgrows 64 KiB |
+  | Idle drop | at the 2nd collection after the last take or give | at the 4th collection after the last take or give |
+  | Cleanup runs | at every collection once a buffer was first given back, for the life of the process, a known gap with a follow-up | at every collection while the set holds a buffer; the next kept buffer starts it again |
+  | Not given back | none: a buffer goes back whatever the `Write` returned, a known gap with a follow-up | a buffer the response outgrew, and every buffer of a response whose `Write` failed |
+
+  The query set is smaller and slower to drop, for two measured reasons. A
+  client that sends ten 1 MiB messages between two batch receives runs about
+  1.25 collections a cycle, so a drop at the 2nd collection would empty the
+  set on about a quarter of its receives. And a held byte counts about twice
+  in a container's peak RSS, so a cap much past 4 MiB put the standard query
+  cells at c=16 over the system bench's +20% memory tier. A query response
+  whose `Write` returned an error gives nothing back: on an HTTP/2 stream
+  reset, the handler's `Write` can return while the connection still frames
+  the slice.
 - **XML:** `xml.Decoder.RawToken` for input and an append-based writer for
   output (`internal/protocol/restxml`). The REST bindings (header, query, URI
   label, status code, `x-amz-meta-` maps) are in `internal/protocol/rest`;

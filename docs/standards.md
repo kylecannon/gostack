@@ -58,6 +58,14 @@ specific to gostack.
 - **Hot paths do not use reflection**, and request and response bodies are
   streamed. Never buffer a whole S3 object. Spill to disk above 512 KB, as
   LocalStack's `SpooledTemporaryFile` does.
+- **`unsafe` views are read-only, over bytes that do not change while the
+  view lives.** `unsafe.String` and `unsafe.Slice` over another value's bytes
+  are allowed only where the view is only read. A view that does not outlive
+  the call that made it needs the call to write nothing to those bytes; a view
+  that escapes needs them never written for as long as it lives (a stored item
+  that is never written to, a buffer handed off and not reused). Each use
+  carries `//nolint:gosec // G103: <why the bytes do not change under the
+  view>`, or names a comment above it that says so.
 - **Reflection names a method with a constant.** `reflect.Type.MethodByName`
   takes a string literal; `Type.Method(i)`, `Value.Method` and `MethodByName`
   with a variable make the linker keep every exported method in the binary,
@@ -760,5 +768,6 @@ none. A file of schema 2 is converted when it is loaded.
 
 - Services start lazily on first request. `EAGER_SERVICE_LOADING` is honored.
 - `GOMEMLIMIT` is honored, and Go is container-aware about `GOMAXPROCS`.
-- Buffers come from `sync.Pool`.
+- Reused buffers are bounded and dropped when idle; response buffers are
+  described under "Response buffers" in `architecture.md`.
 - pprof is served only when `DEBUG=1` (path in `architecture.md`).
