@@ -82,6 +82,16 @@
 // carry into a later one. The result keeps, for every figure, the minimum,
 // median and maximum of the runs.
 //
+// A worker's first cycle runs but is not timed: it holds the cold connection and
+// the first request of a fresh container. A concurrency 1 cell does not run for
+// the duration: it ends when its slowest timed operation has 1,000 timings, or
+// after 30 s. The result keeps how long its runs took (cells[].seconds) and, for
+// each operation, the fewest timings of any run (min_count). A p99 is the run's
+// maximum below 100 timings, so docs/benchmarks.md shows it as "max <value>" and
+// counts it nowhere unless every run of both targets had 100. The load generator
+// runs with its collector off under a 512 MiB soft memory limit, so its own
+// pauses do not land in the timings.
+//
 // # The S3 matrix
 //
 // s3.go speaks S3 over plain HTTP, path style, with a SigV4 header the services

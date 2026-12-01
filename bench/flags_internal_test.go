@@ -15,8 +15,8 @@ func s3Cell(spec cellSpec, putP50, rate, baseline, peak float64) cellResult {
 	return cellResult{
 		ID: spec.id(), Spec: spec, Runs: 3,
 		Ops: map[string]opSpread{
-			opPutObject: {Count: 100, P50us: around(putP50), P99us: around(putP50 * 4)},
-			opGetObject: {Count: 100, P50us: around(100), P99us: around(400)},
+			opPutObject: {Count: 100, MinCount: 100, P50us: around(putP50), P99us: around(putP50 * 4)},
+			opGetObject: {Count: 100, MinCount: 100, P50us: around(100), P99us: around(400)},
 		},
 		CyclesPerSec: around(rate), BaselineRSSBytes: around(baseline), PeakRSSBytes: around(peak),
 	}
