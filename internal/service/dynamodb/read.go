@@ -134,7 +134,11 @@ type page struct {
 	last       value.Packed
 	key        value.Item
 	indexBytes int // bytes read from the index, or from the table when no index
-	tableBytes int // bytes fetched from the table for index entries
+	// tableUnits are the read units of the items fetched from the table for
+	// index entries: the developer guide's local secondary index page rounds
+	// each fetched item up to 4 KB on its own, and DynamoDB Local's
+	// QueryFunction charges them so (computeCapacityRandom).
+	tableUnits float64
 	err        error
 }
 
@@ -305,7 +309,7 @@ func (r *reader) visit(pg *page, stored value.Packed) bool {
 
 	if r.fetch {
 		item = nil
-		pg.tableBytes += stored.Size()
+		pg.tableUnits += readUnits(stored.Size(), r.consistent)
 	}
 
 	if r.filter != nil {
@@ -475,7 +479,7 @@ func (r *reader) consumed(pg *page) consumption {
 	c.addIndex(r.index, readUnits(pg.indexBytes, r.consistent))
 
 	if r.fetch {
-		c.table = readUnits(pg.tableBytes, r.consistent)
+		c.table = pg.tableUnits
 	}
 
 	return c

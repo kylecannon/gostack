@@ -405,6 +405,11 @@ func (r *render) setFunc(a partiql.Action) (string, error) {
 	args := a.Value.Args
 	if len(args) != 2 ||
 		args[0].Kind != partiql.KindPath || !slices.Equal(args[0].Path, a.Path) {
+		err := r.setFuncValue(args)
+		if err != nil {
+			return "", err
+		}
+
 		return "", value.Invalid(strings.Replace(msgSetFuncTarget, "%s", strings.ToUpper(a.Value.Name), 1))
 	}
 
@@ -419,6 +424,30 @@ func (r *render) setFunc(a partiql.Action) (string, error) {
 
 	return r.operand(args[1])
 }
+
+// setFuncValue refuses the value argument of a set_add or set_delete whose
+// target is wrong: the image converts it first, so a literal it cannot hold,
+// or MISSING, is refused before the target is (SQ-248 parity-diff r12).
+func (r *render) setFuncValue(args []*partiql.Node) error {
+	if len(args) != setFuncArgs {
+		return nil
+	}
+
+	switch v := args[setFuncArgs-1]; {
+	case v.Kind == partiql.KindMissing:
+		return value.Invalid(msgMissingCompare)
+	case partiql.IsValue(v):
+		_, err := r.resolve(v)
+
+		return err
+	default:
+		return nil
+	}
+}
+
+// setFuncArgs is how many arguments set_add and set_delete take: the target
+// path and the set.
+const setFuncArgs = 2
 
 // isSet reports whether n is a set: a bag, or a parameter that holds one.
 func (r *render) isSet(n *partiql.Node) bool {

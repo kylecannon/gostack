@@ -100,12 +100,11 @@ func unusedKeys[V string | api.AttributeValue](m map[string]V, used map[string]s
 	return keys
 }
 
-// JavaHashOrder sorts keys into the order a java.util.HashSet of them
-// iterates: by bucket of the spread String.hashCode in a table of the default
-// size, doubled while the set fills it past three quarters. Keys in one bucket
-// keep their insertion order in Java, which the request does not carry, so
-// they are sorted by text.
-func JavaHashOrder(keys []string) []string {
+// JavaHashBuckets returns the bucket a java.util.HashMap of n keys puts a key
+// in: the spread String.hashCode in a table of the default size, doubled while
+// the n keys fill it past three quarters. A map iterates by bucket, and the
+// keys of one bucket in the order they went in.
+func JavaHashBuckets(n int) func(string) int {
 	const (
 		initialBuckets = 16
 		loadNum        = 3
@@ -113,17 +112,24 @@ func JavaHashOrder(keys []string) []string {
 	)
 
 	buckets := initialBuckets
-	for len(keys)*loadDen > buckets*loadNum {
+	for n*loadDen > buckets*loadNum {
 		buckets *= 2
 	}
 
-	bucket := func(s string) int {
+	return func(s string) int {
 		h := uint32(javaStringHash(s)) //nolint:gosec // reads the bits of Java's signed int
 
 		spread := h ^ h>>clashSpread
 
 		return int(spread) & (buckets - 1)
 	}
+}
+
+// JavaHashOrder sorts keys into the order a java.util.HashSet of them
+// iterates (JavaHashBuckets). Keys in one bucket keep their insertion order
+// in Java, which the request does not carry, so they are sorted by text.
+func JavaHashOrder(keys []string) []string {
+	bucket := JavaHashBuckets(len(keys))
 
 	sorted := slices.Clone(keys)
 	slices.SortFunc(sorted, func(a, b string) int {

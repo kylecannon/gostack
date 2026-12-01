@@ -612,11 +612,11 @@ differs:
   index does not project (`AttributesToGet`, `ProjectionExpression`, or
   `Select` `ALL_ATTRIBUTES`) with `ReturnConsumedCapacity` `INDEXES` reports
   the fetched table items' read units under `Table`, plus the index's own.
-  LocalStack reports `Table` 0 and the index's units alone while returning the
-  same attributes. The developer guide's local secondary indexes page says "in
-  addition to the reads from the local secondary index ... you are charged for
-  read capacity units for every base table item fetched", so the document
-  wins.
+  Each fetched item is rounded up to 4 KB on its own, as the developer guide's
+  local secondary indexes page ("The size of each matching item in the base
+  table, with each item individually rounded up to the next 4 KB") and the
+  image's `Query` both charge it: six fetched items cost 3 units. A `Scan` is
+  charged the same way; no differential case covers its capacity.
 - Two document paths that overlap or conflict in an `UpdateExpression` or
   `ProjectionExpression` with three or more paths: the error names, as its
   second path, the first entry of the image's `java.util.HashMap` at each
