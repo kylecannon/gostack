@@ -135,25 +135,25 @@ func paginationEdgeCases(items []item) []*Case {
 
 				in := pQuery(table)
 				in.ExclusiveStartKey = item{"pk": str("p"), "sk": num("5.5")}
-				_, _ = call(ctx, s, "Query", in, s.side.ddb.Query)
+				_, _ = call(ctx, s, "Query", in, s.side.ddb().Query)
 			}),
 		tableCase("dynamodb/pagination/start-other-partition", pkSk, items,
 			func(ctx context.Context, s *Session, table string) {
 				in := pQuery(table)
 				in.ExclusiveStartKey = key("q", 1)
-				_, _ = call(ctx, s, "Query", in, s.side.ddb.Query)
+				_, _ = call(ctx, s, "Query", in, s.side.ddb().Query)
 
 				in = pQuery(table)
 				in.ExclusiveStartKey = item{"pk": str("p")}
-				_, _ = call(ctx, s, "Query", in, s.side.ddb.Query)
+				_, _ = call(ctx, s, "Query", in, s.side.ddb().Query)
 			}),
 		tableCase("dynamodb/pagination/limit-zero", pkSk, items,
 			func(ctx context.Context, s *Session, table string) {
 				in := pQuery(table)
 				in.Limit = aws.Int32(0)
-				_, _ = call(ctx, s, "Query", in, s.side.ddb.Query)
+				_, _ = call(ctx, s, "Query", in, s.side.ddb().Query)
 				scan := &dynamodb.ScanInput{TableName: aws.String(table), Limit: aws.Int32(-1)}
-				_, _ = call(ctx, s, "Scan", scan, s.side.ddb.Scan)
+				_, _ = call(ctx, s, "Scan", scan, s.side.ddb().Scan)
 			}),
 		tableCase("dynamodb/pagination/one-megabyte", pkSk, megabyteItems(),
 			func(ctx context.Context, s *Session, table string) {
@@ -236,10 +236,10 @@ func indexCases() []*Case {
 					in.ProjectionExpression = aws.String("x, y, sk")
 				}
 
-				_, _ = call(ctx, s, "Query", in, s.side.ddb.Query)
+				_, _ = call(ctx, s, "Query", in, s.side.ddb().Query)
 				_, _ = call(ctx, s, "Scan", &dynamodb.ScanInput{
 					TableName: aws.String(table), IndexName: aws.String(idx.name), Select: sel,
-				}, s.side.ddb.Scan)
+				}, s.side.ddb().Scan)
 			}))
 		}
 	}
@@ -247,6 +247,6 @@ func indexCases() []*Case {
 	return append(out, tableCase("dynamodb/index/describe", indexTable, indexItems(),
 		func(ctx context.Context, s *Session, table string) {
 			describe := &dynamodb.DescribeTableInput{TableName: aws.String(table)}
-			_, _ = call(ctx, s, "DescribeTable", describe, s.side.ddb.DescribeTable)
+			_, _ = call(ctx, s, "DescribeTable", describe, s.side.ddb().DescribeTable)
 		}))
 }

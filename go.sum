@@ -12,6 +12,8 @@ github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27 h1:2jIfOe
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27/go.mod h1:LpMjYa8iT3kMkAxsVCGfyXkBDOOKsziY6S2wSpEvY70=
 github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.14 h1:aoy9DYOCjj+aHsAkLmno7n2MFwr/o8gooqdEtBb6X44=
 github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.14/go.mod h1:KwAQGX9OmnzNRZM3Kyl5TmKvAcRGrfdZGKl1YESa06k=
+github.com/aws/aws-sdk-go-v2/service/kms v1.63.2 h1:HHELwS3O11vS8uYc1mWeFzm9cGWv8t/3sLtiaWT780M=
+github.com/aws/aws-sdk-go-v2/service/kms v1.63.2/go.mod h1:t1ygeldBOIRjC3bhLa8/iaBb80fNM2lquPDT/9HGPIU=
 github.com/aws/aws-sdk-go-v2/service/sns v1.48.2 h1:yF/5ANAPi91FamqNYkxZSG79WX0GIAPxiq/4/Uwisqk=
 github.com/aws/aws-sdk-go-v2/service/sns v1.48.2/go.mod h1:0i0Cx+IYDeq1AdkVm+UDfiNZ3ZIyM8vyGuFn93CrfBE=
 github.com/aws/aws-sdk-go-v2/service/sqs v1.53.0 h1:Drz602e9tjlm73zV4ZSFn7HLX/xSGKVjFvg648kXLBo=

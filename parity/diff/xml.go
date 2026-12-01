@@ -204,23 +204,26 @@ func xmlValueOf(children map[string]any, order []string, attrs int, text string)
 	return children
 }
 
-// emptyLists gives each empty element under <op>Response.<op>Result the empty
-// list the SDK decoded it to. XML alone cannot tell an empty list wrapper
-// (<Topics/>) from an empty string; the decoded answer can, so such an
-// element compares as [] at the path its members would have. The decoded
-// member is matched by name ignoring case, as the SDK matches it
-// (<phoneNumbers> is PhoneNumbers). A body that is not a query protocol
-// result, such as a JSON body, is left as it is.
-func emptyLists(op string, body map[string]any, decoded any) {
-	result, ok := lookup(body, op+"Response."+op+"Result")
+// emptyLists gives each empty element under resultPath(op) the empty list the
+// SDK decoded it to. XML alone cannot tell an empty list wrapper (<Topics/>)
+// from an empty string; the decoded answer can, so such an element compares
+// as [] at the path its members would have. A result element is matched to
+// its decoded member by the rules' wire names (<phoneNumbers> is
+// PhoneNumbers), and an element below it by its own name. A body that is not
+// a query protocol result, such as a JSON body, is left as it is.
+func emptyLists(sr *serviceRules, op string, body map[string]any, decoded any) {
+	result, ok := lookup(body, resultPath(op))
 	if !ok {
 		return
 	}
 
-	shapeEmpty(result, decoded)
+	shapeEmpty(result, decoded, func(element string) string { return sr.decodedName(op, element) })
 }
 
-func shapeEmpty(wire, decoded any) {
+// shapeEmpty shapes the empty elements of wire after decoded. name maps an
+// element of wire to its decoded member; below the top it is the element's
+// own name.
+func shapeEmpty(wire, decoded any, name func(string) string) {
 	switch w := wire.(type) {
 	case map[string]any:
 		d, ok := decoded.(map[string]any)
@@ -228,17 +231,17 @@ func shapeEmpty(wire, decoded any) {
 			return
 		}
 
-		for name, child := range w {
-			dc := memberFold(d, name)
+		for element, child := range w {
+			dc := d[name(element)]
 			text, isText := child.(string)
 
 			if list, isList := dc.([]any); isList && len(list) == 0 && isText && strings.TrimSpace(text) == "" {
-				w[name] = []any{}
+				w[element] = []any{}
 
 				continue
 			}
 
-			shapeEmpty(child, dc)
+			shapeEmpty(child, dc, ownName)
 		}
 	case []any:
 		d, ok := decoded.([]any)
@@ -247,26 +250,14 @@ func shapeEmpty(wire, decoded any) {
 		}
 
 		for i := range min(len(w), len(d)) {
-			shapeEmpty(w[i], d[i])
+			shapeEmpty(w[i], d[i], name)
 		}
 	default:
 	}
 }
 
-// memberFold is the member of m named name, ignoring case.
-func memberFold(m map[string]any, name string) any {
-	if v, ok := m[name]; ok {
-		return v
-	}
-
-	for k, v := range m {
-		if strings.EqualFold(k, name) {
-			return v
-		}
-	}
-
-	return nil
-}
+// ownName names a decoded member by its element's own name.
+func ownName(element string) string { return element }
 
 // entryMap folds an element whose only children are <entry> elements, each
 // one <key> and one <value>, into an object keyed by the keys. ok is false

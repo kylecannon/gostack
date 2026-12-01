@@ -236,24 +236,48 @@ func Test_CreateGrant_errors(t *testing.T) {
 	})
 
 	t.Run("no grantee principal or operations", func(_ *testing.T) {
-		msg := "Grant ID, key ID and grantee principal must be specified"
-
 		in := base(nil)
 		delete(in, fieldGranteePrincipal)
-		s.fails("CreateGrant", in, codeGrantValidation, msg)
+		s.fails("CreateGrant", in, codeValidation,
+			"1 validation error detected: Value null at 'granteePrincipal' failed to satisfy constraint: "+
+				"Member must not be null")
 
 		in = base(nil)
 		delete(in, fieldOperations)
-		s.fails("CreateGrant", in, codeGrantValidation, msg)
+		s.fails("CreateGrant", in, codeValidation,
+			"1 validation error detected: Value null at 'operations' failed to satisfy constraint: Member must not be null")
+
+		in = base(nil)
+		delete(in, fieldGranteePrincipal)
+		delete(in, fieldOperations)
+		s.fails("CreateGrant", in, codeValidation,
+			"2 validation errors detected: Value null at 'granteePrincipal' failed to satisfy constraint: "+
+				"Member must not be null; Value null at 'operations' failed to satisfy constraint: Member must not be null")
+
+		// The request is checked before the key is looked up.
+		in = base(map[string]any{fieldKeyID: invalidKey})
+		delete(in, fieldGranteePrincipal)
+		s.fails("CreateGrant", in, codeValidation,
+			"1 validation error detected: Value null at 'granteePrincipal' failed to satisfy constraint: "+
+				"Member must not be null")
+
+		in = base(nil)
+		delete(in, fieldKeyID)
+		s.fails("CreateGrant", in, codeValidation,
+			"1 validation error detected: Value null at 'keyId' failed to satisfy constraint: Member must not be null")
 	})
 
 	t.Run("an operation that cannot be granted", func(t *testing.T) {
 		s.fails("CreateGrant", base(map[string]any{fieldOperations: []string{opDecrypt, "CreateKey"}}),
-			codeGrantValidation,
+			codeValidation,
 			"1 validation error detected: Value '[Decrypt, CreateKey]' at 'operations' failed to satisfy constraint: "+
 				enumMessageOp)
 		s.fails("CreateGrant", base(map[string]any{fieldOperations: []string{"decrypt"}}),
-			codeGrantValidation,
+			codeValidation,
+			"1 validation error detected: Value '[decrypt]' at 'operations' failed to satisfy constraint: "+
+				enumMessageOp)
+		s.fails("CreateGrant", base(map[string]any{fieldKeyID: invalidKey, fieldOperations: []string{"decrypt"}}),
+			codeValidation,
 			"1 validation error detected: Value '[decrypt]' at 'operations' failed to satisfy constraint: "+
 				enumMessageOp)
 		require.Empty(t, s.grantsOf(key))

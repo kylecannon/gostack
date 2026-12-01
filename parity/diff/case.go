@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/smithy-go"
 )
 
@@ -76,13 +74,13 @@ type wireAnswer struct {
 	Body    any            `json:"body,omitzero"`
 }
 
-// side is one endpoint and its clients. Clients are safe for concurrent use,
-// so every session on a side shares them.
+// side is one endpoint and its clients, one per registered service by name;
+// each service's file reads its own through a typed accessor. Clients are
+// safe for concurrent use, so every session on a side shares them.
 type side struct {
 	label    string
 	endpoint string
-	ddb      *dynamodb.Client
-	sns      *sns.Client
+	clients  map[string]any
 }
 
 // Session records the calls of one case on one side.
@@ -91,9 +89,44 @@ type Session struct {
 	service string
 	phase   string
 	calls   []Call
+	// labels names what the session's calls created (labels).
+	labels labels
 	// fatal is the first call that got no answer.
 	fatal error
 }
+
+// label records the resource a successful call created, when the service's
+// rules name one, under the index the call is about to take.
+func (s *Session) label(op string, out any) {
+	sr := rulesOf(s.service)
+	if sr == nil || sr.created == nil {
+		return
+	}
+
+	id, noun := sr.created(op, out)
+	if id == "" {
+		return
+	}
+
+	if s.labels == nil {
+		s.labels = labels{}
+	}
+
+	s.labels[id] = labelOf(noun, len(s.calls)+1)
+}
+
+// fact records a check a case made on one side's raw answers, such as a data
+// key that decrypts to the plaintext the same side returned, as a call of op
+// "fact" whose answer is value. Both sides record it at the same point, so
+// it is compared like any call; it sends nothing.
+func (s *Session) fact(name string, value any) {
+	s.calls = append(s.calls, Call{
+		Op: opFact, Phase: s.phase, Request: map[string]any{"fact": name}, Answer: Answer{Output: value},
+	})
+}
+
+// opFact is the operation a fact is recorded under.
+const opFact = "fact"
 
 func newSession(sd *side, service string) *Session {
 	return &Session{side: sd, service: service, phase: phaseSetup}
@@ -182,7 +215,11 @@ func call[I, O, P any](
 }
 
 func (s *Session) record(op string, in, out any, err error, got *capture) {
-	c := Call{Op: op, Phase: s.phase, Request: normalize(s.service, op, toTree(in))}
+	if err == nil {
+		s.label(op, out)
+	}
+
+	c := Call{Op: op, Phase: s.phase, Request: s.normalize(op, toTree(in))}
 
 	apiErr, isAPIErr := errors.AsType[smithy.APIError](err)
 
@@ -196,11 +233,11 @@ func (s *Session) record(op string, in, out any, err error, got *capture) {
 	case err != nil:
 		c.Answer.Error = &APIError{
 			Code:    apiErr.ErrorCode(),
-			Message: normalizeMessage(s.service, apiErr.ErrorMessage()),
-			Fields:  normalize(s.service, op, errorFields(apiErr)),
+			Message: normalizeMessage(s.service, s.labels, apiErr.ErrorMessage()),
+			Fields:  s.normalize(op, errorFields(apiErr)),
 		}
 	default:
-		c.Answer.Output = normalize(s.service, op, toTree(out))
+		c.Answer.Output = s.normalize(op, toTree(out))
 	}
 
 	c.Answer.Wire = s.wire(op, got, c.Answer.Output)
@@ -212,7 +249,7 @@ func (s *Session) record(op string, in, out any, err error, got *capture) {
 // is the decoded answer, which gives an empty XML list its type (emptyLists).
 func (s *Session) wire(op string, got *capture, output any) *wireAnswer {
 	w := &wireAnswer{Status: got.status}
-	sr := rulesByService[s.service]
+	sr := rulesOf(s.service)
 
 	if sr != nil {
 		for _, h := range sr.headers {
@@ -240,11 +277,11 @@ func (s *Session) wire(op string, got *capture, output any) *wireAnswer {
 	}
 
 	if m, ok := body.(map[string]any); ok {
-		normalizeMessages(s.service, m)
-		emptyLists(op, m, output)
+		normalizeMessages(s.service, s.labels, m)
+		emptyLists(sr, op, m, output)
 	}
 
-	w.Body = normalize(s.service, op, body)
+	w.Body = s.normalize(op, body)
 
 	return w
 }
@@ -252,7 +289,7 @@ func (s *Session) wire(op string, got *capture, output any) *wireAnswer {
 // normalizeMessages normalizes the message members of an error body: at the
 // top of a JSON body, and under ErrorResponse.Error in a query protocol XML
 // body.
-func normalizeMessages(service string, m map[string]any) {
+func normalizeMessages(service string, l labels, m map[string]any) {
 	holders := []map[string]any{m}
 
 	if e, ok := lookup(m, xmlErrorPath); ok {
@@ -264,7 +301,7 @@ func normalizeMessages(service string, m map[string]any) {
 	for _, h := range holders {
 		for _, k := range []string{"message", "Message"} {
 			if msg, ok := h[k].(string); ok {
-				h[k] = normalizeMessage(service, msg)
+				h[k] = normalizeMessage(service, l, msg)
 			}
 		}
 	}

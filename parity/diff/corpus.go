@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"context"
 	"regexp"
 	"strings"
 )
@@ -42,19 +41,12 @@ type corpus struct {
 	first   []*Case
 	cases   []*Case
 	last    []*Case
-	warm    func(ctx context.Context, a, b *side) error
-}
-
-// corpusBuilders holds each service's corpus.
-var corpusBuilders = map[string]func(corpusOptions) *corpus{
-	serviceDynamoDB: dynamodbCorpus,
-	serviceSNS:      snsCorpus,
 }
 
 // filter keeps the cases whose name matches re. First and last stay when any
 // case stays, since the kept cases may need them.
 func (c *corpus) filter(re *regexp.Regexp) *corpus {
-	out := &corpus{service: c.service, warm: c.warm}
+	out := &corpus{service: c.service}
 
 	for _, cs := range c.cases {
 		if re.MatchString(cs.Name) {

@@ -403,7 +403,7 @@ func (l *knownList) member(d *Difference, p string, trees *[2]any) *Known {
 			continue
 		}
 
-		for _, view := range memberViews(k.Op, k.Member) {
+		for _, view := range memberViews(rulesOf(k.service), k.Op, k.Member) {
 			if !underPath(base, view) {
 				continue
 			}
@@ -423,15 +423,16 @@ func (l *knownList) member(d *Difference, p string, trees *[2]any) *Known {
 
 // memberViews are the paths, as a difference names them, at which a member
 // entry's member is found: decoded, and on the wire, in a JSON body and in a
-// query protocol XML body (<Op>Response.<Op>Result, or ErrorResponse.Error).
-func memberViews(op, member string) []string {
+// query protocol XML body (resultPath(op) by the member's wire name, or
+// ErrorResponse.Error).
+func memberViews(sr *serviceRules, op, member string) []string {
 	if member == errorCode {
 		return []string{"." + errorCode, ".Wire.Body.__type", ".Wire.Body." + xmlErrorPath + ".Code"}
 	}
 
 	rest := strings.TrimPrefix(member, outputRoot)
 
-	return []string{"." + member, ".Wire.Body." + rest, ".Wire.Body." + op + "Response." + op + "Result." + rest}
+	return []string{"." + member, ".Wire.Body." + rest, ".Wire.Body." + resultPath(op) + "." + sr.wireName(op, rest)}
 }
 
 // underPath reports whether path is root or lies below it.
@@ -593,6 +594,8 @@ type verdict struct {
 	Known []*Difference
 	Stale []*staleEntry
 	Idle  []*staleEntry
+	// succeeded is the run's runInfo.Succeeded.
+	succeeded map[string]int
 }
 
 func (v *verdict) failed() bool { return len(v.New) > 0 || len(v.Stale) > 0 }

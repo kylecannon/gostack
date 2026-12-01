@@ -71,6 +71,16 @@ type runInfo struct {
 	Services []string
 	Cases    int
 	Calls    int
+	// Facts counts the facts the cases recorded on one side (Session.fact),
+	// which are compared like calls but send nothing.
+	Facts int
+	// Finished lists the services whose corpus ran to its end. Stopped is
+	// the error that ended the run early, empty when none did.
+	Finished []string
+	Stopped  string
+	// Succeeded counts, by service, side a's calls that answered without an
+	// error. A corpus with none compares nothing but failures.
+	Succeeded map[string]int
 }
 
 // writeReport writes the markdown report: the summary, the ranked signatures
@@ -81,9 +91,16 @@ func writeReport(w io.Writer, info runInfo, v *verdict) error {
 
 	fmt.Fprint(&b, "# Differential parity report\n\n")
 	fmt.Fprintf(&b, "- a: %s\n- b: %s\n- services: %s\n", info.A, info.B, strings.Join(info.Services, ", "))
-	fmt.Fprintf(&b, "- cases: %d, calls per side: %d\n", info.Cases, info.Calls)
-	fmt.Fprintf(&b, "- new differences: %d, known: %d, stale known entries: %d, idle: %d\n\n",
+	fmt.Fprintf(&b, "- cases: %d, calls per side: %d, facts per side: %d\n", info.Cases, info.Calls, info.Facts)
+	fmt.Fprintf(&b, "- new differences: %d, known: %d, stale known entries: %d, idle: %d\n",
 		len(v.New), len(v.Known), len(v.Stale), len(v.Idle))
+
+	if info.Stopped != "" {
+		fmt.Fprintf(&b, "- stopped: %s; this report holds the services that finished before it: %s\n",
+			info.Stopped, strings.Join(info.Finished, ", "))
+	}
+
+	b.WriteString("\n")
 
 	writeRules(&b, info.Services)
 	writeEntries(&b, "Stale known entries",
@@ -125,7 +142,7 @@ func writeRules(b *strings.Builder, services []string) {
 	b.WriteString("- every timestamp a decoded answer holds; wire body numbers compare as values\n")
 
 	for _, svc := range services {
-		sr := rulesByService[svc]
+		sr := rulesOf(svc)
 		if sr == nil {
 			continue
 		}
@@ -136,7 +153,7 @@ func writeRules(b *strings.Builder, services []string) {
 				ops = " (" + strings.Join(r.ops, ", ") + ")"
 			}
 
-			fmt.Fprintf(b, "- %s `%s`%s: %s\n", svc, strings.Join(r.paths, "`, `"), ops, r.why)
+			fmt.Fprintf(b, "- %s `%s`%s: %s\n", svc, strings.Join(r.shown(sr), "`, `"), ops, r.why)
 		}
 
 		if sr.sets != "" {

@@ -180,7 +180,7 @@ func (g *Grant) entry() api.GrantListEntry {
 }
 
 // grantValidation is the ValidationError LocalStack's grant calls raise, a
-// code that is not in the model but is the one AWS documents for CreateGrant.
+// code that is not in the model. CreateGrant answers ValidationException.
 func grantValidation(message string) *awserr.Error {
 	return &awserr.Error{
 		Code:       "ValidationError",
