@@ -324,6 +324,22 @@ func (u *UpdateExpr) CheckKey(key value.Item) error {
 	return nil
 }
 
+// CheckKeySchema is CheckKey for the key attributes names, in the order of the
+// table's key schema: validateThatKeyAttributesNotUpdated walks the schema,
+// so it names the hash key when an update writes both (SQ-248 parity-diff
+// r12, update seed 3865). An empty name is skipped.
+func (u *UpdateExpr) CheckKeySchema(names ...string) error {
+	for _, name := range names {
+		for _, path := range u.paths {
+			if name != "" && path[0].Name == name {
+				return value.Invalid(msgUpdateKey + name + msgUpdateKeyTail)
+			}
+		}
+	}
+
+	return nil
+}
+
 // applyTo evaluates the update against item and then writes it into item,
 // which holds the stored item's attributes and is ApplyStored's own, and
 // returns it with its size as ItemSize counts it. On an error item may be

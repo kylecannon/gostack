@@ -1,0 +1,88 @@
+package expression_test
+
+import (
+	"testing"
+
+	"github.com/kylecannon/gostack/internal/service/dynamodb/expression"
+)
+
+// Test_undefinedNameAfterOverlap: DynamoDB Local finds overlapping paths among
+// those whose names are defined before it refuses an undefined name. The rows
+// are the LocalStack image's answers in SQ-248 parity-diff r12.
+//
+//nolint:lll // each row holds the exact text the LocalStack image answered
+func Test_undefinedNameAfterOverlap(t *testing.T) {
+	t.Parallel()
+
+	const noName = "An expression attribute name used in the document path is not defined; attribute name: "
+
+	projections := []struct {
+		name, src, names, want string
+	}{
+		{"projection seed 1002", "#0[1].#n1, m.l[2].c, m", `{"#n0":"nothing","#n1":"x"}`, "Invalid ProjectionExpression: Two document paths " + overlapWith + "path one: [m, l, [2], c], path two: [m]"},
+		{"projection seed 7672", "#n[0], m.#n1[0], m.l[0], l.c", `{"#n0":"l","#n1":"l"}`, "Invalid ProjectionExpression: Two document paths " + overlapWith + "path one: [m, l, [0]], path two: [m, l, [0]]"},
+		{"projection, no overlap", "#zz, a, b", `{}`, "Invalid ProjectionExpression: " + noName + "#zz"},
+	}
+
+	for _, tt := range projections {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			subs := updateSubs(t, tt.names, `{}`)
+			_, err := expression.ParseProjection(tt.src, subs, nil)
+			wantMessage(t, err, tt.want)
+		})
+	}
+
+	updates := []struct {
+		name, src, names, values, want string
+	}{
+		{"update seed 7706", "REMOVE l.b[1] SET #n0[0] = #n - :v0", `{"#n0":"l","#n1":"size"}`, `{":v0":{"N":"10"}}`, "Invalid UpdateExpression: Two document paths " + conflictWith + "path one: [l, b, [1]], path two: [l, [0]]"},
+		{"update, no overlap", "SET a = #zz, b = :v0", `{}`, `{":v0":{"N":"1"}}`, "Invalid UpdateExpression: " + noName + "#zz"},
+		{"update, undefined target", "SET #zz.a = :v0, b = :v0, b.c = :v0", `{}`, `{":v0":{"N":"1"}}`, "Invalid UpdateExpression: Two document paths " + overlapWith + "path one: [b], path two: [b, c]"},
+	}
+
+	for _, tt := range updates {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := expression.ParseUpdate(tt.src, updateSubs(t, tt.names, tt.values), nil)
+			requireUpdateError(t, err, tt.want)
+		})
+	}
+}
+
+// Test_betweenTypeBeforeDistinct: the image refuses a BETWEEN bound's type
+// before a first operand repeated among the bounds (SQ-248 parity-diff r12,
+// update seed 2836).
+func Test_betweenTypeBeforeDistinct(t *testing.T) {
+	t.Parallel()
+
+	_, err := filterRequest("l[1] BETWEEN :m AND l[1]", nil)
+	wantMessage(t, err, "Invalid FilterExpression: Incorrect operand type for operator or function; "+
+		"operator or function: BETWEEN, operand type: M")
+}
+
+// Test_CheckKeySchema_hashFirst: validateThatKeyAttributesNotUpdated walks
+// the key schema, so an update of both key attributes names the hash key
+// whatever order the expression writes them in (SQ-248 parity-diff r12,
+// update seed 3865).
+func Test_CheckKeySchema_hashFirst(t *testing.T) {
+	t.Parallel()
+
+	src := "REMOVE sk[3][1], m.x SET l = :v0, pk[2].b = :v0"
+
+	u, err := expression.ParseUpdate(src, updateSubs(t, "", `{":v0":{"S":"deep"}}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = u.CheckKeySchema("pk", "sk")
+	wantMessage(t, err, "One or more parameter values were invalid: Cannot update attribute pk. "+
+		"This attribute is part of the key")
+
+	err = u.CheckKeySchema("id", "")
+	if err != nil {
+		t.Fatalf("an update of no key attribute: %v", err)
+	}
+}

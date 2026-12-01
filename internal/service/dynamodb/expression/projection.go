@@ -66,18 +66,39 @@ func parseProjectionFrom(p *parser, subs Substitutions, used map[string]struct{}
 		}
 	}
 
-	pr := &projection{paths: make([]Path, len(ops)), root: &projNode{}}
+	pr := &projection{paths: make([]Path, 0, len(ops)), root: &projNode{}}
 
-	for i, o := range ops {
+	// DynamoDB Local finds overlapping paths among those whose names are
+	// defined before it refuses an undefined name (SQ-248 parity-diff r12,
+	// projection seeds 1002, 1776, 6904 and 7672).
+	var undefined error
+
+	for _, o := range ops {
+		if key := r.undefinedName(o); key != "" {
+			if undefined == nil {
+				undefined = r.fail(msgNoName + key)
+			}
+
+			continue
+		}
+
 		err = r.resolvePath(o)
+		if err != nil && undefined != nil {
+			return nil, undefined
+		}
+
 		if err != nil {
 			return nil, err
 		}
 
-		pr.paths[i] = o.path
+		pr.paths = append(pr.paths, o.path)
 	}
 
 	err = r.checkOverlap(pr.paths)
+	if err == nil {
+		err = undefined
+	}
+
 	if err != nil {
 		return nil, err
 	}

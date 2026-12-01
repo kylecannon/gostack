@@ -24,6 +24,10 @@ const (
 	// reasonLocalStackCrash: LocalStack answers a crash (a 500) or a stuck
 	// state, which gostack does not copy (docs/architecture.md, "Parity oracle").
 	reasonLocalStackCrash = "localstack-crash"
+	// reasonLocalStackDefect: LocalStack answers with a wrong detail, such as
+	// a message naming another resource than the one the request names. The
+	// entry's note names the defect.
+	reasonLocalStackDefect = "localstack-defect"
 	// reasonLocalStackFlaky: LocalStack lists the same members in an order
 	// that changes from one LocalStack process to the next. Only a pattern
 	// entry carries it.
@@ -197,7 +201,8 @@ func parseKnown(svc string, data []byte) ([]*Known, error) {
 var errKnownEntry = errors.New("invalid known entry")
 
 var reasons = []string{
-	reasonAWSDocumented, reasonLocalStackCrash, reasonLocalStackFlaky, reasonLocalStackUnverified, reasonUnbuilt,
+	reasonAWSDocumented, reasonLocalStackCrash, reasonLocalStackDefect, reasonLocalStackFlaky,
+	reasonLocalStackUnverified, reasonUnbuilt,
 }
 
 // checkKnown checks one entry's form and reason, and compiles its pattern.
@@ -219,6 +224,8 @@ func checkKnown(e *Known) error {
 		return fmt.Errorf("%w: reason %q is not one of %s", errKnownEntry, e.Reason, strings.Join(reasons, ", "))
 	case e.Reason == reasonLocalStackUnverified && e.Note == "":
 		return fmt.Errorf("%w: reason %s needs a note naming the case and the probe", errKnownEntry, e.Reason)
+	case e.Reason == reasonLocalStackDefect && e.Note == "":
+		return fmt.Errorf("%w: reason %s needs a note naming the defect", errKnownEntry, e.Reason)
 	case (e.Reason == reasonLocalStackFlaky) != (e.Pattern != ""):
 		return fmt.Errorf("%w: reason %s goes with a pattern entry, and only it", errKnownEntry, reasonLocalStackFlaky)
 	}

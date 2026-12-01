@@ -581,7 +581,12 @@ func Test_parseKnown(t *testing.T) {
 		{name: "every reason", give: "- id: a#1\n" + pins + "  reason: unbuilt\n- id: a#2\n" + pins +
 			"  reason: localstack-crash\n- id: a#3\n" + pins +
 			"  reason: aws-documented\n  document: https://docs.aws.amazon.com/x\n- id: a#4\n" + pins +
-			"  reason: localstack-unverified\n  note: probe\n"},
+			"  reason: localstack-unverified\n  note: probe\n- id: a#5\n" + pins +
+			"  reason: localstack-defect\n  note: names another index\n"},
+		{
+			name: "defect needs a note", give: "- id: a#1\n" + pins + "  reason: localstack-defect\n",
+			wantErr: "needs a note naming the defect",
+		},
 		{
 			name: "unverified needs a note", give: "- id: a#1\n" + pins + "  reason: localstack-unverified\n",
 			wantErr: "needs a note",

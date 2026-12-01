@@ -34,7 +34,7 @@ func (p *Provider) UpdateItem(ctx context.Context, in *api.UpdateItemInput) (*ap
 		// attributes it writes are spliced into the stored item's bytes, so
 		// the ones it leaves are not packed again.
 		read := func(old value.Item) (*expression.UpdateExpr, error) {
-			failed := plan.check(e, in.Key, old)
+			failed := plan.check(e, old)
 			if failed != nil {
 				return nil, failed
 			}
@@ -101,13 +101,15 @@ type updatePlan struct {
 // condition holds: an update of a key attribute or of a path below one, then a
 // path of the update below a key attribute of e or of one of its indexes
 // (UpdateItemFunction$1, SQ-248 parity-diff r8).
-func (p *updatePlan) check(e *tableEntry, key, old value.Item) error {
+func (p *updatePlan) check(e *tableEntry, old value.Item) error {
 	err := p.guard.check(old)
 	if err != nil || p.update == nil {
 		return err
 	}
 
-	err = p.update.CheckKey(key)
+	schema := e.data.Key()
+
+	err = p.update.CheckKeySchema(schema.Hash.Name, schema.Range.Name)
 	if err != nil {
 		return fmt.Errorf("update: %w", err)
 	}

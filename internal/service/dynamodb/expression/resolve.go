@@ -218,7 +218,7 @@ func (r *resolver) resolvePath(o *operand) error {
 
 			name, ok := r.subs.Names[key]
 			if !ok {
-				return r.fail("An expression attribute name used in the document path is not defined; attribute name: " + key)
+				return r.fail(msgNoName + key)
 			}
 
 			r.use(key)
@@ -229,6 +229,26 @@ func (r *resolver) resolvePath(o *operand) error {
 	}
 
 	return nil
+}
+
+// msgNoName is the refusal of a "#name" the request does not define.
+const msgNoName = "An expression attribute name used in the document path is not defined; attribute name: "
+
+// undefinedName is the first "#name" of the path o that the request does not
+// define, or "".
+func (r *resolver) undefinedName(o *operand) string {
+	for _, e := range o.elems {
+		if e.tok.kind != tokName {
+			continue
+		}
+
+		key := r.p.text(e.tok)
+		if _, ok := r.subs.Names[key]; !ok {
+			return key
+		}
+	}
+
+	return ""
 }
 
 func (r *resolver) resolveValue(o *operand) error {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
+	"github.com/kylecannon/gostack/internal/service/dynamodb/expression"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/partiql"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/value"
 )
@@ -107,6 +108,26 @@ func (r *render) resolve(n *partiql.Node) (api.AttributeValue, error) {
 	return v, nil
 }
 
+// literal is resolve for a value that stands in an expression: it checks a
+// copy and returns the value as written, so a message that quotes it reads
+// "1.0" and "-0" as the image's does (SQ-248 parity-diff r12, BETWEEN). The
+// handler canonicalizes it with the request's other values.
+func (r *render) literal(n *partiql.Node) (api.AttributeValue, error) {
+	v, err := partiql.Value(n, r.params, rootKeyName)
+	if err != nil {
+		return api.AttributeValue{}, statementError(err)
+	}
+
+	c := expression.Copy(&v)
+
+	err = value.Validate(&c)
+	if err != nil {
+		return api.AttributeValue{}, err
+	}
+
+	return v, nil
+}
+
 // rootKeyName is where a value outside an INSERT's item stands, for messages.
 const rootKeyName = "root"
 
@@ -123,7 +144,7 @@ func (r *render) leaf(n *partiql.Node) (string, error) {
 	case n.Kind == partiql.KindPath:
 		return r.userPath(n.Path)
 	case partiql.IsValue(n):
-		v, err := r.resolve(n)
+		v, err := r.literal(n)
 		if err != nil {
 			return "", err
 		}

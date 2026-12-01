@@ -193,6 +193,15 @@ func selectHead(stmt *partiql.Statement, r *render) error {
 		return err
 	}
 
+	// The image holds a "table"."index" name to the table name's rules, in the
+	// same words (SQ-248 parity-diff r13, seeds 1841, 1960, 2900, 8821, 9822).
+	if stmt.Index != "" {
+		err = statementName(stmt.Index)
+		if err != nil {
+			return err
+		}
+	}
+
 	err = aliasRefusal(stmt)
 	if err != nil {
 		return err

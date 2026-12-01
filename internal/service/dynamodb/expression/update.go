@@ -150,17 +150,28 @@ func parseUpdateFrom(
 func updateResolve(
 	p *updateParser, subs Substitutions, used map[string]struct{}, rank []int,
 ) (*UpdateExpr, error) {
-	err := updateResolveNames(p, subs.Names, used)
-	if err != nil {
-		return nil, err
-	}
+	undefined := updateResolveNames(p, subs.Names, used)
 
 	u := &UpdateExpr{actions: p.actions, paths: make([]Path, len(p.actions))}
 	for i, act := range p.actions {
 		u.paths[i] = act.target.path
 	}
 
-	err = updateCheckOverlap(u.paths, rank)
+	// DynamoDB Local finds overlapping paths among the targets whose names
+	// are defined before it refuses an undefined name (SQ-248 parity-diff r12,
+	// update seed 7706). A target with an undefined name has a nil path. A
+	// PartiQL UPDATE, the one caller with a rank, defines every name.
+	paths := u.paths
+	if undefined != nil {
+		paths = slices.DeleteFunc(slices.Clone(paths), func(p Path) bool { return p == nil })
+		rank = nil
+	}
+
+	err := updateCheckOverlap(paths, rank)
+	if err == nil {
+		err = undefined
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -274,15 +285,23 @@ func updateCheckDepth(p *updateParser) error {
 }
 
 // updateResolveNames substitutes the "#name" placeholders of every path, in
-// the order they are written, and builds each path.
+// the order they are written, and builds each path. It returns the refusal of
+// the first undefined name, which its caller reports after the overlap check,
+// and leaves nil the path of each target that holds one.
 func updateResolveNames(p *updateParser, names map[string]string, used map[string]struct{}) error {
+	var undefined error
+
 	for _, tok := range p.pathNames {
 		if tok.kind != tokName {
 			continue
 		}
 
 		if _, ok := names[tok.text]; !ok {
-			return value.Invalid(msgUpdateNoName + tok.text)
+			if undefined == nil {
+				undefined = value.Invalid(msgUpdateNoName + tok.text)
+			}
+
+			continue
 		}
 
 		if used != nil {
@@ -294,6 +313,12 @@ func updateResolveNames(p *updateParser, names map[string]string, used map[strin
 		path.path = make(Path, len(path.raw))
 
 		for i, tok := range path.raw {
+			if _, ok := names[tok.text]; tok.kind == tokName && !ok {
+				path.path = nil
+
+				break
+			}
+
 			switch tok.kind {
 			case tokName:
 				path.path[i] = PathElement{Name: names[tok.text]}
@@ -306,7 +331,7 @@ func updateResolveNames(p *updateParser, names map[string]string, used map[strin
 		}
 	}
 
-	return nil
+	return undefined
 }
 
 // updateCheckOverlap refuses two action paths where one is a prefix of the
