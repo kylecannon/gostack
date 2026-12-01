@@ -22,7 +22,10 @@ type Options struct {
 // written in call order and nothing is validated, so generated code must open
 // and close them in pairs.
 type Writer struct {
-	buf   []byte
+	buf []byte
+	// small is the buffer of up to maxSmallBuffer that a pooled Writer keeps for
+	// its next response while buf is a large one (see grow).
+	small []byte
 	quote bool
 }
 
@@ -106,6 +109,7 @@ func (w *Writer) Bool(name string, value bool) {
 // Blob writes value in base64.
 func (w *Writer) Blob(name string, value []byte) {
 	w.Open(name)
+	w.grow(base64.StdEncoding.EncodedLen(len(value)))
 	w.buf = base64.StdEncoding.AppendEncode(w.buf, value)
 	w.Close(name)
 }
@@ -119,6 +123,8 @@ func (w *Writer) Time(name string, value *protocol.Time, format string) {
 const replacementCharacter = "�"
 
 func (w *Writer) escape(s string) {
+	w.grow(len(s))
+
 	start := 0
 
 	for i := range len(s) {
@@ -150,6 +156,8 @@ func (w *Writer) escape(s string) {
 			repl = replacementCharacter
 		}
 
+		// The room taken for s does not cover what a replacement adds.
+		w.grow(len(s) - start + len(repl))
 		w.buf = append(w.buf, s[start:i]...)
 		w.buf = append(w.buf, repl...)
 		start = i + 1
@@ -158,7 +166,30 @@ func (w *Writer) escape(s string) {
 	w.buf = append(w.buf, s[start:]...)
 }
 
-// getWriter takes a Writer from the pool.
+// grow makes room for n more bytes. A buffer of up to maxSmallBuffer grows as
+// append grows it. Past that, appending a large body to a full buffer would
+// allocate a copy of everything written so far for each body of a batch, so the
+// room comes from largeBuffers in buffers.go instead. A small buffer it
+// replaces is kept in w.small for the next response of a pooled Writer. A large
+// one it outgrew is dropped, not given back: only the buffer a response ends
+// in, which putWriter gives back, is the size the next such response needs,
+// and largeBuffers holds few.
+func (w *Writer) grow(n int) {
+	need := len(w.buf) + n
+	if need <= cap(w.buf) || need <= maxSmallBuffer {
+		return
+	}
+
+	large := append(takeLarge(need), w.buf...)
+	if cap(w.buf) <= maxSmallBuffer {
+		w.small = w.buf[:0]
+	}
+
+	w.buf = large
+}
+
+// getWriter takes a Writer from the pool. Its buffer is at most
+// maxSmallBuffer, as putWriter leaves it.
 func getWriter(opts Options) *Writer {
 	w, ok := writerPool.Get().(*Writer)
 	if !ok {
@@ -171,10 +202,16 @@ func getWriter(opts Options) *Writer {
 	return w
 }
 
+// putWriter returns w to the pool once the response it wrote has been sent: the
+// callers defer it, so it runs after the Write of the body returned, and an
+// http.ResponseWriter does not keep the slice it was given past its Write. A
+// large buffer goes back to largeBuffers, and w keeps the small one it had.
 func putWriter(w *Writer) {
-	const maxPooled = 1 << 16
-
-	if cap(w.buf) <= maxPooled {
-		writerPool.Put(w)
+	if cap(w.buf) > maxSmallBuffer {
+		putLarge(w.buf)
+		w.buf = w.small
 	}
+
+	w.small = nil
+	writerPool.Put(w)
 }
