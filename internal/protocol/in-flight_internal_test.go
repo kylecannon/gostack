@@ -432,6 +432,20 @@ func queued(pool *bodyPool, queue *[]*bodyWaiter) bool {
 	return len(*queue) > 0
 }
 
+// Test_ReadBody_StatedLengthIsOneBuffer: a body that states up to twice
+// FreeBody is read into one buffer of its length and one byte, never copied at
+// its end.
+func Test_ReadBody_StatedLengthIsOneBuffer(t *testing.T) {
+	const size = FreeBody + 1500
+
+	want := bytes.Repeat([]byte("y"), size)
+
+	body, err := ReadBody(bytes.NewReader(want), size)
+	require.NoError(t, err)
+	assert.Equal(t, want, body)
+	assert.Equal(t, size+endRoom, cap(body), "the one buffer the stated length sized")
+}
+
 // Test_ReadBody_SizesByArrival: a body that states the cap and sends one byte
 // allocates its first buffer, not the cap.
 func Test_ReadBody_SizesByArrival(t *testing.T) {

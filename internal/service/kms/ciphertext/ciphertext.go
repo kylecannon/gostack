@@ -38,9 +38,11 @@ var ErrInvalid = errors.New("invalid ciphertext")
 type Blob struct {
 	// KeyID is the id of the key that sealed it, without the zero bytes that
 	// pad it to KeyIDLen.
-	KeyID      string
-	IV         [IVLen]byte
-	Tag        [TagLen]byte
+	KeyID string
+	IV    [IVLen]byte
+	Tag   [TagLen]byte
+	// Ciphertext is the sealed bytes without the tag. Parse leaves it sharing
+	// the memory of the data it parsed, and nothing here writes to it.
 	Ciphertext []byte
 }
 
@@ -54,7 +56,8 @@ func (b *Blob) Bytes() []byte {
 	return append(out, b.Ciphertext...)
 }
 
-// Parse reads the wire form of a blob. It fails with ErrInvalid when data is
+// Parse reads the wire form of a blob, whose Ciphertext shares data's memory,
+// so data stays unchanged while the blob is in use. It fails with ErrInvalid when data is
 // shorter than the header or its key id is not UTF-8, where LocalStack's
 // unpack or decode raises. The key id loses its trailing zero bytes, which
 // LocalStack keeps, so a key whose id is shorter than 36 bytes is found again.
@@ -68,7 +71,7 @@ func Parse(data []byte) (*Blob, error) {
 		return nil, fmt.Errorf("%w: the key id is not UTF-8", ErrInvalid)
 	}
 
-	b := &Blob{KeyID: string(id), Ciphertext: slices.Clone(data[HeaderLen:])}
+	b := &Blob{KeyID: string(id), Ciphertext: data[HeaderLen:]}
 	copy(b.IV[:], data[KeyIDLen:])
 	copy(b.Tag[:], data[KeyIDLen+IVLen:])
 
@@ -115,19 +118,31 @@ func Seal(material []byte, keyID string, plaintext, aad []byte, random io.Reader
 		return nil, err
 	}
 
-	b := &Blob{KeyID: keyID}
+	var iv [IVLen]byte
 
-	_, err = io.ReadFull(random, b.IV[:])
+	_, err = io.ReadFull(random, iv[:])
 	if err != nil {
 		return nil, fmt.Errorf("read iv: %w", err)
 	}
 
-	sealed := aead.Seal(nil, b.IV[:], pad(plaintext), aad)
-	cut := len(sealed) - TagLen
-	copy(b.Tag[:], sealed[cut:])
-	b.Ciphertext = sealed[:cut]
+	// One buffer holds the wire form: the padded plaintext goes where the
+	// ciphertext belongs, GCM seals it there and puts the tag after it, and
+	// the tag then moves up into the header.
+	pad := blockSize - len(plaintext)%blockSize
+	end := HeaderLen + len(plaintext) + pad
+	out := make([]byte, end, end+TagLen)
+	copy(out[:KeyIDLen], keyID)
+	copy(out[KeyIDLen:], iv[:])
+	copy(out[HeaderLen:], plaintext)
 
-	return b.Bytes(), nil
+	for i := end - pad; i < end; i++ {
+		out[i] = byte(pad)
+	}
+
+	sealed := aead.Seal(out[HeaderLen:HeaderLen], iv[:], out[HeaderLen:end], aad)
+	copy(out[KeyIDLen+IVLen:HeaderLen], sealed[len(sealed)-TagLen:])
+
+	return out, nil
 }
 
 // Open decrypts b under material with aad as the additional data and removes
@@ -143,7 +158,9 @@ func Open(material []byte, b *Blob, aad []byte) ([]byte, error) {
 	sealed = append(sealed, b.Ciphertext...)
 	sealed = append(sealed, b.Tag[:]...)
 
-	padded, err := aead.Open(nil, b.IV[:], sealed, aad)
+	// The plaintext is written over the copy GCM reads, so the open allocates
+	// once.
+	padded, err := aead.Open(sealed[:0], b.IV[:], sealed, aad)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
@@ -163,15 +180,6 @@ func newAEAD(material []byte) (cipher.AEAD, error) {
 	}
 
 	return aead, nil
-}
-
-// pad appends PKCS7 padding: n bytes of value n, 1 to 16 of them.
-func pad(plaintext []byte) []byte {
-	n := blockSize - len(plaintext)%blockSize
-	out := make([]byte, len(plaintext), len(plaintext)+n)
-	copy(out, plaintext)
-
-	return append(out, bytes.Repeat([]byte{byte(n)}, n)...)
 }
 
 // unpad drops as many bytes as the last one says, as LocalStack's unpad does,

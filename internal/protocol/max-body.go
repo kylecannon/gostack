@@ -114,9 +114,13 @@ func armRequest(r *http.Request, plan int64) {
 // the end shows the body kept to its length without growing the buffer.
 const endRoom = 1
 
+// wholeBody is the most a first buffer holds when the stated length fits it.
+const wholeBody = 2 * FreeBody
+
 // ReadBody reads r through LimitBody, in buffers sized by the bytes that
 // arrive and never by the length the client states alone: the first holds
-// FreeBody bytes at most, and each next one as many as have arrived so far, but
+// FreeBody bytes at most (twice that when the body states a length that
+// fits), and each next one as many as have arrived so far, but
 // no more than the stated length still to come (plus one byte, to see the end)
 // while the body keeps to it, and never past one byte more than MaxBody. So
 // what it holds while reading is at most twice what arrived: a client that
@@ -177,6 +181,13 @@ func readBuffers(r io.Reader, length int64, full [][]byte) ([][]byte, []byte, er
 	first := int64(FreeBody)
 	if length >= 0 {
 		first = min(first, length+endRoom)
+
+		// A body that states up to twice FreeBody is read into one buffer of
+		// its stated length, so it is not copied at its end. A client that
+		// states that and sends nothing holds twice FreeBody at most.
+		if length+endRoom <= wholeBody {
+			first = length + endRoom
+		}
 	}
 
 	buf := make([]byte, 0, first)
