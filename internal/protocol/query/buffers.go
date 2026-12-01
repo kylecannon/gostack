@@ -88,7 +88,8 @@ func takeLarge(need int) []byte {
 // putLarge gives buf back for reuse. It is dropped when it is smaller than
 // minLargeBuffer, which a buffer past maxSmallBuffer can be when the appends
 // of tags grew it and not grow, or when largeBuffers cannot hold it within
-// maxLargeHeld.
+// maxLargeHeld. Only a buffer it keeps counts as a give for the idle count, so
+// a stream of buffers it drops does not keep the held ones alive.
 func putLarge(buf []byte) {
 	largeBuffers.sweep.Do(armSweep)
 	largeBuffers.mu.Lock()
@@ -96,9 +97,9 @@ func putLarge(buf []byte) {
 	if size := cap(buf); size >= minLargeBuffer && largeBuffers.held+size <= maxLargeHeld {
 		largeBuffers.bufs = append(largeBuffers.bufs, buf[:0])
 		largeBuffers.held += size
+		largeBuffers.idle = 0
 	}
 
-	largeBuffers.idle = 0
 	largeBuffers.mu.Unlock()
 }
 

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -153,18 +154,29 @@ func (f failingWrite) Header() http.Header     { return f.header }
 func (failingWrite) Write([]byte) (int, error) { return 0, errors.New("stream closed") }
 func (failingWrite) WriteHeader(int)           {}
 
-// A response whose Write failed gives no buffer back: the connection may
-// still be reading the one it was given.
+// A response whose Write failed gives no buffer back, and not its Writer
+// either: the connection may still be reading the one it was given. The test
+// swaps in an empty writerPool to see whether a Writer went back to it, and
+// repeats the failed Write because under -race a Put is dropped at random.
 //
-//nolint:paralleltest // shares largeBuffers
+//nolint:paralleltest // shares largeBuffers and writerPool
 func Test_WriteResponse_failedWriteGivesNoBufferBack(t *testing.T) {
 	isolate(t)
+
+	newWriter := writerPool.New
+	writerPool = sync.Pool{}
+
+	t.Cleanup(func() { writerPool = sync.Pool{New: newWriter} })
 
 	body := strings.Repeat("a", 1<<20)
 	env := &Envelope{Action: "Receive", Result: "ReceiveResult", RequestID: "r"}
 	encode := func(w *Writer) { w.String("Body", body) }
 
-	WriteResponse(failingWrite{header: http.Header{}}, env, encode)
+	for range 16 {
+		WriteResponse(failingWrite{header: http.Header{}}, env, encode)
+
+		require.Nil(t, writerPool.Get(), "a Writer went back to writerPool after a failed Write")
+	}
 
 	caps, held := heldLarge()
 	assert.Empty(t, caps, "buffers held after a failed Write")
@@ -240,6 +252,33 @@ func Test_dropIdle_dropsAfterIdleCollections(t *testing.T) {
 
 	caps, held := heldLarge()
 	assert.Empty(t, caps)
+	assert.Zero(t, held)
+}
+
+// A give that largeBuffers drops, as too small or past maxLargeHeld, does not
+// start the idle count again: a stream of such gives would otherwise keep the
+// held buffers for good.
+//
+//nolint:paralleltest // shares largeBuffers
+func Test_dropIdle_aDroppedGiveDoesNotStartTheCountAgain(t *testing.T) {
+	isolate(t)
+
+	putLarge(make([]byte, 0, 1<<20))
+
+	for range idleCollections - 1 {
+		dropIdle()
+	}
+
+	putLarge(make([]byte, 0, minLargeBuffer-1))
+	putLarge(make([]byte, 0, maxLargeHeld))
+
+	caps, _ := heldLarge()
+	require.Len(t, caps, 1, "a give past maxLargeHeld or under minLargeBuffer was kept")
+
+	dropIdle()
+
+	caps, held := heldLarge()
+	assert.Empty(t, caps, "a dropped give started the idle count again")
 	assert.Zero(t, held)
 }
 

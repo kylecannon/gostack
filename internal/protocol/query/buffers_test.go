@@ -2,13 +2,13 @@ package query_test
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/kylecannon/gostack/internal/protocol/query"
 	"github.com/stretchr/testify/assert"
@@ -108,66 +108,75 @@ func Test_WriteResponse_concurrentLargeResponses(t *testing.T) {
 	wg.Wait()
 }
 
-// readingWrite is a ResponseWriter whose Write hands the slice it was given,
-// not a copy, to another goroutine, which reads it a little later, as an
-// HTTP/2 connection frames a body after the handler handed it over, and
-// returns once that read is done. A buffer given back for reuse before the
-// Write returned would be filled by another response while it is read.
-type readingWrite struct {
-	header http.Header
-	want   string
-	same   bool
+// keepingWrite is a ResponseWriter whose Write fails but hands the slice it
+// was given, not a copy, to a goroutine that reads it after Write returned, as
+// an HTTP/2 connection can still be framing a body when the handler's Write
+// returns errStreamClosed. sent is what p held when Write was called; the
+// goroutine reports whether p still holds it once release is closed.
+type keepingWrite struct {
+	header  http.Header
+	release <-chan struct{}
+	same    chan bool
 }
 
-func (r *readingWrite) Header() http.Header { return r.header }
-func (*readingWrite) WriteHeader(int)       {}
+func (k *keepingWrite) Header() http.Header { return k.header }
+func (*keepingWrite) WriteHeader(int)       {}
 
-func (r *readingWrite) Write(p []byte) (int, error) {
-	done := make(chan bool)
+func (k *keepingWrite) Write(p []byte) (int, error) {
+	sent := string(p)
 
 	go func() {
-		time.Sleep(100 * time.Microsecond)
-		done <- string(p) == r.want
+		<-k.release
+		k.same <- string(p) == sent
 	}()
 
-	r.same = <-done
-
-	return len(p), nil
+	return 0, errors.New("stream closed")
 }
 
-// Each response's buffer stays its own until its Write returns: concurrent
-// large responses, each read by another goroutine during its Write, read
-// exactly their own bytes. Run under -race, which also reports a fill of a
-// buffer still being read.
-func Test_WriteResponse_bufferStaysOwnUntilWriteReturns(t *testing.T) {
+// A response whose Write failed keeps its buffer for good: the goroutine that
+// read it after the failed Write reads the bytes that were written, although
+// concurrent large responses, which succeed, ran and took buffers in the
+// meantime. Every read waits until all the responses are done, so a buffer
+// given back after its failed Write is caught by whichever later response
+// took it. Run under -race.
+func Test_WriteResponse_failedWriteKeepsItsBuffer(t *testing.T) {
 	t.Parallel()
 
-	const writers = 16
+	const (
+		writers = 16
+		rounds  = 20
+	)
+
+	release := make(chan struct{})
+	same := make(chan bool, writers*rounds)
 
 	var wg sync.WaitGroup
 
 	for g := range writers {
 		wg.Go(func() {
-			for i := range 20 {
-				body := strings.Repeat(string(rune('a'+g)), (200<<10)+(i<<10))
-				bodies := []string{body, body}
-				rw := &readingWrite{header: http.Header{}, want: want(bodies...)}
-				env := receiveEnvelope()
+			for i := range rounds {
+				size := (200 << 10) + (i << 10)
+				failed := strings.Repeat(string(rune('a'+g)), size)
+				rw := &keepingWrite{header: http.Header{}, release: release, same: same}
 
-				query.WriteResponse(rw, env, func(w *query.Writer) {
-					for _, b := range bodies {
-						w.String("Body", b)
-					}
+				query.WriteResponse(rw, receiveEnvelope(), func(w *query.Writer) {
+					w.String("Body", failed)
 				})
 
-				if !rw.same {
-					assert.Fail(t, "a response's bytes changed while its Write read them", "writer %d round %d", g, i)
+				later := strings.Repeat(string(rune('A'+g)), size)
+				if got := respond(t, later); got != want(later) {
+					assert.Fail(t, "a response held other bytes", "writer %d round %d", g, i)
 				}
 			}
 		})
 	}
 
 	wg.Wait()
+	close(release)
+
+	for range writers * rounds {
+		require.True(t, <-same, "a failed Write's buffer was reused while it was read")
+	}
 }
 
 // The room taken for a body before writing it does not cover what escaping
