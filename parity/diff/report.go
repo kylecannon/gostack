@@ -83,11 +83,11 @@ func writeReport(w io.Writer, info runInfo, v *verdict) error {
 	writeRules(&b, info.Services)
 
 	if len(v.Stale) > 0 {
-		fmt.Fprint(&b, "## Stale known entries\n\nListed as known, but the call no longer differs: remove them.\n\n")
+		fmt.Fprint(&b, "## Stale known entries\n\nListed as known, but covering no difference: remove or re-pin them.\n\n")
 
-		byID := func(a, b *Known) int { return cmp.Compare(a.ID, b.ID) }
+		byID := func(a, b *staleEntry) int { return cmp.Compare(a.ID, b.ID) }
 		for _, k := range slices.SortedFunc(slices.Values(v.Stale), byID) {
-			fmt.Fprintf(&b, "- `%s` (%s)\n", k.ID, k.Reason)
+			fmt.Fprintf(&b, "- `%s` (%s): %s\n", k.ID, k.Reason, k.Why)
 		}
 
 		b.WriteString("\n")
@@ -106,12 +106,32 @@ func writeReport(w io.Writer, info runInfo, v *verdict) error {
 }
 
 func writeRules(b *strings.Builder, services []string) {
-	b.WriteString("## Normalized fields (not checked)\n\n")
-	b.WriteString("- every timestamp, and the member order of SS, NS and BS sets\n")
+	b.WriteString("## Normalized values (not checked)\n\n")
+	b.WriteString("- every timestamp a decoded answer holds; wire body numbers compare as values\n")
 
-	for _, r := range rules {
-		if r.service == "" || slices.Contains(services, r.service) {
-			fmt.Fprintf(b, "- %s `%s`: %s\n", r.service, r.field, r.why)
+	for _, svc := range services {
+		sr := rulesByService[svc]
+		if sr == nil {
+			continue
+		}
+
+		for _, r := range sr.fields {
+			ops := ""
+			if len(r.ops) > 0 {
+				ops = " (" + strings.Join(r.ops, ", ") + ")"
+			}
+
+			fmt.Fprintf(b, "- %s `%s`%s: %s\n", svc, strings.Join(r.paths, "`, `"), ops, r.why)
+		}
+
+		if sr.sets != "" {
+			fmt.Fprintf(b, "- %s set member order: %s\n", svc, sr.sets)
+		}
+
+		for _, h := range sr.headers {
+			if h.normalize {
+				fmt.Fprintf(b, "- %s header `%s`, presence only: %s\n", svc, h.name, h.why)
+			}
 		}
 	}
 
@@ -188,7 +208,11 @@ func writeDifference(b *strings.Builder, d *Difference) {
 		}
 	}
 
-	fmt.Fprintf(b, "\n  - differs at: %s\n", strings.Join(d.Paths, "; "))
+	if d.Mismatch != nil {
+		fmt.Fprintf(b, ", listed with another pin: op %s, a `%s`", d.Mismatch.Op, d.Mismatch.A)
+	}
+
+	fmt.Fprintf(b, "\n  - differs at: %s\n  - pin: op `%s`, a `%s`\n", strings.Join(d.Paths, "; "), d.Op, d.Pin)
 	fmt.Fprintf(b, "  - request: `%s`\n  - a: `%s`\n  - b: `%s`\n\n", compact(d.Request), compact(d.A), compact(d.B))
 }
 

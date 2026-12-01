@@ -1,4 +1,3 @@
-//nolint:goconst,mnd // generator pools and weights are read where they are drawn
 package main
 
 import (
@@ -149,13 +148,15 @@ func keyWhere(p *pq, seed uint64) string {
 	return where
 }
 
+// insertStatement is an INSERT of the case's scratch item, missing its sort
+// key now and then. Only the part after the key is broken, so a broken
+// statement never names another seed's item.
 func (p *pq) insertStatement(seed uint64) string {
 	var b strings.Builder
 
-	b.WriteString(`INSERT INTO "` + scratchTable + `" VALUE {'pk': '` + partiqlKey + "'")
-
+	key := `INSERT INTO "` + scratchTable + `" VALUE {'pk': '` + partiqlKey + "'"
 	if !p.percent(10) {
-		b.WriteString(", 'sk': " + strconv.FormatUint(seed, 10))
+		key += ", 'sk': " + strconv.FormatUint(seed, 10)
 	}
 
 	for range p.intn(3) {
@@ -164,9 +165,11 @@ func (p *pq) insertStatement(seed uint64) string {
 
 	b.WriteString("}")
 
-	return b.String()
+	return key + p.breakText(b.String())
 }
 
+// updateStatement is an UPDATE of the case's scratch item. Only the part
+// before the key clause is broken.
 func (p *pq) updateStatement(seed uint64) string {
 	var b strings.Builder
 
@@ -191,9 +194,7 @@ func (p *pq) updateStatement(seed uint64) string {
 		b.WriteString(" REMOVE " + p.ppath())
 	}
 
-	b.WriteString(keyWhere(p, seed))
-
-	return b.String()
+	return p.breakText(b.String()) + keyWhere(p, seed)
 }
 
 // partiqlCase runs one generated statement. A read goes to the fixed table;
@@ -215,16 +216,16 @@ func partiqlCase(seed uint64) *Case {
 
 		switch {
 		case kind < 5:
-			stmt = p.selectStatement()
+			stmt = p.breakText(p.selectStatement())
 		case kind < 7:
 			stmt = p.insertStatement(seed)
 		case kind < 9:
 			stmt = p.updateStatement(seed)
 		default:
-			stmt = `DELETE FROM "` + scratchTable + `"` + keyWhere(p, seed)
+			stmt = p.breakText(`DELETE FROM "`+scratchTable+`"`) + keyWhere(p, seed)
 		}
 
-		in := &dynamodb.ExecuteStatementInput{Statement: aws.String(p.breakText(stmt)), Parameters: p.params}
+		in := &dynamodb.ExecuteStatementInput{Statement: aws.String(stmt), Parameters: p.params}
 		if !write && p.percent(20) {
 			in.Limit = aws.Int32(int32(p.intn(4))) //nolint:gosec // a small count
 		}

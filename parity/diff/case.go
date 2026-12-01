@@ -1,32 +1,43 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
-	"strings"
+	"fmt"
+	"io"
+	"net/http"
 
-	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/smithy-go"
 )
 
 // The phases of a case. Every call is compared, whatever its phase; the phase
-// only tells the report where in the case the call sat.
+// tells the report where in the case the call sat, and a setup call that
+// fails on both sides stops the run (setupFailure).
 const (
 	phaseSetup    = "setup"
 	phaseBody     = "body"
 	phaseTeardown = "teardown"
 )
 
+// errNoAnswer marks a call that got no answer from the service: a transport
+// error, a timeout or a body the SDK could not read. Two dead servers would
+// otherwise compare equal, so it stops the run.
+var errNoAnswer = errors.New("a call got no answer from the service")
+
 // Case is a named sequence of calls for one service. Setup and Teardown may be
 // nil. Teardown runs even when an earlier call failed. Seed is nonzero for a
-// generated case and reproduces it.
+// generated case and reproduces it. SetupMayFail lets a setup call fail on
+// both sides, for a case whose setup is under test.
 type Case struct {
-	Name     string
-	Seed     uint64
-	Setup    func(ctx context.Context, s *Session)
-	Body     func(ctx context.Context, s *Session)
-	Teardown func(ctx context.Context, s *Session)
+	Name         string
+	Seed         uint64
+	SetupMayFail bool
+	Setup        func(ctx context.Context, s *Session)
+	Body         func(ctx context.Context, s *Session)
+	Teardown     func(ctx context.Context, s *Session)
 }
 
 // Call is one SDK call of a case and its normalized answer.
@@ -37,21 +48,30 @@ type Call struct {
 	Answer  Answer `json:"answer"`
 }
 
-// Answer is what a call returned: the output on success, or the error.
+// Answer is what a call returned: the decoded output on success, or the
+// error, and the HTTP response it was decoded from.
 type Answer struct {
-	Output any       `json:"output,omitzero"`
-	Error  *APIError `json:"error,omitzero"`
+	Output any         `json:"output,omitzero"`
+	Error  *APIError   `json:"error,omitzero"`
+	Wire   *wireAnswer `json:"wire,omitzero"`
 }
 
-// APIError is an error answer. Code is the modeled or unmodeled error code;
-// a call that got no answer from the service has code "transport" or
-// "deserialization". Fields holds the error's modeled members other than its
-// message, such as CancellationReasons.
+// APIError is an error answer: the modeled or unmodeled error code and
+// message. Fields holds the error's modeled members other than its message,
+// such as CancellationReasons.
 type APIError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
-	Status  int    `json:"status,omitzero"`
 	Fields  any    `json:"fields,omitzero"`
+}
+
+// wireAnswer is the HTTP response as it was sent: the status, the service's
+// compared headers and the JSON body, so a member the SDK does not model, or
+// one it decodes to the same value either way, is still compared.
+type wireAnswer struct {
+	Status  int            `json:"status"`
+	Headers map[string]any `json:"headers,omitzero"`
+	Body    any            `json:"body,omitzero"`
 }
 
 // side is one endpoint and its clients. Clients are safe for concurrent use,
@@ -68,6 +88,8 @@ type Session struct {
 	service string
 	phase   string
 	calls   []Call
+	// fatal is the first call that got no answer.
+	fatal error
 }
 
 func newSession(sd *side, service string) *Session {
@@ -94,54 +116,137 @@ func (s *Session) run(ctx context.Context, c *Case) []Call {
 	return s.calls
 }
 
+// captureKey carries a call's *capture to the HTTP transport.
+type captureKey struct{}
+
+// capture is the HTTP response of one call, filled by capturing.
+type capture struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// capturing keeps a copy of each response a call made under a captureKey.
+// Retries are off, so a call makes one request.
+type capturing struct {
+	next http.RoundTripper
+}
+
+func (c capturing) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := c.next.RoundTrip(req)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // a RoundTripper returns its transport's error as is
+	}
+
+	got, ok := req.Context().Value(captureKey{}).(*capture)
+	if !ok {
+		return resp, nil
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+
+	got.status, got.header, got.body = resp.StatusCode, resp.Header.Clone(), body
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+
+	return resp, nil
+}
+
 // call makes one SDK call through fn and records it under op.
 func call[I, O, P any](
 	ctx context.Context, s *Session, op string, in *I, fn func(context.Context, *I, ...func(*P)) (*O, error),
 ) (*O, error) {
-	out, err := fn(ctx, in)
-	s.record(op, in, out, err)
+	got := &capture{}
+	out, err := fn(context.WithValue(ctx, captureKey{}, got), in)
+	s.record(op, in, out, err, got)
 
 	return out, err
 }
 
-func (s *Session) record(op string, in, out any, err error) {
-	c := Call{Op: op, Phase: s.phase, Request: normalize(s.service, toTree(in))}
-	if err != nil {
-		c.Answer.Error = s.errorAnswer(err)
-	} else {
-		c.Answer.Output = normalize(s.service, toTree(out))
+func (s *Session) record(op string, in, out any, err error, got *capture) {
+	c := Call{Op: op, Phase: s.phase, Request: normalize(s.service, op, toTree(in))}
+
+	apiErr, isAPIErr := errors.AsType[smithy.APIError](err)
+
+	switch {
+	case err != nil && !isAPIErr, got.status == 0:
+		if s.fatal == nil {
+			s.fatal = fmt.Errorf("%w: side %s, %s: %w", errNoAnswer, s.side.label, op, err)
+		}
+
+		return
+	case err != nil:
+		c.Answer.Error = &APIError{
+			Code:    apiErr.ErrorCode(),
+			Message: normalizeMessage(s.service, apiErr.ErrorMessage()),
+			Fields:  normalize(s.service, op, errorFields(apiErr)),
+		}
+	default:
+		c.Answer.Output = normalize(s.service, op, toTree(out))
 	}
 
+	c.Answer.Wire = s.wire(op, got)
 	s.calls = append(s.calls, c)
 }
 
-// errorAnswer reduces an SDK error to what the service said. An error that
-// carries no service answer keeps its text with the endpoint's address
-// replaced, so the two sides compare equal when both fail the same way.
-func (s *Session) errorAnswer(err error) *APIError {
-	answer := &APIError{}
+// wire builds the compared form of a response: its status, the headers the
+// service's rules name and the body, decoded when it is JSON.
+func (s *Session) wire(op string, got *capture) *wireAnswer {
+	w := &wireAnswer{Status: got.status}
+	sr := rulesByService[s.service]
 
-	if respErr, ok := errors.AsType[*awshttp.ResponseError](err); ok {
-		answer.Status = respErr.HTTPStatusCode()
+	if sr != nil {
+		for _, h := range sr.headers {
+			v := got.header.Get(h.name)
+
+			switch {
+			case len(got.header.Values(h.name)) == 0:
+			case h.normalize:
+				w.Headers = setKey(w.Headers, h.name, normalized)
+			default:
+				w.Headers = setKey(w.Headers, h.name, v)
+			}
+		}
 	}
 
-	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
-		answer.Code = apiErr.ErrorCode()
-		answer.Message = apiErr.ErrorMessage()
-		answer.Fields = normalize(s.service, errorFields(apiErr))
-
-		return answer
+	if len(got.body) == 0 {
+		return w
 	}
 
-	answer.Code = "transport"
-	if _, ok := errors.AsType[*smithy.DeserializationError](err); ok {
-		answer.Code = "deserialization"
+	var body any
+
+	err := json.Unmarshal(got.body, &body)
+	if err != nil {
+		w.Body = string(got.body)
+
+		return w
 	}
 
-	host := strings.TrimPrefix(strings.TrimPrefix(s.side.endpoint, "http://"), "https://")
-	answer.Message = strings.ReplaceAll(err.Error(), host, "<endpoint>")
+	if m, ok := body.(map[string]any); ok {
+		for _, k := range []string{"message", "Message"} {
+			if msg, ok := m[k].(string); ok {
+				m[k] = normalizeMessage(s.service, msg)
+			}
+		}
+	}
 
-	return answer
+	w.Body = normalize(s.service, op, body)
+
+	return w
+}
+
+func setKey(m map[string]any, k string, v any) map[string]any {
+	if m == nil {
+		m = map[string]any{}
+	}
+
+	m[k] = v
+
+	return m
 }
 
 // errorFields returns the modeled members of an error other than its message
@@ -163,4 +268,26 @@ func errorFields(err smithy.APIError) any {
 	}
 
 	return fields
+}
+
+// setupFailure reports a setup call that failed on both sides: the case would
+// then compare two equal failures and pass without testing anything.
+func setupFailure(c *Case, a, b []Call) error {
+	if c.SetupMayFail {
+		return nil
+	}
+
+	for i, ca := range a {
+		if i >= len(b) {
+			break
+		}
+
+		cb := b[i]
+		if ca.Phase == phaseSetup && cb.Phase == phaseSetup && ca.Answer.Error != nil && cb.Answer.Error != nil {
+			return fmt.Errorf("setup call %d (%s) failed on both sides: a %s, b %s",
+				i+1, ca.Op, compact(ca.Answer.Error), compact(cb.Answer.Error))
+		}
+	}
+
+	return nil
 }

@@ -1,9 +1,9 @@
-//nolint:goconst,ireturn,mnd // fixture data; values are the SDK's AttributeValue union
 package main
 
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -52,10 +52,10 @@ func dynamodbCorpus(opts corpusOptions) *corpus {
 	c.cases = append(c.cases, handWritten()...)
 
 	if opts.generated > 0 || opts.seed != 0 {
-		c.first = []*Case{{Name: "dynamodb/gen/fixture", Body: buildFixture}}
-		c.last = []*Case{{Name: "dynamodb/gen/fixture-teardown", Body: removeFixture}}
+		c.first = []*Case{{Name: "dynamodb/gen/fixture", Setup: buildFixture}}
+		c.last = []*Case{{Name: "dynamodb/gen/fixture-teardown", Teardown: removeFixture}}
 
-		for _, g := range generators {
+		for _, g := range dynamodbGenerators {
 			for _, seed := range opts.seeds() {
 				c.cases = append(c.cases, g.build(seed))
 			}
@@ -193,55 +193,6 @@ func projInclude(attrs ...string) types.Projection {
 	return types.Projection{ProjectionType: types.ProjectionTypeInclude, NonKeyAttributes: attrs}
 }
 
-// genItems are the fixed items of the generated cases' table: three
-// partitions of four items, every attribute type, nesting to three levels, an
-// attribute named with a reserved word (name, size) and one with a dot.
-func genItems() []item {
-	colors := []string{"red", "blue", "green"}
-	out := make([]item, 0, len(genPartitions)*genSorts)
-
-	for p, pk := range genPartitions {
-		for sk := 1; sk <= genSorts; sk++ {
-			i := p*genSorts + sk
-			it := item{
-				"pk":    str(pk),
-				"sk":    num(strconv.Itoa(sk)),
-				"color": str(colors[i%len(colors)]),
-				"size":  num(strconv.Itoa(i * 10)),
-				"name":  str(fmt.Sprintf("%s-item-%d", pk, sk)),
-				"tags":  strSet("t"+strconv.Itoa(i%3), "common"),
-				"nums":  numSet("1", strconv.Itoa(i)),
-				"bin":   bin([]byte{byte(i), 0xff}),
-				"flag":  boolv(i%2 == 0),
-				"m": doc(item{
-					"a": num(strconv.Itoa(i)),
-					"b": str("b" + strconv.Itoa(i)),
-					"l": list(num("1"), str("x"), doc(item{"c": str("deep")})),
-				}),
-				"l":   list(str("first"), num(strconv.Itoa(i)), list(boolv(true))),
-				"a.b": str("dotted"),
-			}
-
-			if i%4 == 0 {
-				it["nothing"] = null()
-			}
-
-			if i%3 == 0 {
-				delete(it, "color")
-			}
-
-			out = append(out, it)
-		}
-	}
-
-	return out
-}
-
-// genPartitions and genSorts shape genItems.
-var genPartitions = []string{"a", "b", "c"}
-
-const genSorts = 4
-
 // buildFixture creates the generated cases' tables and fills the read table.
 func buildFixture(ctx context.Context, s *Session) {
 	in := tableInput(genTable, "pk:S", "sk:N")
@@ -259,3 +210,84 @@ func removeFixture(ctx context.Context, s *Session) {
 	deleteTable(ctx, s, genTable)
 	deleteTable(ctx, s, scratchTable)
 }
+
+// maxPages bounds a paging loop, so two servers that never stop paging still
+// end the case.
+const maxPages = 40
+
+// tableCase is a hand-written case with a table of its own: setup creates it
+// with create and writes items, teardown deletes it.
+func tableCase(
+	name string, create func(table string) *dynamodb.CreateTableInput, items []item,
+	body func(ctx context.Context, s *Session, table string),
+) *Case {
+	table := tableName(name)
+
+	return &Case{
+		Name: name,
+		Setup: func(ctx context.Context, s *Session) {
+			createTable(ctx, s, create(table))
+
+			for _, it := range items {
+				putItem(ctx, s, table, it)
+			}
+		},
+		Body:     func(ctx context.Context, s *Session) { body(ctx, s, table) },
+		Teardown: func(ctx context.Context, s *Session) { deleteTable(ctx, s, table) },
+	}
+}
+
+// pkSk is the hash-and-range table most cases use.
+func pkSk(table string) *dynamodb.CreateTableInput { return tableInput(table, "pk:S", "sk:N") }
+
+func key(pk string, sk int) item { return item{"pk": str(pk), "sk": num(strconv.Itoa(sk))} }
+
+// withAttrs copies an item and adds attributes.
+func withAttrs(it item, kv ...any) item {
+	out := make(item, len(it)+len(kv)/2)
+	maps.Copy(out, it)
+
+	for i := 0; i+1 < len(kv); i += 2 {
+		name, _ := kv[i].(string)
+		v, _ := kv[i+1].(types.AttributeValue)
+		out[name] = v
+	}
+
+	return out
+}
+
+// queryPages queries page by page, each call recorded, until a page carries
+// no LastEvaluatedKey.
+func queryPages(ctx context.Context, s *Session, build func() *dynamodb.QueryInput) {
+	var start item
+
+	for range maxPages {
+		in := build()
+		in.ExclusiveStartKey = start
+
+		out, err := call(ctx, s, "Query", in, s.side.ddb.Query)
+		if err != nil || len(out.LastEvaluatedKey) == 0 {
+			return
+		}
+
+		start = out.LastEvaluatedKey
+	}
+}
+
+func scanPages(ctx context.Context, s *Session, build func() *dynamodb.ScanInput) {
+	var start item
+
+	for range maxPages {
+		in := build()
+		in.ExclusiveStartKey = start
+
+		out, err := call(ctx, s, "Scan", in, s.side.ddb.Scan)
+		if err != nil || len(out.LastEvaluatedKey) == 0 {
+			return
+		}
+
+		start = out.LastEvaluatedKey
+	}
+}
+
+func values(kv ...any) map[string]types.AttributeValue { return withAttrs(nil, kv...) }

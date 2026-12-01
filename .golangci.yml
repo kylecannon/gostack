@@ -127,6 +127,20 @@ linters:
         linters:
           - revive
         text: should not use dot imports # conventions: dot imports in test files only
+      # The differential harness's case data and generator pools: limits, counts,
+      # keys and weights are the inputs under test, and a case list grows with its
+      # cases. Helpers live in other files, which are linted in full.
+      - path: (^|/)parity/diff/dynamodb-(cases|gen)[^/]*\.go$
+        linters:
+          - funlen
+          - goconst
+          - mnd
+      # The SDK models a DynamoDB attribute value as a union interface, so a
+      # constructor of one returns that interface.
+      - path: (^|/)parity/diff/
+        linters:
+          - ireturn
+        text: types\.AttributeValue
 
 formatters:
   enable:

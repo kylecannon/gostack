@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,7 +51,10 @@ const (
 	reportDirMode = 0o750
 )
 
-var errUsage = errors.New("usage")
+var (
+	errUsage   = errors.New("usage")
+	errNoCases = errors.New("no case matches -case")
+)
 
 type options struct {
 	services  []string
@@ -105,12 +109,13 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 	fs.StringVar(&opts.bImage, "b-image", "", "image for side b (LocalStack); started in a container")
 	fs.StringVar(&opts.aEndpoint, "a-endpoint", "", "endpoint for side a, in place of -a-image")
 	fs.StringVar(&opts.bEndpoint, "b-endpoint", "", "endpoint for side b, in place of -b-image")
-	fs.StringVar(&opts.suffix, "name-suffix", "", "appended to container names, to keep parallel runs apart")
+	fs.StringVar(&opts.suffix, "name-suffix", strconv.Itoa(os.Getpid()),
+		"appended to container names, to keep parallel runs apart")
 	fs.StringVar(&opts.knownDir, "known", "parity/diff/known", "directory of known/<service>.yaml")
 	fs.StringVar(&opts.outDir, "out", "bin/parity-diff", "directory the report is written to")
 	fs.IntVar(&opts.workers, "workers", defaultWorkers, "cases run at once")
 	fs.IntVar(&opts.corpus.generated, "generated", defaultGenerated, "generated cases per language")
-	fs.Uint64Var(&opts.corpus.seedBase, "seed-base", 1, "seed of the first generated case of each language")
+	fs.Uint64Var(&opts.corpus.seedBase, "seed-base", 1, "seed of the first generated case of each language (1 or more)")
 	fs.Uint64Var(&opts.corpus.seed, "seed", 0, "run only the generated cases of this seed (0: all)")
 
 	err := fs.Parse(args)
@@ -132,6 +137,11 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 		err = errUsage
 
 		_, _ = fmt.Fprintln(stderr, "-workers must be from 1 to 64")
+	case opts.corpus.seedBase == 0:
+		// -seed 0 means every seed, so a seed of 0 could not be replayed.
+		err = errUsage
+
+		_, _ = fmt.Fprintln(stderr, "-seed-base must be 1 or more")
 	default:
 	}
 
@@ -143,6 +153,8 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 }
 
 // execute starts the sides, runs every selected case and writes the report.
+// A call that got no answer, a setup that failed on both sides or a container
+// that died ends the run with an error: none of them is a comparison.
 func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*verdict, error) {
 	corpora, err := buildCorpora(opts)
 	if err != nil {
@@ -169,26 +181,9 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 	info := runInfo{A: a.describe(), B: b.describe(), Services: opts.services}
 	ran := map[string]bool{}
 
-	var diffs []Difference
-
-	for _, c := range corpora {
-		err = c.warm(ctx, a.side, b.side)
-		if err != nil {
-			return nil, err
-		}
-
-		r := &runner{a: a.side, b: b.side, service: c.service, workers: opts.workers, progress: stderr}
-		diffs = append(diffs, r.runAll(ctx, c)...)
-		info.Cases += int(r.cases.Load())
-		info.Calls += int(r.calls.Load())
-
-		for _, cs := range c.all() {
-			ran[cs.Name] = true
-		}
-	}
-
-	if ctx.Err() != nil {
-		return nil, fmt.Errorf("interrupted: %w", ctx.Err())
+	diffs, err := runCorpora(ctx, corpora, [2]*target{a, b}, opts.workers, stderr, &info, ran)
+	if err != nil {
+		return nil, err
 	}
 
 	slices.SortFunc(diffs, compareDifferences)
@@ -205,9 +200,54 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 	return v, nil
 }
 
-// buildCorpora builds each selected service's corpus, filtered to the selected cases.
+// runCorpora runs each corpus on both targets, counting into info and
+// marking each case that ran.
+func runCorpora(
+	ctx context.Context, corpora []*corpus, sides [2]*target, workers int, progress io.Writer, info *runInfo,
+	ran map[string]bool,
+) ([]Difference, error) {
+	a, b := sides[0], sides[1]
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	var diffs []Difference
+
+	for _, c := range corpora {
+		r := &runner{a: a.side, b: b.side, service: c.service, workers: workers, progress: progress, fail: cancel}
+
+		if c.warm != nil {
+			err := c.warm(runCtx, a.side, b.side)
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		diffs = append(diffs, r.runAll(runCtx, c)...)
+		info.Cases += int(r.cases.Load())
+		info.Calls += int(r.calls.Load())
+
+		for _, cs := range c.all() {
+			ran[cs.Name] = true
+		}
+
+		err := errors.Join(a.alive(ctx), b.alive(ctx))
+		if err != nil {
+			return nil, err
+		}
+
+		if runCtx.Err() != nil {
+			return nil, fmt.Errorf("run stopped: %w", context.Cause(runCtx))
+		}
+	}
+
+	return diffs, nil
+}
+
+// buildCorpora builds each selected service's corpus, filtered to the
+// selected cases. A selection of no case is an error, not an empty pass.
 func buildCorpora(opts *options) ([]*corpus, error) {
 	corpora := make([]*corpus, 0, len(opts.services))
+	total := 0
 
 	for _, svc := range opts.services {
 		build, ok := corpusBuilders[svc]
@@ -215,7 +255,13 @@ func buildCorpora(opts *options) ([]*corpus, error) {
 			return nil, fmt.Errorf("no corpus for service %q", svc)
 		}
 
-		corpora = append(corpora, build(opts.corpus).filter(opts.filter))
+		c := build(opts.corpus).filter(opts.filter)
+		total += len(c.cases)
+		corpora = append(corpora, c)
+	}
+
+	if total == 0 {
+		return nil, fmt.Errorf("%w %q", errNoCases, opts.filter)
 	}
 
 	return corpora, nil
@@ -225,11 +271,10 @@ func buildCorpora(opts *options) ([]*corpus, error) {
 type target struct {
 	side      *side
 	container *container
-	image     string
 }
 
 func openSide(ctx context.Context, label, image, endpoint, suffix string) (*target, error) {
-	t := &target{image: image}
+	t := &target{}
 
 	if image != "" {
 		name := "gostack-parity-diff-" + label
@@ -252,23 +297,33 @@ func openSide(ctx context.Context, label, image, endpoint, suffix string) (*targ
 }
 
 func (t *target) describe() string {
-	if t.image != "" {
-		return t.image + " (" + t.container.name + ")"
+	if c := t.container; c != nil {
+		return fmt.Sprintf("%s %s (%s)", c.image, c.imageID, c.name)
 	}
 
 	return t.side.endpoint
 }
 
+// alive is nil for an endpoint target and for a running container.
+func (t *target) alive(ctx context.Context) error {
+	if t.container == nil {
+		return nil
+	}
+
+	return t.container.alive(ctx)
+}
+
 func (t *target) close(ctx context.Context) {
 	if t.container != nil {
-		removeContainer(ctx, t.container.name)
+		t.container.remove(ctx)
 	}
 }
 
-// newSide builds the clients of one endpoint. The SDK's own input validation
-// is removed, so an invalid request reaches the server and the two servers'
-// answers are what is compared, and retries are off, so every answer is the
-// first.
+// newSide builds the clients of one endpoint from one aws.Config, which
+// every service's client shares. The SDK's own input validation is removed,
+// so an invalid request reaches the server and the two servers' answers are
+// what is compared, and retries are off, so every answer is the first. The
+// transport keeps a copy of each response for the wire comparison.
 func newSide(label, endpoint string) *side {
 	// The default transport keeps two idle connections per host. With more
 	// workers than that, each call past the second dials anew and the closed
@@ -277,7 +332,6 @@ func newSide(label, endpoint string) *side {
 	transport = transport.Clone()
 	transport.MaxIdleConns = idleConns
 	transport.MaxIdleConnsPerHost = idleConns
-	httpClient := &http.Client{Timeout: callTimeout, Transport: transport}
 	// An operation with no required member has no validation step; Remove
 	// then reports not found, which is nothing to remove.
 	noValidation := func(stack *middleware.Stack) error {
@@ -286,26 +340,26 @@ func newSide(label, endpoint string) *side {
 		return nil
 	}
 
-	return &side{
-		label:    label,
-		endpoint: endpoint,
-		ddb: dynamodb.New(dynamodb.Options{
-			Region:           region,
-			Credentials:      credentials.NewStaticCredentialsProvider("test", "test", ""),
-			BaseEndpoint:     aws.String(endpoint),
-			HTTPClient:       httpClient,
-			RetryMaxAttempts: 1,
-			APIOptions:       []func(*middleware.Stack) error{noValidation},
-		}),
+	cfg := aws.Config{
+		Region:           region,
+		Credentials:      credentials.NewStaticCredentialsProvider("test", "test", ""),
+		BaseEndpoint:     aws.String(endpoint),
+		HTTPClient:       &http.Client{Timeout: callTimeout, Transport: capturing{next: transport}},
+		RetryMaxAttempts: 1,
+		APIOptions:       []func(*middleware.Stack) error{noValidation},
 	}
+
+	return &side{label: label, endpoint: endpoint, ddb: dynamodb.NewFromConfig(cfg)}
 }
 
-// runner runs a corpus's cases on both sides.
+// runner runs a corpus's cases on both sides. fail stops the run with its
+// cause.
 type runner struct {
 	a, b     *side
 	service  string
 	workers  int
 	progress io.Writer
+	fail     context.CancelCauseFunc
 	cases    atomic.Int64
 	calls    atomic.Int64
 }
@@ -359,14 +413,32 @@ func (r *runner) runAll(ctx context.Context, c *corpus) []Difference {
 	return diffs
 }
 
-// runCase runs one case on both sides at once and compares the calls.
+// runCase runs one case on both sides at once and compares the calls. A
+// call with no answer or a setup that failed on both sides stops the run.
 func (r *runner) runCase(ctx context.Context, c *Case) []Difference {
+	if ctx.Err() != nil {
+		return nil
+	}
+
+	sa, sb := newSession(r.a, r.service), newSession(r.b, r.service)
+
 	var a, b []Call
 
 	var wg sync.WaitGroup
-	wg.Go(func() { a = newSession(r.a, r.service).run(ctx, c) })
-	wg.Go(func() { b = newSession(r.b, r.service).run(ctx, c) })
+	wg.Go(func() { a = sa.run(ctx, c) })
+	wg.Go(func() { b = sb.run(ctx, c) })
 	wg.Wait()
+
+	err := errors.Join(sa.fatal, sb.fatal)
+	if err == nil {
+		err = setupFailure(c, a, b)
+	}
+
+	if err != nil {
+		r.fail(fmt.Errorf("case %s: %w", c.Name, err))
+
+		return nil
+	}
 
 	n := r.cases.Add(1)
 	r.calls.Add(int64(len(a)))
@@ -448,7 +520,7 @@ func summarize(w io.Writer, info runInfo, v *verdict, dir string) {
 	}
 
 	for _, k := range v.Stale {
-		_, _ = fmt.Fprintf(w, "stale: %s (%s): no longer differs\n", k.ID, k.Reason)
+		_, _ = fmt.Fprintf(w, "stale: %s (%s): %s\n", k.ID, k.Reason, k.Why)
 	}
 
 	_, _ = fmt.Fprintf(w, "parity-diff: report %s\n", filepath.Join(dir, "report.md"))

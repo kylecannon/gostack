@@ -1,7 +1,7 @@
-//nolint:goconst,ireturn,mnd // generator pools and weights; values are the SDK's AttributeValue union
 package main
 
 import (
+	"fmt"
 	"hash/fnv"
 	"maps"
 	"math/rand/v2"
@@ -29,9 +29,9 @@ type generator struct {
 	build func(seed uint64) *Case
 }
 
-// generators is every generated language: the four DynamoDB expression
+// dynamodbGenerators is every generated language: the four DynamoDB expression
 // languages and PartiQL.
-var generators = []generator{
+var dynamodbGenerators = []generator{
 	{lang: "condition", build: conditionCase},
 	{lang: "key-condition", build: keyConditionCase},
 	{lang: "projection", build: projectionCase},
@@ -72,6 +72,18 @@ func (g *gen) intn(n int) int { return g.r.IntN(n) }
 func (g *gen) percent(p int) bool { return g.r.IntN(100) < p }
 
 func pick[T any](g *gen, xs []T) T { return xs[g.r.IntN(len(xs))] }
+
+// selectValues and returnValues are the Select and ReturnValues enums, listed
+// here so an SDK that adds a value does not change what a seed builds.
+var (
+	selectValues = []types.Select{
+		types.SelectAllAttributes, types.SelectAllProjectedAttributes, types.SelectSpecificAttributes, types.SelectCount,
+	}
+	returnValues = []types.ReturnValue{
+		types.ReturnValueNone, types.ReturnValueAllOld, types.ReturnValueUpdatedOld,
+		types.ReturnValueAllNew, types.ReturnValueUpdatedNew,
+	}
+)
 
 // The pools the generators draw from. topAttrs are genItems' attributes and
 // one that no item has; subNames the keys of their nested maps.
@@ -321,3 +333,52 @@ func (g *gen) attrValues() map[string]types.AttributeValue {
 
 	return maps.Clone(g.values)
 }
+
+// genItems are the fixed items of the generated cases' table: three
+// partitions of four items, every attribute type, nesting to three levels, an
+// attribute named with a reserved word (name, size) and one with a dot.
+func genItems() []item {
+	colors := []string{"red", "blue", "green"}
+	out := make([]item, 0, len(genPartitions)*genSorts)
+
+	for p, pk := range genPartitions {
+		for sk := 1; sk <= genSorts; sk++ {
+			i := p*genSorts + sk
+			it := item{
+				"pk":    str(pk),
+				"sk":    num(strconv.Itoa(sk)),
+				"color": str(colors[i%len(colors)]),
+				"size":  num(strconv.Itoa(i * 10)),
+				"name":  str(fmt.Sprintf("%s-item-%d", pk, sk)),
+				"tags":  strSet("t"+strconv.Itoa(i%3), "common"),
+				"nums":  numSet("0.5", strconv.Itoa(i)),
+				"bin":   bin([]byte{byte(i), 0xff}),
+				"flag":  boolv(i%2 == 0),
+				"m": doc(item{
+					"a": num(strconv.Itoa(i)),
+					"b": str("b" + strconv.Itoa(i)),
+					"l": list(num("1"), str("x"), doc(item{"c": str("deep")})),
+				}),
+				"l":   list(str("first"), num(strconv.Itoa(i)), list(boolv(true))),
+				"a.b": str("dotted"),
+			}
+
+			if i%4 == 0 {
+				it["nothing"] = null()
+			}
+
+			if i%3 == 0 {
+				delete(it, "color")
+			}
+
+			out = append(out, it)
+		}
+	}
+
+	return out
+}
+
+// genPartitions and genSorts shape genItems.
+var genPartitions = []string{"a", "b", "c"}
+
+const genSorts = 4

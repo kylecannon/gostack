@@ -1,4 +1,3 @@
-//nolint:funlen,mnd // case data: limits, counts and keys are inputs under test; case lists grow with cases
 package main
 
 import (

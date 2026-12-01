@@ -1,9 +1,7 @@
-//nolint:funlen,goconst,mnd // case data: limits, counts and keys are inputs under test; case lists grow with cases
 package main
 
 import (
 	"context"
-	"maps"
 	"strconv"
 	"strings"
 
@@ -11,87 +9,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
-
-// maxPages bounds a paging loop, so two servers that never stop paging still
-// end the case.
-const maxPages = 40
-
-// tableCase is a hand-written case with a table of its own: setup creates it
-// with create and writes items, teardown deletes it.
-func tableCase(
-	name string, create func(table string) *dynamodb.CreateTableInput, items []item,
-	body func(ctx context.Context, s *Session, table string),
-) *Case {
-	table := tableName(name)
-
-	return &Case{
-		Name: name,
-		Setup: func(ctx context.Context, s *Session) {
-			createTable(ctx, s, create(table))
-
-			for _, it := range items {
-				putItem(ctx, s, table, it)
-			}
-		},
-		Body:     func(ctx context.Context, s *Session) { body(ctx, s, table) },
-		Teardown: func(ctx context.Context, s *Session) { deleteTable(ctx, s, table) },
-	}
-}
-
-// pkSk is the hash-and-range table most cases use.
-func pkSk(table string) *dynamodb.CreateTableInput { return tableInput(table, "pk:S", "sk:N") }
-
-func key(pk string, sk int) item { return item{"pk": str(pk), "sk": num(strconv.Itoa(sk))} }
-
-// withAttrs copies an item and adds attributes.
-func withAttrs(it item, kv ...any) item {
-	out := make(item, len(it)+len(kv)/2)
-	maps.Copy(out, it)
-
-	for i := 0; i+1 < len(kv); i += 2 {
-		name, _ := kv[i].(string)
-		v, _ := kv[i+1].(types.AttributeValue)
-		out[name] = v
-	}
-
-	return out
-}
-
-// queryPages queries page by page, each call recorded, until a page carries
-// no LastEvaluatedKey.
-func queryPages(ctx context.Context, s *Session, build func() *dynamodb.QueryInput) {
-	var start item
-
-	for range maxPages {
-		in := build()
-		in.ExclusiveStartKey = start
-
-		out, err := call(ctx, s, "Query", in, s.side.ddb.Query)
-		if err != nil || len(out.LastEvaluatedKey) == 0 {
-			return
-		}
-
-		start = out.LastEvaluatedKey
-	}
-}
-
-func scanPages(ctx context.Context, s *Session, build func() *dynamodb.ScanInput) {
-	var start item
-
-	for range maxPages {
-		in := build()
-		in.ExclusiveStartKey = start
-
-		out, err := call(ctx, s, "Scan", in, s.side.ddb.Scan)
-		if err != nil || len(out.LastEvaluatedKey) == 0 {
-			return
-		}
-
-		start = out.LastEvaluatedKey
-	}
-}
-
-func values(kv ...any) map[string]types.AttributeValue { return withAttrs(nil, kv...) }
 
 // handWritten is DynamoDB's hand-written corpus.
 func handWritten() []*Case {
@@ -298,7 +215,7 @@ func indexCases() []*Case {
 		{"gAll", "g", "red"}, {"gKeys", "g", "red"}, {"gInc", "g", "blue"}, {"lKeys", "pk", "p"}, {"lInc", "pk", "p"},
 	}
 
-	selects := append([]types.Select{""}, types.SelectAllAttributes.Values()...)
+	selects := append([]types.Select{""}, selectValues...)
 	out := make([]*Case, 0, len(indexes)*len(selects))
 
 	for _, idx := range indexes {

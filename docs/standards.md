@@ -248,10 +248,12 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   orchestrator of a service story runs it by hand, on the integrated branch,
   before the story's depth delivery opens its pull request and again before it
   merges; the depth ticket's scope is the run's ranked list of new
-  differences. It fails on a difference `parity/diff/known/<svc>.yaml` does not
-  list and on a listed one that no longer differs. Its unit tests, which run it
-  against two in-process gostack servers, are part of `make test`. A nightly
-  workflow is not set up yet.
+  differences. It exits 1 on a difference `parity/diff/known/<svc>.yaml` does
+  not cover (unlisted, or listed with another operation or another pin of
+  gostack's answer) and on a listed call that covers no difference, and 2 when
+  the run is not a comparison. Its unit tests, which run it against two
+  in-process gostack servers, are part of `make test`. A nightly workflow is not
+  set up yet.
 - **benchstat** (`bench.yml`, every pull request) compares the micro benchmarks
   on the base and the head with `benchstat` and fails on a regression past its
   limit at p<0.001, where the limit depends on the cell and the unit

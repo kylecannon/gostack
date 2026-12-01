@@ -23,11 +23,20 @@ const (
 	healthTimeout = 2 * time.Second
 )
 
-var errNotReady = errors.New("container not ready")
+var (
+	errNotReady = errors.New("container not ready")
+	// errTargetDied reports a container that was not running after the run: its
+	// answers from after it went are not the image's.
+	errTargetDied = errors.New("the target container died during the run")
+)
 
-// container is one target started for the run.
+// container is one target this run created. It is only ever addressed by its
+// ID, so the run never touches a container it did not create.
 type container struct {
+	id       string
 	name     string
+	image    string
+	imageID  string
 	endpoint string
 }
 
@@ -47,26 +56,44 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// startContainer runs image detached as name, publishes the edge port on a
-// free loopback port and waits until /_localstack/health answers 200. A
-// leftover container of the same name, from an interrupted run, is removed
-// first.
+// startContainer creates and starts image as name, publishes the edge port on
+// a free loopback port and waits until /_localstack/health answers 200. The
+// image must already be present: it is never pulled, so the run measures the
+// image that was built. A container of the same name, another run's, makes
+// the create fail and is left alone.
 func startContainer(ctx context.Context, name, image string) (*container, error) {
-	removeContainer(ctx, name)
+	imageID, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", image)
+	if err != nil {
+		return nil, fmt.Errorf("image %s is not present; build it first (the harness never pulls): %w", image, err)
+	}
 
-	_, err := docker(ctx, "run", "-d", "--name", name, "-p", "127.0.0.1::4566",
+	id, err := docker(ctx, "create", "--pull=never", "--name", name, "-p", "127.0.0.1::4566",
 		"-e", "DISABLE_EVENTS=1", "-e", "GOSTACK_DISABLE_EVENTS=1", image)
 	if err != nil {
 		return nil, err
 	}
 
-	c := &container{name: name}
+	c := &container{id: id, name: name, image: image, imageID: imageID}
 
-	port, err := docker(ctx, "port", name, edgePort)
+	err = c.start(ctx)
 	if err != nil {
-		removeContainer(ctx, name)
+		c.remove(ctx)
 
 		return nil, err
+	}
+
+	return c, nil
+}
+
+func (c *container) start(ctx context.Context) error {
+	_, err := docker(ctx, "start", c.id)
+	if err != nil {
+		return err
+	}
+
+	port, err := docker(ctx, "port", c.id, edgePort)
+	if err != nil {
+		return err
 	}
 
 	host, _, _ := strings.Cut(port, "\n")
@@ -74,13 +101,12 @@ func startContainer(ctx context.Context, name, image string) (*container, error)
 
 	err = awaitHealth(ctx, c.endpoint, readyTimeout)
 	if err != nil {
-		logs, _ := docker(ctx, "logs", "--tail", "40", name)
-		removeContainer(ctx, name)
+		logs, _ := docker(ctx, "logs", "--tail", "40", c.id)
 
-		return nil, fmt.Errorf("%s (%s): %w\n%s", name, image, err, logs)
+		return fmt.Errorf("%s (%s): %w\n%s", c.name, c.image, err, logs)
 	}
 
-	return c, nil
+	return nil
 }
 
 // awaitHealth polls the health endpoint until it answers 200.
@@ -116,8 +142,23 @@ func awaitHealth(ctx context.Context, endpoint string, timeout time.Duration) er
 	}
 }
 
-// removeContainer removes a container and its anonymous volumes. It runs after
-// a cancelled context too, so an interrupt leaves nothing behind.
-func removeContainer(ctx context.Context, name string) {
-	_, _ = docker(context.WithoutCancel(ctx), "rm", "-f", "-v", name)
+// alive returns errTargetDied unless the container is still running.
+func (c *container) alive(ctx context.Context) error {
+	state, err := docker(context.WithoutCancel(ctx), "inspect", "--format",
+		"{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}", c.id)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", errTargetDied, c.name, err)
+	}
+
+	if !strings.HasPrefix(state, "running ") {
+		return fmt.Errorf("%w: %s is %s (status, exit code, OOM-killed)", errTargetDied, c.name, state)
+	}
+
+	return nil
+}
+
+// remove removes the container and its anonymous volumes. It runs after a
+// cancelled context too, so an interrupt leaves nothing behind.
+func (c *container) remove(ctx context.Context) {
+	_, _ = docker(context.WithoutCancel(ctx), "rm", "-f", "-v", c.id)
 }

@@ -24,8 +24,13 @@ type Difference struct {
 	A       *Answer  `json:"a,omitzero"`
 	B       *Answer  `json:"b,omitzero"`
 	Paths   []string `json:"paths"`
+	// Pin is side a's answer as a known entry names it (pinOf).
+	Pin string `json:"pin"`
 	// Known is the known-differences entry that lists it, if any.
 	Known *Known `json:"known,omitzero"`
+	// Mismatch is an entry listed under this ID whose operation or pin no
+	// longer matches the call, so it does not cover it.
+	Mismatch *Known `json:"mismatch,omitzero"`
 }
 
 // callID names call i (1-based) of a case: the key of the known-differences file.
@@ -63,6 +68,7 @@ func compareCalls(c *Case, a, b []Call) []Difference {
 		}
 
 		if len(d.Paths) > 0 {
+			d.Pin = pinOf(d.A)
 			diffs = append(diffs, d)
 		}
 	}

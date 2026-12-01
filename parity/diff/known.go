@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -24,13 +26,32 @@ const (
 	reasonUnbuilt = "unbuilt"
 )
 
+// pinHashLen is how many hex digits of the answer's hash a pin keeps.
+const pinHashLen = 12
+
 // Known is one entry of known/<service>.yaml: a call, by ID, whose answers
-// differ for a stated reason.
+// differ for a stated reason. Op and A pin the entry to the call's operation
+// and to side a's whole answer, so a regression on side a, or a call that
+// moved to another position, is a new difference and not a known one.
 type Known struct {
 	ID       string `json:"id"                 yaml:"id"`
+	Op       string `json:"op"                 yaml:"op"`
+	A        string `json:"a"                  yaml:"a"`
 	Reason   string `json:"reason"             yaml:"reason"`
 	Document string `json:"document,omitempty" yaml:"document,omitempty"`
 	Note     string `json:"note,omitempty"     yaml:"note,omitempty"`
+}
+
+// pinOf names an answer for a known entry: its outcome (ok or the error
+// code) and a hash of the whole normalized answer, wire included.
+func pinOf(a *Answer) string {
+	if a == nil {
+		return "none"
+	}
+
+	sum := sha256.Sum256([]byte(compact(a)))
+
+	return outcome(a) + " " + hex.EncodeToString(sum[:])[:pinHashLen]
 }
 
 // loadKnown reads the known differences of the services from dir. A service
@@ -83,6 +104,8 @@ func parseKnown(data []byte) ([]*Known, error) {
 		switch {
 		case e.ID == "" || !strings.Contains(e.ID, "#"):
 			return nil, fmt.Errorf("entry %q: id must be <case>#<call>", e.ID)
+		case e.Op == "" || e.A == "":
+			return nil, fmt.Errorf("entry %s: op and a must pin the call (the report prints both)", e.ID)
 		case e.Reason == reasonAWSDocumented && e.Document == "":
 			return nil, fmt.Errorf("entry %s: reason %s needs a document", e.ID, e.Reason)
 		case e.Reason != reasonAWSDocumented && e.Reason != reasonLocalStackCrash && e.Reason != reasonUnbuilt:
@@ -94,29 +117,43 @@ func parseKnown(data []byte) ([]*Known, error) {
 	return entries, nil
 }
 
+// staleEntry is a known entry that covers nothing in a run, and why.
+type staleEntry struct {
+	*Known
+
+	Why string `json:"why"`
+}
+
 // verdict sorts a run's differences against the known list. New holds the
-// differences not listed; Stale the listed entries of cases that ran whose
-// call no longer differs.
+// differences not listed, or listed with another operation or pin; Stale
+// the listed entries of cases that ran that cover no difference.
 type verdict struct {
 	New   []*Difference
 	Known []*Difference
-	Stale []*Known
+	Stale []*staleEntry
 }
 
 func (v *verdict) failed() bool { return len(v.New) > 0 || len(v.Stale) > 0 }
 
 func judge(diffs []Difference, known map[string]*Known, ran map[string]bool) *verdict {
 	v := &verdict{}
-	seen := map[string]bool{}
+	seen := map[string]string{}
 
 	for i := range diffs {
 		d := &diffs[i]
-		if k, ok := known[d.ID]; ok {
+
+		k, ok := known[d.ID]
+		switch {
+		case ok && k.Op == d.Op && k.A == d.Pin:
 			d.Known = k
-			seen[d.ID] = true
+			seen[d.ID] = ""
 			v.Known = append(v.Known, d)
 
 			continue
+		case ok:
+			d.Mismatch = k
+			seen[d.ID] = fmt.Sprintf("the call is now %s with a %q, the entry pins %s with a %q", d.Op, d.Pin, k.Op, k.A)
+		default:
 		}
 
 		v.New = append(v.New, d)
@@ -124,8 +161,15 @@ func judge(diffs []Difference, known map[string]*Known, ran map[string]bool) *ve
 
 	for id, k := range known {
 		caseName, _, _ := strings.Cut(id, "#")
-		if ran[caseName] && !seen[id] {
-			v.Stale = append(v.Stale, k)
+		why, matched := seen[id]
+
+		switch {
+		case !ran[caseName]:
+		case !matched:
+			v.Stale = append(v.Stale, &staleEntry{Known: k, Why: "no longer differs"})
+		case why != "":
+			v.Stale = append(v.Stale, &staleEntry{Known: k, Why: why})
+		default:
 		}
 	}
 

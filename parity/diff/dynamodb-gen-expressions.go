@@ -1,4 +1,3 @@
-//nolint:goconst,mnd // generator pools and weights are read where they are drawn
 package main
 
 import (
@@ -211,7 +210,7 @@ func keyConditionCase(seed uint64) *Case {
 		}
 
 		if g.percent(15) {
-			in.Select = pick(g, types.SelectCount.Values())
+			in.Select = pick(g, selectValues)
 		}
 
 		if g.percent(15) {
@@ -362,7 +361,7 @@ func updateCase(seed uint64) *Case {
 			g := newGen(lang, seed)
 			in := &dynamodb.UpdateItemInput{
 				TableName: aws.String(scratchTable), Key: key(), UpdateExpression: aws.String(g.breakText(g.update())),
-				ReturnValues: pick(g, types.ReturnValueNone.Values()),
+				ReturnValues: pick(g, returnValues),
 			}
 
 			if g.percent(10) {
