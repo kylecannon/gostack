@@ -4,6 +4,7 @@ package partiql_test
 import (
 	"testing"
 
+	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/partiql"
 	"github.com/stretchr/testify/require"
 )
@@ -211,6 +212,65 @@ func Test_Value_errors(t *testing.T) {
 			require.Equal(t, tc.want, pe.Message)
 		})
 	}
+}
+
+// Test_Value_imageOrder: the LocalStack image's answers in SQ-248 parity-diff
+// r15. A repeated key whose value it cannot convert is refused for the value,
+// an operation in a bag for the bag's types, an operation as an item's value
+// by its operator.
+func Test_Value_imageOrder(t *testing.T) {
+	params := []api.AttributeValue{{NULL: new(true)}}
+	cases := []struct{ name, src, want string }{
+		{
+			"seed 3695", `INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 3695, 'flag': ?, 'flag': MISSING}`,
+			"Unsupported data type: MISSING under key root at 1:76:7",
+		},
+		{
+			"seed 4766", `INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 4766, 'bin': {'c': <<1, -0>>}, 'bin': MISSING}`,
+			"Unsupported data type: MISSING under key root at 1:89:7",
+		},
+		{
+			"seed 3225",
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 3225, ` +
+				`'size': <<99999999999999999999999999999999999999 -1>>, 'missing': 'common'}`,
+			"Unsupported data type in Bag. DynamoDB only supports either numbers or strings in bags at 1:106:1",
+		},
+		{
+			"seed 9406",
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 9406, 'l': 999999999999999999999999999999 = 99999999, 'size': ?}`,
+			"Unsupported data type: = under key root at 1:93:1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := partiql.Parse(tc.src)
+			require.NoError(t, err)
+
+			_, err = partiql.Value(s.Value, params, "")
+
+			var pe *partiql.Error
+
+			require.ErrorAs(t, err, &pe)
+			require.Equal(t, tc.want, pe.Message)
+		})
+	}
+}
+
+// Test_Parse_leadingDot: the image reads a number that starts with its point
+// (SQ-248 parity-diff r15, seeds 8035 and 9156); a dot after a name still
+// steps into a path.
+func Test_Parse_leadingDot(t *testing.T) {
+	s, err := partiql.Parse(`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 9156, 'a.b': .0, 'l': <<2, 3,.5>>}`)
+	require.NoError(t, err)
+
+	v, err := partiql.Value(s.Value, nil, "")
+	require.NoError(t, err)
+	require.Equal(t, ".0", *v.M["a.b"].N)
+	require.Equal(t, []string{"2", "3", "0.5"}, v.M["l"].NS)
+
+	_, err = partiql.Parse("SELECT a.5 FROM t")
+	require.Error(t, err)
 }
 
 // Test_Parse_orderGaps: the forms the image takes that the parser once refused

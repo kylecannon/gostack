@@ -148,7 +148,7 @@ func (l *lexer) next() (token, bool) {
 		l.advanceText(l.src[l.off : l.off+n])
 
 		return token{kind: kind, text: text, at: start}, true
-	case isDigit(c):
+	case isDigit(c) || l.leadingDot():
 		n := numberLen(l.src[l.off:])
 		start.Len = n
 		t := token{kind: tokNumber, text: l.src[l.off : l.off+n], at: start}
@@ -221,8 +221,26 @@ func quoted(s string, q byte) (string, int, bool) {
 	return "", 0, false
 }
 
-// numberLen is the length of the number at the start of s: digits, a
-// fraction, and an exponent.
+// leadingDot reports whether a number that starts with its decimal point, as
+// in .5, starts here. The image reads one (SQ-248 parity-diff r15, seeds 8035
+// and 9156). A dot after a name, a quote or a bracket steps into a path.
+func (l *lexer) leadingDot() bool {
+	s := l.src[l.off:]
+	if len(s) < 2 || s[0] != '.' || !isDigit(s[1]) {
+		return false
+	}
+
+	if l.off == 0 {
+		return true
+	}
+
+	p := l.src[l.off-1]
+
+	return !isIdentPart(p) && p != '"' && p != '\'' && p != ']' && p != ')'
+}
+
+// numberLen is the length of the number at the start of s: digits, an
+// optional fraction, and an exponent. A number may start with its point.
 func numberLen(s string) int {
 	n := digits(s, 0)
 	if n < len(s) && s[n] == '.' && n+1 < len(s) && isDigit(s[n+1]) {

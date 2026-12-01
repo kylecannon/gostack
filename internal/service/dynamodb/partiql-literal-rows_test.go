@@ -14,6 +14,21 @@ const (
 	msgMissingCompared      = "MISSING must be compared using IS operator"
 )
 
+// Test_partiqlInsert_emptyName: an INSERT whose item names an attribute by the
+// empty string answers as an empty path step would, where PutItem says "Empty attribute
+// name" (SQ-248 parity-diff r15, seed 2306); a leading-dot number is read
+// (seeds 8035, 9156).
+func Test_partiqlInsert_emptyName(t *testing.T) {
+	t.Parallel()
+
+	s := newStack(t)
+	s.ok(t, opCreate, hashTable("emptyname"))
+
+	s.fails(t, opStatement, `{"Statement":"INSERT INTO \"emptyname\" VALUE {'id': 'q', '': 2}"}`,
+		"ValidationException", "Path component cannot be an empty string")
+	s.ok(t, opStatement, `{"Statement":"INSERT INTO \"emptyname\" VALUE {'id': 'q', 'a.b': .0, 'l': <<2, 3,.5>>}"}`)
+}
+
 // Test_partiqlLiteral_rows replays the ExecuteStatement rows of parity-diff r10
 // and r11 (SQ-248) whose answer turned on the order the image refuses a
 // statement's parts in: every request parameter first, then the WHERE's

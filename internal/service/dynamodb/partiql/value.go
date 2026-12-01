@@ -85,6 +85,12 @@ func unsupported(n *Node, under string) error {
 		}
 	}
 
+	// A comparison or an arithmetic operation is named by its operator
+	// (SQ-248 parity-diff r15, seed 9406).
+	if what == "" && (n.Kind == KindCompare || n.Kind == KindArith) {
+		what = n.Op
+	}
+
 	return atError(msgUnsupportedType+what+" under key "+under, n.At)
 }
 
@@ -224,11 +230,10 @@ func tupleValue(n *Node, params []api.AttributeValue, under string) (api.Attribu
 		display = rootKey
 	}
 
+	// DynamoDB Local converts each value before it checks the key: a repeated
+	// key whose value is MISSING is refused for the MISSING (SQ-248
+	// parity-diff r15, seeds 3695 and 4766).
 	for i, k := range n.Keys {
-		if _, dup := m[k]; dup {
-			return api.AttributeValue{}, atError(msgDuplicateKey+k+" under "+display, n.KeyAt[i])
-		}
-
 		next := rootKey
 		if under != "" {
 			next = under + "." + k
@@ -242,6 +247,10 @@ func tupleValue(n *Node, params []api.AttributeValue, under string) (api.Attribu
 		v, err := convert(n.Args[i], params, next)
 		if err != nil {
 			return api.AttributeValue{}, err
+		}
+
+		if _, dup := m[k]; dup {
+			return api.AttributeValue{}, atError(msgDuplicateKey+k+" under "+display, n.KeyAt[i])
 		}
 
 		m[k] = v
@@ -260,6 +269,12 @@ func bagValue(n *Node, params []api.AttributeValue, under string) (api.Attribute
 	var out api.AttributeValue
 
 	for i, a := range n.Args {
+		// An operation in a bag is refused for the bag's types, at the
+		// operation (SQ-248 parity-diff r15, seed 3225).
+		if a.Kind == KindArith || a.Kind == KindCompare {
+			return api.AttributeValue{}, atError(msgBagType, a.At)
+		}
+
 		v, err := Value(a, params, under+"."+strconv.Itoa(i))
 		if err != nil {
 			return api.AttributeValue{}, err

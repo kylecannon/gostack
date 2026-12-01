@@ -89,3 +89,34 @@ func Test_CheckKeySchema_hashFirst(t *testing.T) {
 		t.Fatalf("an update of no key attribute: %v", err)
 	}
 }
+
+// Test_dotValueStep: DynamoDB Local's path grammar takes a :value after a dot
+// as a #name, which no request defines, and goes on parsing after it
+// (verification/SQ-248 probe-dotvalue; parity-diff r15 seeds 449, 6475, 6611).
+// Where the image fails with "Internal server error" for a defined :value,
+// gostack keeps the undefined-name answer.
+//
+//nolint:lll // each row holds the exact text the LocalStack image answered
+func Test_dotValueStep(t *testing.T) {
+	t.Parallel()
+
+	const noName = "An expression attribute name used in the document path is not defined; attribute name: "
+
+	_, err := expression.ParseProjection("m.:k, n", updateSubs(t, "", `{":k":{"S":"x"}}`), nil)
+	wantMessage(t, err, "Invalid ProjectionExpression: "+noName+":k")
+
+	_, err = expression.ParseProjection("m.:undefined#n0[2].c, l[0], #n1.#n2, #n1", updateSubs(t, `{"#n0":"l","#n1":"size","#n2":"b"}`, `{}`), nil)
+	wantMessage(t, err, `Invalid ProjectionExpression: Syntax error; token: "#n0", near: ":undefined#n0["`)
+
+	updates := []struct{ src, values, want string }{
+		{"REMOVE m.:k", `{":k":{"S":"x"}}`, noName + ":k"},
+		{"SET n = :one REMOVE m.:k", `{":one":{"N":"1"}}`, noName + ":k"},
+		{"DELETE nums .:v0", `{":v0":{"SS":["a"]}}`, `Syntax error; token: "<EOF>", near: ":v0"`},
+		{"DELETE #n0. :v0 ADD size :v1", `{":v0":{"SS":["b5"]},":v1":{"SS":["a"]}}`, `Syntax error; token: "ADD", near: ":v0 ADD size"`},
+	}
+
+	for _, tt := range updates {
+		_, err = expression.ParseUpdate(tt.src, updateSubs(t, `{"#n0":"color"}`, tt.values), nil)
+		wantMessage(t, err, "Invalid UpdateExpression: "+tt.want)
+	}
+}
