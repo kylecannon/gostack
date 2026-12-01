@@ -260,9 +260,9 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   not cover (unlisted, or listed with another operation or another pin of
   either side's answer) and on an entry that covers no difference in a run
   where it could have: a call entry whose case ran, or, on a full run only, a
-  header entry whose service ran or a pattern entry under whose `cases` a case
+  header or member entry whose service ran or a pattern entry under whose `cases` a case
   ran. A full run is the whole default corpus: no `-case` or `-seed`, and the
-  default `-generated` and `-seed-base`. On any other run such a header or
+  default `-generated` and `-seed-base`. On any other run such a header, member or
   pattern entry is reported as idle and does not fail it. It exits 2 when the
   run is not a comparison. Its unit tests, which run it against two
   in-process gostack servers, are part of `make test`. A nightly workflow is not

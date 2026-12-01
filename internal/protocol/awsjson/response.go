@@ -102,6 +102,7 @@ func writeOK(w http.ResponseWriter, requestID, version string, body []byte) {
 	h := w.Header()
 	h["Content-Type"] = []string{"application/x-amz-json-" + version}
 	h["x-amzn-RequestId"] = []string{requestID}
+	setCRC32(w, h, body)
 
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
@@ -180,6 +181,8 @@ func WriteError(w http.ResponseWriter, r *http.Request, requestID string, err *a
 	if err.QueryCode != "" {
 		h["x-amzn-query-error"] = []string{err.QueryCode + ";Sender"}
 	}
+
+	setCRC32(w, h, body)
 
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
