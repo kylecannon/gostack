@@ -163,3 +163,59 @@ func must(b *testing.B, err error) {
 		b.Fatal(err)
 	}
 }
+
+// BenchmarkCompleteMultipartUpload times the completion of a 64 MiB object
+// alone, over 2, 8 and 13 parts. The upload and its parts are made with the
+// timer stopped. Completing an upload that named no checksum assembles the
+// parts and makes the full-object CRC64NVME, which is what this measures.
+func BenchmarkCompleteMultipartUpload(b *testing.B) {
+	const objectSize = 64 << 20
+
+	for _, count := range []int{2, 8, 13} {
+		// Every part but the last holds 5 MiB at least, so 13 parts are twelve
+		// of 5 MiB and the 4 MiB left.
+		per := max(objectSize/count, 5<<20)
+		sizes := make([]int, count)
+
+		for i := range sizes {
+			sizes[i] = per
+		}
+
+		sizes[count-1] = objectSize - per*(count-1)
+
+		b.Run(fmt.Sprintf("size=64MiB/parts=%d", count), func(b *testing.B) {
+			url := benchServer(b)
+			benchSend(b, http.MethodPut, url+"/bench", nil, nil)
+
+			body := bytes.Repeat([]byte("p"), per)
+
+			b.SetBytes(objectSize)
+			b.ReportAllocs()
+
+			for b.Loop() {
+				b.StopTimer()
+
+				var started struct {
+					UploadID string `xml:"UploadId"`
+				}
+
+				must(b, xml.Unmarshal(benchSend(b, http.MethodPost, url+"/bench/key?uploads", nil, nil), &started))
+
+				var parts bytes.Buffer
+
+				parts.WriteString("<CompleteMultipartUpload>")
+
+				for n, size := range sizes {
+					target := fmt.Sprintf("%s/bench/key?partNumber=%d&uploadId=%s", url, n+1, started.UploadID)
+					etag := benchPut(b, target, nil, body[:size])
+					fmt.Fprintf(&parts, "<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>", n+1, etag)
+				}
+
+				parts.WriteString("</CompleteMultipartUpload>")
+				b.StartTimer()
+
+				benchSend(b, http.MethodPost, url+"/bench/key?uploadId="+started.UploadID, nil, parts.Bytes())
+			}
+		})
+	}
+}
