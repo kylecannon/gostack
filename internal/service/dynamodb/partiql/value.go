@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
+	"github.com/kylecannon/gostack/internal/service/dynamodb/value"
 )
 
 // MsgParamCount is the message for a statement that holds more ? than the
@@ -50,7 +51,7 @@ func Value(n *Node, params []api.AttributeValue, under string) (api.AttributeVal
 		list := make([]api.AttributeValue, len(n.Args))
 
 		for i, a := range n.Args {
-			v, err := Value(a, params, under+"."+strconv.Itoa(i))
+			v, err := held(a, params, under+"."+strconv.Itoa(i))
 			if err != nil {
 				return api.AttributeValue{}, err
 			}
@@ -170,6 +171,18 @@ func checkHeld(n *Node, under string) error {
 	return nil
 }
 
+// held is the value n stands for where a tuple or list holds it, under the
+// name it stands under. DynamoDB Local refuses a ? there as it converts the
+// literal, in the order the literal holds its values (SQ-248 parity-diff r10,
+// r11); a bag's member and an INSERT item's own value take one.
+func held(n *Node, params []api.AttributeValue, under string) (api.AttributeValue, error) {
+	if n.Kind == KindParam {
+		return api.AttributeValue{}, unsupported(n, under)
+	}
+
+	return Value(n, params, under)
+}
+
 func literal(l Literal) api.AttributeValue {
 	switch l.Kind {
 	case LitString:
@@ -203,7 +216,12 @@ func tupleValue(n *Node, params []api.AttributeValue, under string) (api.Attribu
 			next = under + "." + k
 		}
 
-		v, err := Value(n.Args[i], params, next)
+		convert := held
+		if under == "" {
+			convert = Value
+		}
+
+		v, err := convert(n.Args[i], params, next)
 		if err != nil {
 			return api.AttributeValue{}, err
 		}
@@ -240,9 +258,18 @@ func bagValue(n *Node, params []api.AttributeValue, under string) (api.Attribute
 	}
 
 	// DynamoDB Local refuses a repeated string with the number set's words
-	// (verification/SQ-229 probe4); a repeated number is the value check's.
+	// (verification/SQ-229 probe4), and a repeated number with the value
+	// check's, as it converts the bag: before what a literal holds after it
+	// (SQ-248 parity-diff r11).
 	if sorted := slices.Sorted(slices.Values(out.SS)); len(slices.Compact(sorted)) < len(out.SS) {
 		return api.AttributeValue{}, &Error{Message: msgBagDuplicates}
+	}
+
+	if out.NS != nil {
+		err := value.Validate(&out)
+		if err != nil {
+			return api.AttributeValue{}, err
+		}
 	}
 
 	return out, nil

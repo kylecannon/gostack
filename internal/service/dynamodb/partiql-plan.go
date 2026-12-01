@@ -9,6 +9,7 @@ import (
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/awserr"
+	"github.com/kylecannon/gostack/internal/service/dynamodb/expression"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/partiql"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/table"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/value"
@@ -206,20 +207,19 @@ func selectHead(stmt *partiql.Statement, r *render) error {
 // checks them as the expressions they compile to. A SELECT's list was rendered
 // into r before.
 func ownExpressions(stmt *partiql.Statement, r *render) error {
+	err := checkParams(r.params)
+	if err != nil {
+		return err
+	}
+
 	if stmt.Where != nil && nonCondition(stmt.Where) {
 		return value.Invalid(msgWhereBoolean)
 	}
 
-	// The image refuses a literal of the WHERE that holds a ? or MISSING
-	// before anything else of the WHERE: a collection's duplicates, a MISSING
-	// compared, a function's name (SQ-248 parity-diff r10).
-	if stmt.Where != nil {
-		err := partiql.CheckLiteral(stmt.Where)
-		if err != nil {
-			return statementError(err)
-		}
-	}
-
+	// The WHERE's literals are converted as it is rendered, in the order it
+	// reads them, so a literal that holds a ? or MISSING, or a bag's
+	// duplicates, is refused where the image reads it: after an earlier
+	// MISSING compared, before a later one (SQ-248 parity-diff r10, r11).
 	cond, err := renderCond(stmt.Where, r)
 	if err != nil {
 		return err
@@ -254,6 +254,22 @@ func ownExpressions(stmt *partiql.Statement, r *render) error {
 	}
 
 	return err
+}
+
+// checkParams validates a copy of each request parameter, in order. The image
+// refuses a parameter's value before anything of the WHERE that reads it, a
+// literal that holds a ? included (SQ-248 parity-diff r11).
+func checkParams(params []api.AttributeValue) error {
+	for i := range params {
+		v := expression.Copy(&params[i])
+
+		err := value.Validate(&v)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 // refusedInOrder runs body, the compile or the read of one statement of an

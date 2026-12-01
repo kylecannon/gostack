@@ -110,6 +110,10 @@ func canonical(key string, v *api.AttributeValue) (*api.AttributeValue, error) {
 	return &c, nil
 }
 
+// Copy is a copy of v that value.Validate can put in canonical form without
+// changing v, as deepCopy makes it.
+func Copy(v *api.AttributeValue) api.AttributeValue { return deepCopy(v, 1) }
+
 // deepCopy copies v, the value at level of its nesting, down to the level
 // value.Validate refuses: a value one level past MaxValueDepth is left
 // empty, which Validate refuses all the same, so no copy or walk of a value

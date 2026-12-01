@@ -170,13 +170,40 @@ var (
 	updateFuncs = []string{"list_append", "if_not_exists"}
 )
 
-// call renders a function call of a condition.
+// call renders a function call of a condition. The image converts the literals
+// an unknown function is given before it refuses the name (SQ-248 parity-diff
+// r10).
 func (r *render) call(n *partiql.Node) (string, error) {
 	if !slices.Contains(conditionFuncs, n.Name) {
+		err := r.literals(n.Args)
+		if err != nil {
+			return "", err
+		}
+
 		return "", value.Invalid(msgUnknownFunc + n.Text)
 	}
 
 	return r.callWith(n, r.operand)
+}
+
+// literals converts each value ns holds, at any depth, in the order they are
+// read, and gives the first refusal.
+func (r *render) literals(ns []*partiql.Node) error {
+	for _, n := range ns {
+		var err error
+
+		if partiql.IsValue(n) {
+			_, err = r.resolve(n)
+		} else {
+			err = r.literals(n.Args)
+		}
+
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (*render) callWith(n *partiql.Node, arg func(*partiql.Node) (string, error)) (string, error) {

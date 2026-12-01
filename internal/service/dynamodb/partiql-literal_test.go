@@ -46,6 +46,13 @@ func Test_partiqlLiteral_order(t *testing.T) {
 	literal(t, `SELECT m FROM hrt WHERE pk = 'a' OR m BETWEEN 1 AND {'l': ?} OR m IN [MISSING, 1]`, "l")
 	literal(t, `SELECT m FROM hrt WHERE begins_ith(m, [<<'a'>>, ?])`, "1")
 
+	// After a bag the literal holds before it, and after an earlier MISSING
+	// compared (r11).
+	s.fails(t, opStatement, `{"Statement":"SELECT m FROM hrt WHERE pk = 'a' AND m IN ['x', [<<0, -0>>, ?]]",`+param+`}`,
+		"ValidationException", "Input collection contains duplicates")
+	s.fails(t, opStatement, `{"Statement":"SELECT m FROM hrt WHERE m IN ['x', MISSING] AND m = [?, 1]",`+param+`}`,
+		"ValidationException", "MISSING must be compared using IS operator")
+
 	// An earlier action's function check comes first.
 	s.fails(t, opStatement, `{"Statement":"UPDATE hrt SET q = set_add(m, ?) SET m = [?] WHERE pk = 'a' AND sk = 'b'",`+
 		`"Parameters":[{"SS":["x"]},{"S":"x"}]}`,
