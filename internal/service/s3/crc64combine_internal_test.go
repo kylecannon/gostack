@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
-	"fmt"
 	"hash/crc64"
 	"io"
 	"math/rand/v2"
@@ -19,7 +18,11 @@ type nopSeekCloser struct{ *bytes.Reader }
 func (nopSeekCloser) Close() error { return nil }
 
 func wireCRC64(data []byte) string {
-	return base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint64(nil, crc64.Checksum(data, crc64NVMETable)))
+	return wireSum(crc64.Checksum(data, crc64NVMETable))
+}
+
+func wireSum(sum uint64) string {
+	return base64.StdEncoding.EncodeToString(binary.BigEndian.AppendUint64(nil, sum))
 }
 
 func randomParts(rng *rand.Rand, sizes []int) [][]byte {
@@ -135,38 +138,33 @@ func TestCopyBlobsCRC64NVMEHashesAPartWithoutAStoredCRC(t *testing.T) {
 	}
 }
 
-// BenchmarkCombineCRC64NVME folds the CRCs of the parts of a 64 MiB object into
-// its CRC, over 2, 8 and 13 parts (every part but the last 5 MiB at least).
-// The work is a few matrix applications per part, 15 ns to 0.7 us an operation.
-func BenchmarkCombineCRC64NVME(b *testing.B) {
-	const objectSize = 64 << 20
+// TestCopyBlobsCRC64NVMEUsesTheKeptCRC: a part's kept CRC is used as given, not
+// hashed again, whether the part's own algorithm is CRC64NVME or it was sent
+// without one; a part under another algorithm is hashed even when it carries a
+// default CRC. Each kept value is one the body does not have, so a branch that
+// stopped reading it, or read the wrong field, gives another total.
+func TestCopyBlobsCRC64NVMEUsesTheKeptCRC(t *testing.T) {
+	bodies := [][]byte{[]byte("first part"), []byte("second"), []byte("third body")}
+	const sentinelA, sentinelB, sentinelC = 0x0123456789abcdef, 0xfedcba9876543210, 0x1111111111111111
 
-	for _, count := range []int{2, 8, 13} {
-		per := max(objectSize/count, 5<<20)
-		lengths := make([]int64, count)
-		crcs := make([]uint64, count)
-
-		for i := range lengths {
-			lengths[i] = int64(per)
-			crcs[i] = uint64(i)*0x9e3779b97f4a7c15 + 1
-		}
-
-		lengths[count-1] = objectSize - int64(per)*int64(count-1)
-
-		b.Run(fmt.Sprintf("size=64MiB/parts=%d", count), func(b *testing.B) {
-			b.ReportAllocs()
-
-			for b.Loop() {
-				sum := crcs[0]
-				for i := 1; i < count; i++ {
-					sum = combineCRC64NVME(sum, crcs[i], lengths[i])
-				}
-
-				benchSum = sum
-			}
-		})
+	parts := []*Part{
+		{ChecksumAlgorithm: algorithmCRC64NVME, ChecksumValue: wireSum(sentinelA)},
+		{BodyCRC64NVME: wireSum(sentinelB)},
+		{ChecksumAlgorithm: algorithmCRC32, ChecksumValue: "AAAAAA==", BodyCRC64NVME: wireSum(sentinelC)},
 	}
-}
 
-// benchSum keeps the combine from being optimised away.
-var benchSum uint64
+	readers := make([]io.ReadSeekCloser, len(bodies))
+	for i, body := range bodies {
+		readers[i] = nopSeekCloser{bytes.NewReader(body)}
+	}
+
+	var out bytes.Buffer
+
+	got, err := copyBlobsCRC64NVME(&out, readers, parts)
+	require.NoError(t, err)
+
+	want := combineCRC64NVME(sentinelA, sentinelB, int64(len(bodies[1])))
+	want = combineCRC64NVME(want, crc64.Checksum(bodies[2], crc64NVMETable), int64(len(bodies[2])))
+	assert.Equal(t, want, got)
+	assert.Equal(t, bytes.Join(bodies, nil), out.Bytes())
+}

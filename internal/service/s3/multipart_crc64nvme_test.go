@@ -25,7 +25,8 @@ func wantNVME(body []byte) string {
 }
 
 // assertNVME checks that the completion answer, GetObject and HeadObject all
-// carry the CRC64NVME of body.
+// carry the CRC64NVME of body, and that GetObject serves body itself: the
+// checksum comes from the parts' kept CRCs, not from the bytes copied.
 func assertNVME(t *testing.T, s *server, done completed, body []byte) {
 	t.Helper()
 
@@ -39,6 +40,10 @@ func assertNVME(t *testing.T, s *server, done completed, body []byte) {
 		})
 		require.Equal(t, http.StatusOK, got.status, method)
 		assert.Equal(t, want, got.header.Get("X-Amz-Checksum-Crc64nvme"), method)
+
+		if method == http.MethodGet {
+			assert.True(t, bytes.Equal(body, got.body), "GetObject served another body")
+		}
 	}
 }
 

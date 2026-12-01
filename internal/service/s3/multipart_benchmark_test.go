@@ -169,8 +169,10 @@ func must(b *testing.B, err error) {
 // Completing an upload that named no checksum assembles the parts and makes
 // the full-object CRC64NVME from the parts' own, which is what this measures.
 //
-// The cell was 64 MiB over 2, 8 and 13 parts, which does not fit
-// docs/standards.md, "Benchmarks": every part but the last is 5 MiB at least,
+// The cell was 64 MiB over 2, 8 and 13 parts, which took 33 to 43 ms an
+// operation on a darwin/arm64 laptop with the combined CRC (81 to 122 ms with
+// the body hashed) and does not fit docs/standards.md, "Benchmarks": every
+// part but the last is 5 MiB at least,
 // so the smallest completion that takes two parts is this one. It took
 // 4.9 ms an operation on a darwin/arm64 laptop (the slowest of three
 // runs at 500 ms). The 64 MiB layouts are in BenchmarkCombineCRC64NVME, which
