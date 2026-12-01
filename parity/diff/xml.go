@@ -1,0 +1,304 @@
+package main
+
+import (
+	"bytes"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// The query protocol (SNS) answers in XML. xmlTree turns such a body into the
+// same plain data a JSON body decodes to, so the wire comparison, the
+// normalization rules and the known entries read both alike.
+//
+// An element with child elements becomes an object of its children by local
+// name; a name that repeats becomes a list in document order. An element with
+// text only becomes its text, an empty one "". An attribute becomes a member
+// "@<name>", so a root's xmlns is compared; text beside child elements, if
+// any, is "#text", and such an element stays an object. Whitespace between
+// elements is not compared. A list the query protocol writes as a wrapper of
+// <member> elements becomes a list of them, as the SDK decodes it, so a path
+// below <Op>Response.<Op>Result is the decoded answer's path; an empty
+// wrapper becomes an empty list where the decoded answer holds one
+// (emptyLists), since XML alone cannot tell it from an empty string. A map
+// written as <entry><key/><value/></entry> elements becomes an object keyed
+// by each key, as the SDK decodes it: the protocol documents no order for a
+// map. The XML declaration and comments are not compared; anything else after
+// the root element is a malformed body.
+
+// xmlEntry, xmlKey and xmlValue are the query protocol's map elements, and
+// xmlMember its list element.
+const (
+	xmlEntry  = "entry"
+	xmlKey    = "key"
+	xmlValue  = "value"
+	xmlMember = "member"
+	xmlText   = "#text"
+)
+
+var errXMLBody = errors.New("XML body")
+
+// xmlTree decodes an XML document into a tree: an object holding its root
+// element by name.
+func xmlTree(body []byte) (any, error) {
+	dec := xml.NewDecoder(bytes.NewReader(body))
+
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("%w: no root element", errXMLBody)
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errXMLBody, err)
+		}
+
+		start, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+
+		root, err := xmlElement(dec, start)
+		if err != nil {
+			return nil, err
+		}
+
+		err = xmlEnd(dec)
+		if err != nil {
+			return nil, err
+		}
+
+		return map[string]any{start.Name.Local: root}, nil
+	}
+}
+
+// xmlEnd reads what follows the root element: whitespace, comments and
+// processing instructions only, up to the end of the body.
+func xmlEnd(dec *xml.Decoder) error {
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("%w: after the root element: %w", errXMLBody, err)
+		}
+
+		switch t := tok.(type) {
+		case xml.Comment, xml.ProcInst:
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) != 0 {
+				return fmt.Errorf("%w: text after the root element", errXMLBody)
+			}
+		default:
+			return fmt.Errorf("%w: content after the root element", errXMLBody)
+		}
+	}
+}
+
+// xmlElement reads the rest of the element start opened.
+func xmlElement(dec *xml.Decoder, start xml.StartElement) (any, error) {
+	var (
+		children = map[string]any{}
+		order    []string
+		text     strings.Builder
+	)
+
+	for _, a := range start.Attr {
+		name := a.Name.Local
+		if a.Name.Space != "" {
+			name = a.Name.Space + ":" + name
+		}
+
+		children["@"+name] = a.Value
+	}
+
+	attrs := len(children)
+
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("%w: in <%s>: %w", errXMLBody, start.Name.Local, err)
+		}
+
+		switch t := tok.(type) {
+		case xml.StartElement:
+			child, err := xmlElement(dec, t)
+			if err != nil {
+				return nil, err
+			}
+
+			order = addChild(children, order, t.Name.Local, child)
+		case xml.CharData:
+			text.Write(t)
+		case xml.EndElement:
+			return xmlValueOf(children, order, attrs, text.String()), nil
+		default:
+		}
+	}
+}
+
+// addChild adds a child element under its name, turning a repeated name into
+// a list. order records the child names in their first appearance.
+func addChild(children map[string]any, order []string, name string, child any) []string {
+	prev, seen := children[name]
+
+	switch {
+	case !seen:
+		children[name] = child
+
+		return append(order, name)
+	case isRepeated(prev):
+		children[name] = append(prev.(repeated), child) //nolint:forcetypeassert // isRepeated checked it
+	default:
+		children[name] = repeated{prev, child}
+	}
+
+	return order
+}
+
+// repeated is the list a repeated child name builds while its element is
+// read; xmlValueOf turns it into a plain list.
+type repeated []any
+
+func isRepeated(v any) bool {
+	_, ok := v.(repeated)
+
+	return ok
+}
+
+// xmlValueOf is the tree of an element read whole: its text when it has no
+// child elements and no attributes, else the object of its children.
+func xmlValueOf(children map[string]any, order []string, attrs int, text string) any {
+	if len(order) == 0 && attrs == 0 {
+		return text
+	}
+
+	for _, name := range order {
+		if r, ok := children[name].(repeated); ok {
+			children[name] = []any(r)
+		}
+	}
+
+	if strings.TrimSpace(text) != "" {
+		children[xmlText] = text
+
+		return children
+	}
+
+	if attrs == 0 && len(order) == 1 && order[0] == xmlMember {
+		if list, ok := children[xmlMember].([]any); ok {
+			return list
+		}
+
+		return []any{children[xmlMember]}
+	}
+
+	if m, ok := entryMap(children, order, attrs); ok {
+		return m
+	}
+
+	return children
+}
+
+// emptyLists gives each empty element under <op>Response.<op>Result the empty
+// list the SDK decoded it to. XML alone cannot tell an empty list wrapper
+// (<Topics/>) from an empty string; the decoded answer can, so such an
+// element compares as [] at the path its members would have. The decoded
+// member is matched by name ignoring case, as the SDK matches it
+// (<phoneNumbers> is PhoneNumbers). A body that is not a query protocol
+// result, such as a JSON body, is left as it is.
+func emptyLists(op string, body map[string]any, decoded any) {
+	result, ok := lookup(body, op+"Response."+op+"Result")
+	if !ok {
+		return
+	}
+
+	shapeEmpty(result, decoded)
+}
+
+func shapeEmpty(wire, decoded any) {
+	switch w := wire.(type) {
+	case map[string]any:
+		d, ok := decoded.(map[string]any)
+		if !ok {
+			return
+		}
+
+		for name, child := range w {
+			dc := memberFold(d, name)
+			text, isText := child.(string)
+
+			if list, isList := dc.([]any); isList && len(list) == 0 && isText && strings.TrimSpace(text) == "" {
+				w[name] = []any{}
+
+				continue
+			}
+
+			shapeEmpty(child, dc)
+		}
+	case []any:
+		d, ok := decoded.([]any)
+		if !ok {
+			return
+		}
+
+		for i := range min(len(w), len(d)) {
+			shapeEmpty(w[i], d[i])
+		}
+	default:
+	}
+}
+
+// memberFold is the member of m named name, ignoring case.
+func memberFold(m map[string]any, name string) any {
+	if v, ok := m[name]; ok {
+		return v
+	}
+
+	for k, v := range m {
+		if strings.EqualFold(k, name) {
+			return v
+		}
+	}
+
+	return nil
+}
+
+// entryMap folds an element whose only children are <entry> elements, each
+// one <key> and one <value>, into an object keyed by the keys. ok is false
+// for any other element, or for a key that repeats. The caller has already
+// kept an element that holds text beside its children as an object.
+func entryMap(children map[string]any, order []string, attrs int) (map[string]any, bool) {
+	if attrs != 0 || len(order) != 1 || order[0] != xmlEntry {
+		return nil, false
+	}
+
+	entries, isList := children[xmlEntry].([]any)
+	if !isList {
+		entries = []any{children[xmlEntry]}
+	}
+
+	out := make(map[string]any, len(entries))
+
+	for _, e := range entries {
+		m, isMap := e.(map[string]any)
+		if !isMap || len(m) != 2 {
+			return nil, false
+		}
+
+		k, isKey := m[xmlKey].(string)
+		v, hasValue := m[xmlValue]
+
+		if _, dup := out[k]; !isKey || !hasValue || dup {
+			return nil, false
+		}
+
+		out[k] = v
+	}
+
+	return out, true
+}

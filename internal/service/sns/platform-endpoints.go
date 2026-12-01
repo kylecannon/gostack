@@ -41,8 +41,10 @@ func endpointARN(applicationARN string) string {
 
 // newEndpointAttributes are the attributes of the endpoint a call makes: the
 // defaults, then the call's, which are checked. CustomUserData is a member of
-// the call and an attribute, and the attribute wins.
-func newEndpointAttributes(in *api.CreatePlatformEndpointInput, token string) (map[string]string, *awserr.Error) {
+// the call and an attribute, and the attribute wins. A call with no Token
+// makes an endpoint with no Token attribute, as LocalStack's (which stores
+// None and leaves it out of every answer).
+func newEndpointAttributes(in *api.CreatePlatformEndpointInput) (map[string]string, *awserr.Error) {
 	attrs := maps.Clone(in.Attributes)
 	if attrs == nil {
 		attrs = make(map[string]string)
@@ -59,7 +61,11 @@ func newEndpointAttributes(in *api.CreatePlatformEndpointInput, token string) (m
 		}
 	}
 
-	want := map[string]string{attrEnabled: valueTrue, attrToken: token}
+	want := map[string]string{attrEnabled: valueTrue}
+	if in.Token != nil {
+		want[attrToken] = *in.Token
+	}
+
 	maps.Copy(want, attrs)
 
 	return want, nil
@@ -88,7 +94,7 @@ func (p *Provider) CreatePlatformEndpoint(
 		return nil, api.NewNotFoundException("PlatformApplication does not exist")
 	}
 
-	want, aerr := newEndpointAttributes(in, token)
+	want, aerr := newEndpointAttributes(in)
 	if aerr != nil {
 		return nil, aerr
 	}

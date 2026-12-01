@@ -414,6 +414,10 @@ func Test_Provider_topicLookups(t *testing.T) {
 	assert.Equal(t, arn, c.createTopic(paramName, "lookup"))
 	assert.Equal(t, "AlreadySet", c.attributes(arn)[displayName])
 
+	// No AttributeValue leaves the attribute out, as LocalStack's None does.
+	c.ok(nil, "SetTopicAttributes", "TopicArn", arn, "AttributeName", displayName)
+	assert.NotContains(t, c.attributes(arn), displayName)
+
 	c.ok(nil, "DeleteTopic", "TopicArn", arn)
 	c.fails(http.StatusNotFound, "NotFound", "Topic does not exist", "GetTopicAttributes", "TopicArn", arn)
 	c.ok(nil, "DeleteTopic", "TopicArn", arn)
@@ -440,6 +444,15 @@ func Test_Provider_tags(t *testing.T) {
 
 	c.ok(nil, "TagResource", "ResourceArn", arn, tagKey1, "k2", tagValue1, "v2b")
 	assert.Equal(t, [][2]string{{"k2", "v2b"}}, c.tags(arn))
+
+	// A tag sent with no Value is listed with none, as LocalStack lists it;
+	// one sent with an empty Value keeps it.
+	c.ok(nil, "TagResource", "ResourceArn", arn, tagKey1, "bare", "Tags.member.2.Key", "empty",
+		"Tags.member.2.Value", "")
+	listed := c.call("ListTagsForResource", "ResourceArn", arn).body
+	assert.Contains(t, listed, "<member><Key>bare</Key></member>")
+	assert.Contains(t, listed, "<member><Key>empty</Key><Value/></member>")
+	c.ok(nil, "UntagResource", "ResourceArn", arn, "TagKeys.member.1", "bare", "TagKeys.member.2", "empty")
 
 	c.ok(nil, "DeleteTopic", "TopicArn", arn)
 	assert.Equal(t, arn, c.createTopic(paramName, "tagged", tagKey1, paramName, tagValue1, "abc"))

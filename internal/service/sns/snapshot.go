@@ -154,8 +154,9 @@ type resourceTags struct {
 }
 
 type tagData struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
+	Key     string `json:"key"`
+	Value   string `json:"value"`
+	NoValue bool   `json:"noValue,omitzero"`
 }
 
 // Snapshot writes the SNS state of every account to w as json. It implements
@@ -342,7 +343,7 @@ func (a *AccountState) save(account string) accountData {
 
 		tags := make([]tagData, len(stored))
 		for i, t := range stored {
-			tags[i] = tagData{Key: t.key, Value: t.value}
+			tags[i] = tagData{Key: t.key, Value: t.value, NoValue: t.noValue}
 		}
 
 		saved.Tags = append(saved.Tags, resourceTags{ARN: arn, Tags: tags})
@@ -680,7 +681,7 @@ func buildAccount(saved *accountData) *builtAccount {
 	for _, resource := range saved.Tags {
 		tags := make([]tag, 0, len(resource.Tags))
 		for _, t := range resource.Tags {
-			tags = append(tags, tag{key: t.Key, value: t.Value})
+			tags = append(tags, tag{key: t.Key, value: t.Value, noValue: t.NoValue})
 		}
 
 		b.update(resource.ARN, tags)

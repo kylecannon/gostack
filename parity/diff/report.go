@@ -120,7 +120,8 @@ func writeEntries(b *strings.Builder, title, lead string, entries []*staleEntry)
 }
 
 func writeRules(b *strings.Builder, services []string) {
-	b.WriteString("## Normalized values (not checked)\n\n")
+	b.WriteString("## Normalized values\n\n")
+	b.WriteString("A normalized value is checked for presence only, unless its rule names the part that is compared.\n\n")
 	b.WriteString("- every timestamp a decoded answer holds; wire body numbers compare as values\n")
 
 	for _, svc := range services {
@@ -140,6 +141,10 @@ func writeRules(b *strings.Builder, services []string) {
 
 		if sr.sets != "" {
 			fmt.Fprintf(b, "- %s set member order: %s\n", svc, sr.sets)
+		}
+
+		if sr.message != nil {
+			fmt.Fprintf(b, "- %s error messages: %s\n", svc, sr.messageWhy)
 		}
 
 		for _, h := range sr.headers {

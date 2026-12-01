@@ -184,7 +184,13 @@ func (p *Provider) SetTopicAttributes(
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	t.Attributes[*in.AttributeName] = deref(in.AttributeValue)
+	// LocalStack stores a missing AttributeValue as None, which
+	// GetTopicAttributes then leaves out.
+	if in.AttributeValue == nil {
+		delete(t.Attributes, *in.AttributeName)
+	} else {
+		t.Attributes[*in.AttributeName] = *in.AttributeValue
+	}
 
 	return &api.SetTopicAttributesOutput{}, nil
 }

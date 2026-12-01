@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/smithy-go"
 )
 
@@ -66,8 +67,9 @@ type APIError struct {
 }
 
 // wireAnswer is the HTTP response as it was sent: the status, the service's
-// compared headers and the JSON body, so a member the SDK does not model, or
-// one it decodes to the same value either way, is still compared.
+// compared headers and the body, decoded from JSON or XML (or the text of a
+// body that is neither), so a member the SDK does not model, or one it decodes
+// to the same value either way, is still compared.
 type wireAnswer struct {
 	Status  int            `json:"status"`
 	Headers map[string]any `json:"headers,omitzero"`
@@ -80,6 +82,7 @@ type side struct {
 	label    string
 	endpoint string
 	ddb      *dynamodb.Client
+	sns      *sns.Client
 }
 
 // Session records the calls of one case on one side.
@@ -114,6 +117,17 @@ func (s *Session) run(ctx context.Context, c *Case) []Call {
 	}
 
 	return s.calls
+}
+
+// setup runs fn's calls as setup calls. A case's body calls it around a
+// create whose answer the later calls use, such as a platform endpoint whose
+// ARN the server chooses: when that create fails on both sides, the run stops
+// (setupFailure) instead of comparing two failures of the case's own setup.
+func (s *Session) setup(fn func()) {
+	prev := s.phase
+	s.phase = phaseSetup
+	fn()
+	s.phase = prev
 }
 
 // captureKey carries a call's *capture to the HTTP transport.
@@ -189,13 +203,14 @@ func (s *Session) record(op string, in, out any, err error, got *capture) {
 		c.Answer.Output = normalize(s.service, op, toTree(out))
 	}
 
-	c.Answer.Wire = s.wire(op, got)
+	c.Answer.Wire = s.wire(op, got, c.Answer.Output)
 	s.calls = append(s.calls, c)
 }
 
 // wire builds the compared form of a response: its status, the headers the
-// service's rules name and the body, decoded when it is JSON.
-func (s *Session) wire(op string, got *capture) *wireAnswer {
+// service's rules name and the body, decoded when it is JSON or XML. output
+// is the decoded answer, which gives an empty XML list its type (emptyLists).
+func (s *Session) wire(op string, got *capture, output any) *wireAnswer {
 	w := &wireAnswer{Status: got.status}
 	sr := rulesByService[s.service]
 
@@ -217,26 +232,65 @@ func (s *Session) wire(op string, got *capture) *wireAnswer {
 		return w
 	}
 
-	var body any
-
-	err := json.Unmarshal(got.body, &body)
-	if err != nil {
+	body, ok := decodeBody(got.body)
+	if !ok {
 		w.Body = string(got.body)
 
 		return w
 	}
 
 	if m, ok := body.(map[string]any); ok {
-		for _, k := range []string{"message", "Message"} {
-			if msg, ok := m[k].(string); ok {
-				m[k] = normalizeMessage(s.service, msg)
-			}
-		}
+		normalizeMessages(s.service, m)
+		emptyLists(op, m, output)
 	}
 
 	w.Body = normalize(s.service, op, body)
 
 	return w
+}
+
+// normalizeMessages normalizes the message members of an error body: at the
+// top of a JSON body, and under ErrorResponse.Error in a query protocol XML
+// body.
+func normalizeMessages(service string, m map[string]any) {
+	holders := []map[string]any{m}
+
+	if e, ok := lookup(m, xmlErrorPath); ok {
+		if em, ok := e.(map[string]any); ok {
+			holders = append(holders, em)
+		}
+	}
+
+	for _, h := range holders {
+		for _, k := range []string{"message", "Message"} {
+			if msg, ok := h[k].(string); ok {
+				h[k] = normalizeMessage(service, msg)
+			}
+		}
+	}
+}
+
+// xmlErrorPath is where a query protocol error body holds its Code and
+// Message.
+const xmlErrorPath = "ErrorResponse.Error"
+
+// decodeBody decodes a JSON body, or an XML one (the query protocol). ok is
+// false for a body that is neither, which is compared as text.
+func decodeBody(raw []byte) (any, bool) {
+	var body any
+
+	err := json.Unmarshal(raw, &body)
+	if err == nil {
+		return body, true
+	}
+
+	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<")) {
+		return nil, false
+	}
+
+	body, err = xmlTree(raw)
+
+	return body, err == nil
 }
 
 func setKey(m map[string]any, k string, v any) map[string]any {

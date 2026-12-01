@@ -59,6 +59,7 @@ const (
 	errorMessage    = ".Error.Message"
 	wireMessage     = ".Wire.Body.message"
 	wireMessageCaps = ".Wire.Body.Message"
+	wireMessageXML  = ".Wire.Body." + xmlErrorPath + ".Message"
 )
 
 // Known is one entry of known/<service>.yaml, in one of four forms.
@@ -402,7 +403,7 @@ func (l *knownList) member(d *Difference, p string, trees *[2]any) *Known {
 			continue
 		}
 
-		for _, view := range memberViews(k.Member) {
+		for _, view := range memberViews(k.Op, k.Member) {
 			if !underPath(base, view) {
 				continue
 			}
@@ -421,13 +422,16 @@ func (l *knownList) member(d *Difference, p string, trees *[2]any) *Known {
 }
 
 // memberViews are the paths, as a difference names them, at which a member
-// entry's member is found: decoded, and on the wire.
-func memberViews(member string) []string {
+// entry's member is found: decoded, and on the wire, in a JSON body and in a
+// query protocol XML body (<Op>Response.<Op>Result, or ErrorResponse.Error).
+func memberViews(op, member string) []string {
 	if member == errorCode {
-		return []string{"." + errorCode, ".Wire.Body.__type"}
+		return []string{"." + errorCode, ".Wire.Body.__type", ".Wire.Body." + xmlErrorPath + ".Code"}
 	}
 
-	return []string{"." + member, ".Wire.Body." + strings.TrimPrefix(member, outputRoot)}
+	rest := strings.TrimPrefix(member, outputRoot)
+
+	return []string{"." + member, ".Wire.Body." + rest, ".Wire.Body." + op + "Response." + op + "Result." + rest}
 }
 
 // underPath reports whether path is root or lies below it.
@@ -514,13 +518,13 @@ func (l *knownList) pattern(d *Difference) *Known {
 }
 
 // messages returns both sides' message at path p of d: the decoded error's,
-// or the wire body's message member. ok is false for any other path, or for a
-// wire message that is missing or not a string.
+// or the wire body's message member, JSON or XML. ok is false for any other
+// path, or for a wire message that is missing or not a string.
 func messages(d *Difference, p string) (a, b string, ok bool) {
 	switch p {
 	case errorMessage:
 		return d.A.Error.Message, d.B.Error.Message, true
-	case wireMessage, wireMessageCaps:
+	case wireMessage, wireMessageCaps, wireMessageXML:
 		key := strings.TrimPrefix(p, ".Wire.Body.")
 		a, okA := wireString(d.A, key)
 		b, okB := wireString(d.B, key)
@@ -536,12 +540,12 @@ func wireString(a *Answer, key string) (string, bool) {
 		return "", false
 	}
 
-	body, ok := a.Wire.Body.(map[string]any)
+	v, ok := lookup(a.Wire.Body, key)
 	if !ok {
 		return "", false
 	}
 
-	s, ok := body[key].(string)
+	s, ok := v.(string)
 
 	return s, ok
 }

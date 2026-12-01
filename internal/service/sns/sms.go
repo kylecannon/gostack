@@ -156,8 +156,9 @@ func (p *Provider) ListPhoneNumbersOptedOut(
 		}
 	}
 
+	// An empty list is still written, as <phoneNumbers/>, as LocalStack writes it.
 	end := min(start+platformsPageSize, len(numbers))
-	out := &api.ListPhoneNumbersOptedOutOutput{PhoneNumbers: numbers[start:end]}
+	out := &api.ListPhoneNumbersOptedOutOutput{PhoneNumbers: append([]string{}, numbers[start:end]...)}
 
 	if end < len(numbers) {
 		out.NextToken = new(numbers[end])

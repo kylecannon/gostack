@@ -146,14 +146,32 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   records each image's ID. The run removes only the containers it created, and
   stops with an error when one is no longer running at the end.
 - **Case.** A named sequence of calls for one service, with setup, body and
-  teardown. A hand-written case creates its own table, named from the case, so
-  cases run concurrently. Each case runs on both sides at once, and the calls
-  are compared in order.
+  teardown. A hand-written case creates its own resource (a table, a topic),
+  named from the case, so cases run concurrently; a case that reads what a
+  whole SNS region holds runs in a region of its own. Each case runs on both
+  sides at once, and the calls are compared in order. A create whose answer
+  later calls use (a subscription, a platform endpoint) runs as a setup call
+  even inside the body.
 - **Comparison.** Per call: success or error; for an error, the code, the
   message and the modeled members (`CancellationReasons`, `Item`); for a
   success, the decoded output. The HTTP response is compared too: its status,
-  the headers the service's rules name and the JSON body, so a member the SDK
-  does not model, or one it decodes to the same value either way, is seen. The
+  the headers the service's rules name and the body, so a member the SDK
+  does not model, or one it decodes to the same value either way, is seen. A
+  JSON body is compared as decoded. A query protocol body (SNS) is XML, which
+  `parity/diff/xml.go` decodes to the same kind of tree before any rule runs:
+  an element with children becomes an object of them by local name, a
+  repeated name a list in document order, a text-only element its text, text
+  beside child elements a `#text` member (and the element stays an object),
+  an attribute a `@<name>` member (so the root's `xmlns` is compared), a
+  query protocol list (a wrapper of `<member>` elements) a list, and a query
+  protocol map (`<entry><key/><value/></entry>`) an object keyed by each key.
+  So a path below `<Op>Response.<Op>Result` is the decoded answer's path. An
+  empty wrapper becomes an empty list where the SDK decoded one, matching the
+  member name without case (`<phoneNumbers/>` is `PhoneNumbers`): XML alone
+  cannot tell it from an empty string. Whitespace between elements, the
+  declaration and comments are not compared; anything else after the root
+  element makes the body text, compared as sent. An XML error's message sits
+  at `ErrorResponse.Error.Message`. The
   SDK's input validation is removed and retries are off, so an invalid request
   reaches the server and every answer is the first. A JSON member sent as
   null differs from one left out. A request body goes out in a fixed order
@@ -167,8 +185,22 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   error, so two dead servers never compare equal.
 - **Normalization.** Every rule is in `parity/diff/normalize.go`, per service
   and anchored to member paths, with its reason; the report lists the ones a
-  run applied. A normalized value is checked for presence only, never for
-  content.
+  run applied. An SNS rule names its operations and is anchored at the root
+  of the request or decoded answer and at `<Op>Response.<Op>Result` in the
+  XML body, so a user's attribute that happens to be named `NextToken` or
+  `EndpointArn` is compared. A normalized value is checked for presence only,
+  never for content, with three exceptions that compare part of it. A
+  DynamoDB `LatestStreamArn` has only the stream label after `/stream/`
+  replaced, so the table part is compared. An SNS subscription or platform
+  endpoint ARN, in a member or in an error message, has only the random id
+  after its last separator replaced, so the topic or application part is
+  compared. An SNS policy
+  attribute (`Policy`, `FilterPolicy`, `DeliveryPolicy` and the rest of
+  `Attributes.*Policy` from GetTopicAttributes and GetSubscriptionAttributes)
+  is a JSON document in a string; it is parsed and compared as its value,
+  members sorted and spacing dropped, because LocalStack writes Python's
+  `json.dumps` spacing and member order and AWS documents neither. A string
+  that does not parse is compared as sent.
 - **Order.** A list is compared in order, except where a rule sorts one that
   the service documents as unordered. Query, Scan and ExecuteStatement order is
   compared: sorting cannot fix which items a page holds under `Limit`.
@@ -202,6 +234,8 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
     that member and what lies below it, decoded and in the wire body
     (`Wire.Body.__type` for the code), wherever both sides hold the pinned
     values, and nothing else on the call. Members are named, never indexed.
+    In an XML body the member is read under `<Op>Response.<Op>Result` and the
+    code at `ErrorResponse.Error.Code`.
   - A pattern entry (`pattern`, `cases`, optional `op`, reason
     `localstack-flaky`) is a regular expression over the error message with
     one group. It covers a call of a case under `cases` whose only difference
@@ -3552,5 +3586,5 @@ in the product `go.mod`.
 | golang.org/x/sys | the asset sync on Linux and macOS | `unix.Fstatfs` reads the assets filesystem type, and on a filesystem proven for it `unix.Syncfs` makes every pending S3 asset durable with one `syncfs(2)` per save. On macOS `unix.Fsync` syncs each asset and one `unix.F_FULLFSYNC` flushes the drive per save. It was already in the module graph, indirect, so no module was added. |
 | fxamacker/cbor | Kinesis | Kinesis CBOR and smithy-rpc-v2-cbor. |
 | miekg/dns | the DNS server | The DNS server. |
-| aws-sdk-go-v2 (`aws-sdk-go-v2`, `credentials`, `service/sqs`, `service/dynamodb`) and smithy-go | in-process tests, the system bench, `parity/diff` | Tests, bench and the differential harness only; the product never imports either. `parity/diff` uses `service/dynamodb` as the client it runs against both images, and smithy-go, the SDK's runtime, to read an error's code and message and to remove the SDK's input validation. `internal/service/sqs/sdk_test.go` and `sdk-fifo_test.go` drive a real SDK client through the gateway, which checks the wire shapes a generated client expects. `bench/` uses the SDK for the json-protocol load against each image. |
+| aws-sdk-go-v2 (`aws-sdk-go-v2`, `credentials`, `service/sqs`, `service/dynamodb`, `service/sns`) and smithy-go | in-process tests, the system bench, `parity/diff` | Tests, bench and the differential harness only; the product never imports either. `parity/diff` uses `service/dynamodb` and `service/sns` as the clients it runs against both images, and smithy-go, the SDK's runtime, to read an error's code and message and to remove the SDK's input validation. `internal/service/sqs/sdk_test.go` and `sdk-fifo_test.go` drive a real SDK client through the gateway, which checks the wire shapes a generated client expects. `bench/` uses the SDK for the json-protocol load against each image. |
 | decred/dcrd/dcrec/secp256k1/v4 v4.4.1 | KMS asymmetric keys | The `ECC_SECG_P256K1` curve, which the standard library does not have: key generation, ECDSA signing (RFC 6979 nonces) and verification, and ECDH for `DeriveSharedSecret`. The user approved it on 2026-11-19 for KMS alone. ISC licence, pure Go with no cgo, no network use. Its `go.mod` lists `decred/dcrd/crypto/blake256`, which only its `schnorr` package imports; gostack never imports `schnorr`. Only `internal/service/kms` may import it, which `Test_secp256k1_importedOnlyHere` holds. The DER of a secp256k1 key (PKCS #8, SEC 1, SubjectPublicKeyInfo), which `crypto/x509` cannot read or write, is in `internal/service/kms/secp256k1.go`. |
