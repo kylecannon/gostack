@@ -358,11 +358,13 @@ const (
 	// index only.
 	viewCreated
 	// viewDeleted is DeleteTable's: viewStored, and an on-demand table's global
-	// indexes without ProvisionedThroughput. LocalStack passes DynamoDB
-	// Local's answer through there, and its DescribeTable puts it back.
+	// indexes without ProvisionedThroughput, a provisioned table's without
+	// its NumberOfDecreasesToday. LocalStack passes DynamoDB Local's answer
+	// through there, and its DescribeTable puts both back.
 	viewDeleted
 	// viewUpdated is UpdateTable's: viewStored, and each index the update
-	// creates CREATING and not backfilling, with no size or count yet.
+	// creates CREATING and not backfilling, with no size or count yet. The
+	// image answers DescribeTable's order and sizes here too.
 	viewUpdated
 )
 
@@ -427,8 +429,12 @@ func (e *tableEntry) globalIndex(index *indexMeta, arn string, v descView) api.G
 		OnDemandThroughput:    index.OnDemand,
 	}
 
-	if v.kind == viewDeleted && e.meta.PayPerRequest {
+	switch {
+	case v.kind == viewDeleted && e.meta.PayPerRequest:
 		desc.ProvisionedThroughput = nil
+	case v.kind == viewDeleted:
+		desc.ProvisionedThroughput.NumberOfDecreasesToday = nil
+	default:
 	}
 
 	if v.kind == viewUpdated && slices.Contains(v.creating, index.Name) {

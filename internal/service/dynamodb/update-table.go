@@ -21,7 +21,9 @@ const (
 // UpdateTable changes a table's billing mode, throughput, global secondary
 // indexes, stream, encryption, class and deletion protection. It answers the
 // table's description, with an index it created still CREATING, as DynamoDB
-// Local does; the index is ACTIVE from the next call on. An update that
+// Local does. The index is ACTIVE from the next call on, where the image
+// keeps it CREATING and refuses every later UpdateTable (docs/compat.md). An
+// update that
 // changes nothing answers the description too, as LocalStack does.
 func (p *Provider) UpdateTable(ctx context.Context, in *api.UpdateTableInput) (*api.UpdateTableOutput, error) {
 	c := p.caller(ctx)

@@ -183,11 +183,11 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   of entry, each with a reason: `aws-documented` (with the document),
   `localstack-crash`, `localstack-defect` (with a note naming the defect, such
   as a message that names another resource than the request does), `unbuilt`,
-  `localstack-flaky` (pattern entries only), or `localstack-unverified` (with a
-  note naming the case and the probe of the image that did not settle
-  LocalStack's order of refusals; only for calls both sides refuse, so a call
-  entry's pins and a pattern entry's `a` and `b` are error codes, and an entry
-  that pins an answer is refused when the file loads).
+  `localstack-flaky` (pattern entries only), or `localstack-unverified` (call
+  entries only, with a note naming the case and the probe of the image that
+  did not settle LocalStack's order of refusals; both pins must be an error
+  code and a hash, and any other form or pin with that reason is refused when
+  the file loads).
   A difference with none of those reasons is a gostack bug and is fixed, not
   listed.
   - A call entry (`id: <case>#<call>`) is pinned to the call's operation and
@@ -202,17 +202,13 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
     that member and what lies below it, decoded and in the wire body
     (`Wire.Body.__type` for the code), wherever both sides hold the pinned
     values, and nothing else on the call. Members are named, never indexed.
-  - A pattern entry (`pattern`, `cases`, optional `op`) is a regular
-    expression over the error message. It covers a call of a case under
-    `cases` whose only difference is that message, decoded or in the wire
-    body. With `localstack-flaky` the expression has one group, and in each
-    differing message both sides are equal outside the group and the group's
+  - A pattern entry (`pattern`, `cases`, optional `op`, reason
+    `localstack-flaky`) is a regular expression over the error message with
+    one group. It covers a call of a case under `cases` whose only difference
+    is that message, decoded or in the wire body, where in each differing
+    message both sides are equal outside the group and the group's
     comma-separated members are the same set: LocalStack lists them in an
-    order that changes from process to process. With `localstack-unverified`
-    the entry names its `op` and each side's error code (`a`, `b`), and covers
-    a call only when both sides answer those codes with messages the whole
-    expression matches: a class of refusals, such as the update refusals whose
-    order the image does not settle, listed once and not per seed.
+    order that changes from process to process.
 
   A difference lists at most 12 paths; one with more ends its list with a
   path no entry covers, so it stays new however many listed paths are covered.

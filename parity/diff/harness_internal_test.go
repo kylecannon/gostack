@@ -399,53 +399,61 @@ func Test_judgeShared(t *testing.T) {
 }
 
 // Test_unverifiedBothRefuse checks that reason localstack-unverified lists
-// only calls both sides refuse: a call entry whose pin is an answer is
-// refused at load, and a class (pattern) entry covers a call only when both
-// sides answer its error codes with messages the whole pattern matches.
+// one call both sides refuse, pinned to each side's whole refusal: any other
+// entry form with that reason, and a call entry whose pin is not an error
+// code and hash, is refused at load; and a pinned entry stops covering the
+// call once either side's refusal changes.
 func Test_unverifiedBothRefuse(t *testing.T) {
-	const note = "  reason: localstack-unverified\n  note: probe\n"
+	const (
+		note     = "  reason: localstack-unverified\n  note: probe\n"
+		callCase = "x/a"
+		callID   = callCase + "#1"
+	)
 
-	for _, give := range []string{
-		"- id: x/a#1\n  op: Scan\n  a: ok 000000000000\n  b: ValidationException 000000000000\n" + note,
-		"- id: x/a#1\n  op: Scan\n  a: ValidationException 000000000000\n  b: ok 000000000000\n" + note,
-		"- id: x/a#1\n  op: Scan\n  a: ValidationException 000000000000\n  b: none\n" + note,
-		"- pattern: 'p'\n  cases: x/gen/\n  op: Scan\n  a: ok\n  b: ValidationException\n" + note,
-		"- pattern: 'p'\n  cases: x/gen/\n  a: ValidationException\n  b: ValidationException\n" + note,
-		"- pattern: 'p'\n  cases: x/gen/\n  op: Scan\n" + note,
+	call := func(a, b string) string {
+		return "- id: " + callID + "\n  op: Scan\n  a: " + a + "\n  b: " + b + "\n" + note
+	}
+	codes := "  a: ValidationException\n  b: ValidationException\n"
+
+	for name, give := range map[string]string{
+		"a answers":         call("ok 000000000000", "ValidationException 000000000000"),
+		"b answers":         call("ValidationException 000000000000", "ok 000000000000"),
+		"b bare ok":         call("ValidationException 000000000000", "ok"),
+		"b none":            call("ValidationException 000000000000", "none"),
+		"a empty code":      call("' 000000000000'", "ValidationException 000000000000"),
+		"b code, no hash":   call("ValidationException 000000000000", "ValidationException"),
+		"pattern form":      "- pattern: 'p'\n  cases: x/gen/\n  op: Scan\n" + codes + note,
+		"pattern, no codes": "- pattern: '(p)'\n  cases: x/gen/\n" + note,
+		"header entry":      "- header: X-H\n  a: '1'\n  b: '2'\n" + note,
+		"member entry":      "- member: Output.X\n  op: Scan\n  a: absent\n  b: present\n" + note,
+		"member error code": "- member: Error.Code\n  op: Scan\n  a: ValidationException\n  b: InternalFailure\n" + note,
 	} {
 		_, err := parseKnown("x", []byte(give))
-		require.ErrorIs(t, err, errKnownEntry, give)
+		require.ErrorIs(t, err, errKnownEntry, name)
 	}
 
-	known, err := parseKnown("x", []byte(
-		"- id: x/a#1\n  op: Scan\n  a: ValidationException 000000000000\n  b: InternalFailure 000000000000\n"+note+
-			"- pattern: 'first|second'\n  cases: x/gen/\n  op: Scan\n  a: ValidationException\n  b: ValidationException\n"+
-			note))
+	refuse := func(code, msg string) *Answer { return &Answer{Error: &APIError{Code: code, Message: msg}} }
+	a, b := refuse("ValidationException", "first"), refuse("ValidationException", "second")
+
+	known, err := parseKnown("x", []byte(call(pinOf(a), pinOf(b))))
 	require.NoError(t, err)
 
-	list := &knownList{calls: map[string]*Known{}, shared: known[1:]}
-	refuse := func(code, msg string) *Answer { return &Answer{Error: &APIError{Code: code, Message: msg}} }
-	diff := func(id string, a, b *Answer) Difference {
-		name, _, _ := strings.Cut(id, "#")
-		d := Difference{ID: id, Case: name, Op: "Scan", A: a, B: b}
+	list := &knownList{calls: map[string]*Known{known[0].ID: known[0]}}
+	diff := func(a, b *Answer) Difference {
+		d := Difference{ID: callID, Case: callCase, Op: "Scan", A: a, B: b, PinA: pinOf(a), PinB: pinOf(b)}
 		d.Paths = diffPaths(toTree(*a), toTree(*b), "", nil)
 
 		return d
 	}
+	ran := map[string]bool{callCase: true}
 
-	v := judge([]Difference{
-		diff("x/gen/1#1", refuse("ValidationException", "first"), refuse("ValidationException", "second")),
-		diff("x/gen/2#1", &Answer{}, refuse("ValidationException", "second")),
-		diff("x/gen/3#1", refuse("ValidationException", "first"), refuse("ResourceNotFoundException", "second")),
-		diff("x/gen/5#1", refuse("InternalFailure", "first"), refuse("InternalFailure", "second")),
-		diff("x/gen/4#1", refuse("ValidationException", "first"), refuse("ValidationException", "second one")),
-		diff("x/other/1#1", refuse("ValidationException", "first"), refuse("ValidationException", "second")),
-	}, list, map[string]bool{"x/gen/1": true})
+	v := judge([]Difference{diff(a, b)}, list, ran)
+	require.Len(t, v.Known, 1, "both pinned refusals")
+	assert.Empty(t, v.Stale)
 
-	require.Len(t, v.Known, 1)
-	assert.Equal(t, "x/gen/1#1", v.Known[0].ID, "both refuse with the codes and whole-matching messages")
-	assert.Len(t, v.New, 5,
-		"an answer, another code on one side or both, a message the pattern only begins, another case prefix")
+	v = judge([]Difference{diff(refuse("ValidationException", "another"), b)}, list, ran)
+	assert.Len(t, v.New, 1, "gostack names another refusal: a new difference")
+	assert.Len(t, v.Stale, 1, "and the entry pinned to the old one is stale")
 }
 
 // Test_judgeMember checks a member entry: it covers its member decoded and on
