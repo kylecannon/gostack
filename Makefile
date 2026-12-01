@@ -43,6 +43,21 @@ PARITY_BASE ?= HEAD
 ifeq ($(strip $(PARITY_BASE)),)
 PARITY_BASE := HEAD
 endif
+
+# The LocalStack image parity-baseline builds, and parity-diff and the system bench run.
+LOCALSTACK_IMAGE ?= gostack-parity-localstack:8b9a79f
+
+# Differential parity (docs/architecture.md, "Differential parity"). Needs Docker.
+#   make parity-diff                     the same SDK calls against the gostack image and LOCALSTACK_IMAGE;
+#                                        docs/standards.md, "Gates", says when it fails. The gostack image
+#                                        is IMAGE (make image) unless GOSTACK_IMAGE is given, never the
+#                                        published one; SERVICES defaults to dynamodb. Neither image is
+#                                        pulled. The report goes to PARITY_DIFF_OUT. PARITY_DIFF_ARGS passes
+#                                        flags, e.g. "-case gen/update -seed 42" to replay one generated case.
+PARITY_DIFF_OUT ?= bin/parity-diff
+PARITY_DIFF_ARGS ?=
+PARITY_DIFF_IMAGE = $(if $(filter file,$(origin GOSTACK_IMAGE)),$(IMAGE),$(GOSTACK_IMAGE))
+PARITY_DIFF_SERVICES = $(if $(filter file,$(origin SERVICES)),dynamodb,$(SERVICES))
 export SERVICES GOSTACK_IMAGE
 
 
@@ -130,14 +145,13 @@ BENCH_IMAGE_FLAGS = -gostack-image $(IMAGE) -loadgen-image gostack-bench-loadgen
 	-name-suffix -$(BENCH_TAG)
 BENCH_RUN = $(BENCH_IMAGE_FLAGS) -slim-image $(IMAGE_SLIM) -localstack-image $(LOCALSTACK_IMAGE) \
 	-compare-dir bench/results $(BENCH_SYSTEM_ARGS)
-LOCALSTACK_IMAGE ?= gostack-parity-localstack:8b9a79f
 # bench-system-large runs one repetition of a cell, because a cell fills a table before it
 # measures. BENCH_LARGE_MEMORY, when set, is the container limit; when not, the bench's own default.
 BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-baseline parity-check parity-prune image image-slim bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -249,8 +263,12 @@ parity:
 	parity/run.sh gostack
 	$(if $(filter true,$(CI)),,$(FEATURES_REFRESH))
 
+parity-diff:
+	go run ./parity/diff -services $(PARITY_DIFF_SERVICES) -a-image $(PARITY_DIFF_IMAGE) \
+		-b-image $(LOCALSTACK_IMAGE) -out $(PARITY_DIFF_OUT) $(PARITY_DIFF_ARGS)
+
 parity-baseline:
-	parity/run.sh localstack
+	PARITY_LOCALSTACK_IMAGE=$(LOCALSTACK_IMAGE) parity/run.sh localstack
 	$(if $(filter true,$(CI)),,$(FEATURES_REFRESH))
 
 # Runs the ledger's unit tests, then compares the working-tree ledger with the

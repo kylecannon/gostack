@@ -263,6 +263,8 @@ class AffectedServicesTest(ServedTestCase):
         for path in (
             "docs/architecture.md",
             "bench/x.go",
+            "parity/diff/main.go",
+            "parity/diff/known/dynamodb.yaml",
             "tools/go.mod",
             ".claude/.codebase-info/INDEX.md",
             "README.md",
@@ -287,7 +289,7 @@ class AffectedServicesTest(ServedTestCase):
         self.assertEqual(ledger.affected_services(["internal/gateway/a_test.go", "codegen/cmd/gostack-codegen/emit.go"], KNOWN), KNOWN)
 
     def test_the_no_effect_list_matches_whole_names_only(self) -> None:
-        for path in ("docsx/a.md", "README.md.go", "internal/docs/a.go", "cmd/README.md"):
+        for path in ("docsx/a.md", "README.md.go", "internal/docs/a.go", "cmd/README.md", "parity/diffx/a.go"):
             with self.subTest(path=path):
                 self.assertEqual(ledger.affected_services([path], KNOWN), KNOWN)
 
