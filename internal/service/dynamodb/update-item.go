@@ -34,7 +34,7 @@ func (p *Provider) UpdateItem(ctx context.Context, in *api.UpdateItemInput) (*ap
 		// attributes it writes are spliced into the stored item's bytes, so
 		// the ones it leaves are not packed again.
 		read := func(old value.Item) (*expression.UpdateExpr, error) {
-			failed := plan.guard.check(old)
+			failed := plan.check(e, in.Key, old)
 			if failed != nil {
 				return nil, failed
 			}
@@ -86,11 +86,33 @@ func (p *Provider) UpdateItem(ctx context.Context, in *api.UpdateItemInput) (*ap
 // updatePlan is what an UpdateItem has checked before it writes: the update
 // its UpdateExpression parsed to, nil with none or with AttributeUpdates,
 // which are checked once the condition holds; the condition; and what
-// ReturnValues asks to answer.
+// ReturnValues asks to answer. updateNested is the top-level names the update
+// reaches below, which are checked against the keys once the condition holds;
+// the guard's are the condition's, checked before.
 type updatePlan struct {
-	update *expression.UpdateExpr
-	guard  writeGuard
-	mode   string
+	update       *expression.UpdateExpr
+	updateNested []string
+	guard        writeGuard
+	mode         string
+}
+
+// check checks the item old the update reads against the condition, then
+// makes the checks DynamoDB Local makes of an UpdateExpression once the
+// condition holds: an update of a key attribute or of a path below one, then a
+// path of the update below a key attribute of e or of one of its indexes
+// (UpdateItemFunction$1, SQ-248 parity-diff r8).
+func (p *updatePlan) check(e *tableEntry, key, old value.Item) error {
+	err := p.guard.check(old)
+	if err != nil || p.update == nil {
+		return err
+	}
+
+	err = p.update.CheckKey(key)
+	if err != nil {
+		return fmt.Errorf("update: %w", err)
+	}
+
+	return nestedKeyError(p.updateNested, e.data.Key(), e.data.IndexesHeld)
 }
 
 // planUpdate checks an UpdateItem's parameters in the order DynamoDB Local
@@ -129,6 +151,9 @@ func planUpdate(from origin, e *tableEntry, in *api.UpdateItemInput) (*updatePla
 	}
 
 	plan.update, plan.guard, err = updateExpressions(from, in, tests)
+	if plan.update != nil {
+		plan.updateNested = plan.update.NestedNames()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -149,8 +174,8 @@ func planUpdate(from origin, e *tableEntry, in *api.UpdateItemInput) (*updatePla
 // updateExpressions checks an UpdateItem's ConditionalOperator against the
 // tests of its Expected, then parses its UpdateExpression and its
 // ConditionExpression and checks their placeholders, as DynamoDB Local orders
-// them. It returns the condition, and the top-level names the two expressions
-// reach below, as a writeGuard.
+// them. It returns the condition, and the top-level names the condition
+// reaches below, as a writeGuard.
 func updateExpressions(
 	from origin, in *api.UpdateItemInput, tests []expression.LegacyTest,
 ) (*expression.UpdateExpr, writeGuard, error) {
@@ -184,7 +209,7 @@ func updateExpressions(
 		cond = legacy
 	}
 
-	return update, writeGuard{cond: cond, nested: x.allNested()}, nil
+	return update, writeGuard{cond: cond, nested: expression.NestedNames(cond)}, nil
 }
 
 // updateReturnValues checks UpdateItem's ReturnValues, any of the five.

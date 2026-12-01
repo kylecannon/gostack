@@ -148,6 +148,11 @@ func parseStatement(src *string, params []api.AttributeValue, exists bool) (*par
 		return nil, parseFailure(err, exists)
 	}
 
+	if stmt.Literal != nil {
+		// The refusal is answered later (refusedInOrder) as a ValidationException.
+		stmt.Literal = statementError(stmt.Literal)
+	}
+
 	if stmt.Kind == partiql.Exists && !exists {
 		return nil, value.Invalid(msgExistsOnlyTx)
 	}

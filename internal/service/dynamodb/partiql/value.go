@@ -126,6 +126,10 @@ func checkOperands(ns []*Node) error {
 	return nil
 }
 
+// CheckLiteral is checkLiterals for one operand n: the image's refusal of the
+// first literal n holds that holds a parameter or MISSING, or nil.
+func CheckLiteral(n *Node) error { return checkOperand(n) }
+
 // checkOperand walks an expression to the literals it holds, each of which
 // stands under "root".
 func checkOperand(n *Node) error {

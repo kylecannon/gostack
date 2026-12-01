@@ -575,10 +575,11 @@ differs:
   `m.x`, `l[0]`) and a `WHERE` below a key attribute (`id['x']`, `id.x`) are
   refused as the image does, "Argument to ORDER BY must be of type
   VariableReference. Type: PATH" and "Key attributes must be scalars", where
-  the table has the key. The image also reads the key attributes of the table's
-  indexes ("IndexKey: g"), which gostack does not, so `WHERE g['x'] = 'a'` on a
-  table with an index on `g` answers here, and `DELETE ... WHERE id = 'a' AND
-  g['x'] = 'a'` runs. `ORDER BY x` on a non-key attribute answers `200` here,
+  the table has the key. A `SELECT` also refuses a path below a key attribute
+  of one of the table's indexes, in its `WHERE` and its list, with the image's
+  "IndexKey: g". A write reads only the table's key here, where the image also
+  reads its indexes' keys, so `DELETE ... WHERE id = 'a' AND g['x'] = 'a'` on a
+  table with an index on `g` runs. `ORDER BY x` on a non-key attribute answers `200` here,
   where the image answers "Variable reference x in ORDER BY clause must be part
   of the primary key"; an `ORDER BY` with a `WHERE` that pins no hash key
   answers "Must have at least one non-optional hash key condition in WHERE

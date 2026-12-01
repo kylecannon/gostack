@@ -130,3 +130,43 @@ func Test_nestedKeyPath_refused(t *testing.T) {
 	s.ok(t, opUpdateItem, `{"TableName":"hrt",`+key+`,"UpdateExpression":"SET m = :m",`+
 		`"ExpressionAttributeValues":{":m":{"M":{"x":{"S":"y"}}}}}`)
 }
+
+// Test_nestedKeyPath_updateOrder pins UpdateItem's order (UpdateItemFunction$1,
+// SQ-248 parity-diff r8): the condition's paths below a key, then the
+// condition, then an update of a key attribute or a path below one ("Cannot
+// update attribute"), then the update's other paths below a key.
+func Test_nestedKeyPath_updateOrder(t *testing.T) {
+	t.Parallel()
+
+	s := newStack(t)
+	s.ok(t, "CreateTable", orderTable)
+	s.ok(t, "PutItem", `{"TableName":"hrt","Item":{"pk":{"S":"a"},"sk":{"S":"b"},"g":{"S":"x"},"n":{"N":"1"}}}`)
+
+	const (
+		key       = `"TableName":"hrt","Key":{"pk":{"S":"a"},"sk":{"S":"b"}},`
+		failing   = `"ConditionExpression":"attribute_exists(nothing)",`
+		cannotPK  = "One or more parameter values were invalid: Cannot update attribute pk. This attribute is part of the key"
+		ccfMsg    = "The conditional request failed"
+		ccfCode   = "ConditionalCheckFailedException"
+		invalidEx = "ValidationException"
+	)
+
+	// A failed condition comes before the update's key checks.
+	s.fails(t, opUpdateItem, `{`+key+failing+`"UpdateExpression":"REMOVE pk.c[2]"}`, ccfCode, ccfMsg)
+	s.fails(t, opUpdateItem, `{`+key+failing+`"UpdateExpression":"SET q = sk.z"}`, ccfCode, ccfMsg)
+
+	// The condition's own nested path comes before the condition.
+	s.fails(t, opUpdateItem, `{`+key+`"ConditionExpression":"attribute_exists(sk.z)","UpdateExpression":"REMOVE q"}`,
+		invalidEx, nestedTable+"sk")
+
+	// A target below a key attribute is an update of it, refused before a
+	// nested path elsewhere in the update.
+	s.fails(t, opUpdateItem, `{`+key+`"UpdateExpression":"REMOVE pk[1]"}`, invalidEx, cannotPK)
+	s.fails(t, opUpdateItem, `{`+key+`"UpdateExpression":"SET q = sk.z, pk.b = :v",`+
+		`"ExpressionAttributeValues":{":v":{"N":"1"}}}`, invalidEx, cannotPK)
+
+	// Without one, the update's path below a key is refused.
+	s.fails(t, opUpdateItem, `{`+key+`"UpdateExpression":"SET q = sk.z"}`, invalidEx, nestedTable+"sk")
+	s.fails(t, opUpdateItem, `{`+key+`"UpdateExpression":"SET g.y = :v",`+
+		`"ExpressionAttributeValues":{":v":{"N":"1"}}}`, invalidEx, nestedIndex+"g")
+}

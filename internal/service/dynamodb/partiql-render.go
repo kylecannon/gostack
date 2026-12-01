@@ -310,6 +310,15 @@ func (r *render) update(actions []partiql.Action) (string, []int, error) {
 	clauses := [...]updateClause{{keyword: "SET"}, {keyword: "REMOVE"}, {keyword: "ADD"}, {keyword: "DELETE"}}
 
 	for i, a := range actions {
+		// The image refuses an action's literal as it reads the action, before
+		// the action's own refusals (SQ-248 parity-diff r9).
+		if a.Value != nil {
+			err := partiql.CheckLiteral(a.Value)
+			if err != nil {
+				return "", nil, statementError(err)
+			}
+		}
+
 		which, item, err := r.updateAction(a)
 		if err != nil {
 			return "", nil, err

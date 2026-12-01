@@ -231,6 +231,13 @@ func ownExpressions(stmt *partiql.Statement, r *render) error {
 		update = &text
 	}
 
+	// A literal is refused as the statement is read, before the expressions it
+	// is read to are checked (SQ-248 parity-diff r9: an operand's type, an
+	// overlap).
+	if stmt.Literal != nil {
+		return stmt.Literal
+	}
+
 	err = checkStatementExprs(r.attributeNames(), r.attributeValues(), cond, update, rank, 0)
 	if isSyntaxError(err) {
 		return nil

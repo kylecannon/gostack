@@ -11,7 +11,7 @@ import (
 // the stored item, for BenchmarkUpdateApply, whose rows main measured with an
 // Apply of its own that copied the map the same way.
 func (u *UpdateExpr) Apply(key, old value.Item) (value.Item, error) {
-	err := u.checkKey(key)
+	err := u.CheckKey(key)
 	if err != nil {
 		return nil, err
 	}
