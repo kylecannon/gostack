@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"time"
-	"unsafe"
 
 	sqsapi "github.com/kylecannon/gostack/internal/api/sqs"
 	"github.com/kylecannon/gostack/internal/request"
@@ -215,12 +214,9 @@ func appendLengthPrefixed(buf, value []byte) []byte {
 	return append(buf, value...)
 }
 
-// md5Hex is the MD5 of s in hex. md5.Sum only reads its input, so it is given
-// s's bytes in place: converting s to a []byte would copy every body sent, up
-// to 1 MiB, only to hash it.
+// md5Hex is the MD5 of s in hex.
 func md5Hex(s string) string {
-	data := unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // G103: md5.Sum only reads it.
-	sum := md5.Sum(data)                               //nolint:gosec // G401: MD5OfBody is part of the SQS API.
+	sum := md5.Sum([]byte(s)) //nolint:gosec // G401: MD5OfBody is part of the SQS API.
 
 	return hex.EncodeToString(sum[:])
 }

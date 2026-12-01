@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
-	"unsafe"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
@@ -64,19 +63,18 @@ func Pack(item Item) (Packed, error) {
 			return "", err
 		}
 
-		// The buffer becomes the Packed when the estimate held the json
-		// closely, as it does a large string or binary value: copying the
-		// item again would cost a second allocation of its size. Slack past
-		// packSlack, from many small values or escaped control bytes, would be
-		// held as long as the item, so the item is copied to its own size and
-		// the buffer is the pool's, for the next large item.
+		// The item is copied to its own size either way. Slack past
+		// packSlack, from many small values or escaped control bytes, means
+		// the buffer is the pool's, for the next large item; a buffer that
+		// the estimate held closely, as it does a large string or binary
+		// value, is dropped.
 		if cap(buf)-len(packed) > len(packed)/packSlack {
 			*bp = buf
 
 			return Packed(packed), nil
 		}
 
-		return Packed(unsafe.String(unsafe.SliceData(packed), len(packed))), nil //nolint:gosec // G103: buf is not used again
+		return Packed(string(packed)), nil
 	}
 
 	buf, packed, err := packInto((*bp)[:0], item, size, shape.scalars, estimate)
@@ -285,16 +283,15 @@ func (p Packed) JSON() string {
 	return string(p[p.header().body:])
 }
 
-// Encoded is the item's json as a response's pre-encoded member takes it. The
-// bytes are the packed string's own, which never changes: the writer reads
-// them and nothing writes to them.
+// Encoded is the item's json as a response's pre-encoded member takes it, a
+// copy the caller owns.
 func (p Packed) Encoded() awsjson.Encoded {
 	j := p.JSON()
 	if j == "" {
 		return nil
 	}
 
-	return unsafe.Slice(unsafe.StringData(j), len(j)) //nolint:gosec // G103: read only, see above
+	return []byte(j)
 }
 
 // Unpack decodes p into a fresh item, nil for no item. Its strings share the
@@ -572,8 +569,9 @@ func (d *Decoder) indexOf(names []string) map[string]int {
 		return nil
 	}
 
-	//nolint:gosec // G103: compares addresses, reads nothing
-	if same := unsafe.SliceData(names) == unsafe.SliceData(d.wide); !same || len(names) != len(d.wide) {
+	// The same list has the same length and first element. names is longer
+	// than wideNames, so indexing it is safe.
+	if len(names) != len(d.wide) || &names[0] != &d.wide[0] {
 		d.wide = names
 		d.wideIndex = make(map[string]int, len(names))
 
