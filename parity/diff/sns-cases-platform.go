@@ -27,7 +27,7 @@ func snsPlatformCases() []*Case {
 			platformEndpoints(ctx, s)
 		},
 		Teardown: func(ctx context.Context, s *Session) {
-			del := inRegion(regionPlatform, s.side.sns.DeletePlatformApplication)
+			del := inRegion(regionPlatform, s.side.sns().DeletePlatformApplication)
 			for _, pn := range [][2]string{{"GCM", appName}, {"APNS", "app-apns"}, {"GCM", "app-noattrs"}} {
 				_, _ = call(ctx, s, "DeletePlatformApplication", &sns.DeletePlatformApplicationInput{
 					PlatformApplicationArn: aws.String(platformARN(pn[0], pn[1])),
@@ -39,9 +39,9 @@ func snsPlatformCases() []*Case {
 
 // platformApplications creates, reads, updates and lists applications.
 func platformApplications(ctx context.Context, s *Session) {
-	createApp := inRegion(regionPlatform, s.side.sns.CreatePlatformApplication)
-	getApp := inRegion(regionPlatform, s.side.sns.GetPlatformApplicationAttributes)
-	listApps := inRegion(regionPlatform, s.side.sns.ListPlatformApplications)
+	createApp := inRegion(regionPlatform, s.side.sns().CreatePlatformApplication)
+	getApp := inRegion(regionPlatform, s.side.sns().GetPlatformApplicationAttributes)
+	listApps := inRegion(regionPlatform, s.side.sns().ListPlatformApplications)
 	app := func(name, platform string, attrs map[string]string) *sns.CreatePlatformApplicationInput {
 		return &sns.CreatePlatformApplicationInput{Name: optional(name), Platform: aws.String(platform), Attributes: attrs}
 	}
@@ -69,7 +69,7 @@ func platformApplications(ctx context.Context, s *Session) {
 	_, _ = call(ctx, s, "SetPlatformApplicationAttributes", &sns.SetPlatformApplicationAttributesInput{
 		PlatformApplicationArn: aws.String(arn),
 		Attributes:             map[string]string{"EventEndpointCreated": "arn:aws:sns:x", attrUnknown: "1"},
-	}, inRegion(regionPlatform, s.side.sns.SetPlatformApplicationAttributes))
+	}, inRegion(regionPlatform, s.side.sns().SetPlatformApplicationAttributes))
 	_, _ = call(ctx, s, "GetPlatformApplicationAttributes",
 		&sns.GetPlatformApplicationAttributesInput{PlatformApplicationArn: aws.String(arn + "-missing")}, getApp)
 	_, _ = call(ctx, s, "ListPlatformApplications", &sns.ListPlatformApplicationsInput{}, listApps)
@@ -87,9 +87,9 @@ func optional(name string) *string {
 // platformEndpoints creates, reads, updates, publishes to and deletes
 // endpoints of the GCM application platformApplications created.
 func platformEndpoints(ctx context.Context, s *Session) {
-	createEP := inRegion(regionPlatform, s.side.sns.CreatePlatformEndpoint)
-	getEP := inRegion(regionPlatform, s.side.sns.GetEndpointAttributes)
-	deleteEP := inRegion(regionPlatform, s.side.sns.DeleteEndpoint)
+	createEP := inRegion(regionPlatform, s.side.sns().CreatePlatformEndpoint)
+	getEP := inRegion(regionPlatform, s.side.sns().GetEndpointAttributes)
+	deleteEP := inRegion(regionPlatform, s.side.sns().DeleteEndpoint)
 	app := platformARN("GCM", appName)
 	endpoint := func(appARN string, token, data *string) *sns.CreatePlatformEndpointInput {
 		return &sns.CreatePlatformEndpointInput{
@@ -122,13 +122,13 @@ func platformEndpoints(ctx context.Context, s *Session) {
 	_, _ = call(ctx, s, "GetEndpointAttributes", &sns.GetEndpointAttributesInput{EndpointArn: epARN}, getEP)
 	_, _ = call(ctx, s, "SetEndpointAttributes", &sns.SetEndpointAttributesInput{
 		EndpointArn: epARN, Attributes: map[string]string{"Enabled": valFalse, "CustomUserData": "u2"},
-	}, inRegion(regionPlatform, s.side.sns.SetEndpointAttributes))
+	}, inRegion(regionPlatform, s.side.sns().SetEndpointAttributes))
 	_, _ = call(ctx, s, "GetEndpointAttributes", &sns.GetEndpointAttributesInput{EndpointArn: epARN}, getEP)
 	_, _ = call(ctx, s, opPublish, &sns.PublishInput{TargetArn: epARN, Message: aws.String("m")},
-		inRegion(regionPlatform, s.side.sns.Publish))
+		inRegion(regionPlatform, s.side.sns().Publish))
 	_, _ = call(ctx, s, "ListEndpointsByPlatformApplication",
 		&sns.ListEndpointsByPlatformApplicationInput{PlatformApplicationArn: aws.String(app)},
-		inRegion(regionPlatform, s.side.sns.ListEndpointsByPlatformApplication))
+		inRegion(regionPlatform, s.side.sns().ListEndpointsByPlatformApplication))
 	_, _ = call(ctx, s, "DeleteEndpoint", &sns.DeleteEndpointInput{EndpointArn: epARN}, deleteEP)
 	_, _ = call(ctx, s, "DeleteEndpoint", &sns.DeleteEndpointInput{EndpointArn: epARN}, deleteEP)
 	_, _ = call(ctx, s, "GetEndpointAttributes", &sns.GetEndpointAttributesInput{EndpointArn: epARN}, getEP)
@@ -141,8 +141,8 @@ func snsSMSCases() []*Case {
 }
 
 func smsAttributes(ctx context.Context, s *Session) {
-	get := inRegion(regionSMS, s.side.sns.GetSMSAttributes)
-	set := inRegion(regionSMS, s.side.sns.SetSMSAttributes)
+	get := inRegion(regionSMS, s.side.sns().GetSMSAttributes)
+	set := inRegion(regionSMS, s.side.sns().SetSMSAttributes)
 
 	_, _ = call(ctx, s, "GetSMSAttributes", &sns.GetSMSAttributesInput{}, get)
 	_, _ = call(ctx, s, "SetSMSAttributes", &sns.SetSMSAttributesInput{
@@ -162,17 +162,17 @@ func smsOptOut(ctx context.Context, s *Session) {
 
 	check := func(n *string) {
 		_, _ = call(ctx, s, "CheckIfPhoneNumberIsOptedOut",
-			&sns.CheckIfPhoneNumberIsOptedOutInput{PhoneNumber: n}, s.side.sns.CheckIfPhoneNumberIsOptedOut)
+			&sns.CheckIfPhoneNumberIsOptedOutInput{PhoneNumber: n}, s.side.sns().CheckIfPhoneNumberIsOptedOut)
 	}
 	optIn := func(n *string) {
-		_, _ = call(ctx, s, "OptInPhoneNumber", &sns.OptInPhoneNumberInput{PhoneNumber: n}, s.side.sns.OptInPhoneNumber)
+		_, _ = call(ctx, s, "OptInPhoneNumber", &sns.OptInPhoneNumberInput{PhoneNumber: n}, s.side.sns().OptInPhoneNumber)
 	}
 
 	check(aws.String(number))
 	check(aws.String("not-a-number"))
 	check(nil)
 	_, _ = call(ctx, s, "ListPhoneNumbersOptedOut", &sns.ListPhoneNumbersOptedOutInput{},
-		s.side.sns.ListPhoneNumbersOptedOut)
+		s.side.sns().ListPhoneNumbersOptedOut)
 	optIn(aws.String(number))
 	optIn(nil)
 	publish(ctx, s, &sns.PublishInput{PhoneNumber: aws.String(number), Message: aws.String("m")})

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ const (
 	opPublish          = "Publish"
 	opPublishBatch     = "PublishBatch"
 	opGetSubAttributes = "GetSubscriptionAttributes"
+	opOptedOut         = "ListPhoneNumbersOptedOut"
 	attrDisplayName    = "DisplayName"
 	attrFifoTopic      = "FifoTopic"
 	attrContentDedup   = "ContentBasedDeduplication"
@@ -54,12 +56,27 @@ const (
 	fifoIDMax       = 128
 )
 
+var _ = register(&harnessService{
+	name:   serviceSNS,
+	corpus: snsCorpus,
+	rules:  snsRules,
+	warm:   warmSNS,
+	client: func(cfg aws.Config) any { return sns.NewFromConfig(cfg) },
+})
+
+// sns is the side's SNS client.
+func (sd *side) sns() *sns.Client {
+	c, _ := sd.clients[serviceSNS].(*sns.Client)
+
+	return c
+}
+
 // snsCorpus is SNS's corpus: hand-written cases only. A case that lists
 // what a whole region holds (ListTopics, ListSubscriptions,
 // ListPlatformApplications, GetSMSAttributes) runs in a region of its own,
 // since the other cases run concurrently in region.
 func snsCorpus(corpusOptions) *corpus {
-	c := &corpus{service: serviceSNS, warm: warmSNS}
+	c := &corpus{}
 	c.cases = append(c.cases, snsTopicCases()...)
 	c.cases = append(c.cases, snsSubscriptionCases()...)
 	c.cases = append(c.cases, snsPublishCases()...)
@@ -75,7 +92,7 @@ func warmSNS(ctx context.Context, a, b *side) error {
 		deadline := time.Now().Add(warmTimeout)
 
 		for {
-			_, err := sd.sns.ListTopics(ctx, &sns.ListTopicsInput{})
+			_, err := sd.sns().ListTopics(ctx, &sns.ListTopicsInput{})
 			if err == nil {
 				break
 			}
@@ -116,22 +133,22 @@ func snsName(caseName string) string {
 func topicARN(r, name string) string { return "arn:aws:sns:" + r + ":" + account + ":" + name }
 
 func createTopic(ctx context.Context, s *Session, in *sns.CreateTopicInput) {
-	_, _ = call(ctx, s, "CreateTopic", in, s.side.sns.CreateTopic)
+	_, _ = call(ctx, s, "CreateTopic", in, s.side.sns().CreateTopic)
 }
 
 func deleteTopic(ctx context.Context, s *Session, arn string) {
-	_, _ = call(ctx, s, "DeleteTopic", &sns.DeleteTopicInput{TopicArn: aws.String(arn)}, s.side.sns.DeleteTopic)
+	_, _ = call(ctx, s, "DeleteTopic", &sns.DeleteTopicInput{TopicArn: aws.String(arn)}, s.side.sns().DeleteTopic)
 }
 
 func topicAttributes(ctx context.Context, s *Session, arn string) {
 	_, _ = call(ctx, s, "GetTopicAttributes", &sns.GetTopicAttributesInput{TopicArn: aws.String(arn)},
-		s.side.sns.GetTopicAttributes)
+		s.side.sns().GetTopicAttributes)
 }
 
 func setTopicAttribute(ctx context.Context, s *Session, arn, name string, value *string) {
 	_, _ = call(ctx, s, "SetTopicAttributes", &sns.SetTopicAttributesInput{
 		TopicArn: aws.String(arn), AttributeName: aws.String(name), AttributeValue: value,
-	}, s.side.sns.SetTopicAttributes)
+	}, s.side.sns().SetTopicAttributes)
 }
 
 // topicCase is a case with a topic of its own, named from the case: setup
@@ -156,7 +173,7 @@ func topicCase(name string, attrs map[string]string, body func(ctx context.Conte
 }
 
 func subscribe(ctx context.Context, s *Session, in *sns.SubscribeInput) *sns.SubscribeOutput {
-	out, _ := call(ctx, s, "Subscribe", in, s.side.sns.Subscribe)
+	out, _ := call(ctx, s, "Subscribe", in, s.side.sns().Subscribe)
 
 	return out
 }
@@ -193,46 +210,46 @@ func tags(n int) []types.Tag {
 
 func tagResource(ctx context.Context, s *Session, arn string, ts []types.Tag) {
 	_, _ = call(ctx, s, "TagResource", &sns.TagResourceInput{ResourceArn: aws.String(arn), Tags: ts},
-		s.side.sns.TagResource)
+		s.side.sns().TagResource)
 }
 
 func listTags(ctx context.Context, s *Session, arn string) {
 	_, _ = call(ctx, s, "ListTagsForResource", &sns.ListTagsForResourceInput{ResourceArn: aws.String(arn)},
-		s.side.sns.ListTagsForResource)
+		s.side.sns().ListTagsForResource)
 }
 
 func untagResource(ctx context.Context, s *Session, arn string, keys ...string) {
 	_, _ = call(ctx, s, "UntagResource", &sns.UntagResourceInput{ResourceArn: aws.String(arn), TagKeys: keys},
-		s.side.sns.UntagResource)
+		s.side.sns().UntagResource)
 }
 
 func subscriptionAttributes(ctx context.Context, s *Session, arn *string) {
 	_, _ = call(ctx, s, opGetSubAttributes, &sns.GetSubscriptionAttributesInput{SubscriptionArn: arn},
-		s.side.sns.GetSubscriptionAttributes)
+		s.side.sns().GetSubscriptionAttributes)
 }
 
 func setSubscriptionAttribute(ctx context.Context, s *Session, arn, name string, value *string) {
 	_, _ = call(ctx, s, "SetSubscriptionAttributes", &sns.SetSubscriptionAttributesInput{
 		SubscriptionArn: aws.String(arn), AttributeName: aws.String(name), AttributeValue: value,
-	}, s.side.sns.SetSubscriptionAttributes)
+	}, s.side.sns().SetSubscriptionAttributes)
 }
 
 func unsubscribe(ctx context.Context, s *Session, arn *string) {
-	_, _ = call(ctx, s, "Unsubscribe", &sns.UnsubscribeInput{SubscriptionArn: arn}, s.side.sns.Unsubscribe)
+	_, _ = call(ctx, s, "Unsubscribe", &sns.UnsubscribeInput{SubscriptionArn: arn}, s.side.sns().Unsubscribe)
 }
 
 func subscriptionsByTopic(ctx context.Context, s *Session, arn string) {
 	_, _ = call(ctx, s, "ListSubscriptionsByTopic", &sns.ListSubscriptionsByTopicInput{TopicArn: aws.String(arn)},
-		s.side.sns.ListSubscriptionsByTopic)
+		s.side.sns().ListSubscriptionsByTopic)
 }
 
 func confirm(ctx context.Context, s *Session, arn string, token *string) {
 	_, _ = call(ctx, s, "ConfirmSubscription", &sns.ConfirmSubscriptionInput{TopicArn: aws.String(arn), Token: token},
-		s.side.sns.ConfirmSubscription)
+		s.side.sns().ConfirmSubscription)
 }
 
 func publish(ctx context.Context, s *Session, in *sns.PublishInput) {
-	_, _ = call(ctx, s, opPublish, in, s.side.sns.Publish)
+	_, _ = call(ctx, s, opPublish, in, s.side.sns().Publish)
 }
 
 // message is a Publish to arn of a one-letter message, with opts applied.
@@ -247,9 +264,76 @@ func message(arn string, opts ...func(*sns.PublishInput)) *sns.PublishInput {
 
 func publishBatch(ctx context.Context, s *Session, arn string, entries ...types.PublishBatchRequestEntry) {
 	_, _ = call(ctx, s, opPublishBatch,
-		&sns.PublishBatchInput{TopicArn: aws.String(arn), PublishBatchRequestEntries: entries}, s.side.sns.PublishBatch)
+		&sns.PublishBatchInput{TopicArn: aws.String(arn), PublishBatchRequestEntries: entries}, s.side.sns().PublishBatch)
 }
 
 func entry(id, msg string) types.PublishBatchRequestEntry {
 	return types.PublishBatchRequestEntry{Id: aws.String(id), Message: aws.String(msg)}
+}
+
+// snsRules is SNS's normalization (normalize.go).
+var snsRules = &serviceRules{
+	fields: []rule{
+		{
+			paths: []string{"*Response.ResponseMetadata.RequestId", "ErrorResponse.RequestId"}, apply: replace,
+			why: "a random id per request, in the XML body",
+		},
+		resultRule([]string{opPublish}, []string{"MessageId"}, replace, "a random UUID per message"),
+		resultRule([]string{opPublishBatch}, []string{"Successful.MessageId"}, replace, "a random UUID per message"),
+		resultRule([]string{opPublish}, []string{"SequenceNumber"}, replace, whySequence),
+		resultRule([]string{opPublishBatch}, []string{"Successful.SequenceNumber"}, replace, whySequence),
+		resultRule([]string{
+			"Subscribe", "ConfirmSubscription", "Unsubscribe", opGetSubAttributes, "SetSubscriptionAttributes",
+		}, []string{"SubscriptionArn"}, arnTail(":"), whySubscriptionARN),
+		resultRule([]string{"ListSubscriptions", "ListSubscriptionsByTopic"}, []string{"Subscriptions.SubscriptionArn"},
+			arnTail(":"), whySubscriptionARN),
+		resultRule([]string{opGetSubAttributes}, []string{"Attributes.SubscriptionArn"},
+			arnTail(":"), whySubscriptionARN),
+		resultRule([]string{"CreatePlatformEndpoint", "GetEndpointAttributes", "SetEndpointAttributes", "DeleteEndpoint"},
+			[]string{"EndpointArn"}, arnTail("/"), whyEndpointARN),
+		resultRule([]string{"ListEndpointsByPlatformApplication"}, []string{"Endpoints.EndpointArn"},
+			arnTail("/"), whyEndpointARN),
+		resultRule([]string{opPublish}, []string{"TargetArn"}, arnTail("/"),
+			"a platform endpoint ARN, which "+whyEndpointARN+"; a topic ARN has no '/' and is compared whole"),
+		resultRule([]string{
+			"ListTopics", "ListSubscriptions", "ListSubscriptionsByTopic", "ListPlatformApplications",
+			"ListEndpointsByPlatformApplication",
+		}, []string{memberNextToken}, replace, whyContinuation),
+		resultRule([]string{opOptedOut}, []string{memberNextToken}, replace, whyContinuation),
+		resultRule([]string{"GetTopicAttributes", opGetSubAttributes}, []string{"Attributes.*Policy"},
+			canonicalJSON, "a JSON document in a string, compared as its value: LocalStack writes Python's "+
+				"json.dumps spacing and member order, and AWS documents neither"),
+	},
+	headers: []header{
+		contentTypeHeader,
+		requestIDHeader,
+	},
+	wire: map[string]map[string]string{
+		"CheckIfPhoneNumberIsOptedOut": {"IsOptedOut": "isOptedOut"},
+		"GetSMSAttributes":             {"Attributes": "attributes"},
+		opOptedOut:                     {"PhoneNumbers": "phoneNumbers", memberNextToken: "nextToken"},
+	},
+	message: snsMessage,
+	messageWhy: "the random UUID a subscription or platform endpoint ARN ends with is replaced; " +
+		"the rest of the message is compared",
+}
+
+// The reasons the SNS rules share.
+const (
+	whySequence        = "a per-process counter that concurrent cases draw from in any order"
+	whySubscriptionARN = "ends with a random UUID chosen at Subscribe; the topic part is checked"
+	whyEndpointARN     = "ends with a random UUID chosen at CreatePlatformEndpoint; the application part is checked"
+	whyContinuation    = "an opaque continuation token; each server encodes its own"
+)
+
+// snsARNTail is the random UUID an SNS subscription or platform endpoint ARN
+// ends with, after the topic or application part.
+var snsARNTail = regexp.MustCompile(
+	`(arn:aws:sns:[^\s"']*[:/])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// snsMessage replaces the random tail of each subscription or endpoint ARN an
+// error message names ("Endpoint <arn> already exists ..."), as the ARN rules
+// do in a member; the rest of the message is compared.
+func snsMessage(_ labels, msg string) string {
+	return snsARNTail.ReplaceAllString(msg, "${1}"+normalized)
 }

@@ -29,7 +29,7 @@ func get(k item, opts ...func(*dynamodb.GetItemInput)) step {
 			o(in)
 		}
 
-		_, _ = call(ctx, s, "GetItem", in, s.side.ddb.GetItem)
+		_, _ = call(ctx, s, "GetItem", in, s.side.ddb().GetItem)
 	}
 }
 
@@ -40,7 +40,7 @@ func put(it item, opts ...func(*dynamodb.PutItemInput)) step {
 			o(in)
 		}
 
-		_, _ = call(ctx, s, "PutItem", in, s.side.ddb.PutItem)
+		_, _ = call(ctx, s, "PutItem", in, s.side.ddb().PutItem)
 	}
 }
 
@@ -55,7 +55,7 @@ func update(k item, expr string, vals map[string]types.AttributeValue, opts ...f
 			o(in)
 		}
 
-		_, _ = call(ctx, s, "UpdateItem", in, s.side.ddb.UpdateItem)
+		_, _ = call(ctx, s, "UpdateItem", in, s.side.ddb().UpdateItem)
 	}
 }
 
@@ -66,7 +66,7 @@ func scan(opts ...func(*dynamodb.ScanInput)) step {
 			o(in)
 		}
 
-		_, _ = call(ctx, s, "Scan", in, s.side.ddb.Scan)
+		_, _ = call(ctx, s, "Scan", in, s.side.ddb().Scan)
 	}
 }
 
@@ -77,7 +77,7 @@ func query(opts ...func(*dynamodb.QueryInput)) step {
 			o(in)
 		}
 
-		_, _ = call(ctx, s, "Query", in, s.side.ddb.Query)
+		_, _ = call(ctx, s, "Query", in, s.side.ddb().Query)
 	}
 }
 

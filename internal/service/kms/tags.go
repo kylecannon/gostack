@@ -45,11 +45,28 @@ func (p *Provider) TagResource(ctx context.Context, in *api.TagResourceInput) (*
 	return &api.TagResourceOutput{}, nil
 }
 
-// UntagResource removes tags from a key that is not pending deletion.
+// UntagResource removes tags from a key that is not pending deletion. The
+// model requires KeyId and TagKeys: a request that lacks one is refused as a
+// model constraint before the key is looked up, where LocalStack answers 500
+// for a missing TagKeys.
 func (p *Provider) UntagResource(ctx context.Context, in *api.UntagResourceInput) (*api.UntagResourceOutput, error) {
 	rc, err := call(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	var r constraint.Report
+
+	if in.KeyId == nil {
+		r.Null(nil, "keyId")
+	}
+
+	if in.TagKeys == nil {
+		r.Null(nil, "tagKeys")
+	}
+
+	if r.Failed() {
+		return nil, validation(r.Message())
 	}
 
 	k, err := p.localKey(rc, in.KeyId, allowManage)

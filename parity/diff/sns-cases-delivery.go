@@ -143,9 +143,9 @@ func subListCase() *Case {
 	return &Case{
 		Name: "sns/sub/list",
 		Body: func(ctx context.Context, s *Session) {
-			create := inRegion(regionListSubs, s.side.sns.CreateTopic)
-			sub := inRegion(regionListSubs, s.side.sns.Subscribe)
-			list := inRegion(regionListSubs, s.side.sns.ListSubscriptions)
+			create := inRegion(regionListSubs, s.side.sns().CreateTopic)
+			sub := inRegion(regionListSubs, s.side.sns().Subscribe)
+			list := inRegion(regionListSubs, s.side.sns().ListSubscriptions)
 			arn := topicARN(regionListSubs, "t-sub-list")
 
 			_, _ = call(ctx, s, "ListSubscriptions", &sns.ListSubscriptionsInput{}, list)
@@ -162,7 +162,7 @@ func subListCase() *Case {
 
 			_, _ = call(ctx, s, "ListSubscriptions", &sns.ListSubscriptionsInput{}, list)
 			_, _ = call(ctx, s, "DeleteTopic", &sns.DeleteTopicInput{TopicArn: aws.String(arn)},
-				inRegion(regionListSubs, s.side.sns.DeleteTopic))
+				inRegion(regionListSubs, s.side.sns().DeleteTopic))
 			_, _ = call(ctx, s, "ListSubscriptions", &sns.ListSubscriptionsInput{}, list)
 		},
 	}

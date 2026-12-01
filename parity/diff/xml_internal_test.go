@@ -100,7 +100,7 @@ func Test_emptyLists(t *testing.T) {
 	}
 
 	got := body()
-	emptyLists("ListPhoneNumbersOptedOut", got, decoded)
+	emptyLists(snsRules, opOptedOut, got, decoded)
 	assert.Equal(t, map[string]any{optedOutResponse: map[string]any{
 		optedOutResult: map[string]any{
 			"phoneNumbers": []any{}, nextTokenXML: "", "Nested": []any{map[string]any{"L": []any{}}},
@@ -108,9 +108,9 @@ func Test_emptyLists(t *testing.T) {
 	}}, got)
 
 	untouched := body()
-	emptyLists("Publish", untouched, decoded)
+	emptyLists(snsRules, opPublish, untouched, decoded)
 	assert.Equal(t, body(), untouched, "another operation's envelope is not read")
-	emptyLists("ListPhoneNumbersOptedOut", untouched, nil)
+	emptyLists(snsRules, opOptedOut, untouched, nil)
 	assert.Equal(t, body(), untouched, "an error answer has no decoded output")
 }
 
@@ -160,9 +160,9 @@ func Test_snsRules(t *testing.T) {
 
 	assert.Equal(t,
 		"Invalid parameter: Token Reason: Endpoint "+masked+" already exists with the same Token (planted)",
-		normalizeMessage(serviceSNS,
+		normalizeMessage(serviceSNS, nil,
 			"Invalid parameter: Token Reason: Endpoint "+endpoint+" already exists with the same Token (planted)"))
-	assert.Equal(t, "Topic does not exist", normalizeMessage(serviceSNS, "Topic does not exist"))
+	assert.Equal(t, "Topic does not exist", normalizeMessage(serviceSNS, nil, "Topic does not exist"))
 }
 
 func Test_canonicalJSON(t *testing.T) {
@@ -237,9 +237,12 @@ func Test_wireSNS(t *testing.T) {
 // Test_knownXML checks that a member entry and a pattern entry read a query
 // protocol answer on the wire as they read a JSON one.
 func Test_knownXML(t *testing.T) {
-	assert.Contains(t, memberViews("GetTopicAttributes", "Output.Attributes.Policy"),
+	assert.Contains(t, memberViews(snsRules, "GetTopicAttributes", "Output.Attributes.Policy"),
 		".Wire.Body.GetTopicAttributesResponse.GetTopicAttributesResult.Attributes.Policy")
-	assert.Contains(t, memberViews("Publish", errorCode), ".Wire.Body.ErrorResponse.Error.Code")
+	assert.Contains(t, memberViews(snsRules, "CheckIfPhoneNumberIsOptedOut", "Output.IsOptedOut"),
+		".Wire.Body.CheckIfPhoneNumberIsOptedOutResponse.CheckIfPhoneNumberIsOptedOutResult.isOptedOut",
+		"a member is read on the wire by its wire name")
+	assert.Contains(t, memberViews(snsRules, "Publish", errorCode), ".Wire.Body.ErrorResponse.Error.Code")
 
 	fail := func(code, msg string) *Answer {
 		return &Answer{
