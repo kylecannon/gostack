@@ -540,8 +540,8 @@ How each piece is bounded, and why this way:
   `bufio.Reader` byte would; the buffer's end, a tag's limit and a token's
   first two bytes when they are not yet buffered take the slow path.
 - **Copies.** `protocol.ReadBody` reads a body that states a Content-Length
-  under 128 KiB (131,071 bytes at most) into one buffer of that length and one
-  byte, so it is never copied; a client that states that and sends nothing
+  under 128 KiB (131,071 bytes at most) and within the body cap into one buffer
+  of that length and one byte, so it is never copied; a client that states that and sends nothing
   holds 128 KiB. Any other body is read in buffers sized by what arrives, not
   by its stated length: each next buffer holds as many bytes as have arrived,
   and a body that fills more than the first is copied once, at its end, so it

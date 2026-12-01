@@ -119,7 +119,8 @@ const endRoom = 1
 const wholeBody = 2 * FreeBody
 
 // ReadBody reads r through LimitBody. A body that states a length under
-// wholeBody is read into one buffer of that length and one byte, so it is
+// wholeBody, and within MaxBody when there is one, is read into one buffer of
+// that length and one byte, so it is
 // never copied: a client that states 131,071 bytes and sends nothing holds
 // 128 KiB. Any other body is read in buffers sized by the bytes that arrive:
 // the first holds FreeBody bytes at most, and each next one as many as have
