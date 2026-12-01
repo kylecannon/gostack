@@ -11,14 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSealOneBuffer(t *testing.T) {
+func Test_Seal_makes_one_buffer_for_the_wire_form(t *testing.T) {
 	plaintext := bytes.Repeat([]byte{'p'}, 4096)
 
-	var sealed []byte
+	var (
+		sealed  []byte
+		sealErr error
+	)
 
 	allocs := testing.AllocsPerRun(20, func() {
-		sealed, _ = ciphertext.Seal(material(), uuidKey, plaintext, nil, fixedIV{})
+		sealed, sealErr = ciphertext.Seal(material(), uuidKey, plaintext, nil, fixedIV{})
 	})
+	require.NoError(t, sealErr)
 	assert.LessOrEqual(t, allocs, 4.0, "the cipher, and one buffer for the wire form")
 
 	blob, err := ciphertext.Parse(sealed)

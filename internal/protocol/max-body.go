@@ -114,20 +114,22 @@ func armRequest(r *http.Request, plan int64) {
 // the end shows the body kept to its length without growing the buffer.
 const endRoom = 1
 
-// wholeBody is the most a first buffer holds when the stated length fits it.
+// wholeBody bounds the stated lengths ReadBody reads into one buffer of their
+// own: a length under it, 131,071 bytes at most.
 const wholeBody = 2 * FreeBody
 
-// ReadBody reads r through LimitBody, in buffers sized by the bytes that
-// arrive and never by the length the client states alone: the first holds
-// FreeBody bytes at most (twice that when the body states a length that
-// fits), and each next one as many as have arrived so far, but
-// no more than the stated length still to come (plus one byte, to see the end)
-// while the body keeps to it, and never past one byte more than MaxBody. So
-// what it holds while reading is at most twice what arrived: a client that
-// states 16 MiB and sends one byte holds FreeBody. A body that fills more than
-// the first buffer is copied once, at its end, into one of its own length, so
-// a body allocates about twice its length in all, as io.ReadAll does. Check
-// the result with OverBody.
+// ReadBody reads r through LimitBody. A body that states a length under
+// wholeBody is read into one buffer of that length and one byte, so it is
+// never copied: a client that states 131,071 bytes and sends nothing holds
+// 128 KiB. Any other body is read in buffers sized by the bytes that arrive:
+// the first holds FreeBody bytes at most, and each next one as many as have
+// arrived so far, but no more than the stated length still to come (plus one
+// byte, to see the end) while the body keeps to it, and never past one byte
+// more than MaxBody. So a client that states 16 MiB and sends one byte holds
+// FreeBody, and what such a body holds while reading is at most twice what
+// arrived. A body that fills more than the first buffer is copied once, at its
+// end, into one of its own length, so it allocates about twice its length in
+// all, as io.ReadAll does. Check the result with OverBody.
 func ReadBody(r io.Reader, length int64) ([]byte, error) {
 	full, last, err := readBuffers(r, length, make([][]byte, 0, fullBuffers))
 	if len(full) == 0 {
@@ -145,7 +147,8 @@ func ReadBody(r io.Reader, length int64) ([]byte, error) {
 // ReadBodyText is ReadBody for a reader that parses the body as text: a body
 // that fills more than the first buffer is copied once, at its end, into the
 // string itself, so the text costs no copy past ReadBody's. A body within the
-// first buffer, FreeBody bytes at most, is copied into its string.
+// first buffer (FreeBody bytes, or a stated length under wholeBody) is copied
+// into its string.
 func ReadBodyText(r io.Reader, length int64) (string, error) {
 	full, last, err := readBuffers(r, length, make([][]byte, 0, fullBuffers))
 	if len(full) == 0 {
@@ -178,16 +181,12 @@ func readBuffers(r io.Reader, length int64, full [][]byte) ([][]byte, []byte, er
 		length = -1
 	}
 
+	// A stated length under wholeBody sizes the one buffer (see ReadBody).
+	// The length is compared before endRoom is added, so the largest int64,
+	// which no limit turned to -1 when MaxBody is 0, cannot wrap.
 	first := int64(FreeBody)
-	if length >= 0 {
-		first = min(first, length+endRoom)
-
-		// A body that states up to twice FreeBody is read into one buffer of
-		// its stated length, so it is not copied at its end. A client that
-		// states that and sends nothing holds twice FreeBody at most.
-		if length+endRoom <= wholeBody {
-			first = length + endRoom
-		}
+	if length >= 0 && length < wholeBody {
+		first = length + endRoom
 	}
 
 	buf := make([]byte, 0, first)
