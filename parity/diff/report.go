@@ -220,18 +220,26 @@ func writeDifference(b *strings.Builder, d *Difference) {
 // them whole.
 const maxShown = 4000
 
-// compact writes a tree as one line of JSON with sorted keys.
-func compact(v any) string {
+// canonical writes a tree whole, as one line of JSON with sorted keys: the
+// form a pin hashes and a sorted list orders by.
+func canonical(v any) string {
 	out, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
 		return fmt.Sprintf("<%v>", err)
 	}
 
+	return string(out)
+}
+
+// compact is canonical cut to maxShown bytes, for display.
+func compact(v any) string {
+	out := canonical(v)
+
 	if len(out) > maxShown {
 		return fmt.Sprintf("%s... (%d bytes)", out[:maxShown], len(out))
 	}
 
-	return string(out)
+	return out
 }
 
 // writeJSON writes every difference of the verdict as indented JSON, for tools.

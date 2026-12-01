@@ -123,7 +123,7 @@ func sortList(v any) any {
 		return v
 	}
 
-	slices.SortFunc(xs, func(a, b any) int { return strings.Compare(compact(a), compact(b)) })
+	slices.SortFunc(xs, func(a, b any) int { return strings.Compare(canonical(a), canonical(b)) })
 
 	return xs
 }

@@ -49,7 +49,7 @@ func pinOf(a *Answer) string {
 		return "none"
 	}
 
-	sum := sha256.Sum256([]byte(compact(a)))
+	sum := sha256.Sum256([]byte(canonical(a)))
 
 	return outcome(a) + " " + hex.EncodeToString(sum[:])[:pinHashLen]
 }

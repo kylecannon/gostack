@@ -283,6 +283,18 @@ func Test_judge(t *testing.T) {
 	assert.False(t, (&verdict{Known: v.Known}).failed())
 }
 
+func Test_pinOf(t *testing.T) {
+	long := func(last string) *Answer {
+		return &Answer{Output: map[string]any{"x": strings.Repeat("a", 2*maxShown) + last}}
+	}
+
+	pin, again := pinOf(long("b")), pinOf(long("b"))
+	assert.Equal(t, pin, again, "a pin is deterministic")
+	assert.NotEqual(t, pin, pinOf(long("c")), "a difference past what the report shows moves the pin")
+	assert.True(t, strings.HasPrefix(pin, "ok "))
+	assert.Equal(t, "none", pinOf(nil))
+}
+
 func Test_parseKnown(t *testing.T) {
 	const pins = "  op: PutItem\n  a: ok 0123456789ab\n"
 
