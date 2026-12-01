@@ -10,9 +10,9 @@ name: bench-system
 # artifact for the next one to download. The first run of a profile on a host
 # has no artifact, says so, and passes. The results committed under
 # bench/results are human records and no job reads them: a runner never has
-# the fingerprint of the laptop they were taken on. Its checkout has its full
-# history, because the accepted list asks git whether a run holds an entry's
-# commit.
+# the fingerprint of the laptop they were taken on. The scheduled job checks
+# out the full history, because the accepted list asks git whether a run holds
+# an entry's commit.
 
 # No pull_request trigger. A required check reports from its newest run, so a
 # manual run on a pull request's branch must not carry the pull-request job:

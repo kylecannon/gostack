@@ -40,7 +40,7 @@ jobs:
       pull-requests: read
     steps:
       # The paths the bench measures: product code, the embedded OpenAPI file,
-      # the images and their recipe, the bench and the module. A renamed file
+      # the images and their recipe, the bench, the module and this workflow. A renamed file
       # counts under its old path too. A listing shorter than the pull request's
       # file count (the API stops at 3000) runs the bench rather than skip it.
       - name: Decide whether the bench runs
@@ -50,13 +50,17 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ github.event.pull_request.changed_files }}
         run: |
+          if ! [[ "$CHANGED" =~ ^[0-9]+$ ]]; then
+            echo "::error::changed_files is '$CHANGED', not a count"
+            exit 1
+          fi
           # One line per file: its path, then its old path when renamed.
           rows=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
             --jq '.[] | [.filename, (.previous_filename // "")] | @tsv')
           listed=$(grep -c . <<< "$rows" || true)
           paths=$(tr '\t' '\n' <<< "$rows")
           if [ "$listed" -lt "$CHANGED" ] \
-            || grep -qE '^(internal|cmd|api|docker|bench)/|^(go\.mod|go\.sum|Makefile|\.dockerignore)$' <<< "$paths"; then
+            || grep -qE '^(internal|cmd|api|docker|bench)/|^(go\.mod|go\.sum|Makefile|\.dockerignore|\.github/workflows/bench-system-pr\.yml)$' <<< "$paths"; then
             echo "bench=true" >> "$GITHUB_OUTPUT"
           else
             echo "bench=false" >> "$GITHUB_OUTPUT"
@@ -153,4 +157,3 @@ jobs:
             ${{ runner.temp }}/base/*.json
             ${{ runner.temp }}/head/*.json
             ${{ runner.temp }}/compare.md
-
