@@ -230,7 +230,7 @@ func partiqlCase(seed uint64) *Case {
 			in.Limit = aws.Int32(int32(p.intn(4))) //nolint:gosec // a small count
 		}
 
-		_, _ = call(ctx, s, "ExecuteStatement", in, s.side.ddb.ExecuteStatement)
+		_, _ = call(ctx, s, "ExecuteStatement", in, s.side.ddb().ExecuteStatement)
 	}}
 
 	if write {

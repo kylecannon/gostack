@@ -7,6 +7,7 @@ import (
 
 	api "github.com/kylecannon/gostack/internal/api/kms"
 	"github.com/kylecannon/gostack/internal/protocol"
+	"github.com/kylecannon/gostack/internal/protocol/constraint"
 )
 
 const (
@@ -17,11 +18,20 @@ const (
 )
 
 // DescribeKey answers the metadata of a key in any state, of the caller's
-// account or, by its ARN, of another.
+// account or, by its ARN, of another. The model requires KeyId: a request
+// without one is refused as a model constraint, where LocalStack answers 500.
 func (p *Provider) DescribeKey(ctx context.Context, in *api.DescribeKeyInput) (*api.DescribeKeyOutput, error) {
 	rc, err := call(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	if in.KeyId == nil {
+		var r constraint.Report
+
+		r.Null(nil, "keyId")
+
+		return nil, validation(r.Message())
 	}
 
 	k, err := p.placedKey(rc, in.KeyId, allowAny)
@@ -167,12 +177,32 @@ func (p *Provider) UpdateKeyDescription(
 		return nil, err
 	}
 
+	// The model requires KeyId and Description, and a request that lacks one
+	// is refused as a model constraint before the key is looked up, as
+	// DescribeKey, UntagResource and CreateGrant refuse theirs; that order is
+	// inferred, not documented. LocalStack looks the key up first, so a
+	// missing key answers NotFoundException there, and it stores a missing
+	// Description as None, which DescribeKey then leaves out (docs/compat.md).
+	var r constraint.Report
+
+	if in.KeyId == nil {
+		r.Null(nil, "keyId")
+	}
+
+	if in.Description == nil {
+		r.Null(nil, "description")
+	}
+
+	if r.Failed() {
+		return nil, validation(r.Message())
+	}
+
 	k, err := p.resolveLocal(rc, in.KeyId)
 	if err != nil {
 		return nil, err
 	}
 
-	err = k.update(allowManage, func() { k.description = deref(in.Description) })
+	err = k.update(allowManage, func() { k.description = *in.Description })
 	if err != nil {
 		return nil, err
 	}

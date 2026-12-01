@@ -122,7 +122,7 @@ func legacyUpdateSteps(k item) []step {
 			in := &dynamodb.UpdateItemInput{
 				TableName: aws.String(table), Key: k, AttributeUpdates: u, ReturnValues: types.ReturnValueAllNew,
 			}
-			_, _ = call(ctx, s, "UpdateItem", in, s.side.ddb.UpdateItem)
+			_, _ = call(ctx, s, "UpdateItem", in, s.side.ddb().UpdateItem)
 		}
 	}
 
@@ -144,7 +144,7 @@ func legacyUpdateSteps(k item) []step {
 				TableName: aws.String(table), Key: k, ReturnValues: types.ReturnValueAllOld,
 				Expected: map[string]types.ExpectedAttributeValue{"n": expected(types.ComparisonOperatorGe, num("100"))},
 			}
-			_, _ = call(ctx, s, "DeleteItem", in, s.side.ddb.DeleteItem)
+			_, _ = call(ctx, s, "DeleteItem", in, s.side.ddb().DeleteItem)
 		},
 	}
 }
@@ -165,7 +165,7 @@ func batchWrite(n int, opts ...func(*dynamodb.BatchWriteItemInput)) step {
 			o(in)
 		}
 
-		_, _ = call(ctx, s, "BatchWriteItem", in, s.side.ddb.BatchWriteItem)
+		_, _ = call(ctx, s, "BatchWriteItem", in, s.side.ddb().BatchWriteItem)
 	}
 }
 
@@ -184,7 +184,7 @@ func batchGet(n int, opts ...func(*dynamodb.BatchGetItemInput)) step {
 			o(in)
 		}
 
-		_, _ = call(ctx, s, "BatchGetItem", in, s.side.ddb.BatchGetItem)
+		_, _ = call(ctx, s, "BatchGetItem", in, s.side.ddb().BatchGetItem)
 	}
 }
 
@@ -247,10 +247,10 @@ func batchCases() []*Case {
 
 			in := &dynamodb.BatchGetItemInput{RequestItems: map[string]types.KeysAndAttributes{table: {Keys: keys}}}
 
-			out, err := call(ctx, s, "BatchGetItem", in, s.side.ddb.BatchGetItem)
+			out, err := call(ctx, s, "BatchGetItem", in, s.side.ddb().BatchGetItem)
 			if err == nil && len(out.UnprocessedKeys) > 0 {
 				again := &dynamodb.BatchGetItemInput{RequestItems: out.UnprocessedKeys}
-				_, _ = call(ctx, s, "BatchGetItem", again, s.side.ddb.BatchGetItem)
+				_, _ = call(ctx, s, "BatchGetItem", again, s.side.ddb().BatchGetItem)
 			}
 		}),
 	}

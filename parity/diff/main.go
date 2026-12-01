@@ -21,8 +21,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
-	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/smithy-go/middleware"
 )
 
@@ -110,7 +108,7 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 	fs.SetOutput(stderr)
 
 	opts := &options{}
-	services := fs.String("services", "dynamodb", "comma-separated services to run")
+	selected := fs.String("services", strings.Join(registered(), ","), "comma-separated services to run")
 	filter := fs.String("case", "", "run only the cases whose name matches this regexp")
 
 	fs.StringVar(&opts.aImage, "a-image", "", "image for side a (gostack); started in a container")
@@ -131,7 +129,7 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 		return nil, fmt.Errorf("parse flags: %w", err)
 	}
 
-	opts.services = strings.Split(*services, ",")
+	opts.services = strings.Split(*selected, ",")
 	opts.filter, err = regexp.Compile(*filter)
 
 	switch {
@@ -192,24 +190,36 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 	}
 	defer b.close(ctx)
 
-	info := runInfo{A: a.describe(), B: b.describe(), Services: opts.services}
+	info := runInfo{A: a.describe(), B: b.describe(), Succeeded: map[string]int{}}
+	for _, c := range corpora {
+		info.Services = append(info.Services, c.service)
+	}
+
 	ran := map[string]bool{}
 
-	diffs, err := runCorpora(ctx, corpora, [2]*target{a, b}, opts.workers, stderr, &info, ran)
-	if err != nil {
-		return nil, err
+	// A run that stops still reports the corpora that finished before it,
+	// then fails: their differences are as real as a full run's.
+	diffs, runErr := runCorpora(ctx, corpora, [2]*target{a, b}, opts.workers, stderr, &info, ran)
+	if runErr != nil {
+		info.Stopped = runErr.Error()
 	}
 
 	slices.SortFunc(diffs, compareDifferences)
 
 	v := judge(diffs, known, ran)
-	if opts.partial() {
+	v.succeeded = info.Succeeded
+
+	if opts.partial() || runErr != nil {
 		v.partial()
 	}
 
 	err = writeOutputs(opts.outDir, info, v)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(runErr, err)
+	}
+
+	if runErr != nil {
+		return nil, runErr
 	}
 
 	summarize(stdout, info, v, opts.outDir)
@@ -218,7 +228,9 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 }
 
 // runCorpora runs each corpus on both targets, counting into info and
-// marking each case that ran.
+// marking each case that ran. When one stops the run, it answers the
+// differences of the corpora that finished before it, with the error; only
+// their cases are marked.
 func runCorpora(
 	ctx context.Context, corpora []*corpus, sides [2]*target, workers int, progress io.Writer, info *runInfo,
 	ran map[string]bool,
@@ -232,28 +244,33 @@ func runCorpora(
 	for _, c := range corpora {
 		r := &runner{a: a.side, b: b.side, service: c.service, workers: workers, progress: progress, fail: cancel}
 
-		if c.warm != nil {
-			err := c.warm(runCtx, a.side, b.side)
+		if warm := services[c.service].warm; warm != nil {
+			err := warm(runCtx, a.side, b.side)
 			if err != nil {
-				return nil, err
+				return diffs, fmt.Errorf("%s: %w", c.service, err)
 			}
 		}
 
-		diffs = append(diffs, r.runAll(runCtx, c)...)
+		found := r.runAll(runCtx, c)
+
+		err := errors.Join(a.alive(ctx), b.alive(ctx))
+		if err == nil && runCtx.Err() != nil {
+			err = fmt.Errorf("run stopped: %w", context.Cause(runCtx))
+		}
+
+		if err != nil {
+			return diffs, fmt.Errorf("%s: %w", c.service, err)
+		}
+
+		diffs = append(diffs, found...)
 		info.Cases += int(r.cases.Load())
 		info.Calls += int(r.calls.Load())
+		info.Facts += int(r.facts.Load())
+		info.Succeeded[c.service] += int(r.succeeded.Load())
+		info.Finished = append(info.Finished, c.service)
 
 		for _, cs := range c.all() {
 			ran[cs.Name] = true
-		}
-
-		err := errors.Join(a.alive(ctx), b.alive(ctx))
-		if err != nil {
-			return nil, err
-		}
-
-		if runCtx.Err() != nil {
-			return nil, fmt.Errorf("run stopped: %w", context.Cause(runCtx))
 		}
 	}
 
@@ -261,23 +278,25 @@ func runCorpora(
 }
 
 // buildCorpora builds each selected service's corpus, filtered to the
-// selected cases. A selection of no case is an error, not an empty pass.
+// selected cases, and keeps those with a case: a corpus the filter emptied is
+// neither warmed nor run. A selection of no case is an error, not an empty
+// pass.
 func buildCorpora(opts *options) ([]*corpus, error) {
 	corpora := make([]*corpus, 0, len(opts.services))
-	total := 0
 
 	for _, svc := range opts.services {
-		build, ok := corpusBuilders[svc]
-		if !ok {
+		reg, ok := services[svc]
+		if !ok || reg.corpus == nil {
 			return nil, fmt.Errorf("no corpus for service %q", svc)
 		}
 
-		c := build(opts.corpus).filter(opts.filter)
-		total += len(c.cases)
-		corpora = append(corpora, c)
+		c := reg.build(opts.corpus).filter(opts.filter)
+		if len(c.cases) > 0 {
+			corpora = append(corpora, c)
+		}
 	}
 
-	if total == 0 {
+	if len(corpora) == 0 {
 		return nil, fmt.Errorf("%w %q", errNoCases, opts.filter)
 	}
 
@@ -331,8 +350,8 @@ func (t *target) close(ctx context.Context) {
 	}
 }
 
-// newSide builds the clients of one endpoint from one aws.Config, which
-// every service's client shares. The SDK's own input validation is removed,
+// newSide builds the clients of one endpoint, one per registered service,
+// from one aws.Config, which every service's client shares. The SDK's own input validation is removed,
 // so an invalid request reaches the server and the two servers' answers are
 // what is compared, and retries are off, so every answer is the first. A
 // request body goes out with its members sorted (sortedBody). The transport
@@ -362,7 +381,14 @@ func newSide(label, endpoint string) *side {
 		APIOptions:       []func(*middleware.Stack) error{noValidation, addSortedBody},
 	}
 
-	return &side{label: label, endpoint: endpoint, ddb: dynamodb.NewFromConfig(cfg), sns: sns.NewFromConfig(cfg)}
+	sd := &side{label: label, endpoint: endpoint, clients: make(map[string]any, len(services))}
+	for name, s := range services {
+		if s.client != nil {
+			sd.clients[name] = s.client(cfg)
+		}
+	}
+
+	return sd
 }
 
 // runner runs a corpus's cases on both sides. fail stops the run with its
@@ -374,7 +400,11 @@ type runner struct {
 	progress io.Writer
 	fail     context.CancelCauseFunc
 	cases    atomic.Int64
-	calls    atomic.Int64
+	// calls counts side a's calls, and succeeded those that answered without
+	// an error. A fact is no call: facts counts them apart.
+	calls     atomic.Int64
+	succeeded atomic.Int64
+	facts     atomic.Int64
 }
 
 // runAll runs the corpus's first cases in order, the main cases on the
@@ -454,7 +484,18 @@ func (r *runner) runCase(ctx context.Context, c *Case) []Difference {
 	}
 
 	n := r.cases.Add(1)
-	r.calls.Add(int64(len(a)))
+
+	for _, ca := range a {
+		switch {
+		case ca.Op == opFact:
+			r.facts.Add(1)
+		case ca.Answer.Error == nil:
+			r.calls.Add(1)
+			r.succeeded.Add(1)
+		default:
+			r.calls.Add(1)
+		}
+	}
 
 	if n%progressEvery == 0 {
 		_, _ = fmt.Fprintf(r.progress, "parity-diff: %s: %d cases\n", r.service, n)
@@ -505,7 +546,8 @@ func writeFile(path string, write func(io.Writer) error) error {
 // summarize prints the outcome: counts, the ranked signatures of the new
 // differences, the first new ones by ID and seed, and the stale entries.
 func summarize(w io.Writer, info runInfo, v *verdict, dir string) {
-	_, _ = fmt.Fprintf(w, "parity-diff: a %s, b %s: %d cases, %d calls per side\n", info.A, info.B, info.Cases, info.Calls)
+	_, _ = fmt.Fprintf(w, "parity-diff: a %s, b %s: %d cases, %d calls and %d facts per side\n",
+		info.A, info.B, info.Cases, info.Calls, info.Facts)
 	_, _ = fmt.Fprintf(w, "parity-diff: %d new differences, %d known, %d stale known entries, %d idle\n",
 		len(v.New), len(v.Known), len(v.Stale), len(v.Idle))
 

@@ -118,7 +118,7 @@ func topicMissingCase() *Case {
 			deleteTopic(ctx, s, gone)
 			topicAttributes(ctx, s, "not-an-arn")
 			topicAttributes(ctx, s, "arn:aws:sns:us-east-1:000000000000")
-			_, _ = call(ctx, s, "GetTopicAttributes", &sns.GetTopicAttributesInput{}, s.side.sns.GetTopicAttributes)
+			_, _ = call(ctx, s, "GetTopicAttributes", &sns.GetTopicAttributesInput{}, s.side.sns().GetTopicAttributes)
 			deleteTopic(ctx, s, "not-an-arn")
 		},
 	}
@@ -130,8 +130,8 @@ func topicListCase() *Case {
 	return &Case{
 		Name: "sns/topic/list",
 		Body: func(ctx context.Context, s *Session) {
-			create := inRegion(regionListTopics, s.side.sns.CreateTopic)
-			list := inRegion(regionListTopics, s.side.sns.ListTopics)
+			create := inRegion(regionListTopics, s.side.sns().CreateTopic)
+			list := inRegion(regionListTopics, s.side.sns().ListTopics)
 
 			_, _ = call(ctx, s, "ListTopics", &sns.ListTopicsInput{}, list)
 
@@ -148,7 +148,7 @@ func topicListCase() *Case {
 			_, _ = call(ctx, s, "ListTopics", &sns.ListTopicsInput{NextToken: aws.String("bogus")}, list)
 		},
 		Teardown: func(ctx context.Context, s *Session) {
-			del := inRegion(regionListTopics, s.side.sns.DeleteTopic)
+			del := inRegion(regionListTopics, s.side.sns().DeleteTopic)
 			for _, n := range names {
 				_, _ = call(ctx, s, "DeleteTopic",
 					&sns.DeleteTopicInput{TopicArn: aws.String(topicARN(regionListTopics, n))}, del)
@@ -203,12 +203,12 @@ func topicCreateWithTagsCase() *Case {
 func topicPermissionsCase() *Case {
 	return topicCase("sns/topic/permissions", nil, func(ctx context.Context, s *Session, arn string) {
 		add := func(in *sns.AddPermissionInput) {
-			_, _ = call(ctx, s, "AddPermission", in, s.side.sns.AddPermission)
+			_, _ = call(ctx, s, "AddPermission", in, s.side.sns().AddPermission)
 		}
 		remove := func(label string) {
 			_, _ = call(ctx, s, "RemovePermission",
 				&sns.RemovePermissionInput{TopicArn: aws.String(arn), Label: aws.String(label)},
-				s.side.sns.RemovePermission)
+				s.side.sns().RemovePermission)
 		}
 
 		add(&sns.AddPermissionInput{

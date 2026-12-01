@@ -23,13 +23,13 @@ func transactWrite(build func(table string) *dynamodb.TransactWriteItemsInput) s
 			in.ClientRequestToken = aws.String(fmt.Sprintf("%016x-%d", h.Sum64(), len(s.calls)))
 		}
 
-		_, _ = call(ctx, s, "TransactWriteItems", in, s.side.ddb.TransactWriteItems)
+		_, _ = call(ctx, s, "TransactWriteItems", in, s.side.ddb().TransactWriteItems)
 	}
 }
 
 func transactGet(build func(table string) *dynamodb.TransactGetItemsInput) step {
 	return func(ctx context.Context, s *Session, table string) {
-		_, _ = call(ctx, s, "TransactGetItems", build(table), s.side.ddb.TransactGetItems)
+		_, _ = call(ctx, s, "TransactGetItems", build(table), s.side.ddb().TransactGetItems)
 	}
 }
 
