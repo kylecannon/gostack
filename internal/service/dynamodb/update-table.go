@@ -60,18 +60,9 @@ func (p *Provider) UpdateTable(ctx context.Context, in *api.UpdateTableInput) (*
 		return nil, err
 	}
 
-	d := e.description(c.tableARN(name))
+	d := e.description(c.tableARN(name), descView{kind: viewUpdated, creating: created})
 	if ending != nil {
 		d.SSEDescription = ending
-	}
-
-	for i := range d.GlobalSecondaryIndexes {
-		index := &d.GlobalSecondaryIndexes[i]
-		if slices.Contains(created, *index.IndexName) {
-			index.IndexStatus = new(statusCreating)
-			index.Backfilling = new(false)
-			index.IndexSizeBytes, index.ItemCount = nil, nil
-		}
 	}
 
 	d.Replicas = p.replicas(c, name)

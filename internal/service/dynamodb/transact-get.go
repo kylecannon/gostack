@@ -185,7 +185,7 @@ func (c caller) checkGet(position int, get *api.Get, tables map[string]*tableEnt
 	}
 
 	if err == nil {
-		err = x.checkNested(e.data.Key(), e.data.IndexesHeld)
+		err = x.checkNested(e.data)
 	}
 
 	if err != nil {

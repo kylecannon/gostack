@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/kylecannon/gostack/internal/service/dynamodb/value"
 )
 
 // Digest is where DynamoDB Local puts a partition: its "hashKey" column, the
@@ -194,24 +196,18 @@ func SegmentBounds(segment, total uint32) (Digest, Digest) {
 }
 
 // appendNumber appends LocalDBUtils.encodeBigDecimal of the canonical number
-// n: zero is the byte 0x80. Otherwise a byte of 192 plus half the base-100
-// exponent, then the significant digits two to a byte, each pair as its value
-// plus 1; a negative number inverts the exponent byte, writes each pair as 101
-// less its value and, under 20 pairs, ends with 102.
+// text n: zero is the byte 0x80. Otherwise a byte of 192 plus half the
+// base-100 exponent, then the significant digits two to a byte, each pair as
+// its value plus 1; a negative number inverts the exponent byte, writes each
+// pair as 101 less its value and, under 20 pairs, ends with 102.
 func appendNumber(dst []byte, n string) []byte {
-	negative := strings.HasPrefix(n, "-")
-	n = strings.TrimPrefix(n, "-")
-
-	whole, frac, _ := strings.Cut(n, ".")
-	all := whole + frac
-
-	first := strings.IndexFunc(all, func(r rune) bool { return r != '0' })
-	if first < 0 {
-		return append(dst, numberZero)
+	num, err := value.ParseNumber(n)
+	if err != nil || num.Digits == "" {
+		return append(dst, numberZero) // a stored number always parses
 	}
 
-	digits := strings.TrimRight(all[first:], "0")
-	exp := len(whole) - first
+	digits, negative := num.Digits, num.Neg
+	exp := len(digits) + num.Exp // the decimal exponent of 0.digits
 
 	// The exponent is in base 100: an odd one takes a leading zero digit.
 	pad := 0

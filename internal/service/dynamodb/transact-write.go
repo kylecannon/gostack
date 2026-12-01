@@ -660,7 +660,7 @@ func (a *txAction) parse(from origin, r *txRequest) error {
 	}
 
 	// DynamoDB Local's TransactWriteItems makes no nested key check.
-	update, guard, err := updateExpressions(from, &api.UpdateItemInput{
+	plan, err := updateExpressions(from, &api.UpdateItemInput{
 		UpdateExpression: r.update, ConditionExpression: r.condition,
 		ExpressionAttributeNames: r.names, ExpressionAttributeValues: r.values,
 	}, nil)
@@ -668,7 +668,8 @@ func (a *txAction) parse(from origin, r *txRequest) error {
 		return err
 	}
 
-	a.update, a.condition = update, guard.cond
+	update := plan.update
+	a.update, a.condition = update, plan.guard.cond
 
 	if update == nil {
 		return nil

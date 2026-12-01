@@ -260,8 +260,9 @@ func (m *tableMeta) streamARN(tableARN string) string {
 	return tableARN + "/stream/" + m.StreamLabel
 }
 
-// description is a table's TableDescription, as DescribeTable returns it.
-func (e *tableEntry) description(arn string) *api.TableDescription {
+// description is a table's TableDescription, with its indexes as the answer v
+// shapes them. The callers adjust the table's own members.
+func (e *tableEntry) description(arn string, v descView) *api.TableDescription {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
@@ -289,12 +290,7 @@ func (e *tableEntry) description(arn string) *api.TableDescription {
 		}
 	}
 
-	if len(m.Local) > 0 {
-		d.LocalSecondaryIndexes = e.localIndexes(arn)
-	}
-	if len(m.Global) > 0 {
-		d.GlobalSecondaryIndexes = e.globalIndexes(arn)
-	}
+	e.describeIndexes(d, arn, v)
 
 	if m.StreamLabel != "" {
 		d.StreamSpecification = m.Stream // nil once the stream is disabled
@@ -338,74 +334,113 @@ func (m *tableMeta) warmThroughput() *api.TableWarmThroughputDescription {
 	}
 }
 
-func (e *tableEntry) localIndexes(arn string) []api.LocalSecondaryIndexDescription {
-	out := make([]api.LocalSecondaryIndexDescription, 0, len(e.meta.Local))
-
-	for i := range e.meta.Local {
-		index := &e.meta.Local[i]
-		count, size, _ := e.data.IndexStats(index.Name)
-		out = append(out, api.LocalSecondaryIndexDescription{
-			IndexName:      new(index.Name),
-			KeySchema:      index.Key,
-			Projection:     &index.Projection,
-			IndexSizeBytes: new(int64(size)),
-			ItemCount:      new(int64(count)),
-			IndexArn:       new(arn + "/index/" + index.Name),
-		})
-	}
-
-	return out
+// descView is the answer a TableDescription is built for, which decides how
+// its indexes read. Every answer that describes a table builds it through
+// description, so the four agree but for what DynamoDB Local answers
+// differently in each.
+type descView struct {
+	kind viewKind
+	// creating is, for viewUpdated, the global indexes the update creates.
+	creating []string
 }
 
-func (e *tableEntry) globalIndexes(arn string) []api.GlobalSecondaryIndexDescription {
-	out := make([]api.GlobalSecondaryIndexDescription, 0, len(e.meta.Global))
+type viewKind int
 
-	for i := range e.meta.Global {
-		index := &e.meta.Global[i]
-		count, size, _ := e.data.IndexStats(index.Name)
-		out = append(out, api.GlobalSecondaryIndexDescription{
-			IndexName:             new(index.Name),
-			KeySchema:             index.Key,
-			Projection:            &index.Projection,
-			IndexStatus:           new(statusActive),
-			ProvisionedThroughput: throughput(index.Read, index.Write),
-			IndexSizeBytes:        new(int64(size)),
-			ItemCount:             new(int64(count)),
-			IndexArn:              new(arn + "/index/" + index.Name),
-			OnDemandThroughput:    index.OnDemand,
-		})
+const (
+	// viewStored is DescribeTable's answer: the indexes of each kind in the
+	// order of a java.util.HashMap of their names, as DynamoDB Local
+	// describes a table it holds. LocalStack's own snapshots hold no table
+	// with two indexes of a kind, so the image is the reference.
+	viewStored viewKind = iota
+	// viewCreated is CreateTable's: the indexes in the order the request gave
+	// them, and a local index without IndexArn, IndexSizeBytes and ItemCount,
+	// which DynamoDB Local leaves out and LocalStack fills in for a global
+	// index only.
+	viewCreated
+	// viewDeleted is DeleteTable's: viewStored, and an on-demand table's global
+	// indexes without ProvisionedThroughput. LocalStack passes DynamoDB
+	// Local's answer through there, and its DescribeTable puts it back.
+	viewDeleted
+	// viewUpdated is UpdateTable's: viewStored, and each index the update
+	// creates CREATING and not backfilling, with no size or count yet.
+	viewUpdated
+)
+
+// describeIndexes sets the indexes of d, the description of e, as v shapes
+// them. Each index's IndexSizeBytes and ItemCount are its own, which the API
+// reference documents ("The total size of the specified index, in bytes");
+// DynamoDB Local reports the table's size for every index.
+func (e *tableEntry) describeIndexes(d *api.TableDescription, arn string, v descView) {
+	m := &e.meta
+
+	if len(m.Local) > 0 {
+		d.LocalSecondaryIndexes = make([]api.LocalSecondaryIndexDescription, 0, len(m.Local))
 	}
 
-	return out
-}
+	for i := range m.Local {
+		index := &m.Local[i]
+		desc := api.LocalSecondaryIndexDescription{
+			IndexName: new(index.Name), KeySchema: index.Key, Projection: &index.Projection,
+		}
 
-// storedIndexes rewrites the indexes of d, a description in the order the
-// table was created with, as DynamoDB Local describes a table it holds
-// (DescribeTable, DeleteTable): the indexes of each kind in the order of a
-// java.util.HashMap of their names, and each one's IndexSizeBytes the table's
-// TableSizeBytes. ItemCount stays the index's own. LocalStack's own snapshots
-// hold no table with two indexes of a kind or with items, so the image is the
-// reference (SQ-248 parity-diff).
-func storedIndexes(d *api.TableDescription) {
-	local, global := d.LocalSecondaryIndexes, d.GlobalSecondaryIndexes
+		if v.kind != viewCreated {
+			count, size, _ := e.data.IndexStats(index.Name)
+			desc.IndexSizeBytes, desc.ItemCount = new(int64(size)), new(int64(count))
+			desc.IndexArn = new(arn + "/index/" + index.Name)
+		}
 
-	byLocal := expression.JavaHashBuckets(len(local))
-	slices.SortStableFunc(local, func(a, b api.LocalSecondaryIndexDescription) int {
+		d.LocalSecondaryIndexes = append(d.LocalSecondaryIndexes, desc)
+	}
+
+	if len(m.Global) > 0 {
+		d.GlobalSecondaryIndexes = make([]api.GlobalSecondaryIndexDescription, 0, len(m.Global))
+	}
+
+	for i := range m.Global {
+		d.GlobalSecondaryIndexes = append(d.GlobalSecondaryIndexes, e.globalIndex(&m.Global[i], arn, v))
+	}
+
+	if v.kind == viewCreated {
+		return
+	}
+
+	byLocal := expression.JavaHashBuckets(len(d.LocalSecondaryIndexes))
+	slices.SortStableFunc(d.LocalSecondaryIndexes, func(a, b api.LocalSecondaryIndexDescription) int {
 		return byLocal(*a.IndexName) - byLocal(*b.IndexName)
 	})
 
-	byGlobal := expression.JavaHashBuckets(len(global))
-	slices.SortStableFunc(global, func(a, b api.GlobalSecondaryIndexDescription) int {
+	byGlobal := expression.JavaHashBuckets(len(d.GlobalSecondaryIndexes))
+	slices.SortStableFunc(d.GlobalSecondaryIndexes, func(a, b api.GlobalSecondaryIndexDescription) int {
 		return byGlobal(*a.IndexName) - byGlobal(*b.IndexName)
 	})
+}
 
-	for i := range local {
-		local[i].IndexSizeBytes = new(*d.TableSizeBytes)
+// globalIndex is the description of one global index of e, as v shapes it.
+func (e *tableEntry) globalIndex(index *indexMeta, arn string, v descView) api.GlobalSecondaryIndexDescription {
+	desc := api.GlobalSecondaryIndexDescription{
+		IndexName:             new(index.Name),
+		KeySchema:             index.Key,
+		Projection:            &index.Projection,
+		IndexStatus:           new(statusActive),
+		ProvisionedThroughput: throughput(index.Read, index.Write),
+		IndexArn:              new(arn + "/index/" + index.Name),
+		OnDemandThroughput:    index.OnDemand,
 	}
 
-	for i := range global {
-		global[i].IndexSizeBytes = new(*d.TableSizeBytes)
+	if v.kind == viewDeleted && e.meta.PayPerRequest {
+		desc.ProvisionedThroughput = nil
 	}
+
+	if v.kind == viewUpdated && slices.Contains(v.creating, index.Name) {
+		desc.IndexStatus, desc.Backfilling = new(statusCreating), new(false)
+
+		return desc
+	}
+
+	count, size, _ := e.data.IndexStats(index.Name)
+	desc.IndexSizeBytes, desc.ItemCount = new(int64(size)), new(int64(count))
+
+	return desc
 }
 
 func throughput(read, write int64) *api.ProvisionedThroughputDescription {

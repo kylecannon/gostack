@@ -2,6 +2,7 @@ package table
 
 import (
 	"errors"
+	"iter"
 	"slices"
 	"sort"
 	"strings"
@@ -174,6 +175,22 @@ func (t *Table) IndexesHeld() []IndexSpec {
 	return specs
 }
 
+// Indexes yields the spec of each of the table's indexes, from the list
+// published now, without copying it: a published list and its specs never
+// change. A caller that holds the table's lock through Lock or ReadLock gets
+// the indexes its writes will maintain.
+func (t *Table) Indexes() iter.Seq[*IndexSpec] {
+	list := t.indexList()
+
+	return func(yield func(*IndexSpec) bool) {
+		for _, idx := range list {
+			if !yield(&idx.spec) {
+				return
+			}
+		}
+	}
+}
+
 // GetHeld is Get for a caller that holds the table's lock through Lock or
 // ReadLock, as a transaction does.
 func (t *Table) GetHeld(key value.Item) value.Item {
@@ -333,8 +350,9 @@ func (t *Table) AddIndex(spec IndexSpec) {
 	idx := &index{spec: spec, data: newIndexStore(spec)}
 	names := keyNames(t.key, []IndexSpec{spec})
 
-	for _, hash := range t.primary.sortedKeys() {
-		p := t.primary.parts[hash]
+	// The index keeps each of its partitions in order, so the table's
+	// partitions are read in any order.
+	for _, p := range t.primary.parts {
 		if p == nil {
 			continue // a delete emptied it; see store
 		}

@@ -34,7 +34,9 @@ const (
 	reasonLocalStackFlaky = "localstack-flaky"
 	// reasonLocalStackUnverified: LocalStack names another of the refusals a
 	// request earns, in an order no AWS document gives and a bounded probe of
-	// the image did not settle. The entry's note names the case and the probe.
+	// the image did not settle. Both sides refuse: a call entry's pins and a
+	// pattern entry's codes are errors. The entry's note names the case and the
+	// probe.
 	reasonLocalStackUnverified = "localstack-unverified"
 	// reasonUnbuilt: gostack does not implement the operation or option yet.
 	reasonUnbuilt = "unbuilt"
@@ -78,11 +80,15 @@ const (
 // Wire.Body.__type for Error.Code), each only where the side's value there
 // matches its pin.
 //
-// A pattern entry (Pattern) lists an error message whose one capture group
-// LocalStack fills with the same members in a varying order. It covers a call
-// of a case under Cases (and of Op, when set) whose only difference is that
-// message, when both sides' messages match, are equal outside the group, and
-// hold the same comma-separated members inside it.
+// A pattern entry (Pattern) covers a call of a case under Cases (and of Op,
+// when set) whose only difference is its error message, in one of two ways.
+// With reason localstack-flaky, the pattern's one capture group is what
+// LocalStack fills with the same members in a varying order: both sides'
+// messages match, are equal outside the group, and hold the same
+// comma-separated members inside it. With reason localstack-unverified, the
+// pattern is the class of refusals whose order is unsettled: Op is set, A and
+// B pin each side's error code, and both sides' messages match the whole
+// pattern.
 type Known struct {
 	ID       string `json:"id,omitempty"       yaml:"id,omitempty"`
 	Header   string `json:"header,omitempty"   yaml:"header,omitempty"`
@@ -226,8 +232,11 @@ func checkKnown(e *Known) error {
 		return fmt.Errorf("%w: reason %s needs a note naming the case and the probe", errKnownEntry, e.Reason)
 	case e.Reason == reasonLocalStackDefect && e.Note == "":
 		return fmt.Errorf("%w: reason %s needs a note naming the defect", errKnownEntry, e.Reason)
-	case (e.Reason == reasonLocalStackFlaky) != (e.Pattern != ""):
-		return fmt.Errorf("%w: reason %s goes with a pattern entry, and only it", errKnownEntry, reasonLocalStackFlaky)
+	case e.Reason == reasonLocalStackFlaky && e.Pattern == "":
+		return fmt.Errorf("%w: reason %s goes with a pattern entry", errKnownEntry, reasonLocalStackFlaky)
+	case e.Pattern != "" && e.Reason != reasonLocalStackFlaky && e.Reason != reasonLocalStackUnverified:
+		return fmt.Errorf("%w: a pattern entry's reason is %s or %s", errKnownEntry,
+			reasonLocalStackFlaky, reasonLocalStackUnverified)
 	}
 
 	switch {
@@ -250,9 +259,17 @@ func checkCallEntry(e *Known) error {
 		return fmt.Errorf("%w: op, a and b must pin the call (the report prints all three)", errKnownEntry)
 	case e.Cases != "":
 		return fmt.Errorf("%w: a call entry takes no cases", errKnownEntry)
+	case e.Reason == reasonLocalStackUnverified && (!refusedPin(e.A) || !refusedPin(e.B)):
+		return fmt.Errorf("%w: reason %s lists a call both sides refuse; a %q, b %q", errKnownEntry,
+			reasonLocalStackUnverified, e.A, e.B)
 	}
 
 	return nil
+}
+
+// refusedPin reports whether a call entry's pin is an error answer.
+func refusedPin(pin string) bool {
+	return pin != "none" && !strings.HasPrefix(pin, "ok ")
 }
 
 func checkHeaderEntry(e *Known) error {
@@ -294,17 +311,29 @@ func checkMemberEntry(e *Known) error {
 }
 
 func checkPatternEntry(e *Known) error {
-	re, err := regexp.Compile(e.Pattern)
+	src := e.Pattern
+	if e.Reason == reasonLocalStackUnverified {
+		src = "^(?:" + src + ")$" // a message is covered whole or not at all
+	}
+
+	re, err := regexp.Compile(src)
 
 	switch {
 	case err != nil:
 		return fmt.Errorf("%w: %w", errKnownEntry, err)
-	case re.NumSubexp() != 1:
-		return fmt.Errorf("%w: the pattern needs exactly one capture group, the members that vary", errKnownEntry)
 	case !strings.HasPrefix(e.Cases, e.service+"/"):
 		return fmt.Errorf("%w: cases must name a case prefix of %s", errKnownEntry, e.service)
-	case e.A != "" || e.B != "":
-		return fmt.Errorf("%w: a pattern entry takes no a or b", errKnownEntry)
+	case e.Reason == reasonLocalStackUnverified && (e.Op == "" || e.A == "" || e.B == ""):
+		return fmt.Errorf("%w: a %s pattern entry names its op and each side's error code (a, b)",
+			errKnownEntry, reasonLocalStackUnverified)
+	case e.Reason == reasonLocalStackUnverified && (e.A == absent || e.A == present || e.A == "ok" ||
+		e.B == absent || e.B == present || e.B == "ok"):
+		return fmt.Errorf("%w: reason %s lists calls both sides refuse; a and b are error codes",
+			errKnownEntry, reasonLocalStackUnverified)
+	case e.Reason == reasonLocalStackFlaky && re.NumSubexp() != 1:
+		return fmt.Errorf("%w: the pattern needs exactly one capture group, the members that vary", errKnownEntry)
+	case e.Reason == reasonLocalStackFlaky && (e.A != "" || e.B != ""):
+		return fmt.Errorf("%w: a %s pattern entry takes no a or b", errKnownEntry, reasonLocalStackFlaky)
 	}
 
 	e.re = re
@@ -487,7 +516,16 @@ func (l *knownList) pattern(d *Difference) *Known {
 			continue
 		}
 
-		if !slices.ContainsFunc(pairs, func(m [2]string) bool { return !sameMembers(k.re, m[0], m[1]) }) {
+		covers := func(m [2]string) bool { return sameMembers(k.re, m[0], m[1]) }
+		if k.Reason == reasonLocalStackUnverified {
+			if d.A.Error.Code != k.A || d.B.Error.Code != k.B {
+				continue
+			}
+
+			covers = func(m [2]string) bool { return k.re.MatchString(m[0]) && k.re.MatchString(m[1]) }
+		}
+
+		if !slices.ContainsFunc(pairs, func(m [2]string) bool { return !covers(m) }) {
 			return k
 		}
 	}

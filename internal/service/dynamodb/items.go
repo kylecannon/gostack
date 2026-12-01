@@ -138,7 +138,7 @@ func (p *Provider) GetItem(ctx context.Context, in *api.GetItemInput) (*api.GetI
 	}
 
 	if err == nil {
-		err = x.checkNested(e.data.Key(), e.data.IndexesHeld)
+		err = x.checkNested(e.data)
 	}
 
 	if projection == nil {
@@ -210,7 +210,7 @@ type writeGuard struct {
 // of e or of one of its indexes, which DynamoDB Local checks before the
 // condition (checkNested on exprs).
 func (g *writeGuard) checkNested(e *tableEntry) error {
-	return nestedKeyError(g.nested, e.data.Key(), e.data.IndexesHeld)
+	return nestedKeyError(g.nested, e.data)
 }
 
 // check evaluates the condition on old, the item stored.
@@ -354,7 +354,7 @@ func writeCondition(
 		return nil, nil, fmt.Errorf("condition: %w", err)
 	}
 
-	return cond, x.allNested(), nil
+	return cond, x.nestedSince(0), nil
 }
 
 // checkCondition evaluates a write's condition on the stored item, old, and

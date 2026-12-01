@@ -275,7 +275,7 @@ func (r *reader) parseQuery(in *api.QueryInput) (*expression.KeyText, error) {
 	}
 
 	if err == nil {
-		err = x.checkNested(r.tableKey, r.data.IndexesHeld)
+		err = x.checkNested(r.data)
 	}
 
 	return text, err

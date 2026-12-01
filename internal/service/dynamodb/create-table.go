@@ -122,7 +122,7 @@ func (p *Provider) CreateTable(ctx context.Context, in *api.CreateTableInput) (*
 func createdDescription(
 	entry *tableEntry, arn string, in *api.CreateTableInput, sse *api.SSEDescription,
 ) *api.TableDescription {
-	d := entry.description(arn)
+	d := entry.description(arn, descView{kind: viewCreated})
 	d.WarmThroughput = nil
 
 	if in.WarmThroughput != nil {
@@ -143,13 +143,6 @@ func createdDescription(
 
 	if sse != nil && sse.Status == nil {
 		d.SSEDescription = sse
-	}
-
-	// DynamoDB Local answers a new local index without these, and LocalStack
-	// fills them in for a global index only.
-	for i := range d.LocalSecondaryIndexes {
-		index := &d.LocalSecondaryIndexes[i]
-		index.IndexArn, index.IndexSizeBytes, index.ItemCount = nil, nil, nil
 	}
 
 	return d

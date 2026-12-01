@@ -291,9 +291,11 @@ func checkParams(params []api.AttributeValue) error {
 // image does: a statement's own mistakes (ownRefusal) before whatever else is
 // wrong with it, a missing table, a missing or ill-typed key, an index or a
 // token. It is the one place that orders them, so no site of the body can leave
-// one out. An alias is refused whatever else is right of the statement; the
-// rest is looked for where body fails, so a statement that is right costs
-// nothing more.
+// one out. A statement with an alias or a refused literal is checked for its
+// own mistakes before body runs, and then the literal's refusal answers, since
+// body would fail on either whatever else is right; any other statement is
+// checked only where body fails, so a statement that is right costs nothing
+// more.
 func refusedInOrder[T any](
 	stmt *partiql.Statement, params []api.AttributeValue, body func() (T, error),
 ) (T, error) {
@@ -330,7 +332,7 @@ func refusedInOrder[T any](
 // The refusals of a path that goes below a key attribute, and of an ORDER BY of
 // a path. The key's name follows: " <name>" in a write, ": <name>" in a SELECT.
 const (
-	msgKeyPath   = "Key attributes must be scalars; list random access '[]' and map lookup '.' are not allowed: Key"
+	msgKeyPath   = msgNestedKey + "Key"
 	msgOrderPath = "Argument to ORDER BY must be of type VariableReference. Type: PATH"
 )
 
@@ -398,10 +400,10 @@ func writeKeyPath(where *partiql.Node, key table.KeySchema) error {
 // BY of a path and not of an attribute (SQ-418 p4a, p4b, p4g; SQ-248). read is
 // the key the SELECT reads by: the table's or its index's.
 func selectKeyPaths(stmt *partiql.Statement, e *tableEntry, read table.KeySchema, r *render) error {
-	key, indexes := e.data.Key(), e.data.IndexesHeld
+	key := e.data.Key()
 
 	if stmt.Where != nil {
-		err := nestedKeyError(namesBelow(stmt.Where, nil), key, indexes)
+		err := nestedKeyError(namesBelow(stmt.Where, nil), e.data)
 		if err != nil {
 			return err
 		}
@@ -420,7 +422,7 @@ func selectKeyPaths(stmt *partiql.Statement, e *tableEntry, read table.KeySchema
 		}
 	}
 
-	err := nestedKeyError(projected, key, indexes)
+	err := nestedKeyError(projected, e.data)
 	if err != nil {
 		return err
 	}

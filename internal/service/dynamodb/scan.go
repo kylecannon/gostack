@@ -114,7 +114,7 @@ func (r *reader) scanChecks(in *api.ScanInput) error {
 	}
 
 	if err == nil {
-		err = x.checkNested(r.tableKey, r.data.IndexesHeld)
+		err = x.checkNested(r.data)
 	}
 
 	if err == nil && in.AttributesToGet != nil {

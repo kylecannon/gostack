@@ -114,7 +114,7 @@ func (p *updatePlan) check(e *tableEntry, old value.Item) error {
 		return fmt.Errorf("update: %w", err)
 	}
 
-	return nestedKeyError(p.updateNested, e.data.Key(), e.data.IndexesHeld)
+	return nestedKeyError(p.updateNested, e.data)
 }
 
 // planUpdate checks an UpdateItem's parameters in the order DynamoDB Local
@@ -152,13 +152,12 @@ func planUpdate(from origin, e *tableEntry, in *api.UpdateItemInput) (*updatePla
 		return nil, fmt.Errorf("item: %w", err)
 	}
 
-	plan.update, plan.guard, err = updateExpressions(from, in, tests)
-	if plan.update != nil {
-		plan.updateNested = plan.update.NestedNames()
-	}
+	exprPlan, err := updateExpressions(from, in, tests)
 	if err != nil {
 		return nil, err
 	}
+
+	plan.update, plan.updateNested, plan.guard = exprPlan.update, exprPlan.updateNested, exprPlan.guard
 
 	plan.guard.returnOld, err = returnOnConditionFailure(in.ReturnValuesOnConditionCheckFailure)
 	if err != nil {
@@ -176,27 +175,30 @@ func planUpdate(from origin, e *tableEntry, in *api.UpdateItemInput) (*updatePla
 // updateExpressions checks an UpdateItem's ConditionalOperator against the
 // tests of its Expected, then parses its UpdateExpression and its
 // ConditionExpression and checks their placeholders, as DynamoDB Local orders
-// them. It returns the condition, and the top-level names the condition
-// reaches below, as a writeGuard.
+// them. It returns the plan's update, the top-level names the update reaches
+// below, and its guard: the condition and the names the condition reaches
+// below.
 func updateExpressions(
 	from origin, in *api.UpdateItemInput, tests []expression.LegacyTest,
-) (*expression.UpdateExpr, writeGuard, error) {
+) (updatePlan, error) {
 	legacy, err := expectedCondition(tests, in.ConditionalOperator)
 	if err != nil {
-		return nil, writeGuard{}, err
+		return updatePlan{}, err
 	}
 
 	hasExpr := in.UpdateExpression != nil || in.ConditionExpression != nil
 
 	x, err := newExprs(from, in.ExpressionAttributeNames, in.ExpressionAttributeValues, hasExpr, hasExpr, msgUpdateNull)
 	if err != nil {
-		return nil, writeGuard{}, err
+		return updatePlan{}, err
 	}
 
 	update, err := x.update(in.UpdateExpression)
 	if err != nil {
-		return nil, writeGuard{}, fmt.Errorf("update: %w", err)
+		return updatePlan{}, fmt.Errorf("update: %w", err)
 	}
+
+	updateNested, mark := x.nestedSince(0), len(x.nested)
 
 	cond, err := x.condition(expression.ConditionExpression, in.ConditionExpression)
 	if err == nil {
@@ -204,14 +206,15 @@ func updateExpressions(
 	}
 
 	if err != nil {
-		return nil, writeGuard{}, fmt.Errorf("update: %w", err)
+		return updatePlan{}, fmt.Errorf("update: %w", err)
 	}
 
+	guard := writeGuard{cond: cond, nested: x.nestedSince(mark)}
 	if legacy != nil {
-		cond = legacy
+		guard = writeGuard{cond: legacy}
 	}
 
-	return update, writeGuard{cond: cond, nested: expression.NestedNames(cond)}, nil
+	return updatePlan{update: update, updateNested: updateNested, guard: guard}, nil
 }
 
 // updateReturnValues checks UpdateItem's ReturnValues, any of the five.

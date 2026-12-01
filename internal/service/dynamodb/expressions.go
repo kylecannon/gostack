@@ -240,7 +240,7 @@ func (x *exprs) done() error {
 
 // msgNestedKey is DynamoDB Local's refusal of a path below a key attribute; the
 // table's key attribute follows as "Key: <name>", an index's as "IndexKey:
-// <name>".
+// <name>", and in a PartiQL write as "Key <name>" (msgKeyPath).
 const msgNestedKey = "Key attributes must be scalars; list random access '[]' and map lookup '.' are not allowed: "
 
 // addNested records the names one expression reaches below, when there are any.
@@ -251,14 +251,11 @@ func (x *exprs) addNested(names []string) {
 }
 
 // checkNested refuses a path, in any expression parsed so far, that reaches
-// below a key attribute of the table or of one of its indexes. DynamoDB Local
-// checks each expression in turn, and for each walks the table's key schema,
-// then each local index's, then each global index's, refusing the first key
-// attribute the expression reaches below
-// (LocalDBValidatorUtils.validateNoNestedAccessToKeyAttributeInExpression).
-func (x *exprs) checkNested(key table.KeySchema, indexes func() []table.IndexSpec) error {
+// below a key attribute of t or of one of its indexes. DynamoDB Local checks
+// each expression in turn (nestedKeyError).
+func (x *exprs) checkNested(t *table.Table) error {
 	for _, names := range x.nested {
-		err := nestedKeyError(names, key, indexes)
+		err := nestedKeyError(names, t)
 		if err != nil {
 			return err
 		}
@@ -267,38 +264,56 @@ func (x *exprs) checkNested(key table.KeySchema, indexes func() []table.IndexSpe
 	return nil
 }
 
-// allNested is the names every expression parsed so far reaches below, as
-// one set: UpdateItem, PutItem and DeleteItem check their expressions together.
-func (x *exprs) allNested() []string {
-	return slices.Concat(x.nested...)
+// nestedSince is the names the expressions parsed since mark reach below,
+// as one set; mark is a len(x.nested) taken before them.
+func (x *exprs) nestedSince(mark int) []string {
+	return slices.Concat(x.nested[mark:]...)
 }
 
-// nestedKeyError is checkNested's refusal for one set of names. indexes is
-// called only when names is not empty.
-func nestedKeyError(names []string, key table.KeySchema, indexes func() []table.IndexSpec) error {
-	if len(names) == 0 {
-		return nil
-	}
+// nestedKeyError refuses names, the top-level names of the paths one request
+// part reaches below, when one is a key attribute of t or of one of its
+// indexes (keyBelow).
+func nestedKeyError(names []string, t *table.Table) error {
+	name, index := keyBelow(names, t)
 
-	if name := firstKeyIn(names, key); name != "" {
+	switch {
+	case name == "":
+		return nil
+	case index:
+		return value.Invalid(msgNestedKey + "IndexKey: " + name)
+	default:
 		return value.Invalid(msgNestedKey + "Key: " + name)
 	}
+}
 
-	specs := indexes()
+// keyBelow is the key attribute that names, the top-level names of paths that
+// go below the top level, reach below, "" for none: DynamoDB Local walks the
+// table's key schema, then each local index's, then each global index's, and
+// names the first key attribute names holds, hash before range
+// (LocalDBValidatorUtils.validateNoNestedAccessToKeyAttributeInExpression).
+// index reports that the attribute is an index's key and not the table's.
+func keyBelow(names []string, t *table.Table) (name string, index bool) {
+	if len(names) == 0 {
+		return "", false
+	}
+
+	if name := firstKeyIn(names, t.Key()); name != "" {
+		return name, false
+	}
 
 	for _, global := range []bool{false, true} {
-		for i := range specs {
-			if specs[i].Global != global {
+		for spec := range t.Indexes() {
+			if spec.Global != global {
 				continue
 			}
 
-			if name := firstKeyIn(names, specs[i].Key); name != "" {
-				return value.Invalid(msgNestedKey + "IndexKey: " + name)
+			if name := firstKeyIn(names, spec.Key); name != "" {
+				return name, true
 			}
 		}
 	}
 
-	return nil
+	return "", false
 }
 
 // firstKeyIn is the first attribute of key, hash then range, that names holds.

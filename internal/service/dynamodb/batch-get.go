@@ -218,7 +218,7 @@ func (c caller) checkBatchGetTable(name string, request api.KeysAndAttributes) (
 	}
 
 	if err == nil {
-		err = x.checkNested(e.data.Key(), e.data.IndexesHeld)
+		err = x.checkNested(e.data)
 	}
 
 	if err != nil {

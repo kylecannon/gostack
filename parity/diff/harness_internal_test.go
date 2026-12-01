@@ -398,6 +398,54 @@ func Test_judgeShared(t *testing.T) {
 	assert.Len(t, v.Stale, 2, "the same run over the whole corpus judges them stale")
 }
 
+// Test_unverifiedBothRefuse checks that reason localstack-unverified lists
+// only calls both sides refuse: a call entry whose pin is an answer is
+// refused at load, and a class (pattern) entry covers a call only when both
+// sides answer its error codes with messages the whole pattern matches.
+func Test_unverifiedBothRefuse(t *testing.T) {
+	const note = "  reason: localstack-unverified\n  note: probe\n"
+
+	for _, give := range []string{
+		"- id: x/a#1\n  op: Scan\n  a: ok 000000000000\n  b: ValidationException 000000000000\n" + note,
+		"- id: x/a#1\n  op: Scan\n  a: ValidationException 000000000000\n  b: ok 000000000000\n" + note,
+		"- id: x/a#1\n  op: Scan\n  a: ValidationException 000000000000\n  b: none\n" + note,
+		"- pattern: 'p'\n  cases: x/gen/\n  op: Scan\n  a: ok\n  b: ValidationException\n" + note,
+		"- pattern: 'p'\n  cases: x/gen/\n  a: ValidationException\n  b: ValidationException\n" + note,
+		"- pattern: 'p'\n  cases: x/gen/\n  op: Scan\n" + note,
+	} {
+		_, err := parseKnown("x", []byte(give))
+		require.ErrorIs(t, err, errKnownEntry, give)
+	}
+
+	known, err := parseKnown("x", []byte(
+		"- id: x/a#1\n  op: Scan\n  a: ValidationException 000000000000\n  b: InternalFailure 000000000000\n"+note+
+			"- pattern: 'first|second'\n  cases: x/gen/\n  op: Scan\n  a: ValidationException\n  b: ValidationException\n"+
+			note))
+	require.NoError(t, err)
+
+	list := &knownList{calls: map[string]*Known{}, shared: known[1:]}
+	refuse := func(code, msg string) *Answer { return &Answer{Error: &APIError{Code: code, Message: msg}} }
+	diff := func(id string, a, b *Answer) Difference {
+		name, _, _ := strings.Cut(id, "#")
+		d := Difference{ID: id, Case: name, Op: "Scan", A: a, B: b}
+		d.Paths = diffPaths(toTree(*a), toTree(*b), "", nil)
+
+		return d
+	}
+
+	v := judge([]Difference{
+		diff("x/gen/1#1", refuse("ValidationException", "first"), refuse("ValidationException", "second")),
+		diff("x/gen/2#1", &Answer{}, refuse("ValidationException", "second")),
+		diff("x/gen/3#1", refuse("ValidationException", "first"), refuse("ResourceNotFoundException", "second")),
+		diff("x/gen/4#1", refuse("ValidationException", "first"), refuse("ValidationException", "second one")),
+		diff("x/other/1#1", refuse("ValidationException", "first"), refuse("ValidationException", "second")),
+	}, list, map[string]bool{"x/gen/1": true})
+
+	require.Len(t, v.Known, 1)
+	assert.Equal(t, "x/gen/1#1", v.Known[0].ID, "both refuse with the codes and whole-matching messages")
+	assert.Len(t, v.New, 4, "an answer, another code, a message the pattern only begins, another case prefix")
+}
+
 // Test_judgeMember checks a member entry: it covers its member decoded and on
 // the wire, below it too, only for its operation and only where both sides
 // hold the pinned values; anything else on the call stays new; and a call
@@ -569,8 +617,9 @@ func Test_pinOf(t *testing.T) {
 
 func Test_parseKnown(t *testing.T) {
 	const (
-		pins  = "  op: PutItem\n  a: ok 0123456789ab\n  b: InternalError 0123456789ab\n"
-		flaky = "  cases: svc/gen/\n  reason: localstack-flaky\n"
+		pins    = "  op: PutItem\n  a: ok 0123456789ab\n  b: InternalError 0123456789ab\n"
+		refused = "  op: PutItem\n  a: ValidationException 0123456789ab\n  b: InternalError 0123456789ab\n"
+		flaky   = "  cases: svc/gen/\n  reason: localstack-flaky\n"
 	)
 
 	tests := []struct {
@@ -580,7 +629,7 @@ func Test_parseKnown(t *testing.T) {
 	}{
 		{name: "every reason", give: "- id: a#1\n" + pins + "  reason: unbuilt\n- id: a#2\n" + pins +
 			"  reason: localstack-crash\n- id: a#3\n" + pins +
-			"  reason: aws-documented\n  document: https://docs.aws.amazon.com/x\n- id: a#4\n" + pins +
+			"  reason: aws-documented\n  document: https://docs.aws.amazon.com/x\n- id: a#4\n" + refused +
 			"  reason: localstack-unverified\n  note: probe\n- id: a#5\n" + pins +
 			"  reason: localstack-defect\n  note: names another index\n"},
 		{

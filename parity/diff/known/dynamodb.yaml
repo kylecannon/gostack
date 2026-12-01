@@ -103,6 +103,24 @@
   note: >-
     DynamoDB Local lists the attribute types from a Java hash set whose order changes with each
     LocalStack process; LocalStack against itself differs here
+- pattern: 'The document path provided in the update expression is invalid for update|Incorrect operand type for operator or function; operator or function: (?:list_append|\+|-), operand type: [A-Z]+|An operand in the update expression has an incorrect data type|The provided expression refers to an attribute that does not exist in the item|DynamoDB only supports precision up to 38 digits'
+  cases: dynamodb/gen/update/
+  op: UpdateItem
+  a: ValidationException
+  b: ValidationException
+  reason: localstack-unverified
+  note: &update-order >-
+    an update that earns two of the path, operand, missing-attribute and 38-digit refusals;
+    the image names one by an order that verification/SQ-248/probe-update-order{,2}-localstack.txt
+    did not settle (it follows neither the text nor the clause, and one pair breaks the
+    attribute-name hash order that fits the rest); gostack names the first its update meets
+- pattern: 'The document path provided in the update expression is invalid for update|Incorrect operand type for operator or function; operator or function: (?:list_append|\+|-), operand type: [A-Z]+|An operand in the update expression has an incorrect data type|The provided expression refers to an attribute that does not exist in the item|DynamoDB only supports precision up to 38 digits'
+  cases: dynamodb/gen/partiql/
+  op: ExecuteStatement
+  a: ValidationException
+  b: ValidationException
+  reason: localstack-unverified
+  note: *update-order
 - id: dynamodb/batch/write-limits#9
   op: BatchWriteItem
   a: ValidationException ab35c13c1269
@@ -1063,1468 +1081,6 @@
   b: InternalFailure 6baef1f33090
   reason: localstack-crash
   note: a SELECT whose filter holds IS [NOT] MISSING on a key attribute; DynamoDB Local reads the operator's first value and fails with a 500
-- id: dynamodb/gen/partiql/seed=17#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: &update-order >-
-    an update that earns two of the path, operand, missing-attribute and 38-digit refusals;
-    the image names one by an order that verification/SQ-248/probe-update-order{,2}-localstack.txt
-    did not settle (it follows neither the text nor the clause, and one pair breaks the
-    attribute-name hash order that fits the rest); gostack names the first its update meets
-- id: dynamodb/gen/partiql/seed=258#2
-  op: ExecuteStatement
-  a: ValidationException 16b68c9d5efe
-  b: ValidationException dfda65b1f601
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=487#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException de98819cdefe
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=658#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=867#2
-  op: ExecuteStatement
-  a: ValidationException ae2828f1837a
-  b: ValidationException de98819cdefe
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=917#2
-  op: ExecuteStatement
-  a: ValidationException ee4fa52b1c17
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=918#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 2ab659ee90af
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1098#2
-  op: ExecuteStatement
-  a: ValidationException ebbc8e4d54b9
-  b: ValidationException f937af1575bf
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1188#2
-  op: ExecuteStatement
-  a: ValidationException 229fcd537275
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1367#2
-  op: ExecuteStatement
-  a: ValidationException 4d6588667d9d
-  b: ValidationException cb915195c623
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1378#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException b99128e8f721
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1417#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException a8602dd5f0ea
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1578#2
-  op: ExecuteStatement
-  a: ValidationException 47114bc3e7b6
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1717#2
-  op: ExecuteStatement
-  a: ValidationException a4c4f6936182
-  b: ValidationException 7b18905e0c78
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1728#2
-  op: ExecuteStatement
-  a: ValidationException 229fcd537275
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2198#2
-  op: ExecuteStatement
-  a: ValidationException ebbc8e4d54b9
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2247#2
-  op: ExecuteStatement
-  a: ValidationException ebbc8e4d54b9
-  b: ValidationException de98819cdefe
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2418#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException b99128e8f721
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2477#2
-  op: ExecuteStatement
-  a: ValidationException acfb1b758dbf
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2498#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 7b18905e0c78
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2517#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2618#2
-  op: ExecuteStatement
-  a: ValidationException ee4fa52b1c17
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2657#2
-  op: ExecuteStatement
-  a: ValidationException 47114bc3e7b6
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2677#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2928#2
-  op: ExecuteStatement
-  a: ValidationException b8da6e12a089
-  b: ValidationException c5c81f6240e1
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3178#2
-  op: ExecuteStatement
-  a: ValidationException ebbc8e4d54b9
-  b: ValidationException dfda65b1f601
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3288#2
-  op: ExecuteStatement
-  a: ValidationException 9830d61854d2
-  b: ValidationException a8602dd5f0ea
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3378#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 7b18905e0c78
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3387#2
-  op: ExecuteStatement
-  a: ValidationException b8da6e12a089
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3687#2
-  op: ExecuteStatement
-  a: ValidationException acfb1b758dbf
-  b: ValidationException 2ab659ee90af
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3708#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException 3202f3a803e7
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3857#2
-  op: ExecuteStatement
-  a: ValidationException 9830d61854d2
-  b: ValidationException b99128e8f721
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3868#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException dc31241ecf07
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3877#2
-  op: ExecuteStatement
-  a: ValidationException b8da6e12a089
-  b: ValidationException a8602dd5f0ea
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4058#2
-  op: ExecuteStatement
-  a: ValidationException 986d1da5f421
-  b: ValidationException dc31241ecf07
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4068#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException cb915195c623
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4207#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException dfda65b1f601
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4257#2
-  op: ExecuteStatement
-  a: ValidationException ee4fa52b1c17
-  b: ValidationException f937af1575bf
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4397#2
-  op: ExecuteStatement
-  a: ValidationException ebbc8e4d54b9
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4417#2
-  op: ExecuteStatement
-  a: ValidationException 9830d61854d2
-  b: ValidationException dc31241ecf07
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4777#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException de98819cdefe
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4917#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4927#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException a8602dd5f0ea
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5008#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5218#2
-  op: ExecuteStatement
-  a: ValidationException a4c4f6936182
-  b: ValidationException 3202f3a803e7
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5248#2
-  op: ExecuteStatement
-  a: ValidationException 9830d61854d2
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5537#2
-  op: ExecuteStatement
-  a: ValidationException 229fcd537275
-  b: ValidationException 3202f3a803e7
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5558#2
-  op: ExecuteStatement
-  a: ValidationException 16b68c9d5efe
-  b: ValidationException 3202f3a803e7
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5848#2
-  op: ExecuteStatement
-  a: ValidationException ee4fa52b1c17
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6068#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException c5c81f6240e1
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6198#2
-  op: ExecuteStatement
-  a: ValidationException acfb1b758dbf
-  b: ValidationException 7b18905e0c78
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6258#2
-  op: ExecuteStatement
-  a: ValidationException ee4fa52b1c17
-  b: ValidationException c5c81f6240e1
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6267#2
-  op: ExecuteStatement
-  a: ValidationException 229fcd537275
-  b: ValidationException a8602dd5f0ea
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6348#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException a8602dd5f0ea
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6467#2
-  op: ExecuteStatement
-  a: ValidationException 9830d61854d2
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6588#2
-  op: ExecuteStatement
-  a: ValidationException 986d1da5f421
-  b: ValidationException a8602dd5f0ea
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6627#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException dfda65b1f601
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6948#2
-  op: ExecuteStatement
-  a: ValidationException 16b68c9d5efe
-  b: ValidationException 2ab659ee90af
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6977#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7237#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7388#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException de98819cdefe
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7478#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 2ab659ee90af
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7508#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException c5c81f6240e1
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7588#2
-  op: ExecuteStatement
-  a: ValidationException ee4fa52b1c17
-  b: ValidationException de98819cdefe
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7778#2
-  op: ExecuteStatement
-  a: ValidationException f6440aec1c22
-  b: ValidationException c5c81f6240e1
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7828#2
-  op: ExecuteStatement
-  a: ValidationException acfb1b758dbf
-  b: ValidationException 7b18905e0c78
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7928#2
-  op: ExecuteStatement
-  a: ValidationException 9830d61854d2
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7977#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7998#2
-  op: ExecuteStatement
-  a: ValidationException 986d1da5f421
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8238#2
-  op: ExecuteStatement
-  a: ValidationException ee4fa52b1c17
-  b: ValidationException c5c81f6240e1
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8318#2
-  op: ExecuteStatement
-  a: ValidationException 229fcd537275
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8407#2
-  op: ExecuteStatement
-  a: ValidationException ee4fa52b1c17
-  b: ValidationException b9e2776b2b33
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8448#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException dc31241ecf07
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8528#2
-  op: ExecuteStatement
-  a: ValidationException 986d1da5f421
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8808#2
-  op: ExecuteStatement
-  a: ValidationException acfb1b758dbf
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8818#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException dfda65b1f601
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8888#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9048#2
-  op: ExecuteStatement
-  a: ValidationException ebbc8e4d54b9
-  b: ValidationException b33a6ae716aa
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9077#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException 2ab659ee90af
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9088#2
-  op: ExecuteStatement
-  a: ValidationException ebbc8e4d54b9
-  b: ValidationException dfda65b1f601
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9278#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException f937af1575bf
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9287#2
-  op: ExecuteStatement
-  a: ValidationException 2219195d85fd
-  b: ValidationException 7b18905e0c78
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9318#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9328#2
-  op: ExecuteStatement
-  a: ValidationException 5ca9148d739a
-  b: ValidationException 3202f3a803e7
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9488#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9608#2
-  op: ExecuteStatement
-  a: ValidationException 229fcd537275
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9658#2
-  op: ExecuteStatement
-  a: ValidationException b8da6e12a089
-  b: ValidationException a8602dd5f0ea
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9688#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 3c214d4dba53
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9717#2
-  op: ExecuteStatement
-  a: ValidationException b8da6e12a089
-  b: ValidationException b99128e8f721
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9918#2
-  op: ExecuteStatement
-  a: ValidationException 2f8ffadada95
-  b: ValidationException 2ab659ee90af
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9967#2
-  op: ExecuteStatement
-  a: ValidationException 5ca9148d739a
-  b: ValidationException d70f58d6c827
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=288#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=307#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=318#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=327#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=648#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=667#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=848#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1248#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1377#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=1917#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2078#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2317#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2437#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2527#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=2907#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3098#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3527#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=3578#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4137#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4387#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4447#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=4808#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5078#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5777#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=5878#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6337#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6607#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=6608#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7138#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=7758#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=8037#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9037#2
-  op: ExecuteStatement
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9317#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9428#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9957#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/partiql/seed=9997#2
-  op: ExecuteStatement
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=33#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=128#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=132#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=138#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=251#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=258#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=480#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=564#2
-  op: UpdateItem
-  a: ValidationException 3885e7142156
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=653#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=709#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=926#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1080#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1113#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1128#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1244#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1263#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1363#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1480#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1489#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1498#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1757#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1793#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1826#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=1878#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2115#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2129#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2138#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2151#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2248#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2290#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2450#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2479#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=2777#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3039#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3052#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3102#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3110#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3158#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3172#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3174#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3248#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3249#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3250#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3258#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3470#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3503#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3711#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3880#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3883#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3970#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=3988#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4052#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4103#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4106#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4181#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4549#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4551#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4630#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4660#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4816#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=4896#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5000#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5014#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5118#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5153#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5334#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5360#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5531#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5546#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5675#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5841#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=5995#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6043#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6080#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6118#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6178#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6421#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6422#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6429#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6473#2
-  op: UpdateItem
-  a: ValidationException 3885e7142156
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6547#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6591#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6805#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6877#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=6951#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7207#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7208#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException f4f67c2a2332
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7272#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7289#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7306#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7404#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException f4f67c2a2332
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7610#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7611#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7618#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7713#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7870#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=7896#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8094#2
-  op: UpdateItem
-  a: ValidationException 3885e7142156
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8310#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException f4f67c2a2332
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8352#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8578#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8587#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8588#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8670#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8685#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8707#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8862#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=8900#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=9276#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=9334#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException f4f67c2a2332
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=9352#2
-  op: UpdateItem
-  a: ValidationException 29c62d1fcda8
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=9404#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 4ad6b4e17815
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=9483#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=9661#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=9721#2
-  op: UpdateItem
-  a: ValidationException ed7a1cfde416
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
-- id: dynamodb/gen/update/seed=9957#2
-  op: UpdateItem
-  a: ValidationException 9a61cebb8cb2
-  b: ValidationException 6742c80daf57
-  reason: localstack-unverified
-  note: *update-order
 - id: dynamodb/gen/update/seed=398#2
   op: UpdateItem
   a: ok fbee0a704195
@@ -2790,7 +1346,7 @@
   document: *number-trim
 - id: dynamodb/gen/fixture-teardown#1
   op: DeleteTable
-  a: ok 4409abbb6a29
+  a: ok 04bc1d706efc
   b: ok 04cb2413dc1f
   reason: aws-documented
   document: &table-size >-
@@ -3070,3 +1626,169 @@
   reason: localstack-unverified
   note: >-
     seed 7807: SET_ADD with a string second argument; the image's message carries no position here where SQ-229 probe5 showed one, gostack adds the first argument's position; one row, not probed
+- id: dynamodb/index/describe#8
+  op: DescribeTable
+  a: ok 2ef736b10f12
+  b: ok 51f98532ce34
+  reason: aws-documented
+  document: &index-size >-
+    specs/botocore/dynamodb/2012-08-10/service-2.json, LocalSecondaryIndexDescription and
+    GlobalSecondaryIndexDescription member IndexSizeBytes: "The total size of the specified
+    index, in bytes"
+  note: DynamoDB Local reports the table's TableSizeBytes for every index; gostack the index's own
+- id: dynamodb/index/describe#9
+  op: DeleteTable
+  a: ok 3b928dd59d75
+  b: ok a42a8f5fca6a
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gAll-all_attributes#10
+  op: DeleteTable
+  a: ok 38b216db0658
+  b: ok a26b1fc39bc9
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gAll-all_projected_attributes#10
+  op: DeleteTable
+  a: ok 57013a8d9a45
+  b: ok 1f82c1940888
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gAll-count#10
+  op: DeleteTable
+  a: ok 8a276b182db7
+  b: ok 1377a3906837
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gAll-default#10
+  op: DeleteTable
+  a: ok d27219bf49d0
+  b: ok f59ff6787471
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gAll-specific_attributes#10
+  op: DeleteTable
+  a: ok 562635327ba8
+  b: ok 54a4530333b7
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gInc-all_attributes#10
+  op: DeleteTable
+  a: ok aa2e7302ad19
+  b: ok f6cd465ada3b
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gInc-all_projected_attributes#10
+  op: DeleteTable
+  a: ok 82a45974e832
+  b: ok 867936c96fbd
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gInc-count#10
+  op: DeleteTable
+  a: ok ee9261e629cf
+  b: ok 253d72eb5f3d
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gInc-default#10
+  op: DeleteTable
+  a: ok 03ffd97183bd
+  b: ok fec2ba5f0dd1
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gInc-specific_attributes#10
+  op: DeleteTable
+  a: ok 526550894584
+  b: ok 0fd8be4c17b1
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gKeys-all_attributes#10
+  op: DeleteTable
+  a: ok 6b690bede9be
+  b: ok cd12365985d9
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gKeys-all_projected_attributes#10
+  op: DeleteTable
+  a: ok 8047dca9cb48
+  b: ok 249bd92c6705
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gKeys-count#10
+  op: DeleteTable
+  a: ok da9010606990
+  b: ok f69847b0dd98
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gKeys-default#10
+  op: DeleteTable
+  a: ok af94df5c107e
+  b: ok cde62bf1e7aa
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/gKeys-specific_attributes#10
+  op: DeleteTable
+  a: ok 270dd22b4d3a
+  b: ok c770553313aa
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lInc-all_attributes#10
+  op: DeleteTable
+  a: ok 9018ed03e7a4
+  b: ok 570d45cae133
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lInc-all_projected_attributes#10
+  op: DeleteTable
+  a: ok 6211774404c6
+  b: ok 2ef96d7837e5
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lInc-count#10
+  op: DeleteTable
+  a: ok 0e5af5fd9ffe
+  b: ok 53fa04fedb8c
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lInc-default#10
+  op: DeleteTable
+  a: ok 71ca594789f8
+  b: ok 8e719a916d4d
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lInc-specific_attributes#10
+  op: DeleteTable
+  a: ok ae1b3c5762a0
+  b: ok 6e51b029d35c
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lKeys-all_attributes#10
+  op: DeleteTable
+  a: ok a36a69a028f6
+  b: ok f0b51c5d4d0f
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lKeys-all_projected_attributes#10
+  op: DeleteTable
+  a: ok 8119039aa63b
+  b: ok 06d0217faed1
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lKeys-count#10
+  op: DeleteTable
+  a: ok bbcd479ff8ce
+  b: ok 33fa9e061109
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lKeys-default#10
+  op: DeleteTable
+  a: ok c59083d9a299
+  b: ok 6945646b9032
+  reason: aws-documented
+  document: *index-size
+- id: dynamodb/index/lKeys-specific_attributes#10
+  op: DeleteTable
+  a: ok dc80c5ba6980
+  b: ok 0c8ec15f202b
+  reason: aws-documented
+  document: *index-size
