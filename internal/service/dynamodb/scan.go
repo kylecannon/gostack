@@ -1,6 +1,7 @@
 package dynamodb
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strconv"
@@ -17,6 +18,7 @@ const (
 	msgSegmentAlone  = "If segment is specified, total segment must also be specified"
 	msgSegmentsAlone = "If total segments is specified, a particular segment must also be specified for this request"
 	msgScanNoIndex   = "The table does not have the specified index: "
+	msgSegmentStart  = "Exclusive start key must lie within the segment"
 )
 
 // maxSegments is the most segments a parallel Scan may have.
@@ -38,6 +40,10 @@ func (p *Provider) Scan(ctx context.Context, in *api.ScanInput) (*api.ScanOutput
 	}
 
 	pg, err := r.read(func(visit func(string, value.Packed) bool) error {
+		if r.segments > 0 {
+			return e.data.ScanSegment(indexName(r.index), r.start, r.segFirst, visit)
+		}
+
 		return e.data.Scan(indexName(r.index), r.start, visit)
 	})
 	if err != nil {
@@ -103,6 +109,10 @@ func (r *reader) scanChecks(in *api.ScanInput) error {
 	}
 
 	if err == nil {
+		err = r.checkSegmentStart()
+	}
+
+	if err == nil {
 		err = x.checkNested(r.tableKey, r.data.IndexesHeld)
 	}
 
@@ -163,6 +173,31 @@ func (p *Provider) scanTarget(ctx context.Context, in *api.ScanInput) (*tableEnt
 	}
 
 	return e, r, nil
+}
+
+// checkSegmentStart refuses a parallel Scan's exclusive start key whose table
+// hash key value's Digest lies outside the segment, as ScanFunction's
+// validateParallelScanExclusiveStartKey does. It reads the table's hash key
+// even on an index Scan (TableInfo.getHashKey), and sets the segment's bounds.
+func (r *reader) checkSegmentStart() error {
+	if r.segments == 0 {
+		return nil
+	}
+
+	r.segFirst, r.segLast = table.SegmentBounds(r.segment, r.segments)
+	r.segName[0] = r.tableKey.Hash.Name
+
+	hv, ok := r.start[r.tableKey.Hash.Name]
+	if !ok {
+		return nil
+	}
+
+	d := table.HashDigest(value.KeyString(&hv))
+	if bytes.Compare(d[:], r.segFirst[:]) < 0 || bytes.Compare(d[:], r.segLast[:]) > 0 {
+		return value.Invalid(msgSegmentStart)
+	}
+
+	return nil
 }
 
 // segmentsOf checks Segment and TotalSegments, which come together, and

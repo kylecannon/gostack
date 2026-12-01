@@ -450,7 +450,9 @@ type queryPlan struct {
 // startFrom is where the Query of plan starts after q.start, a NextToken that
 // another statement may have given. DynamoDB Local orders the start key with
 // the whole table's keys and reads what follows it that meets the key
-// condition (verification/SQ-229 probe6): from a lower hash key the Query
+// condition (verification/SQ-229 probe6): from a lower hash key, by value
+// and not by the Scan's digest order (token h: a, c and H read none; hh, m
+// and z read all, which no digest order gives), the Query
 // reads all of its own items, from a higher one none, and a start key on
 // either side of the range condition starts at the beginning or reads
 // nothing. ok is false for nothing. A start key the key condition cannot

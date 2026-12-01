@@ -261,15 +261,28 @@ func Test_reads_segments(t *testing.T) {
 		s.ok(t, opPut, `{"TableName":"tab1","Item":{"id":{"S":"k`+strconv.Itoa(i)+`"}}}`)
 	}
 
+	// Each segment read in pages of 4, resuming from its LastEvaluatedKey.
 	seen := map[string]int{}
 
 	for segment := range 3 {
-		got := s.ok(t, opScan, `{"TableName":"tab1","Segment":`+strconv.Itoa(segment)+`,"TotalSegments":3}`)
-		items, ok := path(t, got, "Items").([]any)
-		require.True(t, ok)
+		start := ""
 
-		for _, item := range items {
-			seen[path(t, item, "id", "S").(string)]++ //nolint:forcetypeassert // a string by the line above
+		for {
+			got := s.ok(t, opScan, `{"TableName":"tab1","Limit":4,"Segment":`+strconv.Itoa(segment)+
+				`,"TotalSegments":3`+start+`}`)
+			items, ok := path(t, got, "Items").([]any)
+			require.True(t, ok)
+
+			for _, item := range items {
+				seen[path(t, item, "id", "S").(string)]++ //nolint:forcetypeassert // a string by the line above
+			}
+
+			last, ok := got["LastEvaluatedKey"]
+			if !ok {
+				break
+			}
+
+			start = `,"ExclusiveStartKey":` + mustJSON(t, last)
 		}
 	}
 
@@ -278,6 +291,14 @@ func Test_reads_segments(t *testing.T) {
 	for id, n := range seen {
 		require.Equal(t, 1, n, id)
 	}
+
+	// Digests (table.HashDigest): q is 1b53.., in segment 0 of 2; p is
+	// e8c5.., in segment 1. A start key outside its segment is refused.
+	s.ok(t, opScan, `{"TableName":"tab1","Segment":0,"TotalSegments":2,"ExclusiveStartKey":{"id":{"S":"q"}}}`)
+	s.fails(t, opScan, `{"TableName":"tab1","Segment":0,"TotalSegments":2,"ExclusiveStartKey":{"id":{"S":"p"}}}`,
+		codeValidation, "Exclusive start key must lie within the segment")
+	s.fails(t, opScan, `{"TableName":"tab1","Segment":1,"TotalSegments":2,"ExclusiveStartKey":{"id":{"S":"q"}}}`,
+		codeValidation, "Exclusive start key must lie within the segment")
 }
 
 func keys(t *testing.T, v any) []string {

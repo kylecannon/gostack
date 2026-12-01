@@ -1,8 +1,8 @@
 package dynamodb
 
 import (
+	"bytes"
 	"fmt"
-	"hash/fnv"
 	"math"
 	"slices"
 	"sync"
@@ -62,6 +62,16 @@ type reader struct {
 
 	// segment and segments split a parallel Scan; segments is 0 otherwise.
 	segment, segments uint32
+
+	// segFirst and segLast are the segment's first and last Digest
+	// (table.SegmentBounds); segHash and segPlace cache the last partition's
+	// place against them, so each partition's digest is computed once.
+	// segName holds the table's hash key name, which places a global index's
+	// items.
+	segFirst, segLast table.Digest
+	segHash           string
+	segPlace          int
+	segName           [1]string
 
 	// legacy is a Query's checked KeyConditions and QueryFilter, nil for one
 	// that gives a KeyConditionExpression.
@@ -229,8 +239,16 @@ func (r *reader) read(run func(visit func(hash string, stored value.Packed) bool
 	var full, more, limited bool
 
 	visit := func(hash string, stored value.Packed) bool {
-		if r.segments > 0 && r.segmentOf(hash) != r.segment {
-			return true
+		if r.segments > 0 {
+			// The table's and a local index's partitions come in Digest
+			// order: one past the segment ends it, with no
+			// LastEvaluatedKey.
+			switch r.segmentPlace(hash, stored) {
+			case -1:
+				return true
+			case 1:
+				return false
+			}
 		}
 
 		if full {
@@ -394,15 +412,49 @@ func (r *reader) keyNames() []string {
 	return names
 }
 
-// segmentOf is the Scan segment an item belongs to: a hash of its partition
-// key value, so the segments are disjoint and together cover every item.
-// hash is the encoded value, as value.KeyString writes it, under which the
-// table or index read holds the item's partition.
-func (r *reader) segmentOf(hash string) uint32 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(hash))
+// segmentPlace places the partition of the encoded hash key value hash, as
+// value.KeyString writes it, against the parallel Scan's segment: -1 before
+// it, 0 in it, 1 after it. DynamoDB Local splits its partition digests into
+// equal ranges, so the segments are disjoint and together cover every item.
+//
+// A global index's partitions are in value order and an item's segment is
+// its table hash key's (probed, verification/SQ-248/probe-digest-localstack.txt:
+// GSI segment 0 of 2 held the items whose table keys table segment 0 held),
+// so there each stored item is placed on its own, -1 out of the segment and 0
+// in it.
+func (r *reader) segmentPlace(hash string, stored value.Packed) int {
+	if r.index != nil && r.index.Global {
+		key := stored.Attrs(r.segName[:])
+		hv := key[r.segName[0]]
 
-	return h.Sum32() % r.segments
+		if digestPlace(table.HashDigest(value.KeyString(&hv)), r.segFirst, r.segLast) != 0 {
+			return -1
+		}
+
+		return 0
+	}
+
+	if hash == r.segHash && r.segHash != "" {
+		return r.segPlace
+	}
+
+	place := digestPlace(table.HashDigest(hash), r.segFirst, r.segLast)
+	r.segHash, r.segPlace = hash, place
+
+	return place
+}
+
+// digestPlace places d against the digests first to last: -1 before, 0 in, 1
+// after.
+func digestPlace(d, first, last table.Digest) int {
+	switch {
+	case bytes.Compare(d[:], first[:]) < 0:
+		return -1
+	case bytes.Compare(d[:], last[:]) > 0:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // consumed is the capacity a page used.

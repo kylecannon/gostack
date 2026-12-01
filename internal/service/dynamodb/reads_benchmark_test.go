@@ -44,6 +44,12 @@ var (
 	readFilters     = []struct{ name, expr string }{{"off", ""}, {"on", "attribute_exists(d)"}}
 )
 
+// The write axis values of partitionScans.
+const (
+	writeNone = "none"
+	writePut  = "put"
+)
+
 // targetGSI is the target axis value of a read on the global index.
 const targetGSI = "gsi"
 
@@ -65,6 +71,55 @@ func BenchmarkReads(b *testing.B) {
 	readTexts(b)
 	readMatrix(b, readParallel)
 	pagedReads(b)
+	partitionScans(b)
+}
+
+// partitionScans scans 1,000 items of 100 B, each in a partition of its own,
+// with and without a put of a new partition before each Scan and its delete
+// after: a write that adds a partition makes the next Scan rebuild the
+// partition order (table.HashDigest), which the single-partition cells above
+// never do after their first iteration.
+func partitionScans(b *testing.B) {
+	b.Helper()
+
+	const (
+		n     = 1000
+		added = `{"pk":{"S":"new"},"sk":{"N":"0"}}`
+	)
+
+	payload := readPayloads[0]
+	data := strings.Repeat("x", payload.size)
+	body := readBody(opScan, "table", "")
+
+	for _, write := range []string{writeNone, writePut} {
+		name := fmt.Sprintf("items=%d/payload=%s/partitions=%d/write=%s/op=Scan/target=table/filter=off/concurrency=1",
+			n, payload.name, n, write)
+
+		b.Run(name, func(b *testing.B) {
+			s := newStack(b)
+			s.ok(b, opCreate, readTable)
+
+			for i := range n {
+				s.ok(b, opPut, `{"TableName":"bench","Item":{"pk":{"S":"p`+strconv.Itoa(i)+
+					`"},"sk":{"N":"0"},"g":{"S":"G"},"d":{"S":"`+data+`"}}}`)
+			}
+
+			b.SetBytes(int64(n * payload.size))
+			b.ReportAllocs()
+
+			for b.Loop() {
+				if write == writeNone {
+					require.NoError(b, s.readAll(b, opScan, body, n))
+
+					continue
+				}
+
+				s.ok(b, opPut, `{"TableName":"bench","Item":`+added+`}`)
+				require.NoError(b, s.readAll(b, opScan, body, n+1))
+				s.ok(b, opDeleteItem, `{"TableName":"bench","Key":`+added+`}`)
+			}
+		})
+	}
 }
 
 // readMatrix runs readCells for every number of items and payload at each of
