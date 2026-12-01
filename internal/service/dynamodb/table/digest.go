@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha1" //nolint:gosec // DynamoDB Local's partition order, not a security use
+	"encoding/binary"
 	"iter"
 	"math"
 	"math/big"
@@ -43,27 +44,44 @@ func HashDigest(hash string) Digest {
 	return sha1.Sum(b) //nolint:gosec // see Digest
 }
 
-// digested is a partition key with its digest, for sorting.
-type digested struct {
-	digest Digest
-	hash   string
+// orderKey is a partition key in a store's Scan order. In the order of a
+// table or a local index, lead is the first eight bytes of the key's Digest,
+// big-endian, which settle where almost every key goes, so neither a sort nor
+// a search computes the whole digest of a key again unless two leads are
+// equal. A global index's order leaves lead zero.
+type orderKey struct {
+	lead uint64
+	hash string
+}
+
+// digestLead is the first eight bytes of d, big-endian, which order as d's
+// first eight bytes do.
+func digestLead(d *Digest) uint64 {
+	return binary.BigEndian.Uint64(d[:8])
+}
+
+// compareDigested orders two keys of a table's Scan order, each with its
+// lead: by Digest, then by the encoded key. The whole digests are computed
+// only for equal leads.
+func compareDigested(a, b *orderKey) int {
+	if a.lead != b.lead {
+		return cmp.Compare(a.lead, b.lead)
+	}
+
+	da, db := HashDigest(a.hash), HashDigest(b.hash)
+
+	return cmp.Or(bytes.Compare(da[:], db[:]), strings.Compare(a.hash, b.hash))
 }
 
 // digestOrder returns the n keys in Scan order, each digest computed once.
-func digestOrder(keys iter.Seq[string], n int) []string {
-	list := make([]digested, 0, n)
+func digestOrder(keys iter.Seq[string], n int) []orderKey {
+	order := make([]orderKey, 0, n)
 	for k := range keys {
-		list = append(list, digested{digest: HashDigest(k), hash: k})
+		d := HashDigest(k)
+		order = append(order, orderKey{lead: digestLead(&d), hash: k})
 	}
 
-	slices.SortFunc(list, func(a, b digested) int {
-		return cmp.Or(bytes.Compare(a.digest[:], b.digest[:]), strings.Compare(a.hash, b.hash))
-	})
-
-	order := make([]string, len(list))
-	for i := range list {
-		order[i] = list[i].hash
-	}
+	slices.SortFunc(order, func(a, b orderKey) int { return compareDigested(&a, &b) })
 
 	return order
 }
@@ -75,16 +93,22 @@ func digestOrder(keys iter.Seq[string], n int) []string {
 // slices.BinarySearchFunc and the arguments of strings.Compare leak, which
 // moves the caller's hash, built on its stack by value.KeyString, to the heap
 // on every paged Scan.
-func searchHash(order []string, hash string) int {
+func searchHash(order []orderKey, hash string) int {
 	d := HashDigest(hash)
+	lead := digestLead(&d)
 
 	return sort.Search(len(order), func(i int) bool {
-		dk := HashDigest(order[i])
+		k := &order[i]
+		if k.lead != lead {
+			return k.lead > lead
+		}
+
+		dk := HashDigest(k.hash)
 		if c := bytes.Compare(dk[:], d[:]); c != 0 {
 			return c > 0
 		}
 
-		return order[i] >= hash
+		return k.hash >= hash
 	})
 }
 
@@ -112,7 +136,7 @@ type valued struct {
 
 // valueOrder returns the n keys of a global index in Scan order, each
 // valueKey computed once.
-func valueOrder(keys iter.Seq[string], n int) []string {
+func valueOrder(keys iter.Seq[string], n int) []orderKey {
 	list := make([]valued, 0, n)
 	for k := range keys {
 		list = append(list, valued{key: valueKey(k), hash: k})
@@ -122,9 +146,9 @@ func valueOrder(keys iter.Seq[string], n int) []string {
 		return cmp.Or(strings.Compare(a.key, b.key), strings.Compare(a.hash, b.hash))
 	})
 
-	order := make([]string, len(list))
+	order := make([]orderKey, len(list))
 	for i := range list {
-		order[i] = list[i].hash
+		order[i].hash = list[i].hash
 	}
 
 	return order
@@ -133,31 +157,34 @@ func valueOrder(keys iter.Seq[string], n int) []string {
 // searchValue returns the position of the first key of order, which is a
 // global index's Scan order, not before hash. It uses sort.Search for the
 // reason searchHash does.
-func searchValue(order []string, hash string) int {
+func searchValue(order []orderKey, hash string) int {
 	v := valueKey(hash)
 
 	return sort.Search(len(order), func(i int) bool {
-		if vk := valueKey(order[i]); vk != v {
+		k := order[i].hash
+		if vk := valueKey(k); vk != v {
 			return vk > v
 		}
 
-		return order[i] >= hash
+		return k >= hash
 	})
 }
 
 // searchDigest returns the position of the first key of order, which is in
 // Scan order, whose Digest is not below d.
-func searchDigest(order []string, d Digest) int {
-	first, _ := slices.BinarySearchFunc(order, d, func(k string, d Digest) int {
-		dk := HashDigest(k)
-		if c := bytes.Compare(dk[:], d[:]); c != 0 {
-			return c
+func searchDigest(order []orderKey, d Digest) int {
+	lead := digestLead(&d)
+
+	return sort.Search(len(order), func(i int) bool {
+		k := &order[i]
+		if k.lead != lead {
+			return k.lead > lead
 		}
 
-		return 1 // equal digests are not below d
-	})
+		dk := HashDigest(k.hash)
 
-	return first
+		return bytes.Compare(dk[:], d[:]) >= 0
+	})
 }
 
 // maxDigest is LocalDBUtils.MAX_HASH_KEY, the largest digest.

@@ -198,11 +198,8 @@ const msgThrottled = "The level of configured provisioned throughput for the tab
 	"Consider increasing your provisioning level with the UpdateTable API"
 
 func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
-	awsjson.ServeCRC32(w, func(w http.ResponseWriter) { p.serveMarked(w, rc) })
-}
+	w = awsjson.MarkCRC32(w)
 
-// serveMarked answers rc on w, which ServeCRC32 marked for X-Amz-Crc32.
-func (p *Provider) serveMarked(w http.ResponseWriter, rc *request.Context) {
 	if p.throttled(rc.Operation) {
 		awsjson.WriteError(w, rc.Request, rc.RequestID, api.NewProvisionedThroughputExceededException(msgThrottled),
 			awsjson.ErrorOptions{ContentType: "application/x-amz-json-1.0"})

@@ -19,7 +19,7 @@ const crcHeader = "X-Amz-Crc32"
 
 // Test_withCRC32 checks the X-Amz-Crc32 header: the decimal CRC32 (IEEE) of
 // the exact body written, on a result and on an error, only for a writer
-// marked by ServeCRC32.
+// marked by MarkCRC32.
 func Test_withCRC32(t *testing.T) {
 	out := &sqs.ReceiveMessageOutput{Messages: []sqs.Message{benchMessage(0)}}
 	fail := &awserr.Error{Code: "ValidationException", Message: "bad", StatusCode: http.StatusBadRequest}
@@ -38,7 +38,7 @@ func Test_withCRC32(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			awsjson.ServeCRC32(rec, tt.write)
+			tt.write(awsjson.MarkCRC32(rec))
 
 			require.NotEmpty(t, rec.Body.Bytes())
 			assert.Equal(t, strconv.FormatUint(uint64(crc32.ChecksumIEEE(rec.Body.Bytes())), 10),
@@ -51,11 +51,9 @@ func Test_withCRC32(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	awsjson.ServeCRC32(rec, func(w http.ResponseWriter) {
-		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
-		require.True(t, ok, "http.ResponseController reaches the writer underneath")
-		assert.Same(t, rec, u.Unwrap())
-	})
+	u, ok := awsjson.MarkCRC32(rec).(interface{ Unwrap() http.ResponseWriter })
+	require.True(t, ok, "http.ResponseController reaches the writer underneath")
+	assert.Same(t, rec, u.Unwrap())
 }
 
 // discard is a ResponseWriter that keeps nothing, so a benchmark measures
@@ -102,7 +100,7 @@ func BenchmarkWriteResponse(b *testing.B) {
 					clear(d.h)
 
 					if crc {
-						awsjson.ServeCRC32(d, write)
+						write(awsjson.MarkCRC32(d))
 					} else {
 						write(d)
 					}

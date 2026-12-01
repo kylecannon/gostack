@@ -1370,8 +1370,8 @@ written by hand.
   per-byte quoting loop keeps three values on the stack, and on AMD Zen 3 and
   4 its cost moved up to 38% with a 16-byte change in a caller's frame
   (SQ-455). rest-json and error bodies still go through v2.
-- **X-Amz-Crc32:** DynamoDB serves each request through
-  `awsjson.ServeCRC32`, so `WriteResponse` and `WriteError` send
+- **X-Amz-Crc32:** DynamoDB answers each request on a writer marked by
+  `awsjson.MarkCRC32`, so `WriteResponse` and `WriteError` send
   `X-Amz-Crc32`, the CRC32 (IEEE) of the body in decimal, which the AWS SDKs'
   DynamoDB clients check against the body they read. DynamoDB Streams and the
   errors the gateway writes before a service is reached send no such header.

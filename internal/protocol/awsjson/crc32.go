@@ -4,7 +4,6 @@ import (
 	"hash/crc32"
 	"net/http"
 	"strconv"
-	"sync"
 )
 
 // crcHeader carries the CRC32 (IEEE) of the response body, in decimal, as
@@ -20,24 +19,16 @@ type crcWriter struct {
 // Unwrap lets http.ResponseController reach the writer underneath.
 func (c *crcWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
-// crcWriters reuses the marks, so a response pays no allocation for its own.
-var crcWriters = sync.Pool{New: func() any { return new(crcWriter) }}
-
-// ServeCRC32 calls serve with w marked so that WriteResponse and WriteError
-// send the X-Amz-Crc32 header over the body they write. A service whose
-// clients expect it, DynamoDB, serves its requests through it. The marked
-// writer is reused once serve returns, so serve must not keep it.
-func ServeCRC32(w http.ResponseWriter, serve func(http.ResponseWriter)) {
-	c, _ := crcWriters.Get().(*crcWriter)
-	c.ResponseWriter = w
-
-	serve(c)
-
-	c.ResponseWriter = nil
-	crcWriters.Put(c)
+// MarkCRC32 returns w marked so that WriteResponse and WriteError send the
+// X-Amz-Crc32 header over the body they write. A service whose clients expect
+// it, DynamoDB, answers each request on a marked writer. The mark is one
+// small allocation, which costs less per request than a pooled mark behind a
+// callback.
+func MarkCRC32(w http.ResponseWriter) http.ResponseWriter {
+	return &crcWriter{ResponseWriter: w}
 }
 
-// wantsCRC32 reports whether w was marked by ServeCRC32.
+// wantsCRC32 reports whether w was marked by MarkCRC32.
 func wantsCRC32(w http.ResponseWriter) bool {
 	_, ok := w.(*crcWriter)
 

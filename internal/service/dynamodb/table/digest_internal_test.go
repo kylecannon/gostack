@@ -2,9 +2,13 @@ package table
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"math/big"
+	"math/rand/v2"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,7 +33,7 @@ func Test_HashDigest(t *testing.T) {
 			}
 		}
 	}, len(parts))
-	assert.Equal(t, []string{"Sq", "Sb", "Sp", "Sa"}, order)
+	assert.Equal(t, []string{"Sq", "Sb", "Sp", "Sa"}, hashes(order))
 
 	assert.Equal(t, 1, searchHash(order, "Sb"))
 
@@ -39,6 +43,84 @@ func Test_HashDigest(t *testing.T) {
 
 	// Binary keys hash their raw bytes, as a string key does its UTF-8.
 	assert.Equal(t, HashDigest("Sab"), HashDigest("Bab"))
+}
+
+// hashes is the keys of order, in order.
+func hashes(order []orderKey) []string {
+	out := make([]string, len(order))
+	for i := range order {
+		out[i] = order[i].hash
+	}
+
+	return out
+}
+
+// Test_digestOrder_lead checks the compact order against a sort by whole
+// digests, and the searches against each key's position, over keys of every
+// type; a probe that lands on its own key compares whole digests. Then it
+// sets every lead equal, so each comparison of the sort goes to the whole
+// digest, and checks the same order again.
+func Test_digestOrder_lead(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	set := map[string]struct{}{}
+
+	for len(set) < 5000 {
+		n := rng.IntN(1 << 20)
+		switch rng.IntN(3) {
+		case 0:
+			set["S"+strconv.Itoa(n)] = struct{}{}
+		case 1:
+			set["N"+strconv.Itoa(n-1<<19)] = struct{}{}
+		default:
+			set["B"+string([]byte{byte(n), byte(n >> 8), byte(n >> 16)})] = struct{}{}
+		}
+	}
+
+	want := make([]string, 0, len(set))
+	for k := range set {
+		want = append(want, k)
+	}
+
+	slices.SortFunc(want, func(a, b string) int {
+		da, db := HashDigest(a), HashDigest(b)
+
+		return cmp.Or(bytes.Compare(da[:], db[:]), strings.Compare(a, b))
+	})
+
+	check := func(t *testing.T, order []orderKey) {
+		t.Helper()
+
+		require.Equal(t, want, hashes(order))
+
+		for i, k := range want {
+			if searchHash(order, k) != i {
+				t.Fatalf("searchHash %q: got %d, want %d", k, searchHash(order, k), i)
+			}
+
+			if searchDigest(order, HashDigest(k)) != i {
+				t.Fatalf("searchDigest %q: got %d, want %d", k, searchDigest(order, HashDigest(k)), i)
+			}
+		}
+	}
+
+	order := digestOrder(func(yield func(string) bool) {
+		for k := range set {
+			if !yield(k) {
+				return
+			}
+		}
+	}, len(set))
+	check(t, order)
+
+	t.Run("equal leads", func(t *testing.T) {
+		tied := make([]orderKey, len(order))
+		for i, j := range rng.Perm(len(order)) {
+			tied[i] = orderKey{hash: order[j].hash}
+		}
+
+		slices.SortFunc(tied, func(a, b orderKey) int { return compareDigested(&a, &b) })
+		assert.Equal(t, want, hashes(tied))
+	})
 }
 
 func nextDigest(d Digest) Digest {
@@ -119,10 +201,11 @@ func Test_appendNumber(t *testing.T) {
 // as numbers, strings and binaries by their bytes, unsigned.
 func Test_valueOrder(t *testing.T) {
 	order := func(keys ...string) []string {
-		got := valueOrder(slices.Values(keys), len(keys))
+		ordered := valueOrder(slices.Values(keys), len(keys))
+		got := hashes(ordered)
 
 		for _, k := range keys {
-			assert.Equal(t, slices.Index(got, k), searchValue(got, k), "searchValue %q", k)
+			assert.Equal(t, slices.Index(got, k), searchValue(ordered, k), "searchValue %q", k)
 		}
 
 		return got

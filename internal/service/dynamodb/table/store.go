@@ -52,7 +52,7 @@ func searchFirst(p *partition, sortKey, tie string) int {
 // rebuild. Every walker of order skips a key with no partition.
 type store struct {
 	parts   map[string]*partition
-	order   []string
+	order   []orderKey
 	sorted  bool
 	byValue bool
 }
@@ -71,7 +71,7 @@ func newIndexStore(spec IndexSpec) store {
 
 // search returns the position of the first key of order, which is in Scan
 // order, not before hash.
-func (s *store) search(order []string, hash string) int {
+func (s *store) search(order []orderKey, hash string) int {
 	if s.byValue {
 		return searchValue(order, hash)
 	}
@@ -134,7 +134,7 @@ func (s *store) remove(hash, sortKey, tie string) {
 // sortedKeys returns the partition keys in Scan order. It rebuilds the order
 // when a partition was added since the last call, so the caller holds the
 // write lock when needsSort reports true.
-func (s *store) sortedKeys() []string {
+func (s *store) sortedKeys() []orderKey {
 	if !s.sorted {
 		if s.byValue {
 			s.order = valueOrder(maps.Keys(s.parts), len(s.parts))

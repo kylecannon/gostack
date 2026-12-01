@@ -513,7 +513,7 @@ func (t *Table) scanFrom(indexName string, start value.Item, from *Digest,
 	if data.needsSort() {
 		// A partition was added between the two locks: read the partitions
 		// that were there, as a scan running beside writes may.
-		keys = slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return data.parts[k] == nil })
+		keys = slices.DeleteFunc(slices.Clone(keys), func(k orderKey) bool { return data.parts[k.hash] == nil })
 	}
 
 	first, startSort, startTie := 0, "", ""
@@ -531,7 +531,9 @@ func (t *Table) scanFrom(indexName string, start value.Item, from *Digest,
 		first = max(first, searchDigest(keys, *from))
 	}
 
-	for _, hash := range keys[first:] {
+	for i := range keys[first:] {
+		hash := keys[first+i].hash
+
 		p := data.parts[hash]
 		if p == nil {
 			continue
