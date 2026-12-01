@@ -437,13 +437,15 @@ func Test_unverifiedBothRefuse(t *testing.T) {
 		diff("x/gen/1#1", refuse("ValidationException", "first"), refuse("ValidationException", "second")),
 		diff("x/gen/2#1", &Answer{}, refuse("ValidationException", "second")),
 		diff("x/gen/3#1", refuse("ValidationException", "first"), refuse("ResourceNotFoundException", "second")),
+		diff("x/gen/5#1", refuse("InternalFailure", "first"), refuse("InternalFailure", "second")),
 		diff("x/gen/4#1", refuse("ValidationException", "first"), refuse("ValidationException", "second one")),
 		diff("x/other/1#1", refuse("ValidationException", "first"), refuse("ValidationException", "second")),
 	}, list, map[string]bool{"x/gen/1": true})
 
 	require.Len(t, v.Known, 1)
 	assert.Equal(t, "x/gen/1#1", v.Known[0].ID, "both refuse with the codes and whole-matching messages")
-	assert.Len(t, v.New, 4, "an answer, another code, a message the pattern only begins, another case prefix")
+	assert.Len(t, v.New, 5,
+		"an answer, another code on one side or both, a message the pattern only begins, another case prefix")
 }
 
 // Test_judgeMember checks a member entry: it covers its member decoded and on
