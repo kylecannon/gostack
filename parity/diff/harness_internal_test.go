@@ -692,7 +692,7 @@ func Test_committedKnown(t *testing.T) {
 				newSession(sd, svc).run(t.Context(), cs)
 			}
 
-			for _, id := range slices.Sorted(maps.Keys(known.calls)) {
+			for _, id := range replayOrder(slices.Collect(maps.Keys(known.calls)), c.last) {
 				k := known.calls[id]
 				name, index, _ := strings.Cut(id, "#")
 				cs, ok := byName[name]
@@ -708,6 +708,28 @@ func Test_committedKnown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// replayOrder sorts the call entry ids, those of the corpus's last cases
+// after the rest: the last cases tear the fixtures down, as runAll runs them.
+func replayOrder(ids []string, last []*Case) []string {
+	teardown := map[string]bool{}
+	for _, cs := range last {
+		teardown[cs.Name] = true
+	}
+
+	var before, after []string
+
+	for _, id := range slices.Sorted(slices.Values(ids)) {
+		name, _, _ := strings.Cut(id, "#")
+		if teardown[name] {
+			after = append(after, id)
+		} else {
+			before = append(before, id)
+		}
+	}
+
+	return append(before, after...)
 }
 
 func Test_normalize(t *testing.T) {
