@@ -125,7 +125,27 @@ func (r *render) literal(n *partiql.Node) (api.AttributeValue, error) {
 		return api.AttributeValue{}, err
 	}
 
+	if v.N != nil && c.N != nil && n.Kind != partiql.KindParam {
+		v.N = new(literalNumber(*v.N, *c.N))
+	}
+
 	return v, nil
+}
+
+// literalNumber is the text the image quotes of a number literal: an Ion
+// decimal as Java's BigDecimal.toPlainString writes it ("1.0" stays, "-0.0" is
+// "0.0"), an integer or a float in canonical form (-0 is "0", 1e2 is "100").
+// A parameter keeps the text it was sent with (SQ-248 parity-diff r13, r14).
+func literalNumber(text, canonical string) string {
+	if strings.ContainsAny(text, "eE") || !strings.Contains(text, ".") {
+		return canonical
+	}
+
+	if canonical == "0" {
+		return strings.TrimPrefix(text, "-")
+	}
+
+	return text
 }
 
 // rootKeyName is where a value outside an INSERT's item stands, for messages.
@@ -498,7 +518,15 @@ func (r *render) updateValue(n *partiql.Node) (string, error) {
 			return "", value.Invalid(msgUpdateFunc + n.Text)
 		}
 
+		// As in a condition (call), an unknown function's literals are
+		// converted before its name is refused (SQ-248 parity-diff r13, seed
+		// 6868).
 		if !slices.Contains(updateFuncs, n.Name) {
+			err := r.literals(n.Args)
+			if err != nil {
+				return "", err
+			}
+
 			return "", value.Invalid(msgUnknownFunc + n.Text)
 		}
 

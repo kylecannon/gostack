@@ -58,6 +58,18 @@
   b: present
   reason: aws-documented
   document: *billing
+- member: Output.Table.ProvisionedThroughput.LastDecreaseDateTime
+  op: DescribeTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: *billing
+- member: Output.Table.ProvisionedThroughput.LastIncreaseDateTime
+  op: DescribeTable
+  a: absent
+  b: present
+  reason: aws-documented
+  document: *billing
 - member: Output.TableDescription.ProvisionedThroughput.LastDecreaseDateTime
   op: DeleteTable
   a: absent

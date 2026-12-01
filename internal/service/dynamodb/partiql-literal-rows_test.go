@@ -231,6 +231,56 @@ func Test_partiqlLiteral_rows(t *testing.T) {
 			`[{"NS":["-0","0"]},{"SS":["common","deep","red","t1"]}]`,
 			msgCollectionDuplicates,
 		},
+		// r13 and r14: a parameter before a duplicate projected name and
+		// before an INSERT's own refusals; a bag of literals as it is read; an
+		// unknown function of a SET after its literals; a number literal as
+		// the image quotes it.
+		{
+			280,
+			`SELECT pk.b.a, "pk".a, "a.b" FROM "gen"."byColor" WHERE "a.b".x[2] < ? AND ` +
+				`attribute_type(bin.x, 'BOOL')`,
+			`[{"SS":["x","x"]}]`,
+			"One or more parameter values were invalid: Input collection [x, x] contains duplicates",
+		},
+		{
+			1825,
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 1825, 'nums': {'a': ?}}`,
+			`[{"SS":["b","red","red"]}]`,
+			"One or more parameter values were invalid: Input collection [b, red, red] contains duplicates",
+		},
+		{
+			9126,
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'm': ?}`,
+			`[{"NS":["1","1.0"]}]`,
+			msgCollectionDuplicates,
+		},
+		{
+			9596,
+			`INSERT INTO "gen-scratch" VALUE {'pk': 'q', 'sk': 9596, 'size': <<'', ''>>, 'color': ` +
+				`[<<'b5', 'blue'>>, ?]}`,
+			`[{"SS":["","b5"]}]`,
+			msgCollectionDuplicates,
+		},
+		{
+			6868,
+			`UPDATE "gen-scratch" SET "bin" = list_ppend(nums, <<'common', 'common'>>) WHERE pk = 'q'`,
+			"",
+			msgCollectionDuplicates,
+		},
+		{
+			6954,
+			`SELECT pk, l FROM gen WHERE pk = 'a' AND sk BETWEEN 1e2 AND -0`,
+			"",
+			"The BETWEEN operator requires upper bound to be greater than or equal to lower bound; lower " +
+				"bound operand: AttributeValue: {N:100}, upper bound operand: AttributeValue: {N:0}",
+		},
+		{
+			6532,
+			`SELECT pk, l FROM gen WHERE pk = 'a' AND sk BETWEEN 1.0 AND -0`,
+			"",
+			"The BETWEEN operator requires upper bound to be greater than or equal to lower bound; lower " +
+				"bound operand: AttributeValue: {N:1.0}, upper bound operand: AttributeValue: {N:0}",
+		},
 	}
 
 	for _, row := range rows {

@@ -22,6 +22,9 @@ func Test_undefinedNameAfterOverlap(t *testing.T) {
 		{"projection seed 1002", "#0[1].#n1, m.l[2].c, m", `{"#n0":"nothing","#n1":"x"}`, "Invalid ProjectionExpression: Two document paths " + overlapWith + "path one: [m, l, [2], c], path two: [m]"},
 		{"projection seed 7672", "#n[0], m.#n1[0], m.l[0], l.c", `{"#n0":"l","#n1":"l"}`, "Invalid ProjectionExpression: Two document paths " + overlapWith + "path one: [m, l, [0]], path two: [m, l, [0]]"},
 		{"projection, no overlap", "#zz, a, b", `{}`, "Invalid ProjectionExpression: " + noName + "#zz"},
+		{"projection r14 seed 2415", "l[2][0], l[1], l, #n.b", `{"#n0":"m"}`, "Invalid ProjectionExpression: " + noName + "#n"},
+		{"projection r14 seed 5802", "flag, nums, #n.x.b, flag", `{"#n0":"size"}`, "Invalid ProjectionExpression: " + noName + "#n"},
+		{"projection r14 seed 6054", "m, m.x, #n", `{"#n0":"missing"}`, "Invalid ProjectionExpression: " + noName + "#n"},
 	}
 
 	for _, tt := range projections {

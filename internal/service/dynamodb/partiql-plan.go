@@ -141,7 +141,17 @@ func isSyntaxError(err error) bool {
 // the read renders it, so that every path to the error quotes the same text,
 // with the same placeholders and operator count, whether the table is there or
 // not.
+//
+// The request's parameters are checked before any of it, an INSERT's included:
+// the image refuses a parameter's duplicates before a duplicate projected name
+// and before a ? that an INSERT's item holds (SQ-248 parity-diff r13, seeds
+// 280, 805, 1825).
 func ownRefusal(stmt *partiql.Statement, params []api.AttributeValue) error {
+	err := checkParams(params)
+	if err != nil {
+		return err
+	}
+
 	if stmt.Kind == partiql.Insert {
 		return aliasRefusal(stmt)
 	}
@@ -150,7 +160,7 @@ func ownRefusal(stmt *partiql.Statement, params []api.AttributeValue) error {
 
 	switch stmt.Kind {
 	case partiql.Select:
-		err := selectHead(stmt, r)
+		err = selectHead(stmt, r)
 		if err != nil {
 			return err
 		}
@@ -161,14 +171,14 @@ func ownRefusal(stmt *partiql.Statement, params []api.AttributeValue) error {
 			return value.Invalid(partiql.MsgAliasing)
 		}
 
-		err := statementName(stmt.Table)
+		err = statementName(stmt.Table)
 		if err != nil {
 			return err
 		}
 	default:
 	}
 
-	err := ownExpressions(stmt, r)
+	err = ownExpressions(stmt, r)
 	if err != nil {
 		return err
 	}
@@ -216,11 +226,6 @@ func selectHead(stmt *partiql.Statement, r *render) error {
 // checks them as the expressions they compile to. A SELECT's list was rendered
 // into r before.
 func ownExpressions(stmt *partiql.Statement, r *render) error {
-	err := checkParams(r.params)
-	if err != nil {
-		return err
-	}
-
 	if stmt.Where != nil && nonCondition(stmt.Where) {
 		return value.Invalid(msgWhereBoolean)
 	}

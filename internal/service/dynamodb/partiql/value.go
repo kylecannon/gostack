@@ -138,7 +138,7 @@ func checkOperand(n *Node) error {
 	case KindTuple, KindList:
 		return checkHeld(n, rootKey)
 	case KindBag:
-		return nil
+		return checkBag(n)
 	default:
 		return checkOperands(n.Args)
 	}
@@ -160,6 +160,8 @@ func checkHeld(n *Node, under string) error {
 			err = unsupported(a, next)
 		case KindTuple, KindList:
 			err = checkHeld(a, next)
+		case KindBag:
+			err = checkBag(a)
 		default:
 		}
 
@@ -169,6 +171,22 @@ func checkHeld(n *Node, under string) error {
 	}
 
 	return nil
+}
+
+// checkBag converts a bag of literals, so that its duplicates are refused in
+// the order the statement reads its literals: before a later ? that a list
+// holds (SQ-248 parity-diff r13, seed 9596). A bag that holds a ? is converted
+// where its parameters are known.
+func checkBag(n *Node) error {
+	for _, a := range n.Args {
+		if a.Kind == KindParam {
+			return nil
+		}
+	}
+
+	_, err := bagValue(n, nil, rootKey)
+
+	return err
 }
 
 // held is the value n stands for where a tuple or list holds it, under the
