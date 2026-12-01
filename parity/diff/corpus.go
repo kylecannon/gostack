@@ -48,6 +48,7 @@ type corpus struct {
 // corpusBuilders holds each service's corpus.
 var corpusBuilders = map[string]func(corpusOptions) *corpus{
 	serviceDynamoDB: dynamodbCorpus,
+	serviceSNS:      snsCorpus,
 }
 
 // filter keeps the cases whose name matches re. First and last stay when any

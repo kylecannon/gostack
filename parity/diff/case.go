@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/smithy-go"
 )
 
@@ -80,6 +81,7 @@ type side struct {
 	label    string
 	endpoint string
 	ddb      *dynamodb.Client
+	sns      *sns.Client
 }
 
 // Session records the calls of one case on one side.
@@ -217,10 +219,8 @@ func (s *Session) wire(op string, got *capture) *wireAnswer {
 		return w
 	}
 
-	var body any
-
-	err := json.Unmarshal(got.body, &body)
-	if err != nil {
+	body, ok := decodeBody(got.body)
+	if !ok {
 		w.Body = string(got.body)
 
 		return w
@@ -232,11 +232,42 @@ func (s *Session) wire(op string, got *capture) *wireAnswer {
 				m[k] = normalizeMessage(s.service, msg)
 			}
 		}
+
+		if e, ok := lookup(m, xmlErrorPath); ok {
+			if em, ok := e.(map[string]any); ok {
+				if msg, ok := em["Message"].(string); ok {
+					em["Message"] = normalizeMessage(s.service, msg)
+				}
+			}
+		}
 	}
 
 	w.Body = normalize(s.service, op, body)
 
 	return w
+}
+
+// xmlErrorPath is where a query protocol error body holds its Code and
+// Message.
+const xmlErrorPath = "ErrorResponse.Error"
+
+// decodeBody decodes a JSON body, or an XML one (the query protocol). ok is
+// false for a body that is neither, which is compared as text.
+func decodeBody(raw []byte) (any, bool) {
+	var body any
+
+	err := json.Unmarshal(raw, &body)
+	if err == nil {
+		return body, true
+	}
+
+	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<")) {
+		return nil, false
+	}
+
+	body, err = xmlTree(raw)
+
+	return body, err == nil
 }
 
 func setKey(m map[string]any, k string, v any) map[string]any {

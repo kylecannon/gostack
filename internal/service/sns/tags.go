@@ -61,16 +61,20 @@ func (p *Provider) ListTagsForResource(
 	out := make([]api.Tag, len(tags))
 	for i, t := range tags {
 		out[i] = api.Tag{Key: new(t.key), Value: new(t.value)}
+		if t.noValue {
+			out[i].Value = nil
+		}
 	}
 
 	return &api.ListTagsForResourceOutput{Tags: out}, nil
 }
 
-// tagsOf reads the tags of a request. A missing key or value is empty.
+// tagsOf reads the tags of a request. A missing key is empty; a missing value
+// is marked, so the tag is listed without one.
 func tagsOf(in []api.Tag) []tag {
 	tags := make([]tag, len(in))
 	for i, t := range in {
-		tags[i] = tag{key: deref(t.Key), value: deref(t.Value)}
+		tags[i] = tag{key: deref(t.Key), value: deref(t.Value), noValue: t.Value == nil}
 	}
 
 	return tags
@@ -86,7 +90,7 @@ func (a *AccountState) update(arn string, tags []tag) {
 
 	for _, t := range tags {
 		if i := slices.IndexFunc(stored, func(s tag) bool { return s.key == t.key }); i >= 0 {
-			stored[i].value = t.value
+			stored[i].value, stored[i].noValue = t.value, t.noValue
 
 			continue
 		}

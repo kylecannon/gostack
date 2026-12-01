@@ -22,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/smithy-go/middleware"
 )
 
@@ -361,7 +362,7 @@ func newSide(label, endpoint string) *side {
 		APIOptions:       []func(*middleware.Stack) error{noValidation, addSortedBody},
 	}
 
-	return &side{label: label, endpoint: endpoint, ddb: dynamodb.NewFromConfig(cfg)}
+	return &side{label: label, endpoint: endpoint, ddb: dynamodb.NewFromConfig(cfg), sns: sns.NewFromConfig(cfg)}
 }
 
 // runner runs a corpus's cases on both sides. fail stops the run with its

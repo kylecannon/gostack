@@ -195,6 +195,9 @@ type AccountState struct {
 // tag is one resource tag.
 type tag struct {
 	key, value string
+	// noValue is a tag the request sent with no Value member, which
+	// ListTagsForResource lists without one, as LocalStack does.
+	noValue bool
 }
 
 // newAccountState returns an empty AccountState. It is the newFn of the

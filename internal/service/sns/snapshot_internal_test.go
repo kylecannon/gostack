@@ -132,7 +132,7 @@ func Test_snapshot_data_covers_every_field_of_the_rest(t *testing.T) {
 	}.check(t, reflect.TypeFor[AccountState](), reflect.TypeFor[accountData]())
 
 	snapshotPlan{
-		saved: map[string]string{"key": "Key", "value": "Value"},
+		saved: map[string]string{"key": "Key", "value": "Value", "noValue": "NoValue"},
 	}.check(t, reflect.TypeFor[tag](), reflect.TypeFor[tagData]())
 
 	snapshotPlan{
@@ -497,7 +497,7 @@ func filledSnapshot() snapshotData {
 		}},
 		Accounts: []accountData{{
 			Account:  "000000000000",
-			Tags:     []resourceTags{{ARN: topicARN, Tags: []tagData{{Key: "k", Value: "v"}}}},
+			Tags:     []resourceTags{{ARN: topicARN, Tags: []tagData{{Key: "k", Value: "v", NoValue: true}}}},
 			OptedOut: []string{"+15550000001"},
 		}},
 	}

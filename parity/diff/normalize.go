@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/v2"
 	"path"
 	"slices"
 	"strings"
@@ -96,6 +97,81 @@ var rulesByService = map[string]*serviceRules{
 			},
 		},
 	},
+	serviceSNS: {
+		fields: []rule{
+			{
+				paths: []string{"*.ResponseMetadata.RequestId", "ErrorResponse.RequestId"}, apply: replace,
+				why: "a random id per request, in the XML body",
+			},
+			{
+				ops: []string{"Publish", "PublishBatch"}, paths: []string{"**.MessageId"}, apply: replace,
+				why: "a random UUID per message",
+			},
+			{
+				ops: []string{"Publish", "PublishBatch"}, paths: []string{"**.SequenceNumber"}, apply: replace,
+				why: "a per-process counter that concurrent cases draw from in any order",
+			},
+			{
+				paths: []string{"**.SubscriptionArn"}, apply: arnTail(":"),
+				why: "ends with a random UUID chosen at Subscribe; the topic part is checked",
+			},
+			{
+				paths: []string{"**.EndpointArn"}, apply: arnTail("/"),
+				why: "ends with a random UUID chosen at CreatePlatformEndpoint; the application part is checked",
+			},
+			{
+				paths: []string{"**.NextToken", "**.nextToken"}, apply: replace,
+				why: "an opaque continuation token; each server encodes its own",
+			},
+			{
+				ops:   []string{"GetTopicAttributes", "GetSubscriptionAttributes"},
+				paths: []string{"**.Attributes.*Policy"}, apply: canonicalJSON,
+				why: "a JSON document in a string, compared as its value: LocalStack writes Python's " +
+					"json.dumps spacing and member order, and AWS documents neither",
+			},
+		},
+		headers: []header{
+			{name: "Content-Type", why: "compared"},
+			{name: "X-Amzn-Requestid", normalize: true, why: "a random id per request"},
+		},
+	},
+}
+
+// arnTail replaces what follows the last sep in an ARN, the random id a
+// subscription or platform endpoint ARN ends with. Any other value, such as
+// SNS's "pending confirmation", is compared as sent.
+func arnTail(sep string) func(any) any {
+	return func(v any) any {
+		s, ok := v.(string)
+		if !ok || !strings.HasPrefix(s, "arn:") {
+			return v
+		}
+
+		if i := strings.LastIndex(s, sep); i >= 0 {
+			return s[:i+len(sep)] + normalized
+		}
+
+		return s
+	}
+}
+
+// canonicalJSON rewrites a string that holds a JSON document as that
+// document in canonical form: members sorted, no spacing. Any other value is
+// compared as sent.
+func canonicalJSON(v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return v
+	}
+
+	var doc any
+
+	err := json.Unmarshal([]byte(s), &doc)
+	if err != nil {
+		return v
+	}
+
+	return canonical(doc)
 }
 
 // replace normalizes any present value.
