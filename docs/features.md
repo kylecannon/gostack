@@ -275,7 +275,7 @@ Persistence: state saved when `PERSIST_SNS` is on.
 
 Headings of [compat.md](compat.md) that name sns: [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS platform applications, endpoints and SMS](compat.md#sns-platform-applications-endpoints-and-sms), [SNS delivery](compat.md#sns-delivery).
 
-Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [S3 limits](compat.md#s3-limits).
+Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits).
 
 **Implemented (36)**
 

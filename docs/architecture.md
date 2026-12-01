@@ -319,12 +319,6 @@ Paths outside the decoders, bounded on their own:
 
 Open: these paths stay as they are on `main`.
 
-- A body that stops partway through what is decoded. A body of 64 KiB or
-  less has no meter, so no read deadline, and its decoder waits inside the
-  handler for as long as the client keeps the connection. SQ-320's probe of a
-  `PUT ?lifecycle` that sent 1,000 of 60,000 bytes and stopped got no answer in
-  25 s. It is a read deadline for the body, not an early answer: the bound on
-  early answers below starts only once the handler answers.
 - Four answers written before step 8, where the body is followed: the CORS
   `403` for a disallowed origin and the `204` to a preflight `OPTIONS`
   (step 5), the `503` while shutting down (step 2), and net/http's own `417`
@@ -332,6 +326,15 @@ Open: these paths stay as they are on `main`.
   gateway, so net/http's read of the rest has no deadline, and a client that
   sent part of a body and stopped holds the connection and its goroutine for
   as long as it keeps the connection open.
+- Three buffered reads that never arm their meter, so a body that stops
+  arriving there is not timed (`GOSTACK_REQUEST_BODY_IDLE_TIMEOUT`): the
+  fields of an S3 browser `POST` form (`s3/post-object.go` `readForm`), whose
+  meter would also charge the file part streamed after them; the SNS
+  `/phone-opt-outs` body (`sns/developer-messages.go`); and the first bytes
+  of an S3 `POST ?delete` or multipart form body, which S3's routing reads
+  (`s3/routing.go` `sniff`) at root step 4, before the body has a meter. A
+  `POST /no-such-bucket?delete` that states 300 bytes, sends 100 and stops
+  is never answered.
 - SSM `PutParameter` `Policies`, kept and parsed again by every
   `DescribeParameters` (`ssm/labels.go`): about 1.5 GiB per call. It is filed
   on its own.
@@ -424,8 +427,10 @@ How each piece is bounded, and why this way:
   `GOSTACK_MAX_REQUEST_BODY`; closing that needs `internal/route`.
 - **In-flight pool** (`protocol/in-flight.go`): a weighted semaphore of bytes.
   The gateway meters a body from a listener that states more than
-  `protocol.FreeBody` (64 KiB) or no length. A smaller body takes no lock and
-  no atomic. The meter charges only once a buffering reader arms it, so an S3
+  `protocol.FreeBody` (64 KiB) or no length. A smaller body that is not empty
+  is metered only while the pool and the idle timeout are both on, to time it
+  (`protocol.Meters`, "Idle bodies" below); it is never charged and takes no
+  lock. The meter charges only once a buffering reader arms it, so an S3
   object stream is never charged. Decoding past `protocol.FreeDecode` (1 MiB)
   charges the same pool, capped per request at the bound less one body's
   share, so a request alone always fits: json and query charge their whole
@@ -500,7 +505,12 @@ How each piece is bounded, and why this way:
   When the deadline passes, the meter gives back its charge and leaves the deadline in
   the past: net/http reads what is left of a short body before it writes an
   answer, and with the deadline past that read fails at once, so the answer is
-  sent and the connection closed after it.
+  sent and the connection closed after it. A body its reader arms is timed this
+  way at any size, a `PUT ?lifecycle` of a few hundred bytes as much as a
+  16 MiB one: the meter a body of `FreeBody` or less gets is there for its
+  deadline alone. A body whose reader never arms it is never timed, at any
+  size: a streamed S3 object, and the three reads under Open. With the
+  pool off (`GOSTACK_MAX_IN_FLIGHT_BODIES=0`) no body is timed.
 - **Early answers.** A handler can answer before it has read its body to the
   end: S3 answers a `PutObject` to a bucket that does not exist, or an xml
   body that does not parse, at once, and a reader stops at the end of what it
@@ -572,7 +582,7 @@ How each piece is bounded, and why this way:
 
   Three separate policies time a request body, and none sets another's
   window. The meter's idle window, `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` (20 s),
-  times a body over 64 KiB while its handler reads it. The gateway's read of
+  times an armed body of any size while its handler reads it. The gateway's read of
   an unread body times it from the answer's first byte: one second idle, 5 s
   in all, neither configurable. S3's linger on a connection it took reads
   what the client still sends for 500 ms (`lingerFor`) before it closes.
@@ -972,7 +982,7 @@ lane, or reservations it could fit without). The third waits
   while any body waits, so it never passes one. That is a request one service
   makes to another through the gateway, and every body under
   `GOSTACK_MAX_IN_FLIGHT_BODIES=0`. A body of `FreeBody` (64 KiB) or less,
-  which the gateway never meters, does not reach the mark: the smallest that
+  which the gateway never charges, does not reach the mark: the smallest that
   does, 342 lists nested to the depth limit, is 85 KB.
 - **Shedding:** every body in the queue arrived after the lane's holder, but
   for one passed in the window above. When

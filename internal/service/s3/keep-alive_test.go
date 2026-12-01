@@ -315,8 +315,9 @@ func TestAChunkedBodyKeepsTheConnection(t *testing.T) {
 // later with Connection: close, and the server closes the connection: net/http
 // reads what is left of the body under the gateway's one-second deadline
 // (gateway.unreadBody), not under none. It holds with the in-flight bound off,
-// where no meter reads the body, and on, where a chunked body's meter sets an
-// idle deadline of its own.
+// where no meter reads the body, and on, where the body's meter, stated length
+// or chunked, sets an idle deadline of its own and gives it up when the answer
+// starts.
 func TestAnXMLBodyThatStopsAfterItsDocument(t *testing.T) {
 	srv := startEdgeServer(t, nil)
 

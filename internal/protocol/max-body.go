@@ -55,7 +55,7 @@ func LimitBody(r io.Reader) io.Reader {
 
 // ReadRequest reads the body of r with ReadBody, after it arms the body's meter
 // (ArmBody), which is how every reader that buffers a json request body reads
-// it. A body that states FreeBody bytes or fewer has no meter to arm.
+// it. A body the gateway does not meter (Meters) has no meter to arm.
 func ReadRequest(r *http.Request) ([]byte, error) {
 	if put, ok := r.Body.(*putBack); ok && put.Len() == len(put.body) {
 		return put.body, put.err
@@ -105,7 +105,7 @@ func ReadRequestText(r *http.Request, plan int64) (string, error) {
 }
 
 func armRequest(r *http.Request, plan int64) {
-	if r.ContentLength < 0 || r.ContentLength > FreeBody {
+	if Meters(r.ContentLength) {
 		armBodyFor(r.Context(), plan)
 	}
 }

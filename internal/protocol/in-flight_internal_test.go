@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"runtime"
 	"testing"
@@ -14,6 +15,48 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// deadlineWriter is a response writer whose connection's read deadline is set
+// through set, as http.ResponseController finds it.
+type deadlineWriter struct {
+	http.ResponseWriter
+
+	set func(time.Time) error
+}
+
+func (w deadlineWriter) SetReadDeadline(t time.Time) error { return w.set(t) }
+
+// Test_Meters: a body over FreeBody or of unknown length is metered always; a
+// shorter one that is not empty only while the in-flight bound and the idle
+// timeout are both on; an empty one never.
+func Test_Meters(t *testing.T) {
+	t.Cleanup(func() {
+		SetInFlight(0)
+		SetBodyIdle(DefaultBodyIdle)
+	})
+
+	for _, tc := range []struct {
+		name  string
+		bound int64
+		idle  time.Duration
+		small bool
+	}{
+		{name: "bound and idle on", bound: DefaultInFlight, idle: DefaultBodyIdle, small: true},
+		{name: "idle off", bound: DefaultInFlight, idle: 0},
+		{name: "bound off", bound: 0, idle: DefaultBodyIdle},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			SetInFlight(tc.bound)
+			SetBodyIdle(tc.idle)
+
+			assert.True(t, Meters(-1), "unknown length")
+			assert.True(t, Meters(FreeBody+1), "over FreeBody")
+			assert.False(t, Meters(0), "empty")
+			assert.Equal(t, tc.small, Meters(1), "one byte")
+			assert.Equal(t, tc.small, Meters(FreeBody), "FreeBody")
+		})
+	}
+}
 
 func withBound(t *testing.T, bound int64, wait time.Duration) {
 	t.Helper()
@@ -223,7 +266,7 @@ func Test_BodyMeter_DecodeRoomByReader(t *testing.T) {
 	stalled, stalledCtx := streamBody(t, 0, size)
 	stalled.body = io.NopCloser(io.MultiReader(bytes.NewReader(make([]byte, 2*FreeBody)),
 		iotest.ErrReader(os.ErrDeadlineExceeded)))
-	stalled.IdleBy(func(time.Time) error { return nil })
+	stalled.IdleBy(deadlineWriter{set: func(time.Time) error { return nil }})
 	ArmBody(stalledCtx)
 
 	_, err = ReadBody(stalled, size)
@@ -280,7 +323,7 @@ func Test_BodyMeter_IdleDeadlineStaysPast(t *testing.T) {
 	ctx := WithCharge(t.Context(), c)
 	stalled := NewBodyMeter(ctx, io.NopCloser(iotest.ErrReader(os.ErrDeadlineExceeded)), 1<<20)
 	c.Meter(stalled)
-	stalled.IdleBy(set)
+	stalled.IdleBy(deadlineWriter{set: set})
 	ArmBody(ctx)
 
 	_, err := stalled.Read(make([]byte, 16))
@@ -290,7 +333,7 @@ func Test_BodyMeter_IdleDeadlineStaysPast(t *testing.T) {
 	assert.Zero(t, cleared, "the passed deadline is left in place")
 
 	whole, wholeCtx := streamBody(t, 1<<20, 1<<20)
-	whole.IdleBy(set)
+	whole.IdleBy(deadlineWriter{set: set})
 	ArmBody(wholeCtx)
 
 	_, err = ReadBody(whole, 1<<20)
@@ -318,7 +361,7 @@ func Test_BodyMeter_YieldDeadlineClearsItsOwn(t *testing.T) {
 	}
 
 	reading, ctx := streamBody(t, 1<<20, 1<<20)
-	reading.IdleBy(set)
+	reading.IdleBy(deadlineWriter{set: set})
 	ArmBody(ctx)
 
 	_, err := reading.Read(make([]byte, 16))
@@ -334,7 +377,7 @@ func Test_BodyMeter_YieldDeadlineClearsItsOwn(t *testing.T) {
 	stalledCtx := WithCharge(t.Context(), c)
 	stalled := NewBodyMeter(stalledCtx, io.NopCloser(iotest.ErrReader(os.ErrDeadlineExceeded)), 1<<20)
 	c.Meter(stalled)
-	stalled.IdleBy(set)
+	stalled.IdleBy(deadlineWriter{set: set})
 	ArmBody(stalledCtx)
 
 	_, err = stalled.Read(make([]byte, 16))

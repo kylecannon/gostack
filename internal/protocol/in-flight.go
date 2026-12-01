@@ -18,9 +18,9 @@ import (
 
 const (
 	// FreeBody is how many bytes of a request body are read before the body is
-	// charged against the in-flight bound (SetInFlight). A request that states a
-	// length up to FreeBody is never metered at all: the gateway leaves its body
-	// as it is, so it takes no lock and no atomic.
+	// charged against the in-flight bound (SetInFlight). A body that states a
+	// length up to FreeBody is never charged: its meter takes no lock, and is
+	// there only to time it (Meters).
 	FreeBody = 64 << 10
 
 	// DefaultInFlight is GOSTACK_MAX_IN_FLIGHT_BODIES when it is not set: what
@@ -141,6 +141,18 @@ func SetBodyIdle(idle time.Duration) {
 	bodyIdle.Store(int64(max(idle, 0)))
 }
 
+// Meters reports whether the gateway meters a body from a listener that states
+// length bytes (-1 when it states none), and so whether a reader that buffers
+// it has a meter to arm (ArmBody). A body longer than FreeBody or of unknown
+// length is metered always, to charge and bound it. A shorter one that is not
+// empty is metered while the in-flight bound and the idle timeout are both on, only so
+// that a body that stops arriving is timed as a longer one is (SetBodyIdle):
+// it is never charged.
+func Meters(length int64) bool {
+	return length < 0 || length > FreeBody ||
+		(length > 0 && inFlight.Load() != nil && bodyIdle.Load() > 0)
+}
+
 // SetInFlight sets the in-flight bound: the bytes that the request bodies being
 // buffered at once may hold. Zero or less means no bound. A bound below twice
 // one byte more than MaxBody is raised to it, so that every body MaxBody admits
@@ -234,7 +246,7 @@ func SetBodyWait(wait time.Duration) {
 // the bodies of the others may wait for one of those requests to end: a
 // decoding behind it that fits is let in past it, and so past any step short
 // of room, and no new body is let in while it waits. A decoding whose request
-// holds nothing, a body too short to be metered, comes straight to p.growing,
+// holds nothing, a body too short to be charged, comes straight to p.growing,
 // so such requests may keep passing it: what bounds its wait is its own wait,
 // at whose end it is answered unless enough room was given back first.
 //
@@ -671,26 +683,34 @@ type BodyMeter struct {
 	prepaid int64
 	rooms   bool
 
-	// deadline sets the connection's read deadline (IdleBy); timed is whether
-	// one is set now.
-	deadline func(time.Time) error
-	timed    bool
+	// writer is the request's, whose connection's read deadline the meter sets
+	// (IdleBy); timed is whether one is set now.
+	writer http.ResponseWriter
+	timed  bool
 }
 
 // NewBodyMeter meters body, which states length bytes (-1 when it states none),
 // against the in-flight bound for a request whose context is ctx.
 // Charge.Meter puts it on the request's Charge, for ArmBody and Release. The
-// gateway calls it for a request from a listener whose body is longer than
-// FreeBody or of unknown length. With no bound the meter charges nothing and
+// gateway calls it for a request from a listener whose body it meters (Meters).
+// With no bound the meter charges nothing and
 // sets no idle deadline: it only fails a body past its service's bound
 // (BoundBody).
 func NewBodyMeter(ctx context.Context, body io.ReadCloser, length int64) *BodyMeter {
-	pool := inFlight.Load()
-	if pool == nil {
-		return &BodyMeter{body: body, ctx: ctx, length: length}
-	}
+	m := new(BodyMeter)
+	m.Init(ctx, body, length)
 
-	return &BodyMeter{body: body, ctx: ctx, pool: pool, most: pool.bodyShare(), length: length}
+	return m
+}
+
+// Init makes m, a zero BodyMeter, what NewBodyMeter returns, in place: the
+// gateway keeps a request's meter in the allocation it makes for the request.
+func (m *BodyMeter) Init(ctx context.Context, body io.ReadCloser, length int64) {
+	m.body, m.ctx, m.length = body, ctx, length
+
+	if pool := inFlight.Load(); pool != nil {
+		m.pool, m.most = pool, pool.bodyShare()
+	}
 }
 
 // bodyShare is the most one body is charged: one byte more than MaxBody, or
@@ -791,13 +811,15 @@ func (m *BodyMeter) Release() {
 }
 
 // IdleBy makes the meter bound how long its client may send nothing, once it
-// is armed: before each read it sets the connection's read deadline through set
+// is armed: before each read it sets the read deadline of w's connection
 // (http.ResponseController.SetReadDeadline) to the idle timeout ahead
 // (SetBodyIdle), and it clears it at the end of the body and at Release, so
 // nothing after the body, an SQS long poll or the connection's next request,
-// meets it. An S3 object stream is never armed, so never bounded here.
-func (m *BodyMeter) IdleBy(set func(time.Time) error) {
-	m.deadline = set
+// meets it. An S3 object stream is never armed, so never bounded here. It
+// keeps w, not a setter built from it, so a request whose body is never armed
+// allocates nothing for it.
+func (m *BodyMeter) IdleBy(w http.ResponseWriter) {
+	m.writer = w
 }
 
 // YieldDeadline gives up the connection's read deadline: it clears a deadline
@@ -812,13 +834,13 @@ func (m *BodyMeter) IdleBy(set func(time.Time) error) {
 func (m *BodyMeter) YieldDeadline() {
 	if m != nil {
 		m.clearDeadline()
-		m.deadline = nil
+		m.writer = nil
 	}
 }
 
 // Charges reports whether the meter charges the in-flight bound. One made with
 // the bound off only bounds its body (BoundBody) and sets no idle deadline, so
-// the gateway builds no IdleBy setter for it.
+// the gateway does not give it its writer (IdleBy).
 func (m *BodyMeter) Charges() bool {
 	return m.pool != nil
 }
@@ -845,13 +867,13 @@ func (m *BodyMeter) trim() {
 // idle sets the read deadline for the next read, when IdleBy gave a way to.
 func (m *BodyMeter) idle() {
 	idle := time.Duration(bodyIdle.Load())
-	if m.deadline == nil || idle <= 0 || m.pool == nil {
+	if m.writer == nil || idle <= 0 || m.pool == nil {
 		return
 	}
 
 	// A writer that cannot set deadlines (http.ErrNotSupported) leaves the
 	// body unbounded in time, as it was before.
-	if m.deadline(time.Now().Add(idle)) == nil {
+	if m.setDeadline(time.Now().Add(idle)) == nil {
 		m.timed = true
 	}
 }
@@ -860,8 +882,13 @@ func (m *BodyMeter) idle() {
 func (m *BodyMeter) clearDeadline() {
 	if m.timed {
 		m.timed = false
-		_ = m.deadline(time.Time{})
+		_ = m.setDeadline(time.Time{})
 	}
+}
+
+// setDeadline sets the read deadline of the writer's connection.
+func (m *BodyMeter) setDeadline(t time.Time) error {
+	return http.NewResponseController(m.writer).SetReadDeadline(t) //nolint:wrapcheck // the writer's own error
 }
 
 // charge charges n more bytes read, as Read describes.
