@@ -21,6 +21,8 @@ import (
 	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/kylecannon/gostack/internal/service"
 	"github.com/kylecannon/gostack/internal/service/dynamodb"
+	"github.com/kylecannon/gostack/internal/service/sns"
+	"github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,21 +37,37 @@ const (
 	badJSON = `{"b":1,`
 )
 
-// newServer serves an in-process gostack with DynamoDB on a loopback port.
-// wrap, when set, sits between the client and the gateway.
+// newServer serves an in-process gostack with DynamoDB, SNS and SQS (which
+// SNS delivers to through the in-process client) on a loopback port, bound as
+// cmd/gostack binds them. wrap, when set, sits between the client and the
+// gateway.
 func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	t.Helper()
 
-	provider := dynamodb.New(func() dynamodb.Settings { return dynamodb.Settings{} }, func(string) {})
-	t.Cleanup(func() { provider.Registration().Close(t.Context()) })
+	regs := []service.Registration{
+		dynamodb.New(func() dynamodb.Settings { return dynamodb.Settings{} }, func(string) {}).Registration(),
+		sns.New(nil, func(string) {}).Registration(),
+		sqs.New(nil, func(string) {}).Registration(),
+	}
+
+	for _, r := range regs {
+		if r.Close != nil {
+			t.Cleanup(func() { r.Close(t.Context()) })
+		}
+	}
 
 	gw, err := gateway.New(
-		func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} },
-		[]service.Registration{provider.Registration()}, nil, nil,
+		func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }, regs, nil, nil,
 	)
 	require.NoError(t, err)
 
 	h := gw.Handler()
+	for _, r := range regs {
+		if r.Bind != nil {
+			r.Bind(h)
+		}
+	}
+
 	if wrap != nil {
 		h = wrap(h)
 	}

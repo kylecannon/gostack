@@ -1,0 +1,86 @@
+- id: sns/topic/names#1
+  op: CreateTopic
+  a: InvalidParameter f6132ab0f880
+  b: InternalError 061ff98567e1
+  reason: localstack-crash
+  note: CreateTopic with no Name; LocalStack answers 500 InternalError (expected string or bytes-like object, got NoneType)
+- id: sns/topic/tags#13
+  op: TagResource
+  a: ok ffa686d11ab3
+  b: InternalError 698a523dd15e
+  reason: localstack-crash
+  note: TagResource with no Tags; LocalStack answers 500 InternalError (NoneType object is not iterable)
+- id: sns/topic/tags#14
+  op: UntagResource
+  a: ok f51a7f71f9fa
+  b: InternalError 3a05d76ea731
+  reason: localstack-crash
+  note: UntagResource with no TagKeys; LocalStack answers 500 InternalError (NoneType object is not iterable)
+- id: sns/topic/permissions#5
+  op: AddPermission
+  a: InvalidParameter 9dc67ed6f822
+  b: InternalError c22ad9b8233e
+  reason: localstack-crash
+  note: AddPermission with no AWSAccountId or ActionName; LocalStack answers 500 InternalError (NoneType object is not iterable)
+- id: sns/sub/attributes#19
+  op: Subscribe
+  a: InvalidParameter d6694f56c104
+  b: InternalError 1f00b2e07c46
+  reason: localstack-crash
+  note: Subscribe with RedrivePolicy "[]"; LocalStack answers 500 InternalError (list object has no attribute get)
+- id: sns/sub/protocols#20
+  op: ConfirmSubscription
+  a: InvalidParameter 7c8791da47a5
+  b: InternalError 87af11699167
+  reason: localstack-crash
+  note: ConfirmSubscription with no Token; LocalStack answers 500 InternalError (NoneType object has no attribute split)
+- id: sns/publish/batch#3
+  op: PublishBatch
+  a: EmptyBatchRequest 5ad2b585bd49
+  b: InternalError 366c906ca805
+  reason: localstack-crash
+  note: PublishBatch with no entries; LocalStack answers 500 InternalError (object of type NoneType has no len())
+- id: sns/publish/batch#7
+  op: PublishBatch
+  a: ok 4a43f60495a7
+  b: InternalError 366c906ca805
+  reason: localstack-crash
+  note: PublishBatch with an entry that has no Message; LocalStack answers 500 InternalError (object of type NoneType has no len())
+- id: sns/sms/attributes#4
+  op: SetSMSAttributes
+  a: ok 0d72ef44739e
+  b: InternalError fed2accb49ef
+  reason: localstack-crash
+  note: SetSMSAttributes with no attributes; LocalStack answers 500 InternalError (NoneType object has no attribute items)
+- id: sns/sms/opt-out#6
+  op: OptInPhoneNumber
+  a: InvalidParameter 531910578071
+  b: InternalError a8e0b40bed69
+  reason: localstack-crash
+  note: OptInPhoneNumber with no PhoneNumber; LocalStack answers 500 InternalError (expected string or bytes-like object, got NoneType)
+- id: sns/sub/list#8
+  op: ListSubscriptions
+  a: ok 4d3823b61b56
+  b: ok 455f6789088d
+  reason: aws-documented
+  document: >-
+    Amazon SNS API Reference, DeleteTopic: "Deletes a topic and all its subscriptions."
+  note: LocalStack provider.py delete_topic removes the topic and its tags only, so ListSubscriptions still lists its three subscriptions
+- id: sns/sub/protocols#19
+  op: ConfirmSubscription
+  a: InvalidParameter 3f3211d94b7b
+  b: InvalidParameter bd06192def62
+  reason: aws-documented
+  document: >-
+    tests/aws/services/sns/test_sns.py::TestSNSSubscriptionCrud::test_sns_confirm_subscription_wrong_token,
+    aws.validated: a token that is not a confirmation token answers InvalidParameter "Invalid token"
+  note: >-
+    LocalStack answers "Invalid parameter: Token" for a token that is not hex
+- id: sns/platform/applications#8
+  op: CreatePlatformApplication
+  a: InvalidParameter b91f1aa76616
+  b: InvalidParameter 32a14a73b5c8
+  reason: localstack-defect
+  note: >-
+    LocalStack provider.py _validate_platform_application_name formats the missing Name as Python's None
+    ("Invalid parameter: None Reason: cannot be empty"); gostack writes the empty name it would for Name ""
