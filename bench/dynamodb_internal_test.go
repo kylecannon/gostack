@@ -48,7 +48,7 @@ func Test_dynamodb_workloads_run_against_DynamoDB(t *testing.T) {
 
 			for _, op := range wl.Ops() {
 				stats := run.Ops[op]
-				assert.Positive(t, stats.Count, "%s timed no %s", cell.id(), op)
+				assertTimed(t, run, cell, stats, op)
 				assert.Zero(t, stats.Errors, "%s: %s failed", cell.id(), op)
 			}
 		})

@@ -294,21 +294,37 @@ func pairCells(rep report, service string) []pairedCell {
 	return pairs
 }
 
-// pctPick picks the p50 or the p99 of an operation.
-type pctPick func(opSpread) spread
+// minP99Samples is the timings every run of an operation needs for its p99 to be
+// one: with fewer, the nearest-rank p99 is the run's maximum, often the cold first
+// request of a fresh container.
+const minP99Samples = 100
 
-func p50Of(o opSpread) spread { return o.P50us }
-func p99Of(o opSpread) spread { return o.P99us }
+// p99Reliable reports whether every run had minP99Samples timings. A result
+// written before opSpread.MinCount has none, so its p99 reads as a maximum.
+func (o opSpread) p99Reliable() bool { return o.MinCount >= minP99Samples }
+
+// pctPick picks the p50 or the p99 of an operation, and says whether the
+// percentile is one a comparison may count.
+type pctPick struct {
+	of    func(opSpread) spread
+	valid func(opSpread) bool
+}
+
+var (
+	p50Of = pctPick{of: func(o opSpread) spread { return o.P50us }, valid: func(opSpread) bool { return true }}
+	p99Of = pctPick{of: func(o opSpread) spread { return o.P99us }, valid: opSpread.p99Reliable}
+)
 
 // percentileRatio is gostack's percentile of an operation over LocalStack's. It
 // reports false unless both targets timed the operation and both medians are
-// positive.
+// positive, and, for a p99, both sides had minP99Samples in every run.
 func percentileRatio(pick pctPick, got, want opSpread) (float64, bool) {
-	if got.Count == 0 || want.Count == 0 || !(pick(got).Median > 0 && pick(want).Median > 0) {
+	if got.Count == 0 || want.Count == 0 || !pick.valid(got) || !pick.valid(want) ||
+		!(pick.of(got).Median > 0 && pick.of(want).Median > 0) {
 		return 0, false
 	}
 
-	return pick(got).Median / pick(want).Median, true
+	return pick.of(got).Median / pick.of(want).Median, true
 }
 
 // opRatio is gostack's percentile of one operation of one cell over LocalStack's.
@@ -440,10 +456,10 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 		"way from the p99 latencies. gostack is the " +
 		"full image; the slim image is in the full reports. Latency is the median over the runs of a cell, in " +
 		"milliseconds. A comparison is one operation of one cell with persistence off and no memory limit, timed " +
-		"on both targets.\n\n")
+		"on both targets. The Method column says how the cells of a result were timed.\n\n")
 
 	if len(d.used) > 0 {
-		b.WriteString("| Result | Commit | Host | Profile | Services |\n|---|---|---|---|---|\n")
+		b.WriteString("| Result | Commit | Host | Profile | Method | Services |\n|---|---|---|---|---|---|\n")
 
 		for _, r := range d.used {
 			var services []string
@@ -459,8 +475,8 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 				state = "dirty tree"
 			}
 
-			fmt.Fprintf(b, "| [`%s`](%s) | `%s` | %s | %s, %s | %s |\n", r.name, resultLink(linkDir, r.name), r.rep.Commit,
-				r.rep.Host.Fingerprint, r.rep.Profile, state, strings.Join(services, ", "))
+			fmt.Fprintf(b, "| [`%s`](%s) | `%s` | %s | %s, %s | %s | %s |\n", r.name, resultLink(linkDir, r.name),
+				r.rep.Commit, r.rep.Host.Fingerprint, r.rep.Profile, state, r.rep.method(), strings.Join(services, ", "))
 		}
 
 		b.WriteString("\n")
@@ -486,8 +502,11 @@ func (d pageData) summary(b *strings.Builder) {
 	b.WriteString("A reduction column is the median of the reductions of the comparisons counted beside it, " +
 		"then the comparison with the largest reduction and the one with the smallest (Best and Worst). The " +
 		"p50 columns use the p50 latencies and the p99 columns the p99 latencies; a comparison where either " +
-		"target has no positive p50 (or p99) is not counted in those columns. Peak RSS is the highest peak of any " +
-		"compared cell.\n\n")
+		"target has no positive p50 (or p99), or has a run with fewer than 100 timings of the operation for its p99, is " +
+		"not counted in those columns. A p99 over fewer than 100 timings in some run is that run's maximum and reads " +
+		"`max <value>`; a side whose every run had 100 prints its p99 plain even when the other side's reads " +
+		"`max`, and the reduction of that comparison is n/a. A result that kept no timing counts shows every p99 as " +
+		"`max`, and its Method says so. Peak RSS is the highest peak of any compared cell.\n\n")
 	b.WriteString("| Service | Result | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | " +
 		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | " +
 		"Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |\n")
@@ -708,7 +727,7 @@ func opRow(b *strings.Builder, op string, p pairedCell) {
 	}
 
 	fmt.Fprintf(b, "| %s | %d | %s | %s | %s | %s | %s | %s |\n", op, p.gostack.Spec.Concurrency,
-		latency(got, got.P50us), latency(got, got.P99us), latency(want, want.P50us), latency(want, want.P99us),
+		latency(got, got.P50us), p99Latency(got), latency(want, want.P50us), p99Latency(want),
 		reductionOf(p50Of, got, want), reductionOf(p99Of, got, want))
 }
 
@@ -721,6 +740,17 @@ func reductionOf(pick pctPick, got, want opSpread) string {
 	}
 
 	return reductionText(ratio)
+}
+
+// p99Latency is the p99 of an operation, or "max <value>" when a run had fewer
+// than minP99Samples timings and the figure is the run's maximum.
+func p99Latency(o opSpread) string {
+	text := latency(o, o.P99us)
+	if o.Count == 0 || o.p99Reliable() {
+		return text
+	}
+
+	return "max " + text
 }
 
 // latency is a latency of an operation in milliseconds, or n/a when the
@@ -810,4 +840,20 @@ func (d pageData) agentic(b *strings.Builder) {
 	b.WriteString("| Service | Target | Cycles | c | Total time | Cycle p50 / p99 | Errors | RSS before | Peak RSS |\n")
 	b.WriteString("|---|---|---:|---:|---:|---:|---:|---:|---:|\n")
 	b.WriteString(strings.Join(rows, "\n") + "\n\n")
+}
+
+// method says how the cells of a report were timed, from what the result
+// recorded. A result with c1_min_ops was measured with each worker's first cycle
+// left out of the timings (unless no later cycle completed) and a c=1 cell run
+// until its slowest operation had that many timings or c1_max_seconds passed.
+// An older one timed every cycle, ran each cell for cell_seconds, and kept no
+// timing counts, so each of its p99s is a run's maximum.
+func (r report) method() string {
+	if s := r.Settings; s.C1MinOps > 0 {
+		return fmt.Sprintf("first cycle untimed; c=1 to %d timings or %.0f s, the rest %.0f s",
+			s.C1MinOps, s.C1MaxSeconds, s.CellSeconds)
+	}
+
+	return fmt.Sprintf("first cycle timed; every cell %.0f s; no timing counts, so every p99 is a run's maximum",
+		r.Settings.CellSeconds)
 }

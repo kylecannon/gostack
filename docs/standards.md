@@ -638,6 +638,23 @@ LocalStack image. Measured:
 - p50 and p99 per operation for each cell of the feature matrix;
 - image size.
 
+A cell is 3 runs of 2 s, each in a container of its own. A worker's first cycle
+runs but is not timed, unless the worker completed no other (then it keeps its
+timings, and a worker's untimed operations still count in `ops_per_sec`). A concurrency 1 cell runs until its slowest timed
+operation has 1,000 timings or 15 s have passed, and the result keeps how long
+each run lasted (`seconds`). The load generator runs with `GOGC=off` through
+`debug.SetGCPercent(-1)` and a 1 GiB soft memory limit, over four times its
+live heap at concurrency 64 with 1 MiB bodies (SQS, the heaviest, peaked at
+126 to 227 MiB over json and 95 to 137 MiB over query, single sends, in the
+unit test against a stub that keeps nothing), so its own
+collections do not add to the tail. That test fails when the live heap reaches
+half the limit. A p99 is a figure only
+over 100 or more timings in every run of an operation (`min_count`); under
+that it is the run's maximum, and `docs/benchmarks.md` writes `max <value>`
+for that side. A side whose every run had 100 prints its p99 plain, but the
+p99 reduction is empty and out of the summary unless both sides had 100. A result
+written before `min_count` has no counts, so its p99s read as maximums.
+
 An "agentic" workload runs many short create, use and delete cycles across
 every implemented service. Results are committed to
 `bench/results/<date>-<sha>.json` as human records. `go run ./bench compare`

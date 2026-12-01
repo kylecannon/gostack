@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -56,12 +57,19 @@ type usage struct {
 // timed, by name, and the whole cycles it completed. Counters are the workload's
 // own tallies, such as receives that came back empty.
 type runResult struct {
-	Seconds      float64            `json:"seconds"`
-	Cycles       int                `json:"cycles"`
+	Seconds float64 `json:"seconds"`
+	Cycles  int     `json:"cycles"`
+	// Untimed is the operations of each worker's first cycle, which ran and whose
+	// timings were dropped; opsPerSec counts them, the window they ran in being
+	// part of Seconds.
+	Untimed      int                `json:"untimed,omitempty"`
 	CyclesPerSec float64            `json:"cycles_per_sec"`
 	Counters     map[string]int     `json:"counters,omitempty"`
 	Ops          map[string]opStats `json:"ops"`
 	Usage        usage              `json:"usage,omitzero"`
+	// rep is the repetition this run was of the cell, from 1, which the runner
+	// sets; 0 when nothing set it.
+	rep int
 	// ItemsFilled is the items the server had acknowledged when a workload that
 	// fills its target first stopped filling: all of them in a run that completed,
 	// and how far it got in one that failed.
@@ -177,6 +185,9 @@ func parseCell(args []string) (cellRequest, error) {
 	flags.StringVar(&spec.Workload, "workload", spec.Workload, "the service's workload")
 	flags.IntVar(&spec.Payload, "payload", payloadSmall, "body bytes")
 	flags.IntVar(&spec.Concurrency, "concurrency", 1, "concurrent workers")
+	flags.IntVar(&req.minOps, "min-ops", 0,
+		"end a one-worker cell when its slowest timed operation has this many timings (0: run the duration)")
+	flags.DurationVar(&req.maxDuration, "max-duration", c1MaxDuration, "with -min-ops, the longest a one-worker cell runs")
 	flags.Var(&options, "opt", "an axis of the workload, key=value; repeat for each (sqs: queue, shape, proto)")
 
 	err := flags.Parse(args)
@@ -194,6 +205,9 @@ type cellRequest struct {
 	cell     cellSpec
 	endpoint string
 	duration time.Duration
+	// minOps and maxDuration end a one-worker cell by its timed operations (loadLimit).
+	minOps      int
+	maxDuration time.Duration
 }
 
 func cellCommand(ctx context.Context, args []string) (runResult, error) {
@@ -205,6 +219,13 @@ func cellCommand(ctx context.Context, args []string) (runResult, error) {
 	wl, err := findWorkload(req.cell.Service, req.cell.Workload)
 	if err != nil {
 		return runResult{}, err
+	}
+
+	restoreGC := limitLoadgenGC()
+	defer restoreGC()
+
+	if req.minOps > 0 {
+		ctx = withLoadLimit(ctx, loadLimit{minOps: req.minOps, maxDuration: req.maxDuration})
 	}
 
 	res, err := wl.Run(ctx, client{endpoint: req.endpoint}, req.cell, req.duration)
@@ -328,4 +349,132 @@ func percentile(sorted []time.Duration, pct int) time.Duration {
 	rank := int(math.Ceil(float64(pct) / percentScale * float64(len(sorted))))
 
 	return sorted[min(max(rank, 1), len(sorted))-1]
+}
+
+const (
+	// c1MinOps and c1MaxDuration end a one-worker cell: it runs until its slowest
+	// timed operation has c1MinOps timings or c1MaxDuration has passed, whichever
+	// comes first. A p99 over fewer than 100 timings is the run's maximum, and one
+	// second is too short to reach 1,000 for a slow operation.
+	c1MinOps      = 1000
+	c1MaxDuration = 15 * time.Second
+
+	// loadgenMemoryLimit is the soft memory limit of a cell's load generator, which
+	// runs with the collector off (limitLoadgenGC) so its own pauses stay out of the
+	// timings of the target. With the collector off the heap grows to the limit
+	// before a collection runs, so the limit has to sit well above what stays
+	// live, or the collector runs again and again at the limit. The heaviest cell is
+	// SQS at c=64 with 1 MiB bodies: each worker holds a body in a request and a
+	// reply, and the load generator's live heap peaked at 126 to 227 MiB over ten
+	// json runs of Test_loadgen_heap_fits_the_memory_limit_for_sqs against a stub
+	// that keeps nothing, with and without -race, and at 95 to 137 MiB over six
+	// query runs. The stub answers at once, so long polls do not overlap there.
+	// S3 at the same size peaked under 20 MiB. The limit of 1 GiB is over four times the highest of those, and the
+	// tests fail when a live heap reaches half of it.
+	loadgenMemoryLimit = 1 << 30
+)
+
+// limitLoadgenGC turns the collector off and holds the heap at loadgenMemoryLimit.
+// It returns a function that puts back what it changed.
+func limitLoadgenGC() (restore func()) {
+	percent := debug.SetGCPercent(-1)
+	limit := debug.SetMemoryLimit(loadgenMemoryLimit)
+
+	return func() {
+		debug.SetGCPercent(percent)
+		debug.SetMemoryLimit(limit)
+	}
+}
+
+// loadLimit ends a one-worker cell by the operations it has timed.
+type loadLimit struct {
+	minOps      int
+	maxDuration time.Duration
+}
+
+type loadLimitKey struct{}
+
+// withLoadLimit carries a loadLimit to the loop that runs the cell.
+func withLoadLimit(ctx context.Context, l loadLimit) context.Context {
+	return context.WithValue(ctx, loadLimitKey{}, l)
+}
+
+// runWindow is how long a run of workers lasts, and the operations of the slowest
+// timed one at which it ends early (0: it never does). Only a one-worker run with
+// a loadLimit ends by operations; every other run lasts the duration.
+func runWindow(ctx context.Context, duration time.Duration, workers int) (time.Duration, int) {
+	l, ok := ctx.Value(loadLimitKey{}).(loadLimit)
+	if !ok || workers != 1 {
+		return duration, 0
+	}
+
+	return l.maxDuration, l.minOps
+}
+
+// enoughOps reports whether the slowest timed operation, the one with the highest
+// mean, has at least minOps timings. minOps of 0 is never enough.
+func enoughOps(timings map[string][]time.Duration, minOps int) bool {
+	if minOps <= 0 {
+		return false
+	}
+
+	// The slowest operation has no more timings than the largest set: until one
+	// has minOps, none is enough, and the means need not be summed.
+	most := 0
+	for _, t := range timings {
+		most = max(most, len(t))
+	}
+
+	if most < minOps {
+		return false
+	}
+
+	var (
+		slowest   []time.Duration
+		slowestMu time.Duration
+	)
+
+	for _, t := range timings {
+		if len(t) == 0 {
+			continue
+		}
+
+		var sum time.Duration
+		for _, d := range t {
+			sum += d
+		}
+
+		if mean := sum / time.Duration(len(t)); mean > slowestMu {
+			slowest, slowestMu = t, mean
+		}
+	}
+
+	return len(slowest) >= minOps
+}
+
+// warmupSettled is a worker's timings once its loop has ended. The timings of
+// its first cycle, warm, were set aside when the cycle ended: they hold a cold
+// connection and the first request of a fresh container, so they are dropped
+// and counted in untimed when the worker completed a cycle after it (later >
+// 0). A worker that completed none keeps them, because without them its
+// operations may have no timing at all. A worker whose loop never ran has no
+// warm timings (warm nil) and keeps what it has.
+func warmupSettled(later int, warm, timings map[string][]time.Duration, untimed int) (map[string][]time.Duration, int) {
+	if warm == nil {
+		return timings, untimed
+	}
+
+	if later > 0 {
+		for _, t := range warm {
+			untimed += len(t)
+		}
+
+		return timings, untimed
+	}
+
+	for op, t := range timings {
+		warm[op] = append(warm[op], t...)
+	}
+
+	return warm, untimed
 }
