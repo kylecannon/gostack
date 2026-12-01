@@ -79,6 +79,12 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # The OCI labels (source, revision, version, created) each image carries.
+      - id: labels
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+
       # Pull request: build into the local image store, publish nothing.
       - name: build (not published)
         if: env.PUBLISH != 'true'
@@ -90,6 +96,7 @@ jobs:
           load: true
           push: false
           tags: gostack-check:${{ matrix.variant }}-${{ matrix.arch }}
+          labels: ${{ steps.labels.outputs.labels }}
           build-args: |
             GOTOOLCHAIN=${{ steps.pin.outputs.toolchain }}
             VERSION=${{ steps.version.outputs.version }}
@@ -125,6 +132,7 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          labels: ${{ steps.labels.outputs.labels }}
           build-args: |
             GOTOOLCHAIN=${{ steps.pin.outputs.toolchain }}
             VERSION=${{ steps.version.outputs.version }}
