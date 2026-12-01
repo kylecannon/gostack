@@ -52,13 +52,13 @@ LOCALSTACK_IMAGE ?= gostack-parity-localstack:8b9a79f
 #                                        docs/standards.md, "Gates", says when it fails. The gostack image
 #                                        is IMAGE, built first from this tree by make image, unless
 #                                        GOSTACK_IMAGE is given; never the published one. SERVICES
-#                                        defaults to dynamodb. Neither image is
+#                                        defaults to every service parity/diff registers. Neither image is
 #                                        pulled. The report goes to PARITY_DIFF_OUT. PARITY_DIFF_ARGS passes
 #                                        flags, e.g. "-case gen/update -seed 42" to replay one generated case.
 PARITY_DIFF_OUT ?= bin/parity-diff
 PARITY_DIFF_ARGS ?=
 PARITY_DIFF_IMAGE = $(if $(filter file,$(origin GOSTACK_IMAGE)),$(IMAGE),$(GOSTACK_IMAGE))
-PARITY_DIFF_SERVICES = $(if $(filter file,$(origin SERVICES)),dynamodb,$(SERVICES))
+PARITY_DIFF_SERVICES = $(if $(filter file,$(origin SERVICES)),,$(SERVICES))
 export SERVICES GOSTACK_IMAGE
 
 
@@ -265,7 +265,7 @@ parity:
 	$(if $(filter true,$(CI)),,$(FEATURES_REFRESH))
 
 parity-diff: $(if $(filter file,$(origin GOSTACK_IMAGE)),image)
-	go run ./parity/diff -services $(PARITY_DIFF_SERVICES) -a-image $(PARITY_DIFF_IMAGE) \
+	go run ./parity/diff $(if $(PARITY_DIFF_SERVICES),-services $(PARITY_DIFF_SERVICES)) -a-image $(PARITY_DIFF_IMAGE) \
 		-b-image $(LOCALSTACK_IMAGE) -out $(PARITY_DIFF_OUT) $(PARITY_DIFF_ARGS)
 
 parity-baseline:
