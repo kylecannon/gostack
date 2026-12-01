@@ -89,7 +89,7 @@ func Test_page_lists_a_service_with_no_result_as_not_measured(t *testing.T) {
 	page := renderResults(t, dir)
 
 	assert.Contains(t, page, "| s3 | 2026-11-18 | 25.0% (6) |")
-	assert.Contains(t, page, "| sqs | not measured yet | n/a |")
+	assert.Contains(t, page, "| sqs | not measured yet |"+strings.Repeat(" n/a |", 9)+"\n")
 	assert.Contains(t, page, "| dynamodb | not measured yet | n/a |")
 	assert.NotContains(t, page, "## sqs", "a service with no result has no section")
 	assert.Contains(t, page, "## s3\n")
@@ -108,6 +108,8 @@ func Test_page_headline_is_the_median_of_the_p50_reductions_with_the_cells_at_ea
 	page := renderResults(t, dir)
 
 	assert.Contains(t, page, "| s3 | 2026-11-18 | 25.0% (6) | 50.0% `s3/objects/persist=off/payload=64KiB/c=1` put | "+
+		"0.0% `s3/objects/persist=off/payload=64KiB/c=64` get | 25.0% (6) | "+
+		"50.0% `s3/objects/persist=off/payload=64KiB/c=1` put | "+
 		"0.0% `s3/objects/persist=off/payload=64KiB/c=64` get | 50.0 MiB")
 	assert.Contains(t, page, "| 50.0 MiB / 250.0 MiB | 0.20 s / 2.00 s | 5.0 MiB / 90.0 MiB |",
 		"peak RSS, startup and idle RSS of both targets, from the compared cells only")
@@ -119,8 +121,49 @@ func Test_page_headline_is_the_median_of_the_p50_reductions_with_the_cells_at_ea
 	assert.NotContains(t, page, "mem=1g")
 	assert.Contains(t, page, "- gostack `s3/objects/persist=on/payload=64KiB/c=1`: put p50 1000.00 ms against 2.00")
 
-	assert.Contains(t, page, "| put | 16 | 1.00 | 4.00 | 2.00 | 8.00 | 50.0% |")
-	assert.Contains(t, page, "| get | 64 | 0.10 | 0.40 | 0.10 | 0.40 | 0.0% |")
+	assert.Contains(t, page, "| put | 16 | 1.00 | 4.00 | 2.00 | 8.00 | 50.0% | 50.0% |")
+	assert.Contains(t, page, "| get | 64 | 0.10 | 0.40 | 0.10 | 0.40 | 0.0% | 0.0% |")
+}
+
+func Test_page_p99_reduction_has_its_own_cell_and_summary_median(t *testing.T) {
+	rep := s3PageReport("2026-11-18", "10:00:00Z", "aaa1111", 1000, 2000)
+
+	// gostack's put p99 is slower than LocalStack's (24000 against 8000 us,
+	// -200.0%) at c=1, and the get p99 is missing on LocalStack at c=64.
+	for i, c := range rep.Targets[0].Cells {
+		if c.Spec.Concurrency == levelLow {
+			op := c.Ops[opPutObject]
+			op.P99us = around(24000)
+			rep.Targets[0].Cells[i].Ops[opPutObject] = op
+		}
+	}
+
+	for i, c := range rep.Targets[1].Cells {
+		if c.Spec.Concurrency == levelHigh {
+			op := c.Ops[opGetObject]
+			op.P99us = spread{}
+			rep.Targets[1].Cells[i].Ops[opGetObject] = op
+		}
+	}
+
+	dir := t.TempDir()
+	writeResult(t, dir, rep)
+
+	page := renderResults(t, dir)
+
+	// Per-cell: slower p99 is negative, a missing p99 is the no-value mark.
+	assert.Contains(t, page, "| put | 1 | 1.00 | 24.00 | 2.00 | 8.00 | 50.0% | -200.0% |")
+	assert.Contains(t, page, "| get | 64 | 0.10 | 0.40 | 0.10 | 0.00 | 0.0% | n/a |")
+
+	// Summary: five p99 ratios (0.5, 0.5, 1, 1, 3) with the median 1, so 0.0%;
+	// the p50 median stays 25.0% over its six, and each Best and Worst comes from
+	// its own percentile.
+	assert.Contains(t, page, "| s3 | 2026-11-18 | 25.0% (6) | 50.0% `s3/objects/persist=off/payload=64KiB/c=1` put | "+
+		"0.0% `s3/objects/persist=off/payload=64KiB/c=64` get | 0.0% (5) | "+
+		"50.0% `s3/objects/persist=off/payload=64KiB/c=16` put | -200.0% `s3/objects/persist=off/payload=64KiB/c=1` put | ")
+	assert.Contains(t, page, "| p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | "+
+		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) |")
+	assert.Contains(t, page, "| p50 reduction | p99 reduction |\n")
 }
 
 func Test_page_without_localstack_shows_gostack_alone(t *testing.T) {
@@ -131,8 +174,8 @@ func Test_page_without_localstack_shows_gostack_alone(t *testing.T) {
 
 	page := renderResults(t, dir)
 
-	assert.Contains(t, page, "| s3 | 2026-11-18 | n/a | n/a | n/a | 50.0 MiB / n/a |")
-	assert.Contains(t, page, "| put | 16 | 1.00 | 4.00 | n/a | n/a | n/a |")
+	assert.Contains(t, page, "| s3 | 2026-11-18 | n/a | n/a | n/a | n/a | n/a | n/a | 50.0 MiB / n/a |")
+	assert.Contains(t, page, "| put | 16 | 1.00 | 4.00 | n/a | n/a | n/a | n/a |\n")
 	assert.NotContains(t, page, "| s3 | localstack |", "a target with no agentic result has no row")
 }
 
