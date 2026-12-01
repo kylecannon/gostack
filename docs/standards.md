@@ -283,8 +283,8 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   throughput limits are tiered the same way (Benchmarks, "Gate tiers").
 - **Slower than LocalStack** is not a CI gate. A runner does not run LocalStack
   next to gostack, and a comparison of numbers taken on two hosts measures the
-  hosts. The p50 reduction is shown in `docs/benchmarks.md`, from a run that measured both
-  images on one host; no job fails on it.
+  hosts. The p50 and p99 reductions are shown in `docs/benchmarks.md`, from a run that
+  measured both images on one host; no job fails on them.
 - **Fuzz** (`fuzz.yml`, nightly and by hand) runs `make fuzz FUZZTIME=60s`, which
   runs every `Fuzz*` function for 60s. A crash uploads the new
   `testdata/fuzz` entries and the log as the `fuzz-crashes` artifact.
