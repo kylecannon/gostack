@@ -12,7 +12,7 @@ Runs LocalStack's own pytest suite against a gostack container and keeps a per-t
   - `parity/pytest_gostack.py` (the config bridge);
   - `parity/ledger.py` (merge, check, prune, uncommitted);
   - `parity/features.py`;
-  - `parity/diff/main.go`, `corpus.go`, `normalize.go`, `known.go`.
+  - `parity/diff/main.go`, `service.go`, `corpus.go`, `normalize.go`, `known.go`.
 - How it works:
   - `run.sh` runs the runner image (`parity/runner/Dockerfile`) with `--network container:<target>`, so the suite's fixed `localhost:4566` reaches the target.
   - With `GOSTACK_PARITY_BRIDGE=1`, the plugin posts each monkeypatched LocalStack config change to the target's `/_localstack/config`.
@@ -22,9 +22,9 @@ Runs LocalStack's own pytest suite against a gostack container and keeps a per-t
     - reviewed demotions: `parity/demotions.yaml`.
   - `make parity-check` runs the Python unit tests, then `ledger.py check`. It fails when a test that passed at the base now fails and is not a reviewed demotion.
   - `features.py` writes `docs/features.md` from the ledger, `features-services.json` and facts written by `Test_featureFacts` in `cmd/gostack`.
-  - `make parity-diff` runs `go run ./parity/diff` with `PARITY_DIFF_SERVICES` (default `dynamodb`) against the gostack image and the LocalStack image.
-    - Corpora are mapped in `corpus.go`: `dynamodb*.go` and `sns*.go`.
-    - Normalize rules live in `normalize.go`, each with its reason. XML bodies decode in `xml.go`.
+  - `make parity-diff` runs `go run ./parity/diff` with `PARITY_DIFF_SERVICES` (default: every registered service) against the gostack image and the LocalStack image.
+    - Each service registers itself from `<svc>.go` (`register` in `service.go`): corpus, rules, client, warm-up and in-process server. Hand-written cases live in `<svc>-cases*.go`, DynamoDB's generated ones in `dynamodb-gen*.go`; today `dynamodb`, `sns` and `kms`.
+    - Normalize rules live in each service's `<svc>Rules`, each with its reason; the engine is `normalize.go`. XML bodies decode in `xml.go`.
     - Known differences live in `known/<svc>.yaml`. A difference without an allowed reason is a gostack bug to fix, not to list.
 - Touches: Docker; the `../localstack` checkout pinned at 8b9a79f; `docs/parity.md` and `docs/features.md`; the server card (registered services).
 - Watch out:
