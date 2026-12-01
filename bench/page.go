@@ -415,7 +415,8 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 		"measured the service. They are single-host runs, on a developer machine or a CI runner, not a lab "+
 		"measurement: another host gives other numbers, and results taken on different hosts are not comparable "+
 		"with each other.\n\n", linkDir)
-	b.WriteString("A ratio is gostack's figure over LocalStack's, so below 1.000x gostack is faster. gostack is the " +
+	b.WriteString("A reduction is how much lower gostack's p50 latency is than LocalStack's, as a percentage of " +
+		"LocalStack's; a negative reduction means gostack is slower. gostack is the " +
 		"full image; the slim image is in the full reports. Latency is the median over the runs of a cell, in " +
 		"milliseconds. A comparison is one operation of one cell with persistence off and no memory limit, timed " +
 		"on both targets.\n\n")
@@ -461,10 +462,11 @@ func resultLink(linkDir, name string) string { return linkDir + "/" + name + ".m
 // summary writes a row for each service the bench has a workload for.
 func (d pageData) summary(b *strings.Builder) {
 	b.WriteString("## Summary\n\n")
-	b.WriteString("The ratio column is the median of the p50 ratios of the comparisons counted beside it, then the " +
-		"comparison with the lowest ratio and the one with the highest. Peak RSS is the highest peak of any " +
+	b.WriteString("The reduction column is the median of the p50 reductions of the comparisons counted beside it, " +
+		"then the " +
+		"comparison with the largest reduction and the one with the smallest. Peak RSS is the highest peak of any " +
 		"compared cell.\n\n")
-	b.WriteString("| Service | Result | p50 ratio, median (comparisons) | Best | Worst | " +
+	b.WriteString("| Service | Result | p50 reduction, median (comparisons) | Best | Worst | " +
 		"Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |\n")
 	b.WriteString("|---|---|---:|---|---|---:|---:|---:|\n")
 
@@ -481,8 +483,8 @@ func (d pageData) summary(b *strings.Builder) {
 		typical, best, worst := noValue, noValue, noValue
 
 		if sum, found := summarizeRatios(pairs); found {
-			typical = fmt.Sprintf("%s (%d)", ratioText(sum.median), sum.count)
-			best, worst = ratioCell(sum.best), ratioCell(sum.worst)
+			typical = fmt.Sprintf("%s (%d)", reductionText(sum.median), sum.count)
+			best, worst = reductionCell(sum.best), reductionCell(sum.worst)
 		}
 
 		gostack, reference := peakRSS(pairs)
@@ -503,10 +505,24 @@ const (
 	summaryLeadColumns = 2
 )
 
-func ratioText(ratio float64) string { return fmt.Sprintf("%.3fx", ratio) }
+// reductionText is the p50 ratio of gostack over LocalStack as the percentage
+// by which gostack is faster, to one decimal. A negative value means gostack is
+// slower; it is written with an ASCII hyphen-minus, and never as -0.0%. A
+// nonzero p50 never reads as 100.0%: it is >99.9%.
+func reductionText(ratio float64) string {
+	text := fmt.Sprintf("%.1f%%", (1-ratio)*percentScale)
+	switch {
+	case text == "-0.0%":
+		return "0.0%"
+	case text == "100.0%" && ratio > 0:
+		// Rounding must not read as zero latency.
+		return ">99.9%"
+	}
+	return text
+}
 
-func ratioCell(r opRatio) string {
-	return fmt.Sprintf("%s `%s` %s", ratioText(r.ratio), r.cell, r.op)
+func reductionCell(r opRatio) string {
+	return fmt.Sprintf("%s `%s` %s", reductionText(r.ratio), r.cell, r.op)
 }
 
 func startupText(t targetResult) string { return seconds(t.Startup.MS.Median) }
@@ -624,7 +640,7 @@ func workloadTable(b *strings.Builder, group []pairedCell) {
 		own[i] = p.gostack
 	}
 
-	b.WriteString("| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | Ratio |\n")
+	b.WriteString("| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | p50 reduction |\n")
 	b.WriteString("|---|---:|---:|---:|---:|---:|---:|\n")
 
 	for _, op := range orderedOps(spec.Service, spec.Workload, own) {
@@ -662,7 +678,7 @@ func opRow(b *strings.Builder, op string, p pairedCell) {
 
 	ratio := noValue
 	if want.Count > 0 && want.P50us.Median > 0 && got.P50us.Median > 0 {
-		ratio = ratioText(got.P50us.Median / want.P50us.Median)
+		ratio = reductionText(got.P50us.Median / want.P50us.Median)
 	}
 
 	fmt.Fprintf(b, "| %s | %d | %s | %s | %s | %s | %s |\n", op, p.gostack.Spec.Concurrency,

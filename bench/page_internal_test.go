@@ -21,6 +21,8 @@ const (
 	nameOlder   = "2026-11-17-bbb2222"
 	nameSameDay = "2026-11-18-ccc3333"
 	nameNewest  = "2026-11-18-aaa1111"
+
+	zeroReduction = "0.0%"
 )
 
 // s3PageReport is a schema 3 result of the S3 objects workload: gostack's put at
@@ -86,7 +88,7 @@ func Test_page_lists_a_service_with_no_result_as_not_measured(t *testing.T) {
 
 	page := renderResults(t, dir)
 
-	assert.Contains(t, page, "| s3 | 2026-11-18 | 0.750x (6) |")
+	assert.Contains(t, page, "| s3 | 2026-11-18 | 25.0% (6) |")
 	assert.Contains(t, page, "| sqs | not measured yet | n/a |")
 	assert.Contains(t, page, "| dynamodb | not measured yet | n/a |")
 	assert.NotContains(t, page, "## sqs", "a service with no result has no section")
@@ -105,20 +107,20 @@ func Test_page_headline_is_the_median_of_the_p50_ratios_with_the_cells_at_each_e
 
 	page := renderResults(t, dir)
 
-	assert.Contains(t, page, "| s3 | 2026-11-18 | 0.750x (6) | 0.500x `s3/objects/persist=off/payload=64KiB/c=1` put | "+
-		"1.000x `s3/objects/persist=off/payload=64KiB/c=64` get | 50.0 MiB")
+	assert.Contains(t, page, "| s3 | 2026-11-18 | 25.0% (6) | 50.0% `s3/objects/persist=off/payload=64KiB/c=1` put | "+
+		"0.0% `s3/objects/persist=off/payload=64KiB/c=64` get | 50.0 MiB")
 	assert.Contains(t, page, "| 50.0 MiB / 250.0 MiB | 0.20 s / 2.00 s | 5.0 MiB / 90.0 MiB |",
 		"peak RSS, startup and idle RSS of both targets, from the compared cells only")
 
 	// The persistence-on cell and the limited cell are in no comparison: they
-	// would put 500x in the worst column and make eight ratios. The flags still
+	// would put -49900.0% in the worst column and make eight ratios. The flags still
 	// hold the persistence-on cell against LocalStack's cell without it.
-	assert.NotContains(t, page, "500.000x")
+	assert.NotContains(t, page, "-49900.0%")
 	assert.NotContains(t, page, "mem=1g")
 	assert.Contains(t, page, "- gostack `s3/objects/persist=on/payload=64KiB/c=1`: put p50 1000.00 ms against 2.00")
 
-	assert.Contains(t, page, "| put | 16 | 1.00 | 4.00 | 2.00 | 8.00 | 0.500x |")
-	assert.Contains(t, page, "| get | 64 | 0.10 | 0.40 | 0.10 | 0.40 | 1.000x |")
+	assert.Contains(t, page, "| put | 16 | 1.00 | 4.00 | 2.00 | 8.00 | 50.0% |")
+	assert.Contains(t, page, "| get | 64 | 0.10 | 0.40 | 0.10 | 0.40 | 0.0% |")
 }
 
 func Test_page_without_localstack_shows_gostack_alone(t *testing.T) {
@@ -176,9 +178,9 @@ func Test_page_takes_the_newest_result_of_a_service(t *testing.T) {
 
 	// The ratio of put is 0.5, 0.25 and 0.1 respectively, and get is 1.0.
 	wantRatio := map[string]string{
-		nameOlder:   "0.750x (6)",
-		nameSameDay: "0.625x (6)",
-		nameNewest:  "0.550x (6)",
+		nameOlder:   "25.0% (6)",
+		nameSameDay: "37.5% (6)",
+		nameNewest:  "45.0% (6)",
 	}
 
 	tests := []struct {
@@ -357,5 +359,26 @@ func Test_resultSchema_reads_the_schema_of_each_committed_result(t *testing.T) {
 		schema, err := resultSchema(path)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]int{committedV1: 1, committedV2: 2, committedV3: 3}[path], schema, path)
+	}
+}
+
+func Test_reductionText_is_the_percentage_gostack_is_faster(t *testing.T) {
+	tests := []struct {
+		name  string
+		ratio float64
+		want  string
+	}{
+		{"faster", 0.012, "98.8%"},
+		{"half", 0.559, "44.1%"},
+		{"slower is negative", 3.226, "-222.6%"},
+		{"equal", 1.0, zeroReduction},
+		{"rounds to equal, never negative zero", 1.0004, zeroReduction},
+		{"rounds to a hundred, never zero latency", 0.0004, ">99.9%"},
+		{"just under the rounding edge", 0.0006, "99.9%"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, reductionText(tt.ratio))
+		})
 	}
 }
