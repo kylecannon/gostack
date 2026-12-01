@@ -210,6 +210,16 @@ func ownExpressions(stmt *partiql.Statement, r *render) error {
 		return value.Invalid(msgWhereBoolean)
 	}
 
+	// The image refuses a literal of the WHERE that holds a ? or MISSING
+	// before anything else of the WHERE: a collection's duplicates, a MISSING
+	// compared, a function's name (SQ-248 parity-diff r10).
+	if stmt.Where != nil {
+		err := partiql.CheckLiteral(stmt.Where)
+		if err != nil {
+			return statementError(err)
+		}
+	}
+
 	cond, err := renderCond(stmt.Where, r)
 	if err != nil {
 		return err

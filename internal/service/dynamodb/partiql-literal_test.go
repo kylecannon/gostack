@@ -39,6 +39,12 @@ func Test_partiqlLiteral_order(t *testing.T) {
 	// Before its own action's function check, and a later one's.
 	literal(t, `UPDATE hrt SET m.c = set_delete(q[2], [true, {'l': ?}]) WHERE pk = 'a' AND sk = 'b'`, "1.l")
 	literal(t, `UPDATE hrt SET m = [?] SET q = set_add(m, 'x') WHERE pk = 'a' AND sk = 'b'`, "0")
+	// Before the rest of the WHERE: a later MISSING, a bag's duplicates, a
+	// function's name, and in the order the literal holds them (r10).
+	literal(t, `SELECT m FROM hrt WHERE pk = 'a' AND m = [[<<1, 2>>, ?], MISSING]`, "0.1")
+	literal(t, `SELECT m FROM hrt WHERE pk = 'a' AND m IN ['x', [?, <<0, 0>>]]`, "0")
+	literal(t, `SELECT m FROM hrt WHERE pk = 'a' OR m BETWEEN 1 AND {'l': ?} OR m IN [MISSING, 1]`, "l")
+	literal(t, `SELECT m FROM hrt WHERE begins_ith(m, [<<'a'>>, ?])`, "1")
 
 	// An earlier action's function check comes first.
 	s.fails(t, opStatement, `{"Statement":"UPDATE hrt SET q = set_add(m, ?) SET m = [?] WHERE pk = 'a' AND sk = 'b'",`+
