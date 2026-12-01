@@ -21,6 +21,9 @@ import (
 //     number of runs than the other side;
 //   - an operation that reported errors (opSpread.Errors), or an agentic
 //     workload whose cycles did (agenticRun.Errors);
+//   - a run that completed cycles and timed an operation not at all
+//     (cellResult.Warnings), named in Problems only: compare does not fail on
+//     it, because the run is already out of that operation's spread;
 //   - a measurement of the target that could not be taken (the Problems lines
 //     that do not start with cellProblemPrefix): the image size, startup, idle
 //     memory, an agentic workload that did not run;

@@ -426,3 +426,14 @@ func Test_reductionText_is_the_percentage_gostack_is_faster(t *testing.T) {
 		})
 	}
 }
+
+func Test_method_reads_the_c1_limits_the_result_recorded(t *testing.T) {
+	current := report{Settings: settings{CellSeconds: 2, C1MinOps: 500, C1MaxSeconds: 9}}
+	assert.Equal(t, "first cycle untimed; c=1 to 500 timings or 9 s, the rest 2 s", current.method(),
+		"the limits come from the result, not from the bench that renders it")
+	assert.Contains(t, current.markdown(), "(first cycle untimed; c=1 to 500 timings or 9 s, the rest 2 s)")
+
+	old := report{Settings: settings{CellSeconds: 2}}
+	assert.Equal(t, "first cycle timed; every cell 2 s; no timing counts, so every p99 is a run's maximum",
+		old.method())
+}

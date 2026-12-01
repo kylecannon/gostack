@@ -708,6 +708,7 @@ func (r *runner) header(ctx context.Context) (report, error) {
 			StartupRuns: r.opts.startupRuns, FirstUseRuns: r.opts.firstUseRuns, IdleRuns: r.opts.idleRuns,
 			SettleSeconds: r.opts.settle.Seconds(), IdleSeconds: r.opts.idle.Seconds(),
 			CellSeconds: r.opts.duration.Seconds(), Reps: r.opts.reps,
+			C1MinOps: c1MinOps, C1MaxSeconds: c1MaxDuration.Seconds(),
 			Cycles: r.opts.cycles, CycleConcurrency: r.opts.cycleConcurrency,
 		},
 	}
@@ -1047,6 +1048,7 @@ func (r *runner) cell(ctx context.Context, sides []target, spec cellSpec) []cell
 			return
 		}
 
+		run.rep = rep + 1
 		runs[s] = append(runs[s], run)
 	})
 
@@ -1117,7 +1119,7 @@ func (c cellSpec) containerArgs() []string {
 // timeout is how long the load generator may take to run the cell: its clock,
 // the slack, and the time the workload needs to fill what it loads.
 func (r *runner) timeout(spec cellSpec) time.Duration {
-	timeout := r.opts.duration + loadgenSlack
+	timeout := max(r.opts.duration, spec.runLimit(r.opts.duration)) + loadgenSlack
 
 	wl, err := findWorkload(spec.Service, spec.Workload)
 	if err != nil {
@@ -1148,7 +1150,7 @@ func (r *runner) cellRun(ctx context.Context, t target, spec cellSpec) (runResul
 		args := append([]string{"cell"}, spec.loadgenArgs()...)
 
 		return r.loadgen(ctx, inst.name, r.timeout(spec), &run,
-			append(args, "-duration", r.opts.duration.String())...)
+			append(append(args, "-duration", r.opts.duration.String()), spec.loadLimitArgs()...)...)
 	})
 	run.Usage = used
 
@@ -1395,4 +1397,23 @@ func gitState(ctx context.Context) (string, bool, error) {
 	}
 
 	return strings.TrimSpace(string(sha)), len(strings.TrimSpace(string(status))) > 0, nil
+}
+
+// loadLimitArgs are the flags that end a one-worker cell by the operations it has
+// timed instead of at the run duration.
+func (c cellSpec) loadLimitArgs() []string {
+	if c.Concurrency != levelLow {
+		return nil
+	}
+
+	return []string{"-min-ops", strconv.Itoa(c1MinOps), "-max-duration", c1MaxDuration.String()}
+}
+
+// runLimit is the longest one run of the cell lasts.
+func (c cellSpec) runLimit(duration time.Duration) time.Duration {
+	if c.Concurrency == levelLow {
+		return c1MaxDuration
+	}
+
+	return duration
 }
