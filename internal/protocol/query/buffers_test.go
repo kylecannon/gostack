@@ -45,7 +45,7 @@ func want(bodies ...string) string {
 	return b.String()
 }
 
-// A large buffer that goes back to its pool is taken again by a later
+// A large buffer given back to largeBuffers is taken again by a later
 // response, so no response may carry bytes of an earlier one. Each round
 // writes a batch of large bodies marked Z, then a shorter large response and a
 // small one, which take the buffers it returned, and checks that neither holds
