@@ -596,7 +596,7 @@ func TestDefaultEncryptionIsEchoed(t *testing.T) {
 
 		head := get(s, http.MethodHead, multipartKey, nil)
 		assert.Equal(t, "arn:aws:kms:us-east-1:000000000000:key/k1", head.header.Get(headerSSEKMSKey))
-		assert.NotEmpty(t, get(s, http.MethodHead, multipartKey, map[string]string{"X-Amz-Checksum-Mode": "ENABLED"}).
+		assert.NotEmpty(t, get(s, http.MethodHead, multipartKey, map[string]string{headerChecksumMode: checksumModeOn}).
 			header.Get("X-Amz-Checksum-Crc64nvme"), "a GET still has it")
 	})
 }
