@@ -205,6 +205,9 @@ NO_IMAGE_EFFECT = (
     # In the build context, but its own programs: nothing under cmd/ or
     # internal/ imports it, so it is not in the binary.
     "bench/",
+    # Outside the build context, and parity/run.sh does not read it: the
+    # differential harness, a program of its own (make parity-diff).
+    "parity/diff/",
     # Prose in the build context that nothing compiles, embeds or reads.
     "README.md",
     "AGENTS.md",

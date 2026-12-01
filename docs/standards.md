@@ -242,6 +242,23 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
     committed ledger is the baseline. The LocalStack suite comes from the
     commit in `specs/SOURCES.lock`, and the runner image is cached on that sha
     and `parity/runner/`.
+- **Differential parity** (`make parity-diff SERVICES=<svc>`, docs/architecture.md,
+  "Differential parity") is not in the pull-request path: it needs Docker and
+  both images, and a full DynamoDB run makes about 80,000 calls per side. The
+  orchestrator of a service story runs it by hand, on the integrated branch,
+  before the story's depth delivery opens its pull request and again before it
+  merges; the depth ticket's scope is the run's ranked list of new
+  differences. It exits 1 on a difference `parity/diff/known/<svc>.yaml` does
+  not cover (unlisted, or listed with another operation or another pin of
+  either side's answer) and on an entry that covers no difference in a run
+  where it could have: a call entry whose case ran, or, on a full run only, a
+  header entry whose service ran or a pattern entry under whose `cases` a case
+  ran. A full run is the whole default corpus: no `-case` or `-seed`, and the
+  default `-generated` and `-seed-base`. On any other run such a header or
+  pattern entry is reported as idle and does not fail it. It exits 2 when the
+  run is not a comparison. Its unit tests, which run it against two
+  in-process gostack servers, are part of `make test`. A nightly workflow is not
+  set up yet.
 - **benchstat** (`bench.yml`, every pull request) compares the micro benchmarks
   on the base and the head with `benchstat` and fails on a regression past its
   limit at p<0.001, where the limit depends on the cell and the unit

@@ -1,0 +1,36 @@
+# Known differences between gostack (a) and the LocalStack image (b) for
+# DynamoDB. The fields and reasons: docs/architecture.md, "Differential parity".
+- header: Content-Type
+  a: application/x-amz-json-1.0
+  b: application/json
+  reason: aws-documented
+  document: >-
+    specs/botocore/dynamodb/2012-08-10/service-2.json (protocol json, jsonVersion 1.0) and the
+    AWS JSON 1.0 protocol (https://smithy.io/2.0/aws/protocols/aws-json-1_0-protocol.html),
+    whose responses carry Content-Type application/x-amz-json-1.0
+  note: LocalStack answers an error with application/json
+- header: X-Amz-Crc32
+  a: absent
+  b: <normalized>
+  reason: unbuilt
+  note: >-
+    gostack sends no body checksum, where DynamoDB and LocalStack send one on every response;
+    left to the DynamoDB depth work
+- pattern: 'operator or function: attribute_type, operand type: \{(.*)\}$'
+  cases: dynamodb/gen/
+  reason: localstack-flaky
+  note: >-
+    DynamoDB Local lists the attribute types from a Java hash set whose order changes with each
+    LocalStack process; LocalStack against itself differs here
+- id: dynamodb/batch/write-limits#9
+  op: BatchWriteItem
+  a: ValidationException 12f64fe2c1f9
+  b: InternalError 2c44c36f394d
+  reason: localstack-crash
+  note: BatchWriteItem with no RequestItems; LocalStack answers 500 InternalError (NoneType has no attribute items)
+- id: dynamodb/transact/write#11
+  op: TransactWriteItems
+  a: ValidationException d84bb8570dcb
+  b: InternalError 08979231d5a1
+  reason: localstack-crash
+  note: TransactWriteItems with no TransactItems; LocalStack answers 500 InternalError (NoneType is not iterable)

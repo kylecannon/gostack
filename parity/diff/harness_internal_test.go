@@ -1,0 +1,764 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/kylecannon/gostack/internal/gateway"
+	"github.com/kylecannon/gostack/internal/service"
+	"github.com/kylecannon/gostack/internal/service/dynamodb"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	// plantedMessage is the error message the planted server rewrites.
+	plantedMessage = "The conditional request failed"
+	// crcHeader is the body checksum a rewritten body no longer matches.
+	crcHeader = "X-Amz-Crc32"
+	json10    = "application/x-amz-json-1.0"
+	// badJSON is a JSON body cut short.
+	badJSON = `{"b":1,`
+)
+
+// newServer serves an in-process gostack with DynamoDB on a loopback port.
+// wrap, when set, sits between the client and the gateway.
+func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
+	t.Helper()
+
+	provider := dynamodb.New(func() dynamodb.Settings { return dynamodb.Settings{} }, func(string) {})
+	t.Cleanup(func() { provider.Registration().Close(t.Context()) })
+
+	gw, err := gateway.New(
+		func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} },
+		[]service.Registration{provider.Registration()}, nil, nil,
+	)
+	require.NoError(t, err)
+
+	h := gw.Handler()
+	if wrap != nil {
+		h = wrap(h)
+	}
+
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	return srv.URL
+}
+
+// plant rewrites one error message in every response body, the scratch build
+// the harness must catch. gostack sends no X-Amz-Crc32, so there is no
+// checksum to drop; Test_wire covers the header.
+func plant(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+
+		body := bytes.ReplaceAll(rec.Body.Bytes(), []byte(plantedMessage), []byte(plantedMessage+" (planted)"))
+		maps.Copy(w.Header(), rec.Header())
+
+		w.Header().Del("Content-Length")
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body)
+	})
+}
+
+// runAgainst runs the harness on two endpoints with the given case filter and
+// generated count, and returns the verdict.
+func runAgainst(t *testing.T, a, b, filter string, generated int) *verdict {
+	t.Helper()
+
+	opts := testOptions(t, a, b, filter, generated)
+
+	v, err := execute(t.Context(), opts, io.Discard, io.Discard)
+	require.NoError(t, err)
+
+	report, err := os.ReadFile(filepath.Join(opts.outDir, "report.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(report), "# Differential parity report")
+
+	return v
+}
+
+func testOptions(t *testing.T, a, b, filter string, generated int) *options {
+	t.Helper()
+
+	return &options{
+		services: []string{"dynamodb"}, aEndpoint: a, bEndpoint: b, workers: 4,
+		knownDir: t.TempDir(), outDir: t.TempDir(), filter: regexp.MustCompile(filter),
+		corpus: corpusOptions{generated: generated, seedBase: 1},
+	}
+}
+
+// dead answers ListTables, so the warm-up passes, and closes the connection
+// on every other call: a server that died after it started.
+func dead(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.Header.Get("X-Amz-Target"), ".ListTables") {
+			next.ServeHTTP(w, r)
+
+			return
+		}
+
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	})
+}
+
+func Test_execute(t *testing.T) {
+	t.Run("two servers of one build differ nowhere", func(t *testing.T) {
+		v := runAgainst(t, newServer(t, nil), newServer(t, nil), "", 40)
+
+		for _, d := range v.New {
+			t.Errorf("%s %s: %v", d.ID, d.Op, d.Paths)
+		}
+
+		assert.Empty(t, v.Stale)
+	})
+
+	t.Run("a planted message is found", func(t *testing.T) {
+		v := runAgainst(t, newServer(t, nil), newServer(t, plant), "transact|legacy/expected|gen/condition", 40)
+
+		require.NotEmpty(t, v.New)
+
+		var top int
+
+		for _, d := range v.New {
+			require.NotNil(t, d.B.Error, d.ID)
+			assert.Contains(t, compact(d.B.Error), "(planted)", d.ID)
+			inBody := func(p string) bool { return strings.HasPrefix(p, ".Wire.Body.") }
+			assert.True(t, slices.ContainsFunc(d.Paths, inBody), "%s: the wire body differs too", d.ID)
+
+			for _, p := range d.Paths {
+				assert.True(t, strings.HasSuffix(strings.ToLower(p), "message"), "%s: %s", d.ID, p)
+			}
+
+			if slices.Contains(d.Paths, ".Error.Message") {
+				top++
+			}
+		}
+
+		assert.Positive(t, top, "a difference in the top-level error message")
+	})
+
+	t.Run("two dead servers are a run error, not a match", func(t *testing.T) {
+		opts := testOptions(t, newServer(t, dead), newServer(t, dead), "legacy/expected", 0)
+
+		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
+		require.ErrorIs(t, err, errNoAnswer)
+	})
+
+	t.Run("a filter that selects nothing is an error", func(t *testing.T) {
+		opts := testOptions(t, "http://127.0.0.1:1", "http://127.0.0.1:1", "no such case", 0)
+
+		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
+		require.ErrorIs(t, err, errNoCases)
+	})
+}
+
+// Test_wire checks the wire comparison: a member the SDK does not decode is
+// compared, the checksum and request id are compared for presence only, and
+// numbers compare as values.
+func Test_wire(t *testing.T) {
+	s := newSession(&side{label: "a"}, serviceDynamoDB)
+	answer := func(header http.Header, body string) any {
+		w := s.wire("GetItem", &capture{status: http.StatusOK, header: header, body: []byte(body)})
+
+		return toTree(Answer{Wire: w})
+	}
+	headers := func(crc, id string) http.Header {
+		h := http.Header{"Content-Type": {json10}, "X-Amzn-Requestid": {id}}
+		if crc != "" {
+			h.Set(crcHeader, crc)
+		}
+
+		return h
+	}
+
+	base := answer(headers("1", "r1"), `{"Count": 1}`)
+	assert.Empty(t, diffPaths(base, answer(headers("2", "r2"), `{"Count": 1.0}`), "", nil))
+	assert.Equal(t, []string{".Wire.Headers." + crcHeader + ": only a has it"},
+		diffPaths(base, answer(headers("", "r1"), `{"Count": 1}`), "", nil))
+	assert.Equal(t, []string{".Wire.Body.Extra: only b has it"},
+		diffPaths(base, answer(headers("1", "r1"), `{"Count": 1, "Extra": 0}`), "", nil))
+}
+
+func Test_setupFailure(t *testing.T) {
+	failed := Call{Op: "CreateTable", Phase: phaseSetup, Answer: Answer{Error: &APIError{Code: "X"}}}
+	ok := Call{Op: "CreateTable", Phase: phaseSetup}
+	body := Call{Op: "PutItem", Phase: phaseBody, Answer: Answer{Error: &APIError{Code: "X"}}}
+
+	c := &Case{Name: "c"}
+	require.Error(t, setupFailure(c, []Call{failed}, []Call{failed}), "both sides failed setup")
+	require.NoError(t, setupFailure(c, []Call{failed}, []Call{ok}), "one side: a difference, not a run error")
+	require.NoError(t, setupFailure(c, []Call{ok, body}, []Call{ok, body}), "a body error is an answer")
+	require.NoError(t, setupFailure(&Case{Name: "c", SetupMayFail: true}, []Call{failed}, []Call{failed}))
+}
+
+func Test_generators(t *testing.T) {
+	url := newServer(t, nil)
+	sd := newSide("a", url)
+
+	_, err := sd.ddb.ListTables(t.Context(), nil)
+	require.NoError(t, err)
+
+	fixture := newSession(sd, "dynamodb")
+	fixture.run(t.Context(), &Case{Setup: buildFixture})
+
+	for _, g := range dynamodbGenerators {
+		t.Run(g.lang, func(t *testing.T) {
+			var ok, failed int
+
+			for seed := uint64(1); seed <= 200; seed++ {
+				first := newSession(sd, "dynamodb").run(t.Context(), g.build(seed))
+				again := newSession(sd, "dynamodb").run(t.Context(), g.build(seed))
+				require.Equal(t, first, again, "seed %d", seed)
+
+				for _, c := range first {
+					if c.Phase != phaseBody {
+						continue
+					}
+
+					if c.Answer.Error != nil {
+						failed++
+					} else {
+						ok++
+					}
+				}
+			}
+
+			assert.Positive(t, ok, "valid inputs")
+			assert.Positive(t, failed, "invalid inputs")
+			t.Logf("%s: %d answered, %d refused", g.lang, ok, failed)
+		})
+	}
+}
+
+func Test_judge(t *testing.T) {
+	const (
+		caseA = "x/a"
+		idA   = caseA + "#1"
+		idE   = "x/e#1"
+		idF   = "x/f#1"
+		pin   = "ok 0123456789ab"
+		op    = "PutItem"
+		pin2  = "ValidationException ba9876543210"
+		crash = "InternalError 555555555555"
+	)
+
+	body := []string{".Output.Count"}
+	diffs := []Difference{
+		{ID: idA, Case: caseA, Op: op, PinA: pin, PinB: crash, Paths: body},
+		{ID: "x/b#2", Case: "x/b", Op: op, PinA: pin, PinB: crash, Paths: body},
+		{ID: idE, Case: "x/e", Op: op, PinA: pin2, PinB: crash, Paths: body},
+		{ID: idF, Case: "x/f", Op: op, PinA: pin, PinB: pin2, Paths: body},
+	}
+	known := map[string]*Known{
+		idA:     {ID: idA, Op: op, A: pin, B: crash, Reason: reasonUnbuilt},
+		"x/c#1": {ID: "x/c#1", Op: op, A: pin, B: crash, Reason: reasonUnbuilt},
+		"x/d#1": {ID: "x/d#1", Op: op, A: pin, B: crash, Reason: reasonUnbuilt},
+		idE:     {ID: idE, Op: op, A: pin, B: crash, Reason: reasonLocalStackCrash},
+		idF:     {ID: idF, Op: op, A: pin, B: crash, Reason: reasonLocalStackCrash},
+	}
+
+	ran := map[string]bool{caseA: true, "x/b": true, "x/c": true, "x/e": true, "x/f": true}
+	v := judge(diffs, &knownList{calls: known}, ran)
+
+	require.Len(t, v.New, 3)
+	assert.Equal(t, "x/b#2", v.New[0].ID)
+	assert.Equal(t, idE, v.New[1].ID, "side a's answer changed, so the entry does not cover it")
+	assert.Equal(t, known[idE], v.New[1].Mismatch)
+	assert.Equal(t, idF, v.New[2].ID, "side b's answer changed, so the entry does not cover it")
+	assert.Equal(t, known[idF], v.New[2].Mismatch)
+	require.Len(t, v.Known, 1)
+	assert.Equal(t, reasonUnbuilt, v.Known[0].Known.Reason)
+	require.Len(t, v.Stale, 3, "x/d did not run, so its entry is not stale")
+
+	slices.SortFunc(v.Stale, func(a, b *staleEntry) int { return strings.Compare(a.ID, b.ID) })
+	assert.Equal(t, "x/c#1", v.Stale[0].ID)
+	assert.Equal(t, "no longer differs", v.Stale[0].Why)
+	assert.Equal(t, idE, v.Stale[1].ID)
+	assert.Contains(t, v.Stale[1].Why, pin2)
+	assert.Equal(t, idF, v.Stale[2].ID)
+	assert.Contains(t, v.Stale[2].Why, "b \""+pin2)
+	assert.True(t, v.failed())
+	assert.False(t, (&verdict{Known: v.Known}).failed())
+}
+
+func Test_judgeShared(t *testing.T) {
+	const (
+		ct    = "Content-Type"
+		flaky = "attribute_type, operand type: {"
+	)
+
+	known, err := parseKnown("x", []byte("- header: "+crcHeader+"\n  a: absent\n  b: <normalized>\n  reason: unbuilt\n"+
+		"- header: "+ct+"\n  a: "+json10+"\n  b: application/json\n  reason: aws-documented\n  document: d\n"+
+		"- pattern: 'operand type: \\{(.*)\\}$'\n  cases: x/gen/\n  reason: localstack-flaky\n"+
+		"- pattern: 'never (x)'\n  cases: x/gen/\n  reason: localstack-flaky\n"))
+	require.NoError(t, err)
+
+	list := &knownList{calls: map[string]*Known{}, shared: known}
+	answer := func(contentType, crc, msg string) *Answer {
+		w := &wireAnswer{Headers: map[string]any{ct: contentType}}
+		if crc != "" {
+			w.Headers[crcHeader] = crc
+		}
+
+		return &Answer{Error: &APIError{Code: "ValidationException", Message: msg}, Wire: w}
+	}
+	diff := func(id string, a, b *Answer) Difference {
+		name, _, _ := strings.Cut(id, "#")
+		d := Difference{ID: id, Case: name, Op: "Scan", A: a, B: b}
+		d.Paths = diffPaths(toTree(*a), toTree(*b), "", nil)
+
+		return d
+	}
+	ls := func(msg string) *Answer { return answer("application/json", normalized, msg) }
+	// onWire adds the message the body carried, which may differ from the
+	// decoded one.
+	onWire := func(a *Answer, msg string) *Answer {
+		a.Wire.Body = map[string]any{"__type": "x#ValidationException", "message": msg}
+
+		return a
+	}
+
+	diffs := func() []Difference {
+		return []Difference{
+			diff("x/a#1", answer(json10, "", "m"), ls("m")),
+			diff("x/a#2", answer(json10, "", "m"), ls("other")),
+			diff("x/gen/1#1", answer(json10, "", flaky+"A,B,C}"), ls(flaky+"C,A,B}")),
+			diff("x/gen/2#1", answer(json10, "", flaky+"A,B}"), ls(flaky+"A,B,C}")),
+			diff("x/gen/3#1", answer("text/plain", "", "m"), ls("m")),
+			diff("x/gen/4#1", onWire(answer(json10, "", flaky+"A,B}"), flaky+"A,B}"),
+				onWire(ls(flaky+"B,A}"), flaky+"B}")),
+			diff("x/gen/5#1", onWire(answer(json10, "", flaky+"A,B}"), flaky+"A,B}"),
+				onWire(ls(flaky+"B,A}"), flaky+"B,A}")),
+			diff("y/a#1", answer(json10, "", "m"), ls("m")),
+		}
+	}
+
+	ran := map[string]bool{"x/a": true, "x/gen/1": true}
+	v := judge(diffs(), list, ran)
+
+	ids := func(ds []*Difference) []string {
+		out := make([]string, len(ds))
+		for i, d := range ds {
+			out[i] = d.ID
+		}
+
+		return out
+	}
+
+	assert.Equal(t, []string{"x/a#1", "x/gen/1#1", "x/gen/5#1"}, ids(v.Known),
+		"both headers covered; members reordered, decoded and on the wire")
+	assert.Equal(t, []string{"x/a#2", "x/gen/2#1", "x/gen/3#1", "x/gen/4#1", "y/a#1"}, ids(v.New))
+	assert.Equal(t, []string{errorMessage}, v.New[0].Paths,
+		"a header entry covers its header only; the message is still new")
+	assert.Len(t, v.New[0].Covered, 2)
+	assert.Equal(t, []string{errorMessage}, v.New[1].Paths, "a missing member is not a reordering")
+	assert.Contains(t, v.New[2].Paths, ".Wire.Headers."+ct, "another Content-Type is not the pinned one")
+	assert.Equal(t, []string{errorMessage, wireMessage}, v.New[3].Paths,
+		"a wire message missing a member is not covered by a reordered decoded one")
+	assert.Len(t, v.New[4].Paths, 2, "another service's calls are not covered")
+	require.Len(t, v.Stale, 1, "the pattern that matched nothing is stale; both headers and the other pattern hit")
+	assert.Equal(t, "never (x)", v.Stale[0].Pattern)
+	assert.Empty(t, v.Idle)
+
+	// A run over part of the corpus does not judge header and pattern
+	// entries: the one that covered nothing is idle, and the run passes on it.
+	only := []Difference{diffs()[0]}
+	v = judge(only, list, ran)
+	v.partial()
+	assert.Empty(t, v.Stale)
+	require.Len(t, v.Idle, 2, "the attribute_type pattern and the never pattern covered nothing")
+	assert.False(t, v.failed())
+
+	v = judge([]Difference{diffs()[0]}, list, ran)
+	assert.Len(t, v.Stale, 2, "the same run over the whole corpus judges them stale")
+}
+
+// Test_sortedBody checks what the server receives: the same seed sends the
+// same bytes on two runs, with every object's members in name order, and
+// gostack reads every request (the content length and signature follow the
+// rewritten body).
+func Test_sortedBody(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		bodies [][]byte
+	)
+
+	record := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+
+			mu.Lock()
+			bodies = append(bodies, body)
+			mu.Unlock()
+
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			next.ServeHTTP(w, r)
+		})
+	}
+
+	sd := newSide("a", newServer(t, record))
+	c := corpusBuilders[serviceDynamoDB](corpusOptions{generated: 40, seedBase: 1})
+
+	for _, cs := range c.first {
+		newSession(sd, serviceDynamoDB).run(t.Context(), cs)
+	}
+
+	var update []*Case
+
+	for _, cs := range c.all() {
+		if strings.HasPrefix(cs.Name, "dynamodb/gen/update/") {
+			update = append(update, cs)
+		}
+	}
+
+	require.NotEmpty(t, update)
+
+	run := func() [][]byte {
+		mu.Lock()
+		bodies = nil
+		mu.Unlock()
+
+		for _, cs := range update {
+			s := newSession(sd, serviceDynamoDB)
+			for _, call := range s.run(t.Context(), cs) {
+				assert.NotEqual(t, "SerializationException", outcome(&call.Answer), cs.Name)
+			}
+
+			require.NoError(t, s.fatal, cs.Name)
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+
+		return slices.Clone(bodies)
+	}
+
+	first, second := run(), run()
+	require.Equal(t, first, second, "a seed sends the same bytes on every run")
+
+	for _, body := range first {
+		v := jsontext.Value(bytes.Clone(body))
+		require.NoError(t, v.Format(jsontext.ReorderRawObjects(true)))
+		assert.Equal(t, string(v), string(body), "members in name order")
+	}
+}
+
+func Test_pinOf(t *testing.T) {
+	long := func(last string) *Answer {
+		return &Answer{Output: map[string]any{"x": strings.Repeat("a", 2*maxShown) + last}}
+	}
+
+	pin, again := pinOf(long("b")), pinOf(long("b"))
+	assert.Equal(t, pin, again, "a pin is deterministic")
+	assert.NotEqual(t, pin, pinOf(long("c")), "a difference past what the report shows moves the pin")
+	assert.True(t, strings.HasPrefix(pin, "ok "))
+	assert.Equal(t, "none", pinOf(nil))
+}
+
+func Test_parseKnown(t *testing.T) {
+	const (
+		pins  = "  op: PutItem\n  a: ok 0123456789ab\n  b: InternalError 0123456789ab\n"
+		flaky = "  cases: svc/gen/\n  reason: localstack-flaky\n"
+	)
+
+	tests := []struct {
+		name    string
+		give    string
+		wantErr string
+	}{
+		{name: "every reason", give: "- id: a#1\n" + pins + "  reason: unbuilt\n- id: a#2\n" + pins +
+			"  reason: localstack-crash\n- id: a#3\n" + pins +
+			"  reason: aws-documented\n  document: https://docs.aws.amazon.com/x\n"},
+		{name: "empty file", give: ""},
+		{name: "unknown reason", give: "- id: a#1\n" + pins + "  reason: flaky\n", wantErr: `reason "flaky"`},
+		{
+			name: "documented needs a document", give: "- id: a#1\n" + pins + "  reason: aws-documented\n",
+			wantErr: "needs a document",
+		},
+		{name: "id names a call", give: "- id: a\n" + pins + "  reason: unbuilt\n", wantErr: "<case>#<call>"},
+		{name: "unknown field", give: "- id: a#1\n" + pins + "  reason: unbuilt\n  why: x\n", wantErr: "why"},
+		{name: "pinned", give: "- id: a#1\n  reason: unbuilt\n", wantErr: "op, a and b must pin"},
+		{
+			name: "b pinned", give: "- id: a#1\n  op: PutItem\n  a: ok 0123456789ab\n  reason: unbuilt\n",
+			wantErr: "op, a and b must pin",
+		},
+		{name: "header", give: "- header: H\n  a: absent\n  b: x\n  reason: unbuilt\n"},
+		{name: "header pins both", give: "- header: H\n  a: x\n  reason: unbuilt\n", wantErr: "a and b must pin"},
+		{
+			name: "header takes no op", give: "- header: H\n  a: x\n  b: y\n  op: PutItem\n  reason: unbuilt\n",
+			wantErr: "no op",
+		},
+		{name: "pattern", give: "- pattern: 'k: \\{(.*)\\}'\n" + flaky},
+		{name: "pattern group", give: "- pattern: 'k: .*'\n" + flaky, wantErr: "capture group"},
+		{
+			name: "pattern cases", give: "- pattern: '(x)'\n  cases: other/\n  reason: localstack-flaky\n",
+			wantErr: "case prefix of svc",
+		},
+		{name: "flaky is a pattern", give: "- id: a#1\n" + pins + "  reason: localstack-flaky\n", wantErr: "pattern entry"},
+		{name: "pattern is flaky", give: "- pattern: '(x)'\n  cases: svc/\n  reason: unbuilt\n", wantErr: "pattern entry"},
+		{name: "one form", give: "- id: a#1\n  header: H\n" + pins + "  reason: unbuilt\n", wantErr: "exactly one"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseKnown("svc", []byte(tt.give))
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
+}
+
+// Test_committedKnown checks every committed entry against the corpus: its
+// case exists, its call exists with the pinned operation, and gostack's
+// answer there is the pinned one. A renamed case, a call that moved or a
+// changed gostack answer fails here before a Docker run.
+func Test_committedKnown(t *testing.T) {
+	for svc, build := range corpusBuilders {
+		t.Run(svc, func(t *testing.T) {
+			known, err := loadKnown("known", []string{svc})
+			require.NoError(t, err)
+
+			c := build(corpusOptions{generated: defaultGenerated, seedBase: 1})
+			byName := map[string]*Case{}
+
+			for _, cs := range c.all() {
+				byName[cs.Name] = cs
+			}
+
+			for _, k := range known.shared {
+				switch {
+				case k.Header != "":
+					compared := slices.ContainsFunc(rulesByService[svc].headers, func(h header) bool { return h.name == k.Header })
+					assert.True(t, compared, "%s: the header is not one the rules compare", k.name())
+				default:
+					assert.True(t, slices.ContainsFunc(slices.Collect(maps.Keys(byName)), func(n string) bool {
+						return strings.HasPrefix(n, k.Cases)
+					}), "%s: no case starts with %s", k.name(), k.Cases)
+				}
+			}
+
+			if len(known.calls) == 0 {
+				return
+			}
+
+			sd := newSide("a", newServer(t, nil))
+			for _, cs := range c.first {
+				newSession(sd, svc).run(t.Context(), cs)
+			}
+
+			for _, id := range slices.Sorted(maps.Keys(known.calls)) {
+				k := known.calls[id]
+				name, index, _ := strings.Cut(id, "#")
+				cs, ok := byName[name]
+				require.True(t, ok, "%s: no case %s", id, name)
+
+				n, err := strconv.Atoi(index)
+				require.NoError(t, err, id)
+
+				calls := newSession(sd, svc).run(t.Context(), cs)
+				require.True(t, n >= 1 && n <= len(calls), "%s: the case makes %d calls", id, len(calls))
+				assert.Equal(t, k.Op, calls[n-1].Op, id)
+				assert.Equal(t, k.A, pinOf(&calls[n-1].Answer), id)
+			}
+		})
+	}
+}
+
+func Test_normalize(t *testing.T) {
+	const (
+		tableID = "TableId"
+		table   = "Table"
+		id      = "8c1f"
+		itemKey = "Item"
+	)
+
+	tree := toTree(map[string]any{
+		table: map[string]any{
+			tableID:           id,
+			"LatestStreamArn": "arn:aws:dynamodb:us-east-1:000000000000:table/t/stream/2026-11-30T23:00:00.000",
+			"TableName":       "t",
+		},
+		itemKey: map[string]any{"s": str("x"), "set": strSet("b", "a", "c"), "n": numSet("2", "10")},
+	})
+
+	got := normalize("dynamodb", "DescribeTable", tree)
+
+	want := map[string]any{
+		table: map[string]any{
+			tableID:           normalized,
+			"LatestStreamArn": "arn:aws:dynamodb:us-east-1:000000000000:table/t/stream/" + normalized,
+			"TableName":       "t",
+		},
+		itemKey: map[string]any{
+			"s": map[string]any{"S": "x"}, "set": map[string]any{"SS": []any{"a", "b", "c"}},
+			"n": map[string]any{"NS": []any{"10", "2"}},
+		},
+	}
+	require.Equal(t, want, got)
+	other, ok := normalize("sqs", "DescribeTable", map[string]any{table: map[string]any{tableID: id}}).(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{tableID: id}, other[table], "a rule applies to its own service only")
+
+	item := toTree(map[string]any{itemKey: map[string]any{tableID: str("x"), "NextToken": str("y")}})
+	assert.Equal(t, item, normalize("dynamodb", "ExecuteStatement", toTree(map[string]any{
+		itemKey: map[string]any{tableID: str("x"), "NextToken": str("y")},
+	})), "an item attribute named like a normalized member is compared")
+
+	responses := map[string]any{"Responses": map[string]any{"t": []any{
+		map[string]any{"k": map[string]any{"S": "b"}}, map[string]any{"k": map[string]any{"S": "a"}},
+	}}}
+	normalize("dynamodb", "BatchGetItem", responses)
+	assert.Equal(t, map[string]any{"Responses": map[string]any{"t": []any{
+		map[string]any{"k": map[string]any{"S": "a"}}, map[string]any{"k": map[string]any{"S": "b"}},
+	}}}, responses)
+
+	throughput := func(v any) map[string]any {
+		return map[string]any{"LastIncreaseDateTime": v, "ReadCapacityUnits": 0.0}
+	}
+	wire := map[string]any{table: map[string]any{"CreationDateTime": 1.7e9, "ProvisionedThroughput": throughput(0.0)}}
+	assert.Equal(t, map[string]any{table: map[string]any{
+		"CreationDateTime": normalized, "ProvisionedThroughput": throughput(normalized),
+	}}, normalize("dynamodb", "DescribeTable", wire), "a wire body's timestamps are numbers")
+}
+
+func Test_matchPath(t *testing.T) {
+	const (
+		tableID    = "Table.TableId"
+		timestamps = "Table.**.*DateTime"
+	)
+
+	tests := []struct {
+		pattern string
+		path    string
+		want    bool
+	}{
+		{tableID, tableID, true},
+		{tableID, "Item.Table.TableId", false},
+		{tableID, "Table", false},
+		{timestamps, "Table.CreationDateTime", true},
+		{timestamps, "Table.GlobalSecondaryIndexes.ProvisionedThroughput.LastIncreaseDateTime", true},
+		{timestamps, "TableDescription.CreationDateTime", false},
+		{"Responses.*", "Responses.t", true},
+		{"Responses.*", "Responses.t.k", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.pattern+" "+tt.path, func(t *testing.T) {
+			assert.Equal(t, tt.want, matchPath(strings.Split(tt.pattern, "."), strings.Split(tt.path, ".")))
+		})
+	}
+}
+
+func Test_diffPaths(t *testing.T) {
+	a := map[string]any{"x": []any{"1", "2"}, "y": "same", "z": "a"}
+	b := map[string]any{"x": []any{"1", "3"}, "y": "same", "w": "b"}
+
+	assert.Equal(t, []string{".w: only b has it", ".x[1]", ".z: only a has it"}, diffPaths(a, b, "", nil))
+	assert.Empty(t, diffPaths(a, a, "", nil))
+	assert.Equal(t, []string{".x: a has 1 entries, b has 2"},
+		diffPaths(map[string]any{"x": []any{1}}, map[string]any{"x": []any{1, 2}}, "", nil))
+
+	// A wire body that sends a member as null is not one that leaves it out.
+	null := Answer{Wire: &wireAnswer{Status: 200, Body: map[string]any{"Count": nil, "Items": []any{}}}}
+	gone := Answer{Wire: &wireAnswer{Status: 200, Body: map[string]any{"Items": []any{}}}}
+	assert.Equal(t, []string{".Wire.Body.Count: null on a, absent on b"}, diffPaths(toTree(null), toTree(gone), "", nil))
+	assert.Equal(t, []string{".Wire.Body.Count: absent on a, null on b"}, diffPaths(toTree(gone), toTree(null), "", nil))
+	assert.Empty(t, diffPaths(toTree(null), toTree(null), "", nil))
+}
+
+// Test_sortBody checks the request bodies the middleware rewrites: JSON by
+// member name, a form by key, anything else as sent, and a JSON or form body
+// that does not parse is an error rather than an unsorted body.
+func Test_sortBody(t *testing.T) {
+	tests := []struct {
+		name, contentType, give, want, wantErr string
+	}{
+		{
+			name: "json 1.0", contentType: json10, give: `{"b":1.50,"a":{"d":"x","c":[2,1]}}`,
+			want: `{"a":{"c":[2,1],"d":"x"},"b":1.50}`,
+		},
+		{
+			name: "json with charset", contentType: "application/json; charset=utf-8", give: `{"b":1,"a":2}`,
+			want: `{"a":2,"b":1}`,
+		},
+		{
+			name: "json that does not parse", contentType: "application/x-amz-json-1.1", give: badJSON,
+			wantErr: "does not parse",
+		},
+		{
+			name: "form", contentType: "application/x-www-form-urlencoded; charset=utf-8",
+			give: "Version=2010-03-31&Action=Publish&Attr.2=b&Attr.1=a&Attr.1=z",
+			want: "Action=Publish&Attr.1=a&Attr.1=z&Attr.2=b&Version=2010-03-31",
+		},
+		{
+			name: "form that does not parse", contentType: "application/x-www-form-urlencoded", give: "a=%zz",
+			wantErr: "does not parse",
+		},
+		{name: "other type", contentType: "application/octet-stream", give: badJSON, want: badJSON},
+		{name: "empty", contentType: json10, give: "", want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := sortBody(tt.contentType, []byte(tt.give))
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+		})
+	}
+}
+
+// Test_parseFlags checks that a run always names its containers apart: the
+// suffix defaults to the process id, and an empty one is refused.
+func Test_parseFlags(t *testing.T) {
+	base := []string{"-a-endpoint", "http://a", "-b-endpoint", "http://b"}
+
+	opts, err := parseFlags(base, io.Discard)
+	require.NoError(t, err)
+	assert.Equal(t, strconv.Itoa(os.Getpid()), opts.suffix)
+	assert.False(t, opts.partial(), "the default corpus is a full run")
+
+	_, err = parseFlags(append(slices.Clone(base), "-name-suffix", ""), io.Discard)
+	require.ErrorIs(t, err, errUsage)
+
+	for _, extra := range [][]string{{"-case", "gen/update"}, {"-seed", "7"}, {"-generated", "10"}, {"-seed-base", "3"}} {
+		opts, err := parseFlags(append(slices.Clone(base), extra...), io.Discard)
+		require.NoError(t, err)
+		assert.True(t, opts.partial(), "%v runs part of the corpus", extra)
+	}
+}
+
+func Test_tableName(t *testing.T) {
+	name := tableName("dynamodb/gen/update/seed=12")
+	assert.Equal(t, "d-gen-update-seed-12", name)
+	assert.False(t, strings.ContainsAny(name, "/= "))
+}
