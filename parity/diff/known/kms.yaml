@@ -211,8 +211,8 @@
   document: >-
     specs/botocore/kms/2014-11-01/service-2.json, CreateGrantRequest required KeyId, GranteePrincipal
     and Operations; KMS API reference, Common Errors: ValidationException, "The input fails to satisfy
-    the constraints specified by an AWS service" (docs/compat.md, KMS, the UpdateKeyDescription and
-    CreateGrant missing-member row)
+    the constraints specified by an AWS service" (docs/compat.md, KMS, the
+    missing-member row)
   note: >-
     CreateGrant with no GranteePrincipal: gostack answers ValidationException "Value null at
     'granteePrincipal'"; the image passes the missing member to _validate_grant_request as None, so its
@@ -231,9 +231,10 @@
   b: ValidationError 5b6f277a7704
   reason: aws-documented
   document: >-
-    botocore GrantOperation enum; KMS API reference, Common Errors: ValidationException, "The input
-    fails to satisfy the constraints specified by an AWS service" (docs/compat.md, KMS, the CreateGrant
-    Operations row)
+    specs/botocore/kms/2014-11-01/service-2.json, GrantOperation enum, which "Nope" is not in; KMS API
+    reference, Common Errors: ValidationException, "The input fails to satisfy the constraints specified
+    by an AWS service", the error AWS answers for a value outside a model enum (docs/compat.md, KMS, the
+    CreateGrant Operations row)
   note: >-
     gostack answers ValidationException with the enum message in the model's form; LocalStack answers
     its own ValidationError, whose message prints the literal ['Operations'] where the value belongs
@@ -252,10 +253,12 @@
   b: ok 59643125e9b3
   reason: aws-documented
   document: >-
-    botocore KeyMetadata.KeyAgreementAlgorithms: present only when KeyUsage is KEY_AGREEMENT
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms, the member of the
+    KeyMetadata CreateKey answers: "The key agreement algorithm used to derive a shared secret."
     (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
   note: >-
-    LocalStack leaves KeyAgreementAlgorithms out
+    CreateKey ECC_NIST_P256 with KEY_AGREEMENT: gostack answers KeyAgreementAlgorithms ["ECDH"],
+    LocalStack leaves the member out
 - id: kms/key/create-invalid#6
   op: CreateKey
   a: ok 3bd21662e2ff
@@ -275,12 +278,13 @@
     (is an ARN, but neither of a KMS key nor of a KMS key alias)
 - id: kms/key/describe#14
   op: DescribeKey
-  a: NotFoundException a5c63e9ad3a2
+  a: ValidationException 1d2adb683948
   b: InternalError bb82441a5f71
   reason: localstack-crash
   note: >-
     DescribeKey with no KeyId; LocalStack answers 500 InternalError (expected string or bytes-like
-    object, got NoneType)
+    object, got NoneType); gostack answers the model-constraint ValidationException "Value null at
+    'keyId'", since DescribeKeyRequest requires KeyId (docs/compat.md, KMS, the missing-member row)
 - id: kms/key/description#5
   op: UpdateKeyDescription
   a: ValidationException d796860285a4
@@ -302,6 +306,21 @@
   note: >-
     follows from description#5: LocalStack stored None, so DescribeKey leaves Description out; gostack
     refused the call and keeps the description
+- id: kms/key/description#8
+  op: UpdateKeyDescription
+  a: ValidationException d796860285a4
+  b: NotFoundException 6beb93fff464
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, UpdateKeyDescriptionRequest required KeyId and
+    Description; KMS API reference, Common Errors: ValidationException, "The input fails to satisfy
+    the constraints specified by an AWS service" (docs/compat.md, KMS, the missing-member row)
+  note: >-
+    UpdateKeyDescription of a key that does not exist, with no Description: gostack checks the
+    request's required members before it looks the key up and answers ValidationException "Value null
+    at 'description'"; LocalStack looks the key up first and answers NotFoundException. The order is
+    inferred from AWS checking a model constraint before it runs the operation; no AWS answer to this
+    call is recorded
 - id: kms/key/rotation#7
   op: EnableKeyRotation
   a: ValidationException bf31142daca9
@@ -365,9 +384,10 @@
     GetKeyPolicy with no PolicyName; LocalStack answers NotFoundException "No such policy exists"
 - id: kms/tag/crud#12
   op: UntagResource
-  a: ok b954daa00251
+  a: ValidationException d87f1f4dd674
   b: InternalError 2606b301927d
   reason: localstack-crash
   note: >-
     UntagResource with no TagKeys; LocalStack answers 500 InternalError (NoneType object is not
-    iterable)
+    iterable); gostack answers the model-constraint ValidationException "Value null at 'tagKeys'", since
+    UntagResourceRequest requires TagKeys (docs/compat.md, KMS, the missing-member row)

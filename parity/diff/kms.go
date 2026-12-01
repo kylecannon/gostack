@@ -10,8 +10,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
-	"github.com/kylecannon/gostack/internal/service"
-	gostackkms "github.com/kylecannon/gostack/internal/service/kms"
 )
 
 // serviceKMS is the service name the corpus, the rules and the known file use.
@@ -45,9 +43,6 @@ var _ = register(&harnessService{
 	rules:  kmsRules,
 	warm:   warmKMS,
 	client: func(cfg aws.Config) any { return kms.NewFromConfig(cfg) },
-	gostack: func() gostackServices {
-		return gostackServices{regs: []service.Registration{gostackkms.New(func(string) {}).Registration()}}
-	},
 })
 
 // kms is the side's KMS client.
@@ -201,8 +196,9 @@ func kmsTag(k, v string) types.Tag { return types.Tag{TagKey: aws.String(k), Tag
 // The values the KMS rules normalize, and why.
 const (
 	whyKMSDate   = "the clock at the call, which a wire body carries as a number"
-	whyKMSRandom = "random bytes each server draws for itself, compared for presence only; " +
-		"the cases decrypt, verify or reuse them on the side that made them"
+	whyKMSRandom = "random bytes each server draws for itself, compared for presence only; a case that reads " +
+		"them back does so on the side that made them: it decrypts the ciphertext, verifies the signature or MAC, " +
+		"and the data key case decrypts every data key and ReEncrypt result, recording each as a fact"
 	whyGrant = "a random id or token chosen at CreateGrant"
 )
 

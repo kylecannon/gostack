@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -19,10 +20,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/kylecannon/gostack/internal/gateway"
-	"github.com/kylecannon/gostack/internal/inproc"
-	"github.com/kylecannon/gostack/internal/service"
+	"github.com/kylecannon/gostack/codegen/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,74 +34,6 @@ const (
 	// badJSON is a JSON body cut short.
 	badJSON = `{"b":1,`
 )
-
-// newServer serves an in-process gostack with every registered service on a
-// loopback port, wired as cmd/gostack's start wires them: each service's
-// internal routes (SNS's signing certificate) are mounted, and the services
-// call each other through an in-process hub on the gateway's internal handler,
-// so SNS delivers to SQS. wrap, when set, sits between the client and the
-// gateway; the services' own calls do not pass through it.
-func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
-	t.Helper()
-
-	var (
-		regs     []service.Registration
-		internal []func(chi.Router)
-	)
-
-	for _, name := range slices.Sorted(maps.Keys(services)) {
-		if services[name].gostack == nil {
-			continue
-		}
-
-		g := services[name].gostack()
-
-		for _, r := range g.regs {
-			if !slices.ContainsFunc(regs, func(have service.Registration) bool {
-				return have.Metadata.Name == r.Metadata.Name
-			}) {
-				regs = append(regs, r)
-			}
-		}
-
-		if g.internal != nil {
-			internal = append(internal, g.internal)
-		}
-	}
-
-	for _, r := range regs {
-		if r.Close != nil {
-			t.Cleanup(func() { r.Close(context.WithoutCancel(t.Context())) })
-		}
-	}
-
-	gw, err := gateway.New(
-		func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} },
-		regs, func(r chi.Router) {
-			for _, mount := range internal {
-				mount(r)
-			}
-		}, nil,
-	)
-	require.NoError(t, err)
-
-	hub := inproc.NewHub(gw.InternalHandler())
-	for _, r := range regs {
-		if r.Bind != nil {
-			r.Bind(hub)
-		}
-	}
-
-	h := gw.Handler()
-	if wrap != nil {
-		h = wrap(h)
-	}
-
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-
-	return srv.URL
-}
 
 // plant rewrites plantedMessage in every response body, the scratch build the
 // harness must catch.
@@ -259,6 +189,82 @@ func Test_execute(t *testing.T) {
 		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
 		require.ErrorIs(t, err, errNoCases)
 	})
+
+	t.Run("a run that stops reports the services that finished before it", func(t *testing.T) {
+		opts := testOptions(t, serviceSNS, newServer(t, nil), newServer(t, deadKMS),
+			"^sns/publish/standard$|^kms/key/describe$", 0)
+		opts.services = []string{serviceSNS, serviceKMS}
+
+		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
+		require.ErrorIs(t, err, errNoAnswer)
+
+		report, err := os.ReadFile(filepath.Join(opts.outDir, "report.md"))
+		require.NoError(t, err)
+		assert.Contains(t, string(report), "this report holds the services that finished before it: sns\n")
+		assert.FileExists(t, filepath.Join(opts.outDir, "differences.json"))
+	})
+}
+
+// deadKMS answers every call but KMS's, and ListKeys, so the KMS warm-up
+// passes, and closes the connection on every other KMS call: a server whose
+// KMS died after it started.
+func deadKMS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target := r.Header.Get("X-Amz-Target")
+		if !strings.HasPrefix(target, "TrentService.") || target == "TrentService.ListKeys" {
+			next.ServeHTTP(w, r)
+
+			return
+		}
+
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	})
+}
+
+// Test_buildCorpora checks that a corpus the case filter empties is left out,
+// so a replay of one DynamoDB case warms no other service.
+func Test_buildCorpora(t *testing.T) {
+	opts := testOptions(t, serviceDynamoDB, "", "", "gen/update", 1)
+	opts.services = registered()
+	opts.corpus.seed = 42
+
+	corpora, err := buildCorpora(opts)
+	require.NoError(t, err)
+	require.Len(t, corpora, 1)
+	assert.Equal(t, serviceDynamoDB, corpora[0].service)
+}
+
+// Test_runCaseFacts checks that a fact is counted apart from calls: a case of
+// facts alone makes no call and no succeeded one.
+func Test_runCaseFacts(t *testing.T) {
+	r := &runner{
+		a: &side{label: "a"}, b: &side{label: "b"}, service: serviceKMS, progress: io.Discard,
+		fail: func(err error) { t.Fatal(err) },
+	}
+	r.runCase(t.Context(), &Case{Name: "facts", Body: func(_ context.Context, s *Session) { s.fact("f", "v") }})
+
+	assert.Equal(t, int64(1), r.facts.Load())
+	assert.Zero(t, r.calls.Load())
+	assert.Zero(t, r.succeeded.Load())
+}
+
+// Test_reportRules checks the report's normalized values section: every rule
+// names its paths, and a result rule its members and their XML wire paths.
+func Test_reportRules(t *testing.T) {
+	var b strings.Builder
+
+	require.NoError(t, writeReport(&b, runInfo{Services: registered()}, &verdict{}))
+
+	section, _, _ := strings.Cut(strings.SplitN(b.String(), "## Normalized values\n", 2)[1], "\n## ")
+	assert.NotContains(t, section, "``", "a rule printed with no path")
+	assert.Contains(t, section, "- sns `MessageId`, `PublishResponse.PublishResult.MessageId` (Publish): ")
+
+	for _, svc := range registered() {
+		assert.Equal(t, len(rulesOf(svc).fields), strings.Count(section, "\n- "+svc+" `"), svc)
+	}
 }
 
 // Test_wire checks the wire comparison: a member the SDK does not decode is
@@ -818,11 +824,15 @@ func Test_committedKnown(t *testing.T) {
 				byName[cs.Name] = cs
 			}
 
+			model := loadModel(t, svc)
+
 			for _, k := range known.shared {
 				switch {
 				case k.Header != "":
 					compared := slices.ContainsFunc(rulesOf(svc).headers, func(h header) bool { return h.name == k.Header })
 					assert.True(t, compared, "%s: the header is not one the rules compare", k.name())
+				case k.Member != "":
+					require.NoError(t, checkMemberModel(model, k), k.name())
 				default:
 					assert.True(t, slices.ContainsFunc(slices.Collect(maps.Keys(byName)), func(n string) bool {
 						return strings.HasPrefix(n, k.Cases)
@@ -854,6 +864,121 @@ func Test_committedKnown(t *testing.T) {
 				assert.Equal(t, k.A, pinOf(&calls[n-1].Answer), id)
 			}
 		})
+	}
+}
+
+// loadModel reads the botocore model of the service svc, as the generator
+// does.
+func loadModel(t *testing.T, svc string) *spec.Service {
+	t.Helper()
+
+	loader, err := spec.NewLoader(filepath.Join("..", "..", "specs"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = loader.Close() })
+
+	model, err := loader.Botocore(svc)
+	require.NoError(t, err)
+
+	return model
+}
+
+// errNotModeled is a member entry that names what the model does not hold.
+var errNotModeled = errors.New("not in the model")
+
+// checkMemberModel checks a member entry against the service's model: its
+// operation is one of the service's, its member a path of that operation's
+// output, and a pinned value one the member can hold: an enum value, true or
+// false for a boolean, an error the operation or the service models for
+// Error.Code. absent and present hold for any member.
+func checkMemberModel(model *spec.Service, k *Known) error {
+	op, ok := model.Operations[k.Op]
+	if !ok {
+		return fmt.Errorf("%w: no operation %s", errNotModeled, k.Op)
+	}
+
+	pins := []string{k.A, k.B}
+
+	if k.Member == errorCode {
+		for _, pin := range pins[:1] {
+			if pin == absent || pin == present || slices.ContainsFunc(op.Errors, func(r spec.Ref) bool {
+				return r.Shape == pin
+			}) {
+				continue
+			}
+
+			if sh, ok := model.Shapes[pin]; !ok || !sh.Exception {
+				return fmt.Errorf("%w: %s answers no error %s", errNotModeled, k.Op, pin)
+			}
+		}
+
+		return nil
+	}
+
+	if op.Output == nil {
+		return fmt.Errorf("%w: %s has no output", errNotModeled, k.Op)
+	}
+
+	shape := model.Shapes[op.Output.Shape]
+
+	for name := range strings.SplitSeq(strings.TrimPrefix(k.Member, outputRoot), ".") {
+		for shape != nil && shape.Type == spec.TypeList {
+			shape = model.Shapes[shape.Member.Shape]
+		}
+
+		if shape == nil || shape.Type != spec.TypeStructure {
+			return fmt.Errorf("%w: %s of %s is below no structure", errNotModeled, name, k.Op)
+		}
+
+		m, ok := shape.Members.Lookup(name)
+		if !ok {
+			return fmt.Errorf("%w: %s's output has no member %s", errNotModeled, k.Op, k.Member)
+		}
+
+		shape = model.Shapes[m.Ref.Shape]
+	}
+
+	// Side a is gostack, which answers what the model allows; side b may not.
+	for _, pin := range pins[:1] {
+		switch {
+		case pin == absent, pin == present:
+		case len(shape.Enum) > 0 && !slices.Contains(shape.Enum, pin):
+			return fmt.Errorf("%w: %s is not a value of %s", errNotModeled, pin, k.Member)
+		case shape.Type == spec.TypeBoolean && pin != "true" && pin != "false":
+			return fmt.Errorf("%w: %s is not a boolean", errNotModeled, pin)
+		case shape.Type == spec.TypeStructure, shape.Type == spec.TypeList, shape.Type == spec.TypeMap:
+			return fmt.Errorf("%w: %s is a %s, pinned to %s", errNotModeled, k.Member, shape.Type, pin)
+		default:
+		}
+	}
+
+	return nil
+}
+
+// Test_checkMemberModel checks that a member entry naming an operation, a
+// member or a value the model lacks is refused.
+func Test_checkMemberModel(t *testing.T) {
+	model := loadModel(t, serviceDynamoDB)
+	entry := func(op, member, a string) *Known {
+		return &Known{Op: op, Member: member, A: a, B: absent}
+	}
+
+	for _, k := range []*Known{
+		entry("DeleteTable", "Output.TableDescription.TableStatus", "DELETING"),
+		entry("DeleteTable", "Output.TableDescription.TableId", present),
+		entry("ExecuteStatement", errorCode, "DuplicateItemException"),
+		entry("Query", "Output.Items", absent),
+	} {
+		require.NoError(t, checkMemberModel(model, k), k.Op+" "+k.Member)
+	}
+
+	for _, k := range []*Known{
+		entry("DeleteTabel", "Output.TableDescription.TableStatus", "DELETING"),
+		entry("DeleteTable", "Output.TableDescription.TableStaus", "DELETING"),
+		entry("DeleteTable", "Output.TableDescription.TableStatus", "GONE"),
+		entry("DeleteTable", "Output.TableDescription", "x"),
+		entry("ExecuteStatement", errorCode, "NoSuchException"),
+	} {
+		require.ErrorIs(t, checkMemberModel(model, k), errNotModeled, k.Op+" "+k.Member+" "+k.A)
 	}
 }
 

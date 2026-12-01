@@ -190,12 +190,18 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 	}
 	defer b.close(ctx)
 
-	info := runInfo{A: a.describe(), B: b.describe(), Services: opts.services, Succeeded: map[string]int{}}
+	info := runInfo{A: a.describe(), B: b.describe(), Succeeded: map[string]int{}}
+	for _, c := range corpora {
+		info.Services = append(info.Services, c.service)
+	}
+
 	ran := map[string]bool{}
 
-	diffs, err := runCorpora(ctx, corpora, [2]*target{a, b}, opts.workers, stderr, &info, ran)
-	if err != nil {
-		return nil, err
+	// A run that stops still reports the corpora that finished before it,
+	// then fails: their differences are as real as a full run's.
+	diffs, runErr := runCorpora(ctx, corpora, [2]*target{a, b}, opts.workers, stderr, &info, ran)
+	if runErr != nil {
+		info.Stopped = runErr.Error()
 	}
 
 	slices.SortFunc(diffs, compareDifferences)
@@ -203,13 +209,17 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 	v := judge(diffs, known, ran)
 	v.succeeded = info.Succeeded
 
-	if opts.partial() {
+	if opts.partial() || runErr != nil {
 		v.partial()
 	}
 
 	err = writeOutputs(opts.outDir, info, v)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(runErr, err)
+	}
+
+	if runErr != nil {
+		return nil, runErr
 	}
 
 	summarize(stdout, info, v, opts.outDir)
@@ -218,7 +228,9 @@ func execute(ctx context.Context, opts *options, stdout, stderr io.Writer) (*ver
 }
 
 // runCorpora runs each corpus on both targets, counting into info and
-// marking each case that ran.
+// marking each case that ran. When one stops the run, it answers the
+// differences of the corpora that finished before it, with the error; only
+// their cases are marked.
 func runCorpora(
 	ctx context.Context, corpora []*corpus, sides [2]*target, workers int, progress io.Writer, info *runInfo,
 	ran map[string]bool,
@@ -235,26 +247,30 @@ func runCorpora(
 		if warm := services[c.service].warm; warm != nil {
 			err := warm(runCtx, a.side, b.side)
 			if err != nil {
-				return nil, err
+				return diffs, fmt.Errorf("%s: %w", c.service, err)
 			}
 		}
 
-		diffs = append(diffs, r.runAll(runCtx, c)...)
+		found := r.runAll(runCtx, c)
+
+		err := errors.Join(a.alive(ctx), b.alive(ctx))
+		if err == nil && runCtx.Err() != nil {
+			err = fmt.Errorf("run stopped: %w", context.Cause(runCtx))
+		}
+
+		if err != nil {
+			return diffs, fmt.Errorf("%s: %w", c.service, err)
+		}
+
+		diffs = append(diffs, found...)
 		info.Cases += int(r.cases.Load())
 		info.Calls += int(r.calls.Load())
+		info.Facts += int(r.facts.Load())
 		info.Succeeded[c.service] += int(r.succeeded.Load())
+		info.Finished = append(info.Finished, c.service)
 
 		for _, cs := range c.all() {
 			ran[cs.Name] = true
-		}
-
-		err := errors.Join(a.alive(ctx), b.alive(ctx))
-		if err != nil {
-			return nil, err
-		}
-
-		if runCtx.Err() != nil {
-			return nil, fmt.Errorf("run stopped: %w", context.Cause(runCtx))
 		}
 	}
 
@@ -262,10 +278,11 @@ func runCorpora(
 }
 
 // buildCorpora builds each selected service's corpus, filtered to the
-// selected cases. A selection of no case is an error, not an empty pass.
+// selected cases, and keeps those with a case: a corpus the filter emptied is
+// neither warmed nor run. A selection of no case is an error, not an empty
+// pass.
 func buildCorpora(opts *options) ([]*corpus, error) {
 	corpora := make([]*corpus, 0, len(opts.services))
-	total := 0
 
 	for _, svc := range opts.services {
 		reg, ok := services[svc]
@@ -274,11 +291,12 @@ func buildCorpora(opts *options) ([]*corpus, error) {
 		}
 
 		c := reg.build(opts.corpus).filter(opts.filter)
-		total += len(c.cases)
-		corpora = append(corpora, c)
+		if len(c.cases) > 0 {
+			corpora = append(corpora, c)
+		}
 	}
 
-	if total == 0 {
+	if len(corpora) == 0 {
 		return nil, fmt.Errorf("%w %q", errNoCases, opts.filter)
 	}
 
@@ -382,9 +400,11 @@ type runner struct {
 	progress io.Writer
 	fail     context.CancelCauseFunc
 	cases    atomic.Int64
-	calls    atomic.Int64
-	// succeeded counts side a's calls that answered without an error.
+	// calls counts side a's calls, and succeeded those that answered without
+	// an error. A fact is no call: facts counts them apart.
+	calls     atomic.Int64
 	succeeded atomic.Int64
+	facts     atomic.Int64
 }
 
 // runAll runs the corpus's first cases in order, the main cases on the
@@ -464,11 +484,16 @@ func (r *runner) runCase(ctx context.Context, c *Case) []Difference {
 	}
 
 	n := r.cases.Add(1)
-	r.calls.Add(int64(len(a)))
 
 	for _, ca := range a {
-		if ca.Answer.Error == nil {
+		switch {
+		case ca.Op == opFact:
+			r.facts.Add(1)
+		case ca.Answer.Error == nil:
+			r.calls.Add(1)
 			r.succeeded.Add(1)
+		default:
+			r.calls.Add(1)
 		}
 	}
 
@@ -521,7 +546,8 @@ func writeFile(path string, write func(io.Writer) error) error {
 // summarize prints the outcome: counts, the ranked signatures of the new
 // differences, the first new ones by ID and seed, and the stale entries.
 func summarize(w io.Writer, info runInfo, v *verdict, dir string) {
-	_, _ = fmt.Fprintf(w, "parity-diff: a %s, b %s: %d cases, %d calls per side\n", info.A, info.B, info.Cases, info.Calls)
+	_, _ = fmt.Fprintf(w, "parity-diff: a %s, b %s: %d cases, %d calls and %d facts per side\n",
+		info.A, info.B, info.Cases, info.Calls, info.Facts)
 	_, _ = fmt.Fprintf(w, "parity-diff: %d new differences, %d known, %d stale known entries, %d idle\n",
 		len(v.New), len(v.Known), len(v.Stale), len(v.Idle))
 

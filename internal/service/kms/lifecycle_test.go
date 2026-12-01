@@ -55,6 +55,12 @@ func Test_DescribeKey_errors(t *testing.T) {
 			require.Equal(t, tt.wantMessage, r.message())
 		})
 	}
+
+	t.Run("no KeyId", func(_ *testing.T) {
+		// The model requires KeyId; LocalStack answers 500.
+		s.fails("DescribeKey", map[string]any{}, codeValidation,
+			"1 validation error detected: Value null at 'keyId' failed to satisfy constraint: Member must not be null")
+	})
 }
 
 func Test_keyStates(t *testing.T) {
@@ -121,6 +127,8 @@ func Test_keyStates(t *testing.T) {
 	// The request is validated before the key is looked up.
 	s.fails("UpdateKeyDescription", map[string]any{fieldKeyID: "invalid"}, "ValidationException",
 		"1 validation error detected: Value null at 'description' failed to satisfy constraint: Member must not be null")
+	s.fails("UpdateKeyDescription", map[string]any{fieldDescription: "d"}, "ValidationException",
+		"1 validation error detected: Value null at 'keyId' failed to satisfy constraint: Member must not be null")
 	meta, ok = s.ok("DescribeKey", key)["KeyMetadata"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, valueNew, meta[fieldDescription])
@@ -187,6 +195,16 @@ func Test_tags(t *testing.T) {
 
 	s.ok("UntagResource", map[string]any{fieldKeyID: id, "TagKeys": []string{tag1, tag2, tag3, tag4}})
 	require.Equal(t, []any{}, s.ok("ListResourceTags", key)[fieldTags])
+
+	// The model requires KeyId and TagKeys; LocalStack answers 500 for a
+	// missing TagKeys. The request is checked before the key is looked up.
+	s.fails("UntagResource", key, codeValidation,
+		"1 validation error detected: Value null at 'tagKeys' failed to satisfy constraint: Member must not be null")
+	s.fails("UntagResource", map[string]any{fieldKeyID: "invalid"}, codeValidation,
+		"1 validation error detected: Value null at 'tagKeys' failed to satisfy constraint: Member must not be null")
+	s.fails("UntagResource", map[string]any{}, codeValidation,
+		"2 validation errors detected: Value null at 'keyId' failed to satisfy constraint: Member must not be null; "+
+			"Value null at 'tagKeys' failed to satisfy constraint: Member must not be null")
 
 	s.fails("TagResource", map[string]any{fieldKeyID: id, fieldTags: []map[string]string{
 		{fieldTagKey: tag1, fieldTagValue: value1}, {fieldTagKey: tag1, fieldTagValue: "another"},

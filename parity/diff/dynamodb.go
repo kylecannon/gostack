@@ -11,8 +11,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
-	"github.com/kylecannon/gostack/internal/service"
-	gostackddb "github.com/kylecannon/gostack/internal/service/dynamodb"
 )
 
 const (
@@ -53,11 +51,6 @@ var _ = register(&harnessService{
 	rules:  dynamodbRules,
 	warm:   warmDynamoDB,
 	client: func(cfg aws.Config) any { return dynamodb.NewFromConfig(cfg) },
-	gostack: func() gostackServices {
-		return gostackServices{regs: []service.Registration{
-			gostackddb.New(func() gostackddb.Settings { return gostackddb.Settings{} }, func(string) {}).Registration(),
-		}}
-	},
 })
 
 // ddb is the side's DynamoDB client.

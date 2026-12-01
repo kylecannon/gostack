@@ -10,9 +10,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sns/types"
-	"github.com/kylecannon/gostack/internal/service"
-	gostacksns "github.com/kylecannon/gostack/internal/service/sns"
-	gostacksqs "github.com/kylecannon/gostack/internal/service/sqs"
 )
 
 const (
@@ -65,16 +62,6 @@ var _ = register(&harnessService{
 	rules:  snsRules,
 	warm:   warmSNS,
 	client: func(cfg aws.Config) any { return sns.NewFromConfig(cfg) },
-	gostack: func() gostackServices {
-		// SNS delivers to SQS, and serves its signing certificate on a
-		// protocol route the gateway mounts.
-		topics := gostacksns.New(nil, func(string) {})
-
-		return gostackServices{
-			regs:     []service.Registration{topics.Registration(), gostacksqs.New(nil, func(string) {}).Registration()},
-			internal: topics.MountProtocol,
-		}
-	},
 })
 
 // sns is the side's SNS client.

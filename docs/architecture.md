@@ -186,14 +186,19 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
 - **What is not a comparison.** A call that got no answer from a service (a
   transport error, a timeout, a body the SDK could not read), a setup call that
   failed on both sides and a selection of no case each stop the run with an
-  error, so two dead servers never compare equal.
+  error, so two dead servers never compare equal. The report and
+  `differences.json` are still written for the services whose corpus finished
+  before the stop, and name the error. A service the `-case` filter leaves no
+  case is neither warmed nor run.
 - **Registration.** Each service registers one descriptor from its own
   `parity/diff/<service>.go` (`parity/diff/service.go`): its name, corpus,
-  rules, warm-up, SDK client and the in-process gostack the harness's own
-  tests serve. The run, the report, the known files and the tests all read
-  that one list, so a new service adds its files and its client module and
-  edits nothing shared. A self-diff of two in-process servers of one build
-  fails when no call of a corpus succeeded.
+  rules, warm-up and SDK client. The in-process gostack the harness's own
+  tests serve is registered from `parity/diff/<service>_internal_test.go`
+  (`serveGostack`), so the harness binary imports no gostack package. The
+  run, the report, the known files and the tests all read those lists, so a
+  new service adds its files and its client module and edits nothing shared.
+  A self-diff of two in-process servers of one build fails when no call of a
+  corpus succeeded; a `fact` is counted apart from the calls.
 - **Normalization.** The machinery is in `parity/diff/normalize.go`; each
   service's rules sit in its own file, anchored to member paths, each with
   its reason; the report lists the ones a run applied. An SNS rule names its operations and is anchored at the root
@@ -210,8 +215,11 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   exceptions that compare part of it. A KMS key id leaves the rest of its ARN
   or string compared. KMS's random bytes from GenerateDataKey,
   GenerateRandom and GenerateMac are compared by length (`<N bytes>`), and a
-  case checks on each side that a data key's ciphertext decrypts to its
-  plaintext and records the outcome as a compared `fact`. A
+  case checks on each side that each data key's ciphertext, the
+  GenerateDataKeyWithoutPlaintext key and a ReEncrypt result decrypt to the
+  plaintext or length they should, and records each outcome as a compared
+  `fact`; another checks that a seven-day ScheduleKeyDeletion puts its
+  normalized DeletionDate about seven days out. A
   DynamoDB `LatestStreamArn` has only the stream label after `/stream/`
   replaced, so the table part is compared. An SNS subscription or platform
   endpoint ARN, in a member or in an error message, has only the random id
@@ -271,8 +279,10 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   Header, member and pattern entries apply first and the report keeps what they
   covered; a call entry covers what is left. `Test_committedKnown` runs each
   listed call against an in-process gostack and checks the case, the call and
-  side a's pin, that each header is compared, and that each pattern's `cases`
-  names cases that exist. Side b's pin is checked only by a Docker run.
+  side a's pin, that each header is compared, that each member entry's
+  operation and member are in the service's botocore model and side a's
+  value is one the member can hold, and that each pattern's `cases` names
+  cases that exist. Side b's pin is checked only by a Docker run.
 - **Report.** `report.md` ranks the new differences by signature (operation,
   first differing path, each side's outcome), then lists every difference by
   operation with its seed, request, both answers and its pin;

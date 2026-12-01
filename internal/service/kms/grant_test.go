@@ -253,6 +253,18 @@ func Test_CreateGrant_errors(t *testing.T) {
 		s.fails("CreateGrant", in, codeValidation,
 			"2 validation errors detected: Value null at 'granteePrincipal' failed to satisfy constraint: "+
 				"Member must not be null; Value null at 'operations' failed to satisfy constraint: Member must not be null")
+
+		// The request is checked before the key is looked up.
+		in = base(map[string]any{fieldKeyID: invalidKey})
+		delete(in, fieldGranteePrincipal)
+		s.fails("CreateGrant", in, codeValidation,
+			"1 validation error detected: Value null at 'granteePrincipal' failed to satisfy constraint: "+
+				"Member must not be null")
+
+		in = base(nil)
+		delete(in, fieldKeyID)
+		s.fails("CreateGrant", in, codeValidation,
+			"1 validation error detected: Value null at 'keyId' failed to satisfy constraint: Member must not be null")
 	})
 
 	t.Run("an operation that cannot be granted", func(t *testing.T) {
@@ -261,6 +273,10 @@ func Test_CreateGrant_errors(t *testing.T) {
 			"1 validation error detected: Value '[Decrypt, CreateKey]' at 'operations' failed to satisfy constraint: "+
 				enumMessageOp)
 		s.fails("CreateGrant", base(map[string]any{fieldOperations: []string{"decrypt"}}),
+			codeValidation,
+			"1 validation error detected: Value '[decrypt]' at 'operations' failed to satisfy constraint: "+
+				enumMessageOp)
+		s.fails("CreateGrant", base(map[string]any{fieldKeyID: invalidKey, fieldOperations: []string{"decrypt"}}),
 			codeValidation,
 			"1 validation error detected: Value '[decrypt]' at 'operations' failed to satisfy constraint: "+
 				enumMessageOp)

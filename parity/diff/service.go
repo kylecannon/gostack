@@ -5,14 +5,14 @@ import (
 	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/go-chi/chi/v5"
-	"github.com/kylecannon/gostack/internal/service"
 )
 
 // harnessService is everything the harness knows about one service, held in
 // one place: <svc>.go registers it, and the run, the report, the known files
 // and the harness's own tests all read it from services. A new service is
-// that file and its cases; no other file names it.
+// that file, its cases, and the in-process gostack its tests serve, which
+// <svc>_internal_test.go registers (serveGostack), so the harness binary
+// imports no gostack package.
 type harnessService struct {
 	// name is the service name the corpus, the rules and the known file use,
 	// and the -services flag selects.
@@ -29,19 +29,6 @@ type harnessService struct {
 	// client builds the service's SDK client from the side's aws.Config;
 	// nil builds none.
 	client func(aws.Config) any
-	// gostack builds the service's in-process gostack, for the harness's own
-	// tests: newServer serves every registered service's gostack behind one
-	// gateway, wired as cmd/gostack's start wires them. nil serves nothing.
-	gostack func() gostackServices
-}
-
-// gostackServices is what a service needs served in process: its
-// registrations, with any service it calls (SNS delivers to SQS), and the
-// routes it mounts on the gateway's internal router. A registration two
-// services both list is served once.
-type gostackServices struct {
-	regs     []service.Registration
-	internal func(chi.Router)
 }
 
 // services holds every registered service by name.

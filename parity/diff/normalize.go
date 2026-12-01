@@ -305,6 +305,21 @@ func (r *rule) matches(sr *serviceRules, op string, at []string) bool {
 	return false
 }
 
+// shown is every path the rule names, as the report lists it: its paths, its
+// members, and each member under each op's query protocol XML result by its
+// wire name.
+func (r *rule) shown(sr *serviceRules) []string {
+	out := slices.Concat(r.paths, r.members)
+
+	for _, op := range r.ops {
+		for _, m := range r.members {
+			out = append(out, resultPath(op)+"."+sr.wireName(op, m))
+		}
+	}
+
+	return out
+}
+
 // run rewrites v with the rule's labelled function when it has one.
 func (r *rule) run(l labels, v any) any {
 	if r.labelled != nil {

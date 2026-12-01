@@ -250,9 +250,11 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
     committed ledger is the baseline. The LocalStack suite comes from the
     commit in `specs/SOURCES.lock`, and the runner image is cached on that sha
     and `parity/runner/`.
-- **Differential parity** (`make parity-diff SERVICES=<svc>`, docs/architecture.md,
-  "Differential parity") is not in the pull-request path: it needs Docker and
-  both images, and a full DynamoDB run makes about 80,000 calls per side. The
+- **Differential parity** (`make parity-diff`, docs/architecture.md,
+  "Differential parity") runs every service the harness registers, one after
+  another on one pair of containers; `SERVICES=<svc>` narrows it. It is not in
+  the pull-request path: it needs Docker and both images, and a full run makes
+  about 80,000 calls per side, nearly all of them DynamoDB's. The
   orchestrator of a service story runs it by hand, on the integrated branch,
   before the story's depth delivery opens its pull request and again before it
   merges; the depth ticket's scope is the run's ranked list of new

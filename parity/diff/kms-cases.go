@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -154,13 +156,16 @@ func disableKeyCase() *Case {
 }
 
 // deletionCase schedules a key's deletion, uses it while pending and cancels
-// the deletion.
+// the deletion. The DeletionDate is normalized, so a fact checks, on each side,
+// that a window of seven days puts it about seven days after the call.
 func deletionCase() *Case {
 	return keyCase("kms/key/state/deletion", nil, func(ctx context.Context, s *Session, id string) {
-		schedule := func(days *int32) {
-			_, _ = call(ctx, s, "ScheduleKeyDeletion",
+		schedule := func(days *int32) *kms.ScheduleKeyDeletionOutput {
+			out, _ := call(ctx, s, "ScheduleKeyDeletion",
 				&kms.ScheduleKeyDeletionInput{KeyId: aws.String(id), PendingWindowInDays: days},
 				s.side.kms().ScheduleKeyDeletion)
+
+			return out
 		}
 		cancel := func(ref string) {
 			_, _ = call(ctx, s, "CancelKeyDeletion", &kms.CancelKeyDeletionInput{KeyId: aws.String(ref)},
@@ -170,7 +175,8 @@ func deletionCase() *Case {
 		cancel(id)
 		schedule(aws.Int32(pendingDaysMin - 1))
 		schedule(aws.Int32(pendingDaysMax + 1))
-		schedule(aws.Int32(pendingDaysMin))
+		at := time.Now()
+		week := schedule(aws.Int32(pendingDaysMin))
 		schedule(nil)
 		describeKey(ctx, s, id)
 		encrypt(ctx, s, plain(id))
@@ -178,8 +184,31 @@ func deletionCase() *Case {
 		cancel(id)
 		describeKey(ctx, s, id)
 		cancel(noKey)
+		s.fact("ScheduleKeyDeletion PendingWindowInDays=7 deletes about 7 days after the call",
+			deletionIn(week, at))
 	})
 }
+
+// deletionIn answers whether a ScheduleKeyDeletion answer's DeletionDate lies
+// the shortest window, pendingDaysMin days, after at, give or take a day:
+// "about 7 days", or what it holds.
+func deletionIn(out *kms.ScheduleKeyDeletionOutput, at time.Time) string {
+	if out == nil || out.DeletionDate == nil {
+		return "no DeletionDate"
+	}
+
+	got := out.DeletionDate.Sub(at)
+	want := pendingDaysMin * day
+
+	if got >= want-day && got <= want+day {
+		return fmt.Sprintf("about %d days", pendingDaysMin)
+	}
+
+	return got.Round(time.Hour).String() + " after the call"
+}
+
+// day is a calendar day, as a deletion window counts it.
+const day = 24 * time.Hour
 
 // updateDescriptionCase changes a key's description.
 func updateDescriptionCase() *Case {
@@ -195,6 +224,10 @@ func updateDescriptionCase() *Case {
 		}
 
 		describeKey(ctx, s, id)
+		// Neither a key nor a Description: the request is refused before the
+		// key is looked up.
+		_, _ = call(ctx, s, "UpdateKeyDescription", &kms.UpdateKeyDescriptionInput{KeyId: aws.String(noKey)},
+			s.side.kms().UpdateKeyDescription)
 	})
 }
 

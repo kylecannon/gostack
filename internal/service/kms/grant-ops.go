@@ -32,12 +32,17 @@ var grantOperations = []string{
 }
 
 // grantRequestError checks the members CreateGrant's model requires and its
-// Operations enum. A refusal is the ValidationException AWS answers for a
+// Operations enum, before the key is looked up, as UpdateKeyDescription
+// checks its own. A refusal is the ValidationException AWS answers for a
 // model constraint, in its form; LocalStack's source raises its own
 // ValidationError, which its image never reaches for a missing member
 // (docs/compat.md).
 func grantRequestError(in *api.CreateGrantInput) error {
 	var r constraint.Report
+
+	if in.KeyId == nil {
+		r.Null(nil, "keyId")
+	}
 
 	if in.GranteePrincipal == nil {
 		r.Null(nil, "granteePrincipal")
@@ -74,12 +79,12 @@ func (p *Provider) CreateGrant(ctx context.Context, in *api.CreateGrantInput) (*
 		return nil, err
 	}
 
-	k, err := p.dataKey(rc, in.KeyId)
+	err = grantRequestError(in)
 	if err != nil {
 		return nil, err
 	}
 
-	err = grantRequestError(in)
+	k, err := p.dataKey(rc, in.KeyId)
 	if err != nil {
 		return nil, err
 	}

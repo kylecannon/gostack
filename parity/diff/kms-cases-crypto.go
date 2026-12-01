@@ -214,46 +214,61 @@ func encryptCase() *Case {
 }
 
 // dataKeyCase generates data keys of each size form, compared by length, and
-// reads one back by re-encrypting it and by decrypting it on the side that
-// made it, since its plaintext is random.
+// reads each one back on the side that made it, since its plaintext is
+// random: every data key, the one GenerateDataKeyWithoutPlaintext makes and
+// the ReEncrypt of the first decrypt, and each fact records what they gave.
 func dataKeyCase() *Case {
 	return keyCase("kms/crypto/data-key", nil, func(ctx context.Context, s *Session, id string) {
-		var first *kms.GenerateDataKeyOutput
-
-		gen := func(in *kms.GenerateDataKeyInput) []byte {
+		gen := func(in *kms.GenerateDataKeyInput) *kms.GenerateDataKeyOutput {
 			out, _ := call(ctx, s, opGenDataKey, in, s.side.kms().GenerateDataKey)
-			if out == nil {
-				return nil
-			}
 
-			if first == nil {
-				first = out
-			}
-
-			return out.CiphertextBlob
+			return out
 		}
 
-		blob := gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), KeySpec: types.DataKeySpecAes256})
-		gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), KeySpec: types.DataKeySpecAes128})
-		gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), NumberOfBytes: aws.Int32(sha256.Size)})
+		aes256 := gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), KeySpec: types.DataKeySpecAes256})
+		aes128 := gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), KeySpec: types.DataKeySpecAes128})
+		bytes32 := gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), NumberOfBytes: aws.Int32(sha256.Size)})
 		gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id)})
 		gen(&kms.GenerateDataKeyInput{
 			KeyId: aws.String(id), KeySpec: types.DataKeySpecAes256, NumberOfBytes: aws.Int32(sha256.Size),
 		})
 		gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), NumberOfBytes: aws.Int32(0)})
 		gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), NumberOfBytes: aws.Int32(plaintextMax/4 + 1)})
-		_, _ = call(ctx, s, "GenerateDataKeyWithoutPlaintext",
+
+		var sealed []byte
+
+		without, _ := call(ctx, s, "GenerateDataKeyWithoutPlaintext",
 			&kms.GenerateDataKeyWithoutPlaintextInput{KeyId: aws.String(id), KeySpec: types.DataKeySpecAes256},
 			s.side.kms().GenerateDataKeyWithoutPlaintext)
-		reEncrypt(ctx, s, blob, id, id)
+		if without != nil {
+			sealed = without.CiphertextBlob
+		}
+
+		moved := reEncrypt(ctx, s, blobOf(aes256), id, id)
 		_, _ = call(ctx, s, opGenRandom, &kms.GenerateRandomInput{NumberOfBytes: aws.Int32(sha256.Size)},
 			s.side.kms().GenerateRandom)
 		_, _ = call(ctx, s, opGenRandom, &kms.GenerateRandomInput{NumberOfBytes: aws.Int32(0)},
 			s.side.kms().GenerateRandom)
-		gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), NumberOfBytes: aws.Int32(dataKeyBytes)})
+		bytes64 := gen(&kms.GenerateDataKeyInput{KeyId: aws.String(id), NumberOfBytes: aws.Int32(dataKeyBytes)})
 		_, _ = call(ctx, s, opGenRandom, &kms.GenerateRandomInput{NumberOfBytes: aws.Int32(randomBytes)},
 			s.side.kms().GenerateRandom)
-		s.fact("GenerateDataKey's ciphertext decrypts to its plaintext", decryptsTo(ctx, s, first))
+
+		for _, f := range []struct {
+			name string
+			key  *kms.GenerateDataKeyOutput
+		}{
+			{"GenerateDataKey AES_256's ciphertext decrypts to its plaintext", aes256},
+			{"GenerateDataKey AES_128's ciphertext decrypts to its plaintext", aes128},
+			{"GenerateDataKey NumberOfBytes=32's ciphertext decrypts to its plaintext", bytes32},
+			{"GenerateDataKey NumberOfBytes=64's ciphertext decrypts to its plaintext", bytes64},
+		} {
+			s.fact(f.name, decryptsTo(ctx, s, blobOf(f.key), plaintextOf(f.key), 0))
+		}
+
+		s.fact("GenerateDataKeyWithoutPlaintext AES_256's ciphertext decrypts to 32 bytes",
+			decryptsTo(ctx, s, sealed, nil, sha256.Size))
+		s.fact("ReEncrypt of GenerateDataKey AES_256's ciphertext decrypts to that data key's plaintext",
+			decryptsTo(ctx, s, moved, plaintextOf(aes256), 0))
 	})
 }
 
@@ -263,16 +278,34 @@ const (
 	randomBytes  = 16
 )
 
-// decryptsTo decrypts a data key's ciphertext on the side that generated it,
-// unrecorded, since the plaintext is random, and answers whether it is the
-// plaintext the side returned with it: "matches", "differs", the error's code,
-// or "no data key" when GenerateDataKey answered none.
-func decryptsTo(ctx context.Context, s *Session, key *kms.GenerateDataKeyOutput) string {
+func blobOf(key *kms.GenerateDataKeyOutput) []byte {
 	if key == nil {
-		return "no data key"
+		return nil
 	}
 
-	out, err := s.side.kms().Decrypt(ctx, &kms.DecryptInput{CiphertextBlob: key.CiphertextBlob})
+	return key.CiphertextBlob
+}
+
+func plaintextOf(key *kms.GenerateDataKeyOutput) []byte {
+	if key == nil {
+		return nil
+	}
+
+	return key.Plaintext
+}
+
+// decryptsTo decrypts blob on the side that made it, unrecorded, since what it
+// holds is random, and answers whether it holds want, or, when want is nil,
+// size bytes: "matches", "differs", the error's code, or "no ciphertext" when
+// the call that should have made blob answered none. The answer is relative
+// to the side's own data key, so LocalStack's 32-byte AES_128 key matches
+// too; its length is compared in the GenerateDataKey answer.
+func decryptsTo(ctx context.Context, s *Session, blob, want []byte, size int) string {
+	if blob == nil {
+		return "no ciphertext"
+	}
+
+	out, err := s.side.kms().Decrypt(ctx, &kms.DecryptInput{CiphertextBlob: blob})
 	if apiErr, ok := errors.AsType[smithy.APIError](err); ok {
 		return apiErr.ErrorCode()
 	}
@@ -285,11 +318,12 @@ func decryptsTo(ctx context.Context, s *Session, key *kms.GenerateDataKeyOutput)
 		return "no answer"
 	}
 
-	if bytes.Equal(out.Plaintext, key.Plaintext) {
+	switch {
+	case want != nil && bytes.Equal(out.Plaintext, want), want == nil && len(out.Plaintext) == size:
 		return "matches"
+	default:
+		return "differs"
 	}
-
-	return "differs"
 }
 
 // reEncrypt moves blob from source to dest. It names SourceKeyId, which
