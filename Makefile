@@ -125,7 +125,8 @@ IMAGE_BUILD_ARGS = --build-arg GOTOOLCHAIN=$(GOTOOLCHAIN) --build-arg VERSION=$(
 #                            bin/bench-system-large and compares with nothing. Takes over an hour. To
 #                            measure two images in alternation add -base-image <image> -base-commit
 #                            <sha> -base-out <dir> to BENCH_LARGE_ARGS.
-# BENCH_SYSTEM_ARGS passes flags to `bench run`, e.g. "-reps 1 -duration 1s". Container names and
+# BENCH_SYSTEM_ARGS passes flags to `bench run`, e.g. "-reps 1". A -duration of 1s or less leaves
+# persistence-on cells with no save in them (they save every second). Container names and
 # the load generator image carry the tag of IMAGE, so runs of different tags do not collide.
 BENCH_COUNT ?= 10
 BENCH_TIME ?= 500ms

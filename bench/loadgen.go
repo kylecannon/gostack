@@ -352,7 +352,8 @@ func percentile(sorted []time.Duration, pct int) time.Duration {
 }
 
 const (
-	// c1MinOps and c1MaxDuration end a one-worker cell: it runs until its slowest
+	// c1MinOps and c1MaxDuration end a one-worker cell with persistence off
+	// (cellSpec.endsByTimings): it runs until its slowest
 	// timed operation has c1MinOps timings or c1MaxDuration has passed, whichever
 	// comes first. A p99 over fewer than 100 timings is the run's maximum, and one
 	// second is too short to reach 1,000 for a slow operation.

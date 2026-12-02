@@ -127,7 +127,8 @@ func Test_a_persistence_on_c1_cell_runs_the_duration_so_a_save_falls_inside_it(t
 
 	assert.Empty(t, spec.loadLimitArgs())
 	assert.Equal(t, 2*time.Second, spec.runLimit(2*time.Second))
-	assert.Greater(t, 2*time.Second, time.Duration(persistFrequencySeconds)*time.Second)
+	assert.Greater(t, defaultLoadDuration, time.Duration(persistFrequencySeconds)*time.Second,
+		"a save falls inside the run only when the run outlasts the save interval")
 }
 
 func Test_summarizeCell_keeps_the_fewest_timings_of_a_run_and_the_run_length(t *testing.T) {

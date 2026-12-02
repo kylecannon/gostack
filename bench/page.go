@@ -949,7 +949,8 @@ func (d pageData) agentic(b *strings.Builder) {
 // method says how the cells of a report were timed, from what the result
 // recorded. A result with c1_min_ops was measured with each worker's first cycle
 // left out of the timings (unless no later cycle completed) and a c=1 cell run
-// until its slowest operation had that many timings or c1_max_seconds passed.
+// until its slowest operation had that many timings or c1_max_seconds passed;
+// with persist_frequency_seconds, only a persistence-off c=1 cell ended that way.
 // An older one timed every cycle, ran each cell for cell_seconds, and kept no
 // timing counts, so each of its p99s is a run's maximum.
 func (r report) method() string {
