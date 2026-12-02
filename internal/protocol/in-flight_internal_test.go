@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"runtime"
@@ -430,6 +431,63 @@ func queued(pool *bodyPool, queue *[]*bodyWaiter) bool {
 	defer pool.mu.Unlock()
 
 	return len(*queue) > 0
+}
+
+// Test_ReadBody_StatedLengthIsOneBuffer: a body that states a length under
+// wholeBody is read into one buffer of its length and one byte, never copied at
+// its end; one that states wholeBody is read by arrival and copied once.
+func Test_ReadBody_StatedLengthIsOneBuffer(t *testing.T) {
+	for _, tt := range []struct {
+		size    int
+		wantCap int
+	}{
+		{size: FreeBody + 1500, wantCap: FreeBody + 1500 + endRoom},
+		{size: wholeBody - 1, wantCap: wholeBody},
+		{size: wholeBody, wantCap: wholeBody},
+	} {
+		want := bytes.Repeat([]byte("y"), tt.size)
+
+		body, err := ReadBody(bytes.NewReader(want), int64(tt.size))
+		require.NoError(t, err)
+		assert.Equal(t, want, body)
+		assert.Equal(t, tt.wantCap, cap(body), "size %d", tt.size)
+	}
+}
+
+// Test_ReadBody_HoldsWholeBodyForAStatedLengthItNeverGets: a client that
+// states the largest length read into one buffer and sends nothing holds
+// wholeBody, and one that states wholeBody holds FreeBody.
+func Test_ReadBody_HoldsWholeBodyForAStatedLengthItNeverGets(t *testing.T) {
+	for _, tt := range []struct {
+		stated int64
+		most   uint64
+	}{
+		{stated: wholeBody - 1, most: wholeBody + 1024},
+		{stated: wholeBody, most: FreeBody + 1024},
+	} {
+		var before, after runtime.MemStats
+
+		runtime.ReadMemStats(&before)
+
+		body, err := ReadBody(bytes.NewReader(nil), tt.stated)
+
+		runtime.ReadMemStats(&after)
+		require.NoError(t, err)
+		assert.Empty(t, body)
+		assert.LessOrEqual(t, after.TotalAlloc-before.TotalAlloc, tt.most, "stated %d", tt.stated)
+	}
+}
+
+// Test_ReadBody_TheLargestStatedLengthWithNoCap: with no cap a stated length
+// is not turned to -1, and the largest int64 reads by arrival without
+// wrapping.
+func Test_ReadBody_TheLargestStatedLengthWithNoCap(t *testing.T) {
+	SetMaxBody(0)
+	t.Cleanup(func() { SetMaxBody(DefaultMaxBody) })
+
+	body, err := ReadBody(bytes.NewReader([]byte("{}")), math.MaxInt64)
+	require.NoError(t, err)
+	assert.Equal(t, "{}", string(body))
 }
 
 // Test_ReadBody_SizesByArrival: a body that states the cap and sends one byte
