@@ -678,7 +678,10 @@ func (r *runner) measureAll(ctx context.Context) ([]output, error) {
 
 	defer func() { _, _ = dockerOutput(context.WithoutCancel(ctx), "rmi", "-f", r.opts.loadgenImage) }()
 
-	rep.Host.Fingerprint.CPUModel = r.cpuModel(ctx)
+	rep.Host.Fingerprint.CPUModel, err = r.cpuModel(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	if r.opts.baseImage != "" {
 		res := r.measureSides(ctx, r.opts.sides(r.opts.targets[0]))

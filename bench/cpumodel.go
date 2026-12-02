@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,24 +27,30 @@ func cpuModelMain(stdout io.Writer) error {
 }
 
 // cpuModel asks the load generator image, run once with the host's Docker, for
-// the CPU model. A host that cannot say leaves it empty and the run goes on:
-// the result then compares only with results that also have none.
-func (r *runner) cpuModel(ctx context.Context) string {
+// the CPU model. A run that cannot read one fails: a result with no model would
+// share a baseline with every other host that has none, which is the mix of
+// machines the model is there to keep apart.
+func (r *runner) cpuModel(ctx context.Context) (string, error) {
 	out, err := dockerOutput(ctx, cmdRun, "--rm", "--name", r.name("cpu"), r.opts.loadgenImage, "cpumodel")
 	if err != nil {
-		r.logf("cpu model: %v", err)
-
-		return ""
+		return "", fmt.Errorf("read the CPU model: %w", err)
 	}
 
-	return strings.TrimSpace(string(out))
+	model := strings.TrimSpace(string(out))
+	if model == "" {
+		return "", errors.New("read the CPU model: /proc/cpuinfo names none")
+	}
+
+	return model, nil
 }
 
 // parseCPUModel reads the model from /proc/cpuinfo text. x86 has "model name".
-// Arm kernels have none, so the implementer and part numbers identify the core
-// (0x61 is Apple), and some report "Model" or "Hardware". The first processor
-// is enough: a VM's cores share one model. Empty when the text has none of
-// these.
+// Arm kernels have none, so the implementer and part numbers stand in. Under
+// a hypervisor they can be generic: OrbStack on Apple silicon reports
+// implementer 0x61, part 0x000 on every Mac, so laptop results from different
+// Macs still share a fingerprint. Some kernels report "Model" or "Hardware".
+// The first processor is enough: a VM's cores share one model. Empty when the
+// text has none of these.
 func parseCPUModel(cpuinfo string) string {
 	fields := map[string]string{}
 
