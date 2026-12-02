@@ -110,7 +110,7 @@ func BenchmarkGrants(b *testing.B) {
 	})
 
 	for _, grants := range []int{10, 1000} {
-		for _, operation := range []string{"ListGrants", "ListRetirableGrants"} {
+		for _, operation := range []string{opListGrants, "ListRetirableGrants"} {
 			b.Run("proto=json/op="+operation+"/grants="+strconv.Itoa(grants), func(b *testing.B) {
 				c := newBench(b)
 				id := c.benchKey()

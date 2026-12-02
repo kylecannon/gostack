@@ -94,12 +94,17 @@ func (p *Provider) ListResourceTags(
 		return nil, err
 	}
 
+	size, err := pageSize(in.Limit, defaultTagsLimit)
+	if err != nil {
+		return nil, err
+	}
+
 	k, err := p.localKey(rc, in.KeyId, allowAny)
 	if err != nil {
 		return nil, err
 	}
 
-	tags, next := page(k.tagList(), func(t tag) string { return t.Key }, in.Marker, in.Limit, defaultTagsLimit)
+	tags, next := page(k.tagList(), func(t tag) string { return t.Key }, in.Marker, size)
 
 	// Tags is [] for a key with none: clients read it without a check.
 	out := &api.ListResourceTagsOutput{Tags: make([]api.Tag, 0, len(tags)), Truncated: new(next != "")}
