@@ -81,12 +81,18 @@ func importedKey(
 	req.Tags = []types.Tag{kmsTag(tagCustomID, id)}
 	createKey(ctx, s, &req)
 
-	s.setup(func() {
+	s.setup(func() string {
 		pub, token := importParams(ctx, s, id, alg)
-		_, _ = call(ctx, s, opImportMaterial, &kms.ImportKeyMaterialInput{
+
+		out, _ := call(ctx, s, opImportMaterial, &kms.ImportKeyMaterialInput{
 			KeyId: aws.String(id), ImportToken: token, EncryptedKeyMaterial: wrapMaterial(pub, alg, material),
 			ExpirationModel: types.ExpirationModelTypeKeyMaterialDoesNotExpire,
 		}, s.side.kms().ImportKeyMaterial)
+		if out == nil {
+			return ""
+		}
+
+		return string(token)
 	})
 }
 

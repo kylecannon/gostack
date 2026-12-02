@@ -17,6 +17,12 @@ func (p *Provider) TagResource(ctx context.Context, in *api.TagResourceInput) (*
 		return nil, err
 	}
 
+	// The model marks Tags required; LocalStack answers a call without it
+	// 500, and AWS refuses a missing required member so.
+	if in.Tags == nil {
+		return nil, nullMember("tags")
+	}
+
 	tags := tagsOf(in.Tags)
 
 	keys := make(map[string]struct{}, len(tags))
@@ -39,6 +45,10 @@ func (p *Provider) UntagResource(ctx context.Context, in *api.UntagResourceInput
 	rc, err := callOf(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	if in.TagKeys == nil {
+		return nil, nullMember("tagKeys")
 	}
 
 	p.accounts.Get(rc.AccountID, accountRegion).untag(deref(in.ResourceArn), in.TagKeys)
