@@ -636,8 +636,8 @@ LocalStack image. Measured:
 
 A cell is 3 runs of 2 s, each in a container of its own. A worker's first cycle
 runs but is not timed, unless the worker completed no other (then it keeps its
-timings, and a worker's untimed operations still count in `ops_per_sec`). A concurrency 1 cell runs until its slowest timed
-operation has 1,000 timings or 15 s have passed, and the result keeps how long
+timings, and a worker's untimed operations still count in `ops_per_sec`). A concurrency 1 cell with persistence off runs
+until its slowest timed operation has 1,000 timings or 15 s have passed, and the result keeps how long
 each run lasted (`seconds`). The load generator runs with `GOGC=off` through
 `debug.SetGCPercent(-1)` and a 1 GiB soft memory limit, over four times its
 live heap at concurrency 64 with 1 MiB bodies (SQS, the heaviest, peaked at
@@ -659,8 +659,8 @@ fingerprint and fails when a gostack cell regresses past its threshold;
 `make bench-system` runs it after measuring. CI never compares against the
 committed files, because a runner never has the fingerprint of the machine
 they came from: the scheduled run compares with the artifact the previous
-passing run on main uploaded. LocalStack cells are reference numbers and never
-gate. A latency also has to rise by 0.05 ms (p50) or 0.5 ms (p99) to regress,
+passing run on main uploaded. LocalStack and localstack-persist cells are
+reference numbers and never gate. A latency also has to rise by 0.05 ms (p50) or 0.5 ms (p99) to regress,
 so a tick of the 0.01 ms resolution at c=1 cannot fail the gate.
 
 The time to the first signed SNS publish, which a micro benchmark cannot hold

@@ -77,6 +77,28 @@
 // is a full cell with the same id, so the two profiles compare. The persistence
 // cells are left out for a target that does not persist, which is LocalStack.
 //
+// # The persistence-on reference
+//
+// LocalStack Community has no persistence, so the full profile measures the
+// persistence-on cells of every service on a fourth target, localstack-persist
+// (gresau/localstack-persist, pinned to an exact tag by -localstack-persist-image
+// and recorded as the target's image in the result), and only those cells: no
+// persistence-off cell, no startup, idle or agentic run. It gets the same
+// PERSIST_* variable and the same tmpfs at /persisted-data that gostack's cell
+// gets, a fresh one for every container, so each run starts with an empty data
+// directory. The page holds a persistence-on cell against it and a
+// persistence-off cell against LocalStack. A result from before the target has no
+// such rows, and the page shows n/a for it.
+//
+// Both products save every 10 s by default and a cell runs 2 s, so every
+// persistence-on cell runs with PERSIST_FREQUENCY=1 (persistFrequencySeconds) and
+// for the whole duration, at c=1 too (a persistence-off c=1 cell ends at its
+// timings, which a fast one reaches in a tenth of a second), which puts at least
+// one save inside the run. The result records it in its
+// settings; a result without it ran at 10. bench compare leaves out the
+// persistence-on cells of two results whose frequencies differ, so the change of
+// method is not reported as a regression.
+//
 // Each cell runs -reps times (3), each run -duration long (2s), each run
 // against a container of its own, so the memory of an earlier cell does not
 // carry into a later one. The result keeps, for every figure, the minimum,
@@ -84,9 +106,9 @@
 //
 // A worker's first cycle runs but is not timed when the worker runs another: it
 // holds the cold connection and the first request of a fresh container. A
-// worker that finished one cycle keeps its timings. A concurrency 1 cell does not run for
-// the duration: it ends when its slowest timed operation has 1,000 timings, or
-// after 15 s. The result keeps how long its runs took (cells[].seconds) and, for
+// worker that finished one cycle keeps its timings. A concurrency 1 cell with
+// persistence off does not run for the duration: it ends when its slowest timed
+// operation has 1,000 timings, or after 15 s. The result keeps how long its runs took (cells[].seconds) and, for
 // each operation, the fewest timings of any run (min_count). A p99 is the run's
 // maximum below 100 timings, so docs/benchmarks.md shows it as "max <value>" for
 // a side with a run under 100, prints it plain for a side whose every run had

@@ -81,13 +81,26 @@ type settings struct {
 	IdleSeconds   float64  `json:"idle_seconds"`
 	CellSeconds   float64  `json:"cell_seconds"`
 	// C1MinOps and C1MaxSeconds are when a c=1 cell ended: its slowest
-	// operation had this many timings, or this long passed. A result from
-	// before they were kept has neither.
-	C1MinOps         int     `json:"c1_min_ops,omitempty"`
-	C1MaxSeconds     float64 `json:"c1_max_seconds,omitempty"`
-	Reps             int     `json:"reps"`
-	Cycles           int     `json:"cycles"`
-	CycleConcurrency int     `json:"cycle_concurrency"`
+	// operation had this many timings, or this long passed. A result with
+	// PersistFrequency ran its persistence-on c=1 cells for CellSeconds instead.
+	// A result from before they were kept has neither.
+	C1MinOps     int     `json:"c1_min_ops,omitempty"`
+	C1MaxSeconds float64 `json:"c1_max_seconds,omitempty"`
+	Reps         int     `json:"reps"`
+	// PersistFrequency is PERSIST_FREQUENCY, in seconds, of the persistence-on cells. A
+	// result from before it was kept ran at the products' default, 10.
+	PersistFrequency int `json:"persist_frequency_seconds,omitempty"`
+	Cycles           int `json:"cycles"`
+	CycleConcurrency int `json:"cycle_concurrency"`
+}
+
+// persistFrequency is the save interval the persistence-on cells of the result ran at.
+func (s settings) persistFrequency() int {
+	if s.PersistFrequency == 0 {
+		return defaultPersistFrequencySeconds
+	}
+
+	return s.PersistFrequency
 }
 
 // spread is the minimum, median and maximum of the runs of one measurement.
@@ -134,9 +147,9 @@ type cellResult struct {
 	ID   string   `json:"id"`
 	Spec cellSpec `json:"spec"`
 	Runs int      `json:"runs"`
-	// Seconds is how long a run of the cell lasted. A one-worker cell ends when its
-	// slowest operation has c1MinOps timings or after c1MaxDuration, so this varies;
-	// the other cells run for the same time. It was added to schema 3 without a bump.
+	// Seconds is how long a run of the cell lasted. A one-worker cell with
+	// persistence off ends when its slowest operation has c1MinOps timings or after
+	// c1MaxDuration, so this varies; the other cells run for the same time. It was added to schema 3 without a bump.
 	Seconds      spread              `json:"seconds,omitzero"`
 	Ops          map[string]opSpread `json:"ops"`
 	CyclesPerSec spread              `json:"cycles_per_sec"`

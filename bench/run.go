@@ -41,6 +41,20 @@ const (
 
 	persistDir = "/persisted-data"
 
+	// persistFrequencySeconds is PERSIST_FREQUENCY for every persistence-on cell. Both
+	// products save every 10 s by default, and a cell runs 2 s, so at the default a
+	// cell would hold no save at all. One second puts a save inside every run; a
+	// persistence-on cell at c=1 runs the duration too, not to its timings
+	// (loadLimitArgs), or a fast one would end before the first save.
+	persistFrequencySeconds = 1
+	// defaultPersistFrequencySeconds is the frequency of a result that did not record one.
+	defaultPersistFrequencySeconds = 10
+
+	// defaultLocalstackPersistImage is the exact tag of gresau/localstack-persist the
+	// full profile measures as the reference of the persistence-on cells. The result
+	// records it as the image of the localstack-persist target.
+	defaultLocalstackPersistImage = "gresau/localstack-persist:4.14.0"
+
 	// loadgenCellFlags are the arguments of `loadgen cell` a cell always has: four
 	// flags with a value each.
 	loadgenCellFlags = 8
@@ -50,6 +64,9 @@ const (
 	targetGostack    = "gostack"
 	targetSlim       = "gostack-slim"
 	targetLocalstack = "localstack"
+	// targetLocalstackPersist is gresau/localstack-persist, the reference for the
+	// persistence-on cells, which LocalStack Community cannot run.
+	targetLocalstackPersist = "localstack-persist"
 
 	variantHealthcheck   = "healthcheck"
 	variantNoHealthcheck = "no-healthcheck"
@@ -122,7 +139,7 @@ var profileSpecs = []profileSpec{
 	{
 		name:          profileFull,
 		about:         "the whole matrix",
-		targets:       targetGostack + "," + targetSlim + "," + targetLocalstack,
+		targets:       targetGostack + "," + targetSlim + "," + targetLocalstack + "," + targetLocalstackPersist,
 		settle:        fullSettle,
 		idle:          fullIdle,
 		footprint:     true,
@@ -186,6 +203,10 @@ func profileHelp() string {
 type target struct {
 	name, image string
 	persistable bool
+	// persistOnly is a target that runs the persistence-on cells and nothing else,
+	// no persistence-off cell, no footprint and no agentic workload: the reference
+	// for those cells, while LocalStack stays the reference for the others.
+	persistOnly bool
 	// side is sideBase or sideHead when the run measures two images of one target
 	// in alternation (-base-image), and empty otherwise.
 	side string
@@ -238,7 +259,10 @@ func parseOptions(args []string) (options, error) {
 	slim := flags.String("slim-image", "gostack:dev-slim", "the slim gostack image")
 	localstack := flags.String("localstack-image", "gostack-parity-localstack:8b9a79f",
 		"the LocalStack image the parity harness builds")
-	targets := flags.String("targets", "", "comma separated targets: gostack, gostack-slim, localstack "+
+	localstackPersist := flags.String("localstack-persist-image", defaultLocalstackPersistImage,
+		"the gresau/localstack-persist image, the reference of the persistence-on cells")
+	targets := flags.String("targets", "", "comma separated targets: gostack, gostack-slim, localstack, "+
+		"localstack-persist "+
 		"(default: all for the full profile, gostack for the others)")
 
 	services := flags.String("services", "", "comma separated services whose cells and agentic cycle run (default: all)")
@@ -272,6 +296,7 @@ func parseOptions(args []string) (options, error) {
 		{name: targetGostack, image: *gostack, persistable: true},
 		{name: targetSlim, image: *slim, persistable: true},
 		{name: targetLocalstack, image: *localstack},
+		{name: targetLocalstackPersist, image: *localstackPersist, persistable: true, persistOnly: true},
 	})
 
 	if len(opts.targets) == 0 {
@@ -703,17 +728,22 @@ func (r *runner) header(ctx context.Context) (report, error) {
 			Docker: info.ServerVersion, OS: info.OperatingSystem, Kernel: info.KernelVersion,
 			Arch: info.Architecture, CPUs: info.NCPU, MemoryBytes: info.MemTotal, Fingerprint: fingerprintOf(info),
 		},
-		Settings: settings{
-			Profile: r.opts.profile, Services: r.opts.services, Notes: r.opts.notes,
-			StartupRuns: r.opts.startupRuns, FirstUseRuns: r.opts.firstUseRuns, IdleRuns: r.opts.idleRuns,
-			SettleSeconds: r.opts.settle.Seconds(), IdleSeconds: r.opts.idle.Seconds(),
-			CellSeconds: r.opts.duration.Seconds(), Reps: r.opts.reps,
-			C1MinOps: c1MinOps, C1MaxSeconds: c1MaxDuration.Seconds(),
-			Cycles: r.opts.cycles, CycleConcurrency: r.opts.cycleConcurrency,
-		},
+		Settings: r.opts.settings(),
 	}
 
 	return rep, nil
+}
+
+// settings are the options a result records, the ones its figures depend on.
+func (o *options) settings() settings {
+	return settings{
+		Profile: o.profile, Services: o.services, Notes: o.notes,
+		StartupRuns: o.startupRuns, FirstUseRuns: o.firstUseRuns, IdleRuns: o.idleRuns,
+		SettleSeconds: o.settle.Seconds(), IdleSeconds: o.idle.Seconds(),
+		CellSeconds: o.duration.Seconds(), Reps: o.reps, PersistFrequency: persistFrequencySeconds,
+		C1MinOps: c1MinOps, C1MaxSeconds: c1MaxDuration.Seconds(),
+		Cycles: o.cycles, CycleConcurrency: o.cycleConcurrency,
+	}
 }
 
 // buildLoadgen cross-compiles this program for the daemon's architecture and
@@ -801,7 +831,7 @@ func (r *runner) measureSides(ctx context.Context, sides []target) []targetResul
 
 	profile, _ := profileOf(r.opts.profile)
 
-	if profile.footprint {
+	if sides[0].runsFootprint(profile) {
 		r.footprint(ctx, sides, res)
 	}
 
@@ -817,12 +847,19 @@ func (r *runner) measureSides(ctx context.Context, sides []target) []targetResul
 		}
 	}
 
-	if profile.agentic {
+	if sides[0].runsAgentic(profile) {
 		r.agenticAll(ctx, sides, res)
 	}
 
 	return res
 }
+
+// runsFootprint is whether the target gets the startup, idle and first-use runs. A
+// persistence-only target is a reference for persistence-on cells and gets none.
+func (t target) runsFootprint(p profileSpec) bool { return p.footprint && !t.persistOnly }
+
+// runsAgentic is whether the target runs each service's agentic cycle.
+func (t target) runsAgentic(p profileSpec) bool { return p.agentic && !t.persistOnly }
 
 // withMemory is the cell with the run's memory limit, when it has one and -memory
 // names another.
@@ -1102,7 +1139,7 @@ func (c cellSpec) containerArgs() []string {
 	var args []string
 
 	if c.persists() {
-		args = append(args, "-e", c.PersistEnv+"=1")
+		args = append(args, "-e", c.PersistEnv+"=1", "-e", "PERSIST_FREQUENCY="+strconv.Itoa(persistFrequencySeconds))
 
 		if !c.limited() {
 			args = append(args, "--tmpfs", persistDir)
@@ -1400,9 +1437,11 @@ func gitState(ctx context.Context) (string, bool, error) {
 }
 
 // loadLimitArgs are the flags that end a one-worker cell by the operations it has
-// timed instead of at the run duration.
+// timed instead of at the run duration. A persistence-on cell has none: it runs the
+// duration so a save falls inside it, where a fast cell would reach its timings in
+// a tenth of a second.
 func (c cellSpec) loadLimitArgs() []string {
-	if c.Concurrency != levelLow {
+	if !c.endsByTimings() {
 		return nil
 	}
 
@@ -1411,9 +1450,15 @@ func (c cellSpec) loadLimitArgs() []string {
 
 // runLimit is the longest one run of the cell lasts.
 func (c cellSpec) runLimit(duration time.Duration) time.Duration {
-	if c.Concurrency == levelLow {
+	if c.endsByTimings() {
 		return c1MaxDuration
 	}
 
 	return duration
+}
+
+// endsByTimings is whether a run of the cell ends at c1MinOps timings of its
+// slowest operation: a one-worker cell with persistence off.
+func (c cellSpec) endsByTimings() bool {
+	return c.Concurrency == levelLow && !c.persists()
 }
