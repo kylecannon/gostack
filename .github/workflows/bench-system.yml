@@ -28,9 +28,9 @@ on:
           - full
         default: quick
       localstack_image:
-        description: "The LocalStack image the full profile measures as reference."
+        description: "The LocalStack image the full profile measures as reference. Not latest: see LOCALSTACK_IMAGE below."
         type: string
-        default: localstack/localstack:latest
+        default: localstack/localstack:4.14.0
       localstack_persist_image:
         description: "The gresau/localstack-persist image the full profile measures as the reference of the persistence-on cells."
         type: string
@@ -58,7 +58,10 @@ jobs:
       actions: read
     env:
       PROFILE: ${{ github.event_name == 'schedule' && 'full' || inputs.profile }}
-      LOCALSTACK_IMAGE: ${{ inputs.localstack_image || 'localstack/localstack:latest' }}
+      # Not `latest`: since 2026.11 it exits 55 at startup without a
+      # LOCALSTACK_AUTH_TOKEN, so no LocalStack cell ran. 4.14.0 is the last
+      # tag on Docker Hub that starts without a token.
+      LOCALSTACK_IMAGE: ${{ inputs.localstack_image || 'localstack/localstack:4.14.0' }}
       LOCALSTACK_PERSIST_IMAGE: ${{ inputs.localstack_persist_image || 'gresau/localstack-persist:4.14.0' }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -88,16 +91,17 @@ jobs:
             -localstack-persist-image "$LOCALSTACK_PERSIST_IMAGE" \
             -out "$RUNNER_TEMP/bench"
       # The artifact is named for the profile and the host fingerprint (OS,
-      # architecture, CPUs, Docker version, OrbStack), the fields `bench compare`
-      # holds equal. A runner whose Docker or CPU count changed names a new
+      # architecture, CPUs, Docker version, OrbStack, CPU model), the fields
+      # `bench compare` holds equal. A runner whose Docker, CPU count or CPU
+      # model changed names a new
       # artifact and starts a new baseline.
       - name: Name the baseline
         id: baseline
         run: |
           result=$(ls "$RUNNER_TEMP"/bench/*.json)
-          key=$(jq -r '.host.fingerprint | "\(.os)-\(.arch)-\(.cpus)cpu-docker\(.docker)-orbstack\(.orbstack)"' "$result" \
+          key=$(jq -r '.host.fingerprint | "\(.os)-\(.arch)-\(.cpus)cpu-docker\(.docker)-orbstack\(.orbstack)-\(.cpu_model // "nocpu")"' "$result" \
             | tr -c 'A-Za-z0-9._\n-' '-')
-          fingerprint=$(jq -r '.host.fingerprint | "\(.os)/\(.arch), \(.cpus) CPUs, Docker \(.docker), OrbStack \(.orbstack)"' "$result")
+          fingerprint=$(jq -r '.host.fingerprint | "\(.os)/\(.arch), \(.cpus) CPUs, Docker \(.docker), OrbStack \(.orbstack)\(if .cpu_model then ", CPU \(.cpu_model)" else "" end)"' "$result")
           {
             echo "result=$result"
             echo "name=bench-system-$PROFILE-$key"

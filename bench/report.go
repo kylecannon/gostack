@@ -47,17 +47,26 @@ type report struct {
 
 // fingerprint is what has to match for two results to be comparable. A run on a
 // different OS, architecture, core count, Docker or VM layer measures a
-// different machine.
+// different machine. CPUModel is the model name the CPU reports inside a
+// container, so a runner that moves to another VM type is another host. A
+// result written before the field existed has none and is not comparable with
+// one that has it.
 type fingerprint struct {
 	OS       string `json:"os"`
 	Arch     string `json:"arch"`
 	CPUs     int    `json:"cpus"`
 	Docker   string `json:"docker"`
 	OrbStack bool   `json:"orbstack"`
+	CPUModel string `json:"cpu_model,omitempty"`
 }
 
 func (f fingerprint) String() string {
-	return fmt.Sprintf("%s/%s, %d CPUs, Docker %s, OrbStack %t", f.OS, f.Arch, f.CPUs, f.Docker, f.OrbStack)
+	s := fmt.Sprintf("%s/%s, %d CPUs, Docker %s, OrbStack %t", f.OS, f.Arch, f.CPUs, f.Docker, f.OrbStack)
+	if f.CPUModel != "" {
+		s += ", CPU " + f.CPUModel
+	}
+
+	return s
 }
 
 type hostInfo struct {
