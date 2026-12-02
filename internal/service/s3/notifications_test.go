@@ -462,7 +462,7 @@ func TestNotificationsAreDelivered(t *testing.T) {
 
 	t.Run("CopyObject", func(t *testing.T) {
 		copied := n.s3Call(http.MethodPut, notifyBucket+"/copy", "", map[string]string{
-			"x-amz-copy-source": notifyBucket + "/a@b",
+			headerCopySource: notifyBucket + "/a@b",
 		})
 		require.Equal(t, http.StatusOK, copied.status, string(copied.body))
 

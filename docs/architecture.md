@@ -539,10 +539,13 @@ How each piece is bounded, and why this way:
   time, so a byte costs one comparison against a precomputed stop index, as a
   `bufio.Reader` byte would; the buffer's end, a tag's limit and a token's
   first two bytes when they are not yet buffered take the slow path.
-- **Copies.** `protocol.ReadBody` sizes its buffers by what arrives, not by a
-  stated Content-Length: each next buffer holds as many bytes as have arrived,
-  and a body that fills more than the first is copied once, at its end, so a
-  body allocates about twice its length, as `io.ReadAll` does. A query form
+- **Copies.** `protocol.ReadBody` reads a body that states a Content-Length
+  under 128 KiB (131,071 bytes at most) and within the body cap into one buffer
+  of that length and one byte, so it is never copied; a client that states that and sends nothing
+  holds 128 KiB. Any other body is read in buffers sized by what arrives, not
+  by its stated length: each next buffer holds as many bytes as have arrived,
+  and a body that fills more than the first is copied once, at its end, so it
+  allocates about twice its length, as `io.ReadAll` does. A query form
   reads its body with `protocol.ReadBodyText`, whose last copy builds the
   string itself, and parses its pairs out of that string, so the form's text
   costs no third copy. That copy was a whole body the form's plan does not
@@ -1227,7 +1230,9 @@ Residuals, accepted: a bounded pool trades availability under abuse for
 memory.
 
 - Each connection may hold its free allowances (64 KiB of body, 1 MiB of
-  decoding) outside the pool.
+  decoding) outside the pool, and a body that states a length under 128 KiB
+  holds a buffer of that length before any byte arrives: 64 such clients that
+  send nothing hold about 8 MiB.
 - A client that states `GOSTACK_MAX_REQUEST_BODY` and sends just over 64 KiB
   holds a whole body's share, with its planned decoding, until the idle
   timeout; one that then trickles a byte per idle period keeps it. With the

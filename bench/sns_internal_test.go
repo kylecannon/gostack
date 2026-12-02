@@ -71,9 +71,13 @@ func Test_sns_workload_takes_every_delivery_it_publishes(t *testing.T) {
 				assert.Zero(t, run.Ops[op].Errors, "%s: %s failed", cell.id(), op)
 			}
 
-			assert.Equal(t, run.Cycles, run.Ops[opPublish].Count)
-			assert.Equal(t, run.Cycles*spec.Subs, run.Ops[opReceive].Count)
-			assert.Equal(t, run.Cycles*spec.Subs, run.Ops[opDelete].Count)
+			// A cycle is one publish, then a receive and a delete for each
+			// subscription. A worker's first cycle is not timed when it ran
+			// another, and the untimed operations are counted.
+			timed := run.Ops[opPublish].Count + run.Ops[opReceive].Count + run.Ops[opDelete].Count
+			assert.Equal(t, run.Cycles*(1+2*spec.Subs), timed+run.Untimed)
+			assert.Equal(t, run.Ops[opPublish].Count*spec.Subs, run.Ops[opReceive].Count)
+			assert.Equal(t, run.Ops[opPublish].Count*spec.Subs, run.Ops[opDelete].Count)
 			assert.Contains(t, run.Counters, counterEmptyReceives)
 		})
 	}

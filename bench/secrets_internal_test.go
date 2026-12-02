@@ -53,7 +53,7 @@ func Test_secrets_and_ssm_workloads_run_against_the_services(t *testing.T) {
 
 			for _, op := range wl.Ops() {
 				stats := run.Ops[op]
-				assert.Positive(t, stats.Count, "%s timed no %s", cell.id(), op)
+				assertTimed(t, run, cell, stats, op)
 				assert.Zero(t, stats.Errors, "%s: %s failed", cell.id(), op)
 			}
 		})

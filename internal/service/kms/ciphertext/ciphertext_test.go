@@ -7,8 +7,31 @@ import (
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/service/kms/ciphertext"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func Test_Seal_makes_one_buffer_for_the_wire_form(t *testing.T) {
+	plaintext := bytes.Repeat([]byte{'p'}, 4096)
+
+	var (
+		sealed  []byte
+		sealErr error
+	)
+
+	allocs := testing.AllocsPerRun(20, func() {
+		sealed, sealErr = ciphertext.Seal(material(), uuidKey, plaintext, nil, fixedIV{})
+	})
+	require.NoError(t, sealErr)
+	assert.LessOrEqual(t, allocs, 4.0, "the cipher, and one buffer for the wire form")
+
+	blob, err := ciphertext.Parse(sealed)
+	require.NoError(t, err)
+
+	got, err := ciphertext.Open(material(), blob, nil)
+	require.NoError(t, err)
+	assert.Equal(t, plaintext, got)
+}
 
 // The vectors below were built by LocalStack's own code at 8b9a79f: utils/crypto.py
 // encrypt and models.py _serialize_ciphertext_blob and
