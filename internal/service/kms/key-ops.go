@@ -51,7 +51,7 @@ func (p *Provider) ListKeys(ctx context.Context, in *api.ListKeysInput) (*api.Li
 	}
 
 	keys := p.stateAt(rc.AccountID, rc.Region).keyList()
-	pageKeys, next := page(keys, func(k *Key) string { return k.ID }, in.Marker, in.Limit, defaultKeysLimit)
+	pageKeys, next := page(keys, func(k *Key) string { return k.ID }, in.Marker, limitOf(in.Limit, defaultKeysLimit))
 
 	out := &api.ListKeysOutput{Keys: make([]api.KeyListEntry, 0, len(pageKeys)), Truncated: new(next != "")}
 	for _, k := range pageKeys {
@@ -210,15 +210,32 @@ func (p *Provider) UpdateKeyDescription(
 	return &api.UpdateKeyDescriptionOutput{}, nil
 }
 
-// page is LocalStack's PaginatedList.get_page: up to limit items (fallback
-// when limit is missing or below one) from the one whose token is marker, or
-// from the first when no item has it, and the token of the item after them.
-func page[T any](items []T, token func(T) string, marker *string, limit *int32, fallback int) ([]T, string) {
-	size := fallback
-	if limit != nil && *limit > 0 {
-		size = int(*limit)
+// limitOf is the page size of ListKeys, ListGrants and ListResourceTags,
+// LocalStack's request.get("Limit", fallback): a Limit of 0 is a page of no
+// items with the first item's token as NextMarker. A negative Limit, which
+// LocalStack slices from the end, takes fallback.
+func limitOf(limit *int32, fallback int) int {
+	if limit == nil || *limit < 0 {
+		return fallback
 	}
 
+	return int(*limit)
+}
+
+// limitOr is the page size of ListAliases and ListRetirableGrants,
+// LocalStack's `limit or fallback`: fallback for a Limit of 0 too.
+func limitOr(limit *int32, fallback int) int {
+	if limit == nil || *limit <= 0 {
+		return fallback
+	}
+
+	return int(*limit)
+}
+
+// page is LocalStack's PaginatedList.get_page: up to size items from the one
+// whose token is marker, or from the first when no item has it, and the token
+// of the item after them.
+func page[T any](items []T, token func(T) string, marker *string, size int) ([]T, string) {
 	if marker == nil && len(items) <= size {
 		return items, ""
 	}

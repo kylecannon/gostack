@@ -63,6 +63,10 @@ func kmsCorpus(corpusOptions) *corpus {
 	c.cases = append(c.cases, kmsGrantCases()...)
 	c.cases = append(c.cases, kmsPolicyCases()...)
 	c.cases = append(c.cases, kmsCryptoCases()...)
+	c.cases = append(c.cases, kmsMatrixCases()...)
+	c.cases = append(c.cases, kmsCrossCases()...)
+	c.cases = append(c.cases, kmsLimitCases()...)
+	c.cases = append(c.cases, kmsEnforcementCases()...)
 
 	return c
 }
@@ -277,6 +281,28 @@ var kmsRules = &serviceRules{
 			ops: []string{"GetKeyPolicy"}, paths: []string{"Policy"}, apply: canonicalJSON,
 			why: "a JSON document in a string, compared as its value: LocalStack writes Python's json.dumps " +
 				"spacing and member order, and AWS documents neither",
+		},
+		{
+			ops:   []string{opGetPublicKey, opDeriveSecret, opImportParams},
+			paths: []string{"PublicKey"}, apply: byteCount,
+			why: "a public key of a key pair each server makes for itself, or the harness's own peer key, " +
+				"compared by length; the matrix and cross cases check each side's against its signatures, " +
+				"shared secrets and the key material it imported, recording each as a fact",
+		},
+		{
+			ops: []string{opDeriveSecret}, paths: []string{"SharedSecret"}, apply: byteCount,
+			why: "a secret of the side's own key pair, compared by length and checked against the side's " +
+				"public key as a fact",
+		},
+		{
+			ops:   []string{opImportParams, opImportMaterial},
+			paths: []string{"ImportToken", "EncryptedKeyMaterial", "ParametersValidTo"}, apply: replace,
+			why: "an import token, material wrapped under the side's own wrapping key, and the clock at the " +
+				"call; a fact records how long the parameters stay valid",
+		},
+		{
+			ops: []string{opListGrants, "ListRetirableGrants"}, paths: []string{"Marker", "NextMarker"}, apply: replace,
+			why: whyGrant + ", which a grant listing's marker is",
 		},
 		{
 			paths: []string{"**"}, labelled: keyIDs,

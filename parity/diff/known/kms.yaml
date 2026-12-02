@@ -72,6 +72,46 @@
     "Truncated": false; botocore AliasListEntry.LastUpdatedDate
   note: >-
     LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/cross/mac#3
+  op: fact
+  a: ok 8e922f8df6e2
+  b: ok 590b0d228f38
+  reason: aws-documented
+  document: >-
+    GetParametersForImport API reference: "These items are valid for 24 hours" (docs/compat.md, KMS, the
+    ImportKeyMaterial refusals row)
+  note: >-
+    The fact is ParametersValidTo less the time of the call: 24h on gostack, 100 days on LocalStack
+- id: kms/cross/sign/ECC_NIST_P256#3
+  op: fact
+  a: ok 8e922f8df6e2
+  b: ok 590b0d228f38
+  reason: aws-documented
+  document: >-
+    GetParametersForImport API reference: "These items are valid for 24 hours" (docs/compat.md, KMS, the
+    ImportKeyMaterial refusals row)
+  note: >-
+    The fact is ParametersValidTo less the time of the call: 24h on gostack, 100 days on LocalStack
+- id: kms/cross/sign/RSA_2048#3
+  op: fact
+  a: ok 8e922f8df6e2
+  b: ok 590b0d228f38
+  reason: aws-documented
+  document: >-
+    GetParametersForImport API reference: "These items are valid for 24 hours" (docs/compat.md, KMS, the
+    ImportKeyMaterial refusals row)
+  note: >-
+    The fact is ParametersValidTo less the time of the call: 24h on gostack, 100 days on LocalStack
+- id: kms/cross/symmetric#3
+  op: fact
+  a: ok 8e922f8df6e2
+  b: ok 590b0d228f38
+  reason: aws-documented
+  document: >-
+    GetParametersForImport API reference: "These items are valid for 24 hours" (docs/compat.md, KMS, the
+    ImportKeyMaterial refusals row)
+  note: >-
+    The fact is ParametersValidTo less the time of the call: 24h on gostack, 100 days on LocalStack
 - id: kms/crypto/data-key#13
   op: GenerateDataKey
   a: ok ea588728186e
@@ -351,6 +391,311 @@
     model: RotationPeriodInDaysType is 90 to 2560 (docs/compat.md, KMS, the EnableKeyRotation row)
   note: >-
     follows from rotation#11: LocalStack reports rotation enabled on the RSA_2048 key
+- id: kms/list/aliases-paging#10
+  op: ListAliases
+  a: ok 46cf090b3961
+  b: ok 954f02f1ed9f
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/list/aliases-paging#11
+  op: ListAliases
+  a: ok 46cf090b3961
+  b: ok 954f02f1ed9f
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/list/aliases-paging#12
+  op: ListAliases
+  a: ok e4240467963f
+  b: ok 028a41b001eb
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/list/aliases-paging#5
+  op: ListAliases
+  a: ok e4240467963f
+  b: ok 028a41b001eb
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/list/aliases-paging#6
+  op: ListAliases
+  a: ok a9b64b1ddf17
+  b: ok 4f1cc80a2475
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/list/aliases-paging#7
+  op: ListAliases
+  a: ok 75f669f8ab25
+  b: ok 0b382585fd64
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/list/aliases-paging#8
+  op: ListAliases
+  a: ok 46cf090b3961
+  b: ok 954f02f1ed9f
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/list/aliases-paging#9
+  op: ListAliases
+  a: ok e4240467963f
+  b: ok 028a41b001eb
+  reason: aws-documented
+  document: >-
+    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
+    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+  note: >-
+    LocalStack leaves out LastUpdatedDate and a false Truncated
+- id: kms/list/grants-paging#10
+  op: ListRetirableGrants
+  a: ok d1f99f62cb9b
+  b: ok e85a5fa0cdf6
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#12
+  op: ListGrants
+  a: ok c604d0ec35f7
+  b: ok 8b739856bf99
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#13
+  op: ListGrants
+  a: ok d8c7d9dcd4ff
+  b: ok a346ce115081
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#14
+  op: ListGrants
+  a: ok d8c7d9dcd4ff
+  b: ok a346ce115081
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#5
+  op: ListGrants
+  a: ok c604d0ec35f7
+  b: ok 8b739856bf99
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#6
+  op: ListGrants
+  a: ok 8670d7642b32
+  b: ok 878e56bb8a5a
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#7
+  op: ListGrants
+  a: ok d1f99f62cb9b
+  b: ok e85a5fa0cdf6
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#8
+  op: ListRetirableGrants
+  a: ok c604d0ec35f7
+  b: ok 8b739856bf99
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#9
+  op: ListRetirableGrants
+  a: ok 8670d7642b32
+  b: ok 878e56bb8a5a
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/matrix/ECC_NIST_P256/KEY_AGREEMENT#1
+  op: CreateKey
+  a: ok 68a9883fd8dd
+  b: ok 0a5b9e893c56
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/ECC_NIST_P256/KEY_AGREEMENT#2
+  op: DescribeKey
+  a: ok 68a9883fd8dd
+  b: ok 0a5b9e893c56
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/ECC_NIST_P256/KEY_AGREEMENT#3
+  op: GetPublicKey
+  a: ok f889d78b72c7
+  b: ok 13f499daf401
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/ECC_NIST_P384/KEY_AGREEMENT#1
+  op: CreateKey
+  a: ok 60e738f3b59d
+  b: ok afcd4dd3e445
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/ECC_NIST_P384/KEY_AGREEMENT#2
+  op: DescribeKey
+  a: ok 60e738f3b59d
+  b: ok afcd4dd3e445
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/ECC_NIST_P384/KEY_AGREEMENT#3
+  op: GetPublicKey
+  a: ok 95d6b97a6d25
+  b: ok a9e46d4c1514
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/ECC_NIST_P521/KEY_AGREEMENT#1
+  op: CreateKey
+  a: ok 4fce4c10185f
+  b: ok 1dbbcb8bd56d
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/ECC_NIST_P521/KEY_AGREEMENT#2
+  op: DescribeKey
+  a: ok 4fce4c10185f
+  b: ok 1dbbcb8bd56d
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/ECC_NIST_P521/KEY_AGREEMENT#3
+  op: GetPublicKey
+  a: ok f67dff7f9d15
+  b: ok f11d7e3f571f
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json, KeyMetadata.KeyAgreementAlgorithms and
+    GetPublicKeyResponse.KeyAgreementAlgorithms: "The key agreement algorithm used to derive a shared
+    secret." (docs/compat.md, KMS, the KeyAgreementAlgorithms row)
+  note: >-
+    A KEY_AGREEMENT key: gostack answers KeyAgreementAlgorithms ["ECDH"], LocalStack leaves the member
+    out
+- id: kms/matrix/RSA_2048/ENCRYPT_DECRYPT#8
+  op: Decrypt
+  a: InvalidCiphertextException 44dca4d2ab9f
+  b: InternalError 89cfffbc5083
+  reason: localstack-crash
+  note: >-
+    Decrypt of RSAES_OAEP_SHA_1 data the harness sealed with the key's public key; both sides decrypt
+    with OAEP SHA-256 whatever EncryptionAlgorithm names (docs/compat.md, KMS, kept from LocalStack),
+    and LocalStack answers the failure as 500 InternalError (Decryption failed)
+- id: kms/matrix/RSA_3072/ENCRYPT_DECRYPT#8
+  op: Decrypt
+  a: InvalidCiphertextException 44dca4d2ab9f
+  b: InternalError 89cfffbc5083
+  reason: localstack-crash
+  note: >-
+    Decrypt of RSAES_OAEP_SHA_1 data the harness sealed with the key's public key; both sides decrypt
+    with OAEP SHA-256 whatever EncryptionAlgorithm names (docs/compat.md, KMS, kept from LocalStack),
+    and LocalStack answers the failure as 500 InternalError (Decryption failed)
+- id: kms/matrix/RSA_4096/ENCRYPT_DECRYPT#8
+  op: Decrypt
+  a: InvalidCiphertextException 44dca4d2ab9f
+  b: InternalError 89cfffbc5083
+  reason: localstack-crash
+  note: >-
+    Decrypt of RSAES_OAEP_SHA_1 data the harness sealed with the key's public key; both sides decrypt
+    with OAEP SHA-256 whatever EncryptionAlgorithm names (docs/compat.md, KMS, kept from LocalStack),
+    and LocalStack answers the failure as 500 InternalError (Decryption failed)
 - id: kms/policy/crud#3
   op: GetKeyPolicy
   a: ok a50676cfe9d5
@@ -391,3 +736,75 @@
     UntagResource with no TagKeys; LocalStack answers 500 InternalError (NoneType object is not
     iterable); gostack answers the model-constraint ValidationException "Value null at 'tagKeys'", since
     UntagResourceRequest requires TagKeys (docs/compat.md, KMS, the missing-member row)
+- id: kms/unimplemented#1
+  op: CreateCustomKeyStore
+  a: InternalFailure 41cb5a615932
+  b: InternalFailure 6d9cc240c39f
+  reason: unbuilt
+  note: >-
+    Neither side builds the operation and both answer 501 InternalFailure; LocalStack's image answers
+    its service catalog's message, gostack the one LocalStack's provider skeleton writes
+    (docs/compat.md, KMS)
+- id: kms/unimplemented#2
+  op: DescribeCustomKeyStores
+  a: InternalFailure 922738485857
+  b: InternalFailure 6d9cc240c39f
+  reason: unbuilt
+  note: >-
+    Neither side builds the operation and both answer 501 InternalFailure; LocalStack's image answers
+    its service catalog's message, gostack the one LocalStack's provider skeleton writes
+    (docs/compat.md, KMS)
+- id: kms/unimplemented#3
+  op: ConnectCustomKeyStore
+  a: InternalFailure 8f670e8d6421
+  b: InternalFailure 6d9cc240c39f
+  reason: unbuilt
+  note: >-
+    Neither side builds the operation and both answer 501 InternalFailure; LocalStack's image answers
+    its service catalog's message, gostack the one LocalStack's provider skeleton writes
+    (docs/compat.md, KMS)
+- id: kms/unimplemented#4
+  op: DisconnectCustomKeyStore
+  a: InternalFailure bb62a6fb8de8
+  b: InternalFailure 6d9cc240c39f
+  reason: unbuilt
+  note: >-
+    Neither side builds the operation and both answer 501 InternalFailure; LocalStack's image answers
+    its service catalog's message, gostack the one LocalStack's provider skeleton writes
+    (docs/compat.md, KMS)
+- id: kms/unimplemented#5
+  op: UpdateCustomKeyStore
+  a: InternalFailure 4d9c2bec5951
+  b: InternalFailure 6d9cc240c39f
+  reason: unbuilt
+  note: >-
+    Neither side builds the operation and both answer 501 InternalFailure; LocalStack's image answers
+    its service catalog's message, gostack the one LocalStack's provider skeleton writes
+    (docs/compat.md, KMS)
+- id: kms/unimplemented#6
+  op: DeleteCustomKeyStore
+  a: InternalFailure 42adaa3db0a2
+  b: InternalFailure 6d9cc240c39f
+  reason: unbuilt
+  note: >-
+    Neither side builds the operation and both answer 501 InternalFailure; LocalStack's image answers
+    its service catalog's message, gostack the one LocalStack's provider skeleton writes
+    (docs/compat.md, KMS)
+- id: kms/unimplemented#7
+  op: ListKeyRotations
+  a: InternalFailure 9be002860cb4
+  b: InternalFailure 6d9cc240c39f
+  reason: unbuilt
+  note: >-
+    Neither side builds the operation and both answer 501 InternalFailure; LocalStack's image answers
+    its service catalog's message, gostack the one LocalStack's provider skeleton writes
+    (docs/compat.md, KMS)
+- id: kms/unimplemented#8
+  op: UpdatePrimaryRegion
+  a: InternalFailure 1153cd5fe10e
+  b: InternalFailure 6d9cc240c39f
+  reason: unbuilt
+  note: >-
+    Neither side builds the operation and both answer 501 InternalFailure; LocalStack's image answers
+    its service catalog's message, gostack the one LocalStack's provider skeleton writes
+    (docs/compat.md, KMS)

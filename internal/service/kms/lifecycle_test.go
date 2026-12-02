@@ -148,11 +148,11 @@ func Test_ListKeys(t *testing.T) {
 	require.Equal(t, false, all["Truncated"])
 	require.NotContains(t, all, "NextMarker")
 
-	first := s.ok("ListKeys", map[string]any{"Limit": 2})
+	first := s.ok("ListKeys", map[string]any{fieldLimit: 2})
 	require.Equal(t, true, first["Truncated"])
 	require.Equal(t, ids[2], first["NextMarker"])
 
-	rest := s.ok("ListKeys", map[string]any{"Marker": first["NextMarker"], "Limit": 10})
+	rest := s.ok("ListKeys", map[string]any{"Marker": first["NextMarker"], fieldLimit: 10})
 	require.Equal(t, false, rest["Truncated"])
 
 	got := make([]any, 0, len(ids))
@@ -169,6 +169,48 @@ func Test_ListKeys(t *testing.T) {
 	}
 
 	require.Equal(t, ids, got)
+}
+
+// Test_listLimitZero checks a Limit of 0 as LocalStack reads it: ListKeys,
+// ListGrants and ListResourceTags answer no items and the first item's token,
+// and ListAliases and ListRetirableGrants answer their default page.
+func Test_listLimitZero(t *testing.T) {
+	s := newStack(t)
+	id := keyID(t, s.createKey(nil))
+	principal := "arn:aws:iam::000000000000:role/limit"
+
+	s.ok("TagResource", map[string]any{
+		fieldKeyID: id, fieldTags: []map[string]string{{fieldTagKey: tag1, fieldTagValue: value1}},
+	})
+	s.ok("CreateAlias", map[string]any{"AliasName": "alias/limit", "TargetKeyId": id})
+	grant := s.ok("CreateGrant", map[string]any{
+		fieldKeyID: id, "GranteePrincipal": principal, "RetiringPrincipal": principal, "Operations": []string{"Encrypt"},
+	})
+
+	zero := map[string]any{fieldKeyID: id, fieldLimit: 0}
+
+	for _, tt := range []struct {
+		op, items string
+		in        map[string]any
+		wantNext  any
+	}{
+		{"ListKeys", "Keys", map[string]any{fieldLimit: 0}, id},
+		{opListGrants, "Grants", zero, grant["GrantId"]},
+		{"ListResourceTags", fieldTags, zero, tag1},
+	} {
+		out := s.ok(tt.op, tt.in)
+		require.Equal(t, []any{}, out[tt.items], tt.op)
+		require.Equal(t, true, out["Truncated"], tt.op)
+		require.Equal(t, tt.wantNext, out["NextMarker"], tt.op)
+	}
+
+	aliases := s.ok("ListAliases", zero)
+	require.Len(t, aliases["Aliases"], 1)
+	require.Equal(t, false, aliases["Truncated"])
+
+	retirable := s.ok("ListRetirableGrants", map[string]any{"RetiringPrincipal": principal, fieldLimit: 0})
+	require.Len(t, retirable["Grants"], 1)
+	require.Equal(t, false, retirable["Truncated"])
 }
 
 func Test_tags(t *testing.T) {
