@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -58,11 +59,12 @@ const (
 )
 
 var _ = register(&harnessService{
-	name:   serviceSNS,
-	corpus: snsCorpus,
-	rules:  snsRules,
-	warm:   warmSNS,
-	client: func(cfg aws.Config) any { return sns.NewFromConfig(cfg) },
+	name:    serviceSNS,
+	corpus:  snsCorpus,
+	rules:   snsRules,
+	warm:    warmSNS,
+	client:  func(cfg aws.Config) any { return sns.NewFromConfig(cfg) },
+	options: reflect.TypeFor[sns.Options](),
 })
 
 // sns is the side's SNS client.

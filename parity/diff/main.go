@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -269,6 +270,12 @@ func runCorpora(
 		info.Succeeded[c.service] += int(r.succeeded.Load())
 		info.Finished = append(info.Finished, c.service)
 
+		for svc := range r.applied {
+			if !slices.Contains(info.Applied, svc) {
+				info.Applied = append(info.Applied, svc)
+			}
+		}
+
 		for _, cs := range c.all() {
 			ran[cs.Name] = true
 		}
@@ -405,6 +412,10 @@ type runner struct {
 	calls     atomic.Int64
 	succeeded atomic.Int64
 	facts     atomic.Int64
+	// applied holds each service whose rules normalized a case's calls or
+	// facts on side a (Session.applied).
+	mu      sync.Mutex
+	applied map[string]bool
 }
 
 // runAll runs the corpus's first cases in order, the main cases on the
@@ -484,6 +495,14 @@ func (r *runner) runCase(ctx context.Context, c *Case) []Difference {
 	}
 
 	n := r.cases.Add(1)
+
+	r.mu.Lock()
+	if r.applied == nil {
+		r.applied = map[string]bool{}
+	}
+
+	maps.Copy(r.applied, sa.applied)
+	r.mu.Unlock()
 
 	for _, ca := range a {
 		switch {

@@ -66,9 +66,9 @@ func byGroup(msgs []types.Message) []types.Message {
 // attrGroupID is the SQS system attribute of a FIFO message's group.
 const attrGroupID = "MessageGroupId"
 
-// delivered drains the queue as a positive control: a drain that reads
-// nothing on both sides stops the run (setupFailure), since two queues SNS
-// never delivered to compare equal.
+// delivered drains the queue as a positive control: a drain that never read
+// what done waits for on both sides stops the run (setupFailure), since two
+// queues SNS delivered the same part of, or nothing, to compare equal.
 func delivered(
 	ctx context.Context, s *Session, p place, url string, done func([]types.Message) bool,
 ) []types.Message {
@@ -76,7 +76,7 @@ func delivered(
 
 	s.setup(func() string {
 		got = drain(ctx, s, p, url, done)
-		if len(got) == 0 {
+		if !done(got) {
 			return ""
 		}
 

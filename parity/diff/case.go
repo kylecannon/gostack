@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/aws/smithy-go"
 )
@@ -103,6 +101,9 @@ type Session struct {
 	unmet []int
 	// fatal is the first call that got no answer.
 	fatal error
+	// applied holds each service whose rules normalized something the
+	// session recorded, which the report lists the rules of.
+	applied map[string]bool
 }
 
 // label records each resource a successful call to svc created, when the
@@ -238,21 +239,6 @@ func call[I, O, P any](
 	s.record(serviceOf[P](), op, in, out, err, got)
 
 	return out, err
-}
-
-// serviceOf is the registered service whose SDK client takes options P: the
-// name of P's package, which is each SDK client's service name (sns.Options is
-// sns). A client of no registered service panics, since its calls would
-// otherwise be normalized by another service's rules.
-func serviceOf[P any]() string {
-	pkg := reflect.TypeFor[P]().PkgPath()
-	name := pkg[strings.LastIndex(pkg, "/")+1:]
-
-	if _, ok := services[name]; !ok {
-		panic("parity-diff: a call through " + pkg + ", which no harness service registers")
-	}
-
-	return name
 }
 
 func (s *Session) record(svc, op string, in, out any, err error, got *capture) {
@@ -417,11 +403,22 @@ func setupFailure(c *Case, a, b *Session) error {
 
 	for _, n := range a.unmet {
 		if slices.Contains(b.unmet, n) {
-			return fmt.Errorf("the setup ending at call %d answered nothing the case needs on either side", n)
+			return &unmetError{calls: n}
 		}
 	}
 
 	return failedOnBoth(a.calls, b.calls)
+}
+
+// unmetError is a setup that answered nothing the case needs on both sides
+// (Session.setup): calls is the number of calls the case made before it
+// ended, so a test can tell which setup it was.
+type unmetError struct {
+	calls int
+}
+
+func (e *unmetError) Error() string {
+	return fmt.Sprintf("the setup ending at call %d answered nothing the case needs on either side", e.calls)
 }
 
 // failedOnBoth reports the first setup call that failed on both sides.

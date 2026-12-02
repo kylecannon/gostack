@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -39,11 +40,12 @@ const (
 const noKey = "00000000-0000-0000-0000-000000000000"
 
 var _ = register(&harnessService{
-	name:   serviceKMS,
-	corpus: kmsCorpus,
-	rules:  kmsRules,
-	warm:   warmKMS,
-	client: func(cfg aws.Config) any { return kms.NewFromConfig(cfg) },
+	name:    serviceKMS,
+	corpus:  kmsCorpus,
+	rules:   kmsRules,
+	warm:    warmKMS,
+	client:  func(cfg aws.Config) any { return kms.NewFromConfig(cfg) },
+	options: reflect.TypeFor[kms.Options](),
 })
 
 // kms is the side's KMS client.

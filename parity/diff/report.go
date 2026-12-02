@@ -81,6 +81,10 @@ type runInfo struct {
 	// Succeeded counts, by service, side a's calls that answered without an
 	// error. A corpus with none compares nothing but failures.
 	Succeeded map[string]int
+	// Applied lists each service whose rules normalized a call or fact of a
+	// finished corpus, whose rules the report lists: an SNS case's SQS calls
+	// put SQS here.
+	Applied []string
 }
 
 // writeReport writes the markdown report: the summary, the ranked signatures
@@ -102,7 +106,7 @@ func writeReport(w io.Writer, info runInfo, v *verdict) error {
 
 	b.WriteString("\n")
 
-	writeRules(&b, info.Services)
+	writeRules(&b, info.Applied)
 	writeEntries(&b, "Stale known entries",
 		"Listed as known, but covering no difference: remove or re-pin them.", v.Stale)
 	writeEntries(&b, "Idle known entries",
@@ -136,23 +140,14 @@ func writeEntries(b *strings.Builder, title, lead string, entries []*staleEntry)
 	b.WriteString("\n")
 }
 
-// writeRules lists the rules of the run's services, then those of every
-// registered service with no corpus (SQS), whose rules apply to the calls
-// the cases make to it.
-func writeRules(b *strings.Builder, run []string) {
+// writeRules lists the rules of each service the run applied the rules of
+// (runInfo.Applied), sorted.
+func writeRules(b *strings.Builder, applied []string) {
 	b.WriteString("## Normalized values\n\n")
 	b.WriteString("A normalized value is checked for presence only, unless its rule names the part that is compared.\n\n")
 	b.WriteString("- every timestamp a decoded answer holds; wire body numbers compare as values\n")
 
-	names := slices.Clone(run)
-
-	for _, name := range slices.Sorted(maps.Keys(services)) {
-		if services[name].corpus == nil {
-			names = append(names, name)
-		}
-	}
-
-	for _, svc := range names {
+	for _, svc := range slices.Sorted(slices.Values(applied)) {
 		sr := rulesOf(svc)
 		if sr == nil {
 			continue

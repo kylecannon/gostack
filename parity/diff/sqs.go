@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -36,9 +37,10 @@ const deliveryTimeout = 10 * time.Second
 const receiveMax = 10
 
 var _ = register(&harnessService{
-	name:   serviceSQS,
-	rules:  sqsRules,
-	client: func(cfg aws.Config) any { return sqs.NewFromConfig(cfg) },
+	name:    serviceSQS,
+	rules:   sqsRules,
+	client:  func(cfg aws.Config) any { return sqs.NewFromConfig(cfg) },
+	options: reflect.TypeFor[sqs.Options](),
 })
 
 // sqs is the side's SQS client.
@@ -194,9 +196,9 @@ var sqsRules = &serviceRules{
 	fields: []rule{
 		resultRule([]string{opReceiveMessage}, []string{"Messages.MessageId", "Messages.ReceiptHandle"}, replace,
 			"a random id SQS chooses per message and per receive; the id SNS gave the message is in the body"),
-		resultRule([]string{opReceiveMessage}, []string{"Messages.MD5OfBody", "Messages.MD5OfMessageAttributes"},
-			replace, "a digest of a body that holds random members (the envelope's timestamp and signature); "+
-				"the SDK checks each against the body and attributes on its own side, and the body is compared"),
+		resultRule([]string{opReceiveMessage}, []string{"Messages.MD5OfBody"}, replace,
+			"a digest of a body that holds random members (the envelope's timestamp and signature); "+
+				"the SDK checks it against the body on its own side, and the body is compared"),
 		resultRule([]string{opReceiveMessage}, []string{
 			"Messages.Attributes.SentTimestamp", "Messages.Attributes.ApproximateFirstReceiveTimestamp",
 		}, replace, "the clock at the send and at the first receive"),

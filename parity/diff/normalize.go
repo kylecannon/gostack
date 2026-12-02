@@ -260,8 +260,15 @@ func normalize(service, op string, v any) any {
 	return rulesOf(service).walk(nil, op, nil, v)
 }
 
-// normalize applies svc's rules with the session's labels.
+// normalize applies svc's rules with the session's labels, and marks them
+// applied.
 func (s *Session) normalize(svc, op string, v any) any {
+	if s.applied == nil {
+		s.applied = map[string]bool{}
+	}
+
+	s.applied[svc] = true
+
 	return rulesOf(svc).walk(s.labels, op, nil, v)
 }
 

@@ -193,25 +193,28 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   warmed nor run.
 - **Registration.** Each service registers one descriptor from its own
   `parity/diff/<service>.go` (`parity/diff/service.go`): its name, corpus,
-  rules, warm-up and SDK client. The in-process gostack the harness's own
+  rules, warm-up, SDK client and that client's Options type. The in-process gostack the harness's own
   tests serve is registered from `parity/diff/<service>_internal_test.go`
   (`serveGostack`), so the harness binary imports no gostack package. The
   run, the report, the known files and the tests all read those lists, so a
   new service adds its files and its client module and edits nothing shared.
   A self-diff of two in-process servers of one build fails when no call of a
   corpus succeeded; a `fact` is counted apart from the calls. A call's
-  service, and so its rules, is the one whose client it goes through, so a
-  case of one service can call another. SQS registers with no corpus of its
+  service, and so its rules, is the one registered with the Options type of
+  the client it goes through, so a case of one service can call another. SQS registers with no corpus of its
   own: the SNS delivery cases create queues through it, subscribe them, and
   read what SNS delivered (`parity/diff/sqs.go`). That read is not recorded
   call by call, since how many messages one ReceiveMessage answers depends
   on timing; the messages read are normalized by the SQS rules and recorded
   as one `fact`, sorted for a standard queue and in order within each group
-  for a FIFO one. A read that finds nothing on both sides is a failed setup,
-  so two servers that deliver nothing never compare equal.
+  for a FIFO one. A read that never finds what its case waits for (a count
+  of messages, or a closing one) on both sides is a failed setup, so two
+  servers that deliver the same part of the messages, or none, never compare
+  equal.
 - **Normalization.** The machinery is in `parity/diff/normalize.go`; each
   service's rules sit in its own file, anchored to member paths, each with
-  its reason; the report lists the ones a run applied. An SNS rule names its operations and is anchored at the root
+  its reason; the report lists the rules of each service whose rules
+  normalized a call or fact of the run. An SNS rule names its operations and is anchored at the root
   of the request or decoded answer and at `<Op>Response.<Op>Result` in the
   XML body, so a user's attribute that happens to be named `NextToken` or
   `EndpointArn` is compared. One rule is not member-anchored: KMS's key id

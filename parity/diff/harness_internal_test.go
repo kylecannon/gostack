@@ -22,6 +22,7 @@ import (
 
 	"github.com/kylecannon/gostack/codegen/spec"
 	"github.com/kylecannon/gostack/internal/gateway"
+	"github.com/kylecannon/gostack/internal/inproc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -138,7 +139,37 @@ func Test_execute(t *testing.T) {
 		opts := testOptions(t, serviceSNS, broken(), broken(), "^sns/deliver/envelope$", 0)
 
 		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
-		require.ErrorContains(t, err, "answered nothing the case needs on either side")
+		unmet, ok := errors.AsType[*unmetError](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, envelopeDrainAt, unmet.calls, "the delivery read is the setup that stopped the run")
+	})
+
+	t.Run("SNS that loses part of a delivery on both sides stops the run", func(t *testing.T) {
+		// Each side answers a 500 to every SQS send that holds the batch entry
+		// "a": two or three of the four messages reach the queue on both
+		// sides, which compare equal unless the drain's count is the check.
+		lossy := func() string {
+			return serve(t, nil, func(gw *gateway.Gateway) http.Handler {
+				return dropping(inproc.NewHub(gw.InternalHandler()), `\"Message\": \"a\"`)
+			})
+		}
+		opts := testOptions(t, serviceSNS, lossy(), lossy(), "^sns/deliver/envelope$", 0)
+
+		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
+		unmet, ok := errors.AsType[*unmetError](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, envelopeDrainAt, unmet.calls)
+	})
+
+	t.Run("a FIFO group delivered out of order is found", func(t *testing.T) {
+		v := runAgainst(t, serviceSNS, newServer(t, nil), newServer(t, swapping), "^sns/deliver/fifo$", 0)
+
+		require.Len(t, v.New, 1, "the order the queue holds differs, and nothing else")
+		assert.Equal(t, opFact, v.New[0].Op)
+		assert.Equal(t, []string{
+			".Output[2].Attributes.MessageDeduplicationId", ".Output[2].Body",
+			".Output[3].Attributes.MessageDeduplicationId", ".Output[3].Body",
+		}, v.New[0].Paths, "a3 and a4 change places in g1")
 	})
 
 	t.Run("a planted message in an XML body is found", func(t *testing.T) {
@@ -223,6 +254,74 @@ func Test_execute(t *testing.T) {
 	})
 }
 
+// envelopeDrainAt is the number of calls sns/deliver/envelope makes before
+// it reads the queue: CreateTopic, CreateQueue, Subscribe, two Publish and a
+// PublishBatch.
+const envelopeDrainAt = 6
+
+// dropping answers a 500 to each SQS call whose body holds text, and passes
+// every other call to next: a delivery that loses the messages holding text,
+// however often SNS sends them again.
+func dropping(next http.Handler, text string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+
+		if strings.HasPrefix(r.Header.Get("X-Amz-Target"), "AmazonSQS.") && bytes.Contains(body, []byte(text)) {
+			w.WriteHeader(http.StatusInternalServerError)
+
+			return
+		}
+
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// swapping exchanges, in sns/deliver/fifo, the Publish of a3 with the
+// PublishBatch entry a4 that follows it in group g1, message and
+// deduplication id together, so the topic takes the same messages in another
+// order: the queue holds what the other side's holds, with g1 out of order.
+// Neither message repeats a deduplication id, so every answer stays the same.
+func swapping(next http.Handler) http.Handler {
+	swap := map[string]string{"a3": "a4", "a4": "a3", "d5": "d7", "d7": "d5"}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+			next.ServeHTTP(w, r)
+
+			return
+		}
+
+		err := r.ParseForm()
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+
+			return
+		}
+
+		if action := r.PostForm.Get("Action"); action == "Publish" || action == "PublishBatch" {
+			for _, values := range r.PostForm {
+				for i, v := range values {
+					if to, ok := swap[v]; ok {
+						values[i] = to
+					}
+				}
+			}
+		}
+
+		body := r.PostForm.Encode()
+		r.Body, r.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+		r.Header.Set("Content-Length", strconv.Itoa(len(body)))
+		r.Form, r.PostForm = nil, nil
+		next.ServeHTTP(w, r)
+	})
+}
+
 // deadKMS answers every call but KMS's, and ListKeys, so the KMS warm-up
 // passes, and closes the connection on every other KMS call: a server whose
 // KMS died after it started.
@@ -270,19 +369,52 @@ func Test_runCaseFacts(t *testing.T) {
 }
 
 // Test_reportRules checks the report's normalized values section: every rule
-// names its paths, and a result rule its members and their XML wire paths.
+// names its paths, a result rule its members and their XML wire paths, and
+// only the services whose rules the run applied are listed.
 func Test_reportRules(t *testing.T) {
-	var b strings.Builder
+	section := func(applied ...string) string {
+		var b strings.Builder
 
-	require.NoError(t, writeReport(&b, runInfo{Services: registered()}, &verdict{}))
+		require.NoError(t, writeReport(&b, runInfo{Services: registered(), Applied: applied}, &verdict{}))
+		s, _, _ := strings.Cut(strings.SplitN(b.String(), "## Normalized values\n", 2)[1], "\n## ")
 
-	section, _, _ := strings.Cut(strings.SplitN(b.String(), "## Normalized values\n", 2)[1], "\n## ")
-	assert.NotContains(t, section, "``", "a rule printed with no path")
-	assert.Contains(t, section, "- sns `MessageId`, `PublishResponse.PublishResult.MessageId` (Publish): ")
-
-	for _, svc := range registered() {
-		assert.Equal(t, len(rulesOf(svc).fields), strings.Count(section, "\n- "+svc+" `"), svc)
+		return s
 	}
+
+	all := slices.Sorted(maps.Keys(services))
+	every := section(all...)
+	assert.NotContains(t, every, "``", "a rule printed with no path")
+	assert.Contains(t, every, "- sns `MessageId`, `PublishResponse.PublishResult.MessageId` (Publish): ")
+
+	for _, svc := range all {
+		assert.Equal(t, len(rulesOf(svc).fields), strings.Count(every, "\n- "+svc+" `"), svc)
+	}
+
+	kms := section(serviceKMS)
+	assert.Contains(t, kms, "\n- "+serviceKMS+" `")
+	assert.NotContains(t, kms, "\n- "+serviceSQS+" ", "a run that made no SQS call lists no SQS rule")
+}
+
+// Test_applied checks that a run lists the rules of the services its cases
+// reached: an SNS delivery case's SQS calls, and no service it did not call.
+func Test_applied(t *testing.T) {
+	opts := testOptions(t, serviceKMS, newServer(t, nil), newServer(t, nil), "^kms/key/describe$", 0)
+	_, err := execute(t.Context(), opts, io.Discard, io.Discard)
+	require.NoError(t, err)
+
+	report, err := os.ReadFile(filepath.Join(opts.outDir, "report.md"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(report), "\n- "+serviceSQS+" ")
+	assert.Contains(t, string(report), "\n- "+serviceKMS+" `")
+
+	opts = testOptions(t, serviceSNS, newServer(t, nil), newServer(t, nil), "^sns/deliver/raw$", 0)
+	_, err = execute(t.Context(), opts, io.Discard, io.Discard)
+	require.NoError(t, err)
+
+	report, err = os.ReadFile(filepath.Join(opts.outDir, "report.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(report), "\n- "+serviceSQS+" `")
+	assert.NotContains(t, string(report), "\n- "+serviceKMS+" ")
 }
 
 // Test_wire checks the wire comparison: a member the SDK does not decode is
