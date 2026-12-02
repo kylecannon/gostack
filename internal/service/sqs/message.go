@@ -121,12 +121,19 @@ func (m *message) moved(sourceARN string, receives int, now time.Time) *message 
 
 // newMessage builds the message of a send request that passed validation.
 func newMessage(rc *request.Context, req *sendRequest, now time.Time) *message {
+	var bodyMD5 string
+	if req.prepared {
+		bodyMD5 = req.md5
+	} else {
+		bodyMD5 = md5Hex(deref(req.body))
+	}
+
 	m := &message{
 		id:      newRequestID(),
 		body:    deref(req.body),
 		sent:    now,
 		system:  systemAttributes(rc, req, now),
-		bodyMD5: md5Hex(deref(req.body)),
+		bodyMD5: bodyMD5,
 		groupID: deref(req.groupID),
 		dedupID: deref(req.dedupID),
 	}
