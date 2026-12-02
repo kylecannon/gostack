@@ -279,12 +279,13 @@ func Test_parseMemory(t *testing.T) {
 // The profiles' settings come from one table: the names an error lists, the help
 // of -profile, the default idle windows and what each profile runs.
 func Test_profileSpecs(t *testing.T) {
-	assert.Equal(t, "full, quick or large", profileNames())
+	assert.Equal(t, "full, quick, large or soak", profileNames())
 	assert.Contains(t, profileHelp(), "full: the whole matrix. quick: ")
 	assert.Contains(t, profileHelp(), ". large: ")
+	assert.Contains(t, profileHelp(), ". soak: ")
 
 	_, err := parseOptions([]string{"-profile=nope"})
-	require.ErrorContains(t, err, "want full, quick or large")
+	require.ErrorContains(t, err, "want full, quick, large or soak")
 
 	full, err := parseOptions([]string{"-profile=" + profileFull})
 	require.NoError(t, err)

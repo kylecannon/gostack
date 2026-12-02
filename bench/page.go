@@ -79,9 +79,16 @@ type pageData struct {
 	// services is every service the bench has a workload for, sorted.
 	services []string
 	chosen   map[string]result
-	// used is the results some service is drawn from, by name.
+	// soak is the newest result that holds a soak, when one does.
+	soak *result
+	// used is the results some service or the soak is drawn from, by name.
 	used   []result
 	unused []unusedResult
+}
+
+// soaks reports whether the result holds a soak of some target.
+func (r result) soaks() bool {
+	return slices.ContainsFunc(r.rep.Targets, func(t targetResult) bool { return len(t.Soaks) > 0 })
 }
 
 // codeServices lists the services the bench has a workload for.
@@ -113,12 +120,19 @@ func selectResults(results []result, skipped []unusedResult, services []string) 
 		picked[sorted[i].name] = true
 	}
 
+	if i := slices.IndexFunc(sorted, result.soaks); i >= 0 {
+		data.soak = &sorted[i]
+		picked[sorted[i].name] = true
+	}
+
 	for _, r := range sorted {
 		switch {
 		case picked[r.name]:
 			data.used = append(data.used, r)
 		case slices.ContainsFunc(services, r.measures):
 			data.unused = append(data.unused, unusedResult{r.name, "a newer result holds every service it measured"})
+		case r.soaks():
+			data.unused = append(data.unused, unusedResult{r.name, "a newer result holds a soak"})
 		default:
 			data.unused = append(data.unused, unusedResult{r.name, "no cells of a service the bench runs"})
 		}
@@ -469,6 +483,7 @@ func (d pageData) markdown(linkDir string) string {
 	}
 
 	d.agentic(&b)
+	d.soakSection(&b, linkDir)
 	b.WriteString("## Micro benchmarks\n\n" +
 		"The micro benchmarks of each package are not shown here. A pull request runs them on a CI runner, " +
 		"base and head interleaved, and `benchstat` compares the two; the `bench` workflow " +
@@ -506,6 +521,10 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 				if d.chosen[service].name == r.name {
 					services = append(services, service)
 				}
+			}
+
+			if d.soak != nil && d.soak.name == r.name {
+				services = append(services, "soak")
 			}
 
 			state := "clean tree"
@@ -584,6 +603,18 @@ func (d pageData) summary(b *strings.Builder) {
 	b.WriteString("\n")
 }
 
+// persistsAny reports whether the full profile has a persistence-on cell of
+// service. The mixed workload has none, so the persistence-on table leaves it out.
+func persistsAny(service string) bool {
+	for _, c := range cellsFor(profileFull, target{persistable: true}, service) {
+		if c.persists() {
+			return true
+		}
+	}
+
+	return false
+}
+
 // persistSummary writes the persistence-on comparison: for each service, gostack's
 // persistence-on cells against the same cells on gresau/localstack-persist, the
 // image gostack also replaces. A result written before that reference was
@@ -606,6 +637,10 @@ func (d pageData) persistSummary(b *strings.Builder) {
 	b.WriteString("|---|---|---|---:|---|---|---:|---|---|---:|\n")
 
 	for _, service := range d.services {
+		if !persistsAny(service) {
+			continue
+		}
+
 		res, ok := d.chosen[service]
 		if !ok {
 			fmt.Fprintf(b, "| %s | %s |%s\n", service, notMeasured,
@@ -944,6 +979,21 @@ func (d pageData) agentic(b *strings.Builder) {
 	b.WriteString("| Service | Target | Cycles | c | Total time | Cycle p50 / p99 | Errors | RSS before | Peak RSS |\n")
 	b.WriteString("|---|---|---:|---:|---:|---:|---:|---:|---:|\n")
 	b.WriteString(strings.Join(rows, "\n") + "\n\n")
+}
+
+// soakSection writes the soak of the newest result that holds one, for every
+// target it soaked.
+func (d pageData) soakSection(b *strings.Builder, linkDir string) {
+	b.WriteString("## Soak\n\n")
+
+	if d.soak == nil {
+		b.WriteString("No committed result has a soak. `bench run -profile soak` runs one.\n\n")
+
+		return
+	}
+
+	fmt.Fprintf(b, "Result [`%s`](%s), %s. ", d.soak.name, resultLink(linkDir, d.soak.name), d.soak.rep.Date)
+	soakTables(b, d.soak.rep.Targets)
 }
 
 // method says how the cells of a report were timed, from what the result

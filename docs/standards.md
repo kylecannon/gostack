@@ -688,6 +688,22 @@ goes over is killed and not swapped. An OOM-killed run is recorded as a failed
 run with its reason. The target measures gostack alone and compares with no
 committed result, since none holds large cells.
 
+A mixed workload (`mixed/traffic`) loads seven services on one target at once:
+three workers in four carry steady traffic across S3, DynamoDB, KMS, SSM,
+Secrets Manager, SNS and SQS, and the fourth creates, uses and deletes a queue,
+a topic, a bucket, a table and a parameter each cycle. Its cells run at
+concurrency 16 and 64 in the full profile and at 16 in the quick one, and gate
+like any other. Slow leaks are measured by `make bench-system-soak`
+(`bench run -profile soak`): the mixed cells, then the mixed cell at 16 for 30
+segments of 2 minutes on one container each of gostack and LocalStack, each
+segment's memory, CPU and latencies kept. The cell deletes what it made at the
+end of each segment, so RSS that keeps rising is the target's own; the report
+gives its least-squares growth in MiB an hour. `bench/doc.go`, "The soak
+profile", has the rest. The gate compares no soak figure, but a failed segment
+or an operation with errors in one fails it like any other problem, and a manual run of the
+`bench-system` workflow with the soak profile is where a committed soak result
+comes from.
+
 A run is a measurement only while its target works. After every run the
 orchestrator checks that the target container is still running; a run whose
 container exited or was removed fails, and is recorded in the cell's

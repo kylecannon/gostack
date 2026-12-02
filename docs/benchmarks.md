@@ -25,6 +25,7 @@ A reduction column is the median of the reductions of the comparisons counted be
 |---|---|---:|---|---|---:|---|---|---:|---:|---:|
 | dynamodb | 2026-12-02 | 98.4% (27) | 99.4% `dynamodb/transact/persist=off/payload=100B/c=64` transact | 85.4% `dynamodb/item/persist=off/payload=399KiB/c=1` get | 96.7% (23) | 98.6% `dynamodb/transact/persist=off/payload=100B/c=16` transact | 86.7% `dynamodb/item/persist=off/payload=399KiB/c=1` get | 134.0 MiB / 676.1 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
 | kms | 2026-12-02 | 96.1% (27) | 99.8% `kms/sign/persist=off/payload=32B/spec=RSA_2048/c=64` verify | 77.5% `kms/sign/persist=off/payload=32B/spec=ECC_NIST_P256/c=1` verify | 84.6% (23) | 99.2% `kms/sign/persist=off/payload=32B/spec=RSA_2048/c=1` verify | 76.2% `kms/crypt/persist=off/payload=4KiB/c=1` decrypt | 14.5 MiB / 159.1 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
+| mixed | not measured yet | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
 | s3 | 2026-12-02 | 90.8% (42) | 99.2% `s3/listing/persist=off/keys=10000/mode=delimiter/c=64` list | 2.1% `s3/multipart/persist=off/payload=64MiB/c=1` part | 77.1% (31) | 97.8% `s3/listing/persist=off/keys=10000/mode=delimiter/c=64` list | -20.0% `s3/objects/persist=off/payload=1MiB/c=64` put | 73.8 MiB / 256.1 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
 | secretsmanager | 2026-12-02 | 92.5% (12) | 97.7% `secretsmanager/value/persist=off/payload=256B/c=64` get-secret-value | 73.2% `secretsmanager/value/persist=off/payload=64KiB/c=1` put-secret-value | 85.4% (12) | 93.0% `secretsmanager/value/persist=off/payload=256B/c=64` put-secret-value | 73.1% `secretsmanager/value/persist=off/payload=64KiB/c=1` put-secret-value | 32.1 MiB / 198.9 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
 | sns | 2026-12-02 | 93.8% (99) | 99.4% `sns/publish/persist=off/payload=256B/subs=1/topic=fifo/delivery=envelope/filter=off/c=64` receive | 57.0% `sns/publish/persist=off/payload=256B/subs=1/topic=fifo/delivery=raw/filter=off/c=64` delete | 94.2% (88) | 99.4% `sns/publish/persist=off/payload=256B/subs=10/topic=standard/delivery=envelope/filter=off/c=64` receive | 31.3% `sns/publish/persist=off/payload=256B/subs=1/topic=fifo/delivery=raw/filter=on/c=64` publish | 73.6 MiB / 258.2 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
@@ -909,6 +910,10 @@ Cycles of creating, using and deleting a service's resources, at the concurrency
 | s3 | localstack | 200 | 16 | 10.37 s | 535.2 / 3728.1 ms | 0 | 88.9 MiB | 403.2 MiB |
 | sqs | gostack | 200 | 16 | 0.28 s | 21.2 / 32.0 ms | 0 | 5.5 MiB | 10.3 MiB |
 | sqs | localstack | 200 | 16 | 8.79 s | 436.6 / 3352.1 ms | 0 | 88.9 MiB | 384.1 MiB |
+
+## Soak
+
+No committed result has a soak. `bench run -profile soak` runs one.
 
 ## Micro benchmarks
 
