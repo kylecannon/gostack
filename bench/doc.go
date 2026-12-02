@@ -382,8 +382,11 @@
 // worth the minute the runs take, so the count stays. LocalStack never gates;
 // its first-use time includes loading its SNS provider, so it is a reference
 // and not the same work. A result carries a host
-// fingerprint (OS, architecture, CPU count, Docker version, OrbStack); results
-// with different fingerprints are not compared, and compare says so and exits 0.
+// fingerprint (OS, architecture, CPU count, Docker version, OrbStack, CPU
+// model); results with different fingerprints are not compared, and compare
+// says so and exits 0. The CPU model is read inside the load generator
+// container (`bench cpumodel`, from /proc/cpuinfo). A result written before the
+// field existed has none, so it is not compared with a result that has one.
 // `bench run -compare-dir bench/results` runs the same comparison after the
 // measurement. The scheduled CI run compares with the result the previous
 // passing run on main kept as a workflow artifact (.github/workflows/bench-system.yml).

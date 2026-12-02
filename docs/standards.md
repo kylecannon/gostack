@@ -279,7 +279,9 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
 - **System bench regression** runs `bench compare`: a pull request's head
   against its base on the quick profile (`bench-system-pr.yml`), and a
   scheduled or manual run against the previous passing run on main with the
-  same profile and host fingerprint, which is kept as a workflow artifact
+  same profile and host fingerprint (OS, architecture, CPUs, Docker version,
+  OrbStack, CPU model; a result with no CPU model matches none that has one),
+  which is kept as a workflow artifact
   (`bench-system.yml`). Both runs' latency and throughput limits are tiered
   the same way (Benchmarks, "Gate tiers"). The pull request job runs on every
   pull request and skips the bench when no file under `internal/`, `cmd/`,
