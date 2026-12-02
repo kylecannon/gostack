@@ -423,6 +423,12 @@ func compareTargets(base, head report) comparison {
 	return cmp
 }
 
+// savesApart is true for a persistence-on cell of two results that saved at
+// different intervals: their figures are not the same measurement.
+func savesApart(base, head report, c cellResult) bool {
+	return c.Spec.persists() && base.Settings.persistFrequency() != head.Settings.persistFrequency()
+}
+
 // addTarget holds one gated target of the head against the base's.
 func (cmp *comparison) addTarget(base, head report, bt, ht targetResult, want expectation) {
 	startup := metric{
@@ -440,6 +446,13 @@ func (cmp *comparison) addTarget(base, head report, bt, ht targetResult, want ex
 
 	for _, bc := range bt.Cells {
 		hc, ok := ht.cell(bc.ID)
+
+		if ok && savesApart(base, head, bc) {
+			cmp.missing = append(cmp.missing, bt.Name+" "+bc.ID+" (persistence saves at another frequency)")
+
+			continue
+		}
+
 		if !ok || hc.Problem != "" || bc.Problem != "" {
 			label := bt.Name + " " + bc.ID
 			if !ok && want.removed(bc) {
@@ -467,6 +480,11 @@ func (cmp *comparison) addTarget(base, head report, bt, ht targetResult, want ex
 		}
 	}
 
+	cmp.judge(all)
+}
+
+// judge sorts the comparable metrics into regressions, noise and improvements.
+func (cmp *comparison) judge(all []metric) {
 	for _, m := range all {
 		if !m.comparable() {
 			continue

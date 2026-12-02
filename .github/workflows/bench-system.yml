@@ -31,6 +31,10 @@ on:
         description: "The LocalStack image the full profile measures as reference."
         type: string
         default: localstack/localstack:latest
+      localstack_persist_image:
+        description: "The gresau/localstack-persist image the full profile measures as the reference of the persistence-on cells."
+        type: string
+        default: gresau/localstack-persist:4.14.0
   schedule:
     - cron: "17 4 * * 1"
 
@@ -55,6 +59,7 @@ jobs:
     env:
       PROFILE: ${{ github.event_name == 'schedule' && 'full' || inputs.profile }}
       LOCALSTACK_IMAGE: ${{ inputs.localstack_image || 'localstack/localstack:latest' }}
+      LOCALSTACK_PERSIST_IMAGE: ${{ inputs.localstack_persist_image || 'gresau/localstack-persist:4.14.0' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7
@@ -70,15 +75,17 @@ jobs:
           if [ "$PROFILE" = full ]; then
             make image-slim IMAGE=gostack:ci
             docker pull "$LOCALSTACK_IMAGE"
+            docker pull "$LOCALSTACK_PERSIST_IMAGE"
           fi
-      # The full profile measures all three images; the quick one gostack alone.
-      # LocalStack is reference only. The comparison is a step of its own, below.
+      # The full profile measures all four images; the quick one gostack alone.
+      # LocalStack and localstack-persist are reference only. The comparison is a step of its own, below.
       - name: Measure
         run: |
           targets=gostack
-          if [ "$PROFILE" = full ]; then targets=gostack,gostack-slim,localstack; fi
+          if [ "$PROFILE" = full ]; then targets=gostack,gostack-slim,localstack,localstack-persist; fi
           go run ./bench run -profile "$PROFILE" -targets "$targets" \
             -gostack-image gostack:ci -slim-image gostack:ci-slim -localstack-image "$LOCALSTACK_IMAGE" \
+            -localstack-persist-image "$LOCALSTACK_PERSIST_IMAGE" \
             -out "$RUNNER_TEMP/bench"
       # The artifact is named for the profile and the host fingerprint (OS,
       # architecture, CPUs, Docker version, OrbStack), the fields `bench compare`
