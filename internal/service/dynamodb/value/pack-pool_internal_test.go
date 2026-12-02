@@ -1,8 +1,3 @@
-//go:build !race
-
-// The race detector drops a share of sync.Pool puts on purpose, so the pool's
-// reuse is measured only without it.
-
 package value
 
 import (
@@ -15,7 +10,10 @@ import (
 
 // Test_Pack_reuses_a_large_items_buffer: Pack returns the buffer it made for an
 // item over packOwnBuffer to the pool, so packing the next large item
-// allocates only its copy, not a second buffer of the item's size.
+// allocates only its copy, not a second buffer of the item's size. The race
+// detector drops a quarter of the pool's puts on purpose, which averages about
+// 5 times packOwnBuffer a call with the reuse and 8 without, so the bound holds
+// in both builds.
 func Test_Pack_reuses_a_large_items_buffer(t *testing.T) {
 	item := Item{"pk": {S: new("k")}, "body": {S: new(strings.Repeat("x", 4*packOwnBuffer))}}
 

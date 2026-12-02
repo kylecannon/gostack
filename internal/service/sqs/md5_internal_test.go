@@ -123,12 +123,13 @@ func Test_md5Hex_matches_md5_across_chunk_boundaries(t *testing.T) {
 	}
 }
 
-// Test_md5Hex_does_not_copy_the_body: a 1 MiB body costs the hash state and the
-// hex string, not a copy of the body.
+// Test_md5Hex_does_not_copy_the_body: a 1 MiB body costs one allocation, the
+// hex string; the hash state and the buffer stay on the stack. A copy of the
+// body would be a second.
 func Test_md5Hex_does_not_copy_the_body(t *testing.T) {
 	body := strings.Repeat("x", 1<<20)
 
 	allocs := testing.AllocsPerRun(10, func() { _ = md5Hex(body) })
 
-	assert.LessOrEqual(t, allocs, 3.0)
+	assert.LessOrEqual(t, allocs, 1.0)
 }

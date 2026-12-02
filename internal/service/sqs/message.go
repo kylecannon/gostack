@@ -231,7 +231,9 @@ func md5Hex(s string) string {
 		s = s[n:]
 	}
 
-	return hex.EncodeToString(h.Sum(nil))
+	var sum [md5.Size]byte
+
+	return hex.EncodeToString(h.Sum(sum[:0]))
 }
 
 // deref returns what p points to, or "" for nil.
