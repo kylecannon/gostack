@@ -415,6 +415,7 @@ bench-select:
 		-budget $(BENCH_SHARD_BUDGET) -limit $(BENCH_SHARD_LIMIT) -matrix $(abspath $(BENCH_MATRIX))
 
 bench-system: image image-slim
+	docker pull $(LOCALSTACK_PERSIST_IMAGE)
 	go run ./bench run -profile full $(BENCH_RUN)
 
 bench-system-quick: image

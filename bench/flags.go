@@ -76,12 +76,12 @@ func isGostack(t targetResult) bool { return strings.HasPrefix(t.Name, targetGos
 // the cells whose cycle rate alone is a tenth of the twin's while the cycles are
 // not the same work, which are notes and not flags.
 func (r report) slowerFlags() (flags, notes []string) {
-	reference, ok := r.target(targetLocalstack)
-	if !ok {
+	reference, _ := r.target(targetLocalstack)
+	persisted, _ := r.target(targetLocalstackPersist)
+
+	if reference == nil && persisted == nil {
 		return nil, nil
 	}
-
-	persisted, _ := r.target(targetLocalstackPersist)
 
 	for _, t := range r.Targets {
 		if !isGostack(t) {
@@ -92,10 +92,13 @@ func (r report) slowerFlags() (flags, notes []string) {
 			twin := c.Spec
 			twin.PersistEnv = ""
 
-			ref, found := reference.cell(twin.id())
+			ref, found := cellResult{}, false
+			if reference != nil {
+				ref, found = reference.cell(twin.id())
+			}
 
 			if c.Spec.persists() && persisted != nil {
-				if own, has := persisted.cell(c.ID); has {
+				if own, has := persisted.cell(c.ID); has && own.Problem == "" {
 					ref, found = own, true
 				}
 			}

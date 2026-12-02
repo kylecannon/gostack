@@ -41,6 +41,13 @@ const (
 
 	persistDir = "/persisted-data"
 
+	// persistFrequencySeconds is PERSIST_FREQUENCY for every persistence-on cell. Both
+	// products save every 10 s by default, and a cell runs 2 s, so at the default a
+	// cell would hold no save at all. One second puts a save inside every run.
+	persistFrequencySeconds = 1
+	// defaultPersistFrequencySeconds is the frequency of a result that did not record one.
+	defaultPersistFrequencySeconds = 10
+
 	// defaultLocalstackPersistImage is the exact tag of gresau/localstack-persist the
 	// full profile measures as the reference of the persistence-on cells. The result
 	// records it as the image of the localstack-persist target.
@@ -723,7 +730,7 @@ func (r *runner) header(ctx context.Context) (report, error) {
 			Profile: r.opts.profile, Services: r.opts.services, Notes: r.opts.notes,
 			StartupRuns: r.opts.startupRuns, FirstUseRuns: r.opts.firstUseRuns, IdleRuns: r.opts.idleRuns,
 			SettleSeconds: r.opts.settle.Seconds(), IdleSeconds: r.opts.idle.Seconds(),
-			CellSeconds: r.opts.duration.Seconds(), Reps: r.opts.reps,
+			CellSeconds: r.opts.duration.Seconds(), Reps: r.opts.reps, PersistFrequency: persistFrequencySeconds,
 			C1MinOps: c1MinOps, C1MaxSeconds: c1MaxDuration.Seconds(),
 			Cycles: r.opts.cycles, CycleConcurrency: r.opts.cycleConcurrency,
 		},
@@ -816,9 +823,8 @@ func (r *runner) measureSides(ctx context.Context, sides []target) []targetResul
 	}
 
 	profile, _ := profileOf(r.opts.profile)
-	persistOnly := sides[0].persistOnly
 
-	if profile.footprint && !persistOnly {
+	if sides[0].runsFootprint(profile) {
 		r.footprint(ctx, sides, res)
 	}
 
@@ -834,12 +840,19 @@ func (r *runner) measureSides(ctx context.Context, sides []target) []targetResul
 		}
 	}
 
-	if profile.agentic && !persistOnly {
+	if sides[0].runsAgentic(profile) {
 		r.agenticAll(ctx, sides, res)
 	}
 
 	return res
 }
+
+// runsFootprint is whether the target gets the startup, idle and first-use runs. A
+// persistence-only target is a reference for persistence-on cells and gets none.
+func (t target) runsFootprint(p profileSpec) bool { return p.footprint && !t.persistOnly }
+
+// runsAgentic is whether the target runs each service's agentic cycle.
+func (t target) runsAgentic(p profileSpec) bool { return p.agentic && !t.persistOnly }
 
 // withMemory is the cell with the run's memory limit, when it has one and -memory
 // names another.
@@ -1119,7 +1132,7 @@ func (c cellSpec) containerArgs() []string {
 	var args []string
 
 	if c.persists() {
-		args = append(args, "-e", c.PersistEnv+"=1")
+		args = append(args, "-e", c.PersistEnv+"=1", "-e", "PERSIST_FREQUENCY="+strconv.Itoa(persistFrequencySeconds))
 
 		if !c.limited() {
 			args = append(args, "--tmpfs", persistDir)

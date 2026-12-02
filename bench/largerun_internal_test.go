@@ -76,7 +76,7 @@ func Test_cell_container_flags(t *testing.T) {
 		{
 			"persistence in memory, no limit",
 			ddbCell(workloadDDBItem, ddbPayloadSmall, persistEnvDynamoDB, levelMid),
-			[]string{"-e", "PERSIST_DYNAMODB=1", "--tmpfs", persistDir},
+			[]string{"-e", "PERSIST_DYNAMODB=1", "-e", "PERSIST_FREQUENCY=1", "--tmpfs", persistDir},
 		},
 		{
 			"a limit, no swap",
@@ -86,7 +86,7 @@ func Test_cell_container_flags(t *testing.T) {
 		{
 			"persistence on disk under a limit",
 			ddbLargeCell(persistEnvDynamoDB, 100_000, levelMid),
-			[]string{"-e", "PERSIST_DYNAMODB=1", "--memory", "1g", "--memory-swap", "1g"},
+			[]string{"-e", "PERSIST_DYNAMODB=1", "-e", "PERSIST_FREQUENCY=1", "--memory", "1g", "--memory-swap", "1g"},
 		},
 	}
 

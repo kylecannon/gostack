@@ -595,7 +595,12 @@ func (d pageData) persistSummary(b *strings.Builder) {
 		"variable and its data directory on a fresh in-memory volume (tmpfs) for each run, as gostack's is. Reductions " +
 		"and the counting rules are those of the Summary above. Every comparison here is a persistence-on cell " +
 		"with no memory limit; the persistence-off cells are held against LocalStack. The reference column is " +
-		"the image the result recorded.\n\n")
+		"the image the result recorded. Both products run with `PERSIST_FREQUENCY=1`, because a cell lasts " +
+		"2 s and the default save every 10 s would fall outside it; a cell therefore holds at least one save. " +
+		"Each product saves when its own rules say a call changed state: gostack does not mark KMS Encrypt " +
+		"dirty and localstack-persist does after every call that is not a read, so a read-only cell can save on " +
+		"one and not the other. That is each product's behaviour for the same requests, and what the " +
+		"comparison measures.\n\n")
 	b.WriteString("| Service | Result | Reference | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | " +
 		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | Peak RSS, gostack / localstack-persist |\n")
 	b.WriteString("|---|---|---|---:|---|---|---:|---|---|---:|\n")

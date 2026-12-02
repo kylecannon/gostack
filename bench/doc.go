@@ -90,6 +90,13 @@
 // persistence-off cell against LocalStack. A result from before the target has no
 // such rows, and the page shows n/a for it.
 //
+// Both products save every 10 s by default and a cell runs 2 s, so every
+// persistence-on cell runs with PERSIST_FREQUENCY=1 (persistFrequencySeconds),
+// which puts at least one save inside the run. The result records it in its
+// settings; a result without it ran at 10. bench compare leaves out the
+// persistence-on cells of two results whose frequencies differ, so the change of
+// method is not reported as a regression.
+//
 // Each cell runs -reps times (3), each run -duration long (2s), each run
 // against a container of its own, so the memory of an earlier cell does not
 // carry into a later one. The result keeps, for every figure, the minimum,
