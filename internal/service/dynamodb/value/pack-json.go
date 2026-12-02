@@ -1,12 +1,11 @@
 package value
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"slices"
-	"strings"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 )
@@ -22,7 +21,7 @@ import (
 // not safe for concurrent use.
 type JSONPacker struct {
 	buf, text, quoted []byte
-	set               []string
+	set               [][]byte
 }
 
 // Pack packs the item whose json is raw, and reports false when raw is not
@@ -34,7 +33,7 @@ func (k *JSONPacker) Pack(raw []byte) (Packed, bool) {
 	}
 
 	// The scan only reads raw, which the caller does not change meanwhile.
-	sc := jsonScan{k: k, s: stringOf(raw)}
+	sc := jsonScan{k: k, s: raw}
 
 	size, attrs, ok := sc.object(1)
 	if !ok || sc.i != len(sc.s) {
@@ -47,22 +46,11 @@ func (k *JSONPacker) Pack(raw []byte) (Packed, bool) {
 	return Packed(k.buf), true
 }
 
-// stringOf is b as a string, for a caller that only reads it while b does
-// not change.
-func stringOf(b []byte) string {
-	return unsafe.String(unsafe.SliceData(b), len(b)) //nolint:gosec // G103: see above
-}
-
-// bytesOf is s as bytes, for a caller that only reads them.
-func bytesOf(s string) []byte {
-	return unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // G103: see above
-}
-
 // jsonScan reads the json of one item, s, from s[i], adding up the S and N
 // values it meets.
 type jsonScan struct {
 	k       *JSONPacker
-	s       string
+	s       []byte
 	i       int
 	scalars int
 }
@@ -80,7 +68,7 @@ func (sc *jsonScan) next(c byte) bool {
 
 // word takes w if it comes next.
 func (sc *jsonScan) word(w string) bool {
-	if strings.HasPrefix(sc.s[sc.i:], w) {
+	if len(sc.s)-sc.i >= len(w) && string(sc.s[sc.i:sc.i+len(w)]) == w {
 		sc.i += len(w)
 
 		return true
@@ -138,12 +126,12 @@ func (sc *jsonScan) value(depth int) (int, bool) {
 		return 0, false
 	}
 
-	end := strings.IndexByte(sc.s[sc.i:], '"')
+	end := bytes.IndexByte(sc.s[sc.i:], '"')
 	if end < 0 {
 		return 0, false
 	}
 
-	kind := sc.s[sc.i : sc.i+end]
+	kind := string(sc.s[sc.i : sc.i+end])
 	sc.i += end + 1
 
 	if !sc.next(':') {
@@ -189,21 +177,21 @@ func (sc *jsonScan) value(depth int) (int, bool) {
 
 // quotedAt reads the json string at i, quotes included, and reports whether
 // it has an escape.
-func (sc *jsonScan) quotedAt() (string, bool, bool) {
+func (sc *jsonScan) quotedAt() ([]byte, bool, bool) {
 	start := sc.i
 	if !sc.next('"') {
-		return "", false, false
+		return nil, false, false
 	}
 
 	escaped := false
 
 	for {
-		end := strings.IndexByte(sc.s[sc.i:], '"')
+		end := bytes.IndexByte(sc.s[sc.i:], '"')
 		if end < 0 {
-			return "", false, false
+			return nil, false, false
 		}
 
-		slash := strings.IndexByte(sc.s[sc.i:sc.i+end], '\\')
+		slash := bytes.IndexByte(sc.s[sc.i:sc.i+end], '\\')
 		if slash < 0 {
 			sc.i += end + 1
 
@@ -214,7 +202,7 @@ func (sc *jsonScan) quotedAt() (string, bool, bool) {
 		sc.i += slash + len(`\"`) // the backslash and the byte it escapes
 
 		if sc.i > len(sc.s) {
-			return "", false, false
+			return nil, false, false
 		}
 	}
 }
@@ -230,7 +218,7 @@ func (sc *jsonScan) str() (int, bool) {
 
 	inner := quoted[1 : len(quoted)-1]
 	if !escaped {
-		return len(inner), utf8.ValidString(inner)
+		return len(inner), utf8.Valid(inner)
 	}
 
 	k := sc.k
@@ -242,9 +230,9 @@ func (sc *jsonScan) str() (int, bool) {
 		return 0, false
 	}
 
-	k.quoted = awsjson.AppendQuote(k.quoted[:0], stringOf(k.text))
+	k.quoted = awsjson.AppendQuote(k.quoted[:0], string(k.text))
 
-	return len(k.text), string(k.quoted) == quoted
+	return len(k.text), bytes.Equal(k.quoted, quoted)
 }
 
 // number reads a number in canonical form, and returns its size.
@@ -256,8 +244,8 @@ func (sc *jsonScan) number() (int, bool) {
 
 	text := quoted[1 : len(quoted)-1]
 
-	n, err := ParseNumber(text)
-	if err != nil || n.String() != text {
+	n, err := ParseNumber(string(text))
+	if err != nil || n.String() != string(text) {
 		return 0, false
 	}
 
@@ -281,7 +269,7 @@ func (sc *jsonScan) blob() (int, bool) {
 
 	var err error
 
-	k.text, err = strictBase64.AppendDecode(k.text[:0], bytesOf(text))
+	k.text, err = strictBase64.AppendDecode(k.text[:0], text)
 	if err != nil {
 		return 0, false
 	}
@@ -321,12 +309,12 @@ func (sc *jsonScan) set(one func() (int, bool)) (int, bool) {
 		}
 	}
 
-	slices.Sort(k.set)
+	slices.SortFunc(k.set, bytes.Compare)
 
 	unique := true
 
 	for i := 1; i < len(k.set); i++ {
-		if k.set[i] == k.set[i-1] {
+		if bytes.Equal(k.set[i], k.set[i-1]) {
 			unique = false
 		}
 	}

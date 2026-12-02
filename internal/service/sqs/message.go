@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"time"
-	"unsafe"
 
 	sqsapi "github.com/kylecannon/gostack/internal/api/sqs"
 	"github.com/kylecannon/gostack/internal/request"
@@ -222,14 +221,26 @@ func appendLengthPrefixed(buf, value []byte) []byte {
 	return append(buf, value...)
 }
 
-// md5Hex is the MD5 of s in hex. md5.Sum only reads its input, so it is given
-// s's bytes in place: converting s to a []byte would copy every body sent, up
-// to 1 MiB, only to hash it.
-func md5Hex(s string) string {
-	data := unsafe.Slice(unsafe.StringData(s), len(s)) //nolint:gosec // G103: md5.Sum only reads it.
-	sum := md5.Sum(data)                               //nolint:gosec // G401: MD5OfBody is part of the SQS API.
+// md5Chunk is how much of a body md5Hex copies at a time.
+const md5Chunk = 4 << 10
 
-	return hex.EncodeToString(sum[:])
+// md5Hex is the MD5 of s in hex. It hashes s through a fixed buffer on the
+// stack: md5.Sum([]byte(s)) would allocate a copy of every body sent, up to
+// 1 MiB, only to hash it.
+func md5Hex(s string) string {
+	h := md5.New() //nolint:gosec // G401: MD5OfBody is part of the SQS API.
+
+	var buf [md5Chunk]byte
+
+	for len(s) > 0 {
+		n := copy(buf[:], s)
+		h.Write(buf[:n])
+		s = s[n:]
+	}
+
+	var sum [md5.Size]byte
+
+	return hex.EncodeToString(h.Sum(sum[:0]))
 }
 
 // deref returns what p points to, or "" for nil.

@@ -61,9 +61,9 @@ func itemData(v *api.AttributeValue) *byte {
 	return unsafe.SliceData(v.B)
 }
 
-// Test_Table_Write_sortKeySharesTheItemsBytes holds the entries of a string or
-// binary range key, in the table and in an index, to the bytes of the stored
-// item, not to a copy and not to the request's key.
+// Test_Table_Write_sortKeySharesTheItemsBytes holds the entries of a string
+// range key, in the table and in an index, to the bytes of the stored item, and
+// a binary one to a copy, never to the request's key.
 func Test_Table_Write_sortKeySharesTheItemsBytes(t *testing.T) {
 	for _, typ := range []string{"S", "B"} {
 		tbl := shareTable(typ)
@@ -81,8 +81,8 @@ func Test_Table_Write_sortKeySharesTheItemsBytes(t *testing.T) {
 
 // checkShared checks the one entry of the table and of its index bySk: a
 // string range key lies in the bytes of the packed item, and a binary one, which
-// the packed item holds in base64, is one copy both entries share. Neither is
-// request, the bytes of the key in the item written.
+// the packed item holds in base64, is a copy of its own. Neither is request,
+// the bytes of the key in the item written.
 func checkShared(t *testing.T, tbl *Table, typ string, request *byte) {
 	t.Helper()
 
@@ -102,7 +102,7 @@ func checkShared(t *testing.T, tbl *Table, typ string, request *byte) {
 	}
 
 	if typ == "B" {
-		assert.Same(t, stringData(entries[0].sort), stringData(entries[1].sort), "B entries share one copy")
+		assert.Equal(t, entries[0].sort, entries[1].sort, "B entries hold the same key")
 
 		return
 	}
