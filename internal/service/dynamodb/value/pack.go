@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
-	"unsafe"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
@@ -64,19 +63,12 @@ func Pack(item Item) (Packed, error) {
 			return "", err
 		}
 
-		// The buffer becomes the Packed when the estimate held the json
-		// closely, as it does a large string or binary value: copying the
-		// item again would cost a second allocation of its size. Slack past
-		// packSlack, from many small values or escaped control bytes, would be
-		// held as long as the item, so the item is copied to its own size and
-		// the buffer is the pool's, for the next large item.
-		if cap(buf)-len(packed) > len(packed)/packSlack {
-			*bp = buf
+		// The item is copied to its own size either way, and the buffer
+		// goes to the pool, so the next large item takes it instead of
+		// allocating one.
+		*bp = buf
 
-			return Packed(packed), nil
-		}
-
-		return Packed(unsafe.String(unsafe.SliceData(packed), len(packed))), nil //nolint:gosec // G103: buf is not used again
+		return Packed(packed), nil
 	}
 
 	buf, packed, err := packInto((*bp)[:0], item, size, shape.scalars, estimate)
@@ -137,12 +129,10 @@ const (
 // size. So an item whose json Pack estimates at packOwnBuffer or more, past
 // which the runtime gives each allocation pages of its own, and which the
 // pooled buffer cannot hold, is encoded into a buffer of its own, with room
-// for the longest header, packHeaderMax. That buffer is kept as the Packed
-// when the slack the estimate left is at most a packSlack-th of it.
+// for the longest header, packHeaderMax, which then replaces the pooled one.
 const (
 	packOwnBuffer = 32 << 10
 	packHeaderMax = 3 * binary.MaxVarintLen64
-	packSlack     = 16
 )
 
 // packShape is what one walk of an item finds: the count of its S and N
@@ -285,16 +275,10 @@ func (p Packed) JSON() string {
 	return string(p[p.header().body:])
 }
 
-// Encoded is the item's json as a response's pre-encoded member takes it. The
-// bytes are the packed string's own, which never changes: the writer reads
-// them and nothing writes to them.
+// Encoded is the item's json as a response's pre-encoded member takes it. It
+// shares p's bytes, which are never written.
 func (p Packed) Encoded() awsjson.Encoded {
-	j := p.JSON()
-	if j == "" {
-		return nil
-	}
-
-	return unsafe.Slice(unsafe.StringData(j), len(j)) //nolint:gosec // G103: read only, see above
+	return awsjson.Encoded(p.JSON())
 }
 
 // Unpack decodes p into a fresh item, nil for no item. Its strings share the
@@ -311,7 +295,7 @@ func Unpack(p Packed) Item {
 }
 
 // UnpackJSON decodes the json of an item as Encoded returns it.
-func UnpackJSON(j []byte) Item {
+func UnpackJSON(j awsjson.Encoded) Item {
 	if len(j) == 0 {
 		return nil
 	}
@@ -572,8 +556,9 @@ func (d *Decoder) indexOf(names []string) map[string]int {
 		return nil
 	}
 
-	//nolint:gosec // G103: compares addresses, reads nothing
-	if same := unsafe.SliceData(names) == unsafe.SliceData(d.wide); !same || len(names) != len(d.wide) {
+	// The same list has the same length and first element. names is longer
+	// than wideNames, so indexing it is safe.
+	if len(names) != len(d.wide) || &names[0] != &d.wide[0] {
 		d.wide = names
 		d.wideIndex = make(map[string]int, len(names))
 
