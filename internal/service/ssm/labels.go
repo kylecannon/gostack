@@ -31,8 +31,9 @@ func (p *Provider) LabelParameterVersion(
 		return nil, err
 	}
 
-	if in.Name == nil {
-		return nil, missing("name")
+	err = required(member{"name", in.Name != nil}, member{"labels", in.Labels != nil})
+	if err != nil {
+		return nil, err
 	}
 
 	s := c.state

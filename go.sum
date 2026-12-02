@@ -20,6 +20,8 @@ github.com/aws/aws-sdk-go-v2/service/sns v1.48.2 h1:yF/5ANAPi91FamqNYkxZSG79WX0G
 github.com/aws/aws-sdk-go-v2/service/sns v1.48.2/go.mod h1:0i0Cx+IYDeq1AdkVm+UDfiNZ3ZIyM8vyGuFn93CrfBE=
 github.com/aws/aws-sdk-go-v2/service/sqs v1.53.0 h1:Drz602e9tjlm73zV4ZSFn7HLX/xSGKVjFvg648kXLBo=
 github.com/aws/aws-sdk-go-v2/service/sqs v1.53.0/go.mod h1:Gpdfb/HnOpeKmNYfCRNLOmtDImdbTeS/0F1vPhZYKMg=
+github.com/aws/aws-sdk-go-v2/service/ssm v1.84.2 h1:THFK52Hv/cHectZxYkTljBhvioK9Fd6NDhCO7dgKCjY=
+github.com/aws/aws-sdk-go-v2/service/ssm v1.84.2/go.mod h1:8OAhwzEK2upgUuIRWuCr9HGUtTt/KSch1h7EWUhT+fg=
 github.com/aws/smithy-go v1.28.11 h1:2aArhkXe0dFld6IFMlaVy47SbSdU/ZGbDaE7X2DjZkI=
 github.com/aws/smithy-go v1.28.11/go.mod h1:YE2RhdIuDbA5E5bTdciG9KrW3+TiEONeUWCqxX9i1Fc=
 github.com/decred/dcrd/crypto/blake256 v1.1.0 h1:zPMNGQCm0g4QTY27fOCorQW7EryeQ/U0x++OzVrdms8=

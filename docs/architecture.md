@@ -148,8 +148,8 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
 - **Case.** A named sequence of calls for one service, with setup, body and
   teardown. A hand-written case creates its own resource (a table, a topic),
   named from the case, so cases run concurrently; a case that reads what a
-  whole SNS or KMS region holds (ListTopics, ListKeys, ListAliases) runs in a
-  region of its own. Each case runs on both
+  whole region holds (ListTopics, ListKeys, ListAliases, ListSecrets,
+  DescribeParameters, DescribeMaintenanceWindows) runs in a region of its own. Each case runs on both
   sides at once, and the calls are compared in order. A case with a `Cross`
   step (`parity/diff/cross.go`) runs both bodies, then the step on each side
   with the other side's session as its peer, then both teardowns; the step
@@ -200,7 +200,8 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
 - **Registration.** Each service registers one descriptor from its own
   `parity/diff/<service>.go` (`parity/diff/service.go`): its name, corpus,
   rules, warm-up call, SDK client and that client's Options type, and the
-  services its cases call besides its own (`needs`: SNS needs SQS). Before a
+  services its cases call besides its own (`needs`: SNS needs SQS, SSM needs
+  Secrets Manager for its secret references). Before a
   corpus runs, its service and each it needs are warmed once per run: the
   warm-up call is repeated on each side until it answers. The in-process
   gostack the harness's own tests serve is registered from

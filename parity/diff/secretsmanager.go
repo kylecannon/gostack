@@ -172,12 +172,19 @@ func charCount(v any) any {
 	return "<" + strconv.Itoa(utf8.RuneCountInString(s)) + " chars>"
 }
 
+// dateRule and nextTokenRule are the rules Secrets Manager and SSM share: a
+// date member anywhere and the continuation token.
+var (
+	dateRule      = rule{paths: []string{"**.*Date"}, apply: replace, why: whyKMSDate}
+	nextTokenRule = rule{paths: []string{"NextToken"}, apply: replace, why: whyContinuation}
+)
+
 // secretsRules is Secrets Manager's normalization (normalize.go). Every body
 // is JSON, so a member's wire path is its decoded path. The first rule that
 // matches a path applies.
 var secretsRules = &serviceRules{
 	fields: []rule{
-		{paths: []string{"**.*Date"}, apply: replace, why: "the clock at the call, which a wire body carries as a number"},
+		dateRule,
 		{
 			ops: []string{opRandomPassword}, paths: []string{"RandomPassword"}, apply: charCount,
 			why: "a random password, compared by length; the password case checks on each side which kinds of " +
@@ -193,10 +200,7 @@ var secretsRules = &serviceRules{
 			why: "both servers list versions newest first by a CreatedDate in whole seconds, and versions of one " +
 				"second in the order they were made, so whether a case's calls cross a second decides the order",
 		},
-		{
-			paths: []string{"NextToken"}, apply: replace,
-			why: "an opaque continuation token; each server encodes its own",
-		},
+		nextTokenRule,
 		{
 			paths: []string{"**"}, apply: secretARNs,
 			why: "a secret ARN ends with six random characters chosen at CreateSecret; they are replaced " +
