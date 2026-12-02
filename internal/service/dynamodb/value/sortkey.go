@@ -1,8 +1,6 @@
 package value
 
 import (
-	"unsafe"
-
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 )
 
@@ -48,10 +46,7 @@ func SortKeyUntyped(v *api.AttributeValue) string {
 			return ""
 		}
 
-		// The key and the binary share their bytes, which cannot change under
-		// the key: a binary is stored in an item, a stored item is never
-		// written to, and the key of a lookup is dropped with the request.
-		return unsafe.String(unsafe.SliceData(v.B), len(v.B)) //nolint:gosec // G103: see above
+		return string(v.B)
 	case v.N != nil:
 		var buf [maxNumberKey]byte
 

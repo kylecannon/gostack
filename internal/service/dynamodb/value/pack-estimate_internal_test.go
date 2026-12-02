@@ -84,14 +84,13 @@ func Test_packShape_coversTheJSON(t *testing.T) {
 	}
 }
 
-// Test_Pack_largeItemAllocatesItsSizeOnce: a large string or binary value
-// packed after a collection, which empties the scratch pool, allocates one
-// buffer of about the item's size, which becomes the Packed, and not a scratch
-// buffer and a copy as well. A large item of many small values, whose estimate
-// leaves more slack than the Packed keeps, is copied to its own size. Each
-// packs to the item, whichever buffer it took. It is not parallel: another
-// test's allocations would count.
-func Test_Pack_largeItemAllocatesItsSizeOnce(t *testing.T) {
+// Test_Pack_largeItemAllocatesAtMostTwiceItsSize: a large string or binary
+// value packed after a collection, which empties the scratch pool, allocates
+// a buffer of about the item's size and a copy of it, which is the Packed. A
+// large item of many small values, whose estimate leaves more slack than the
+// Packed keeps, is copied to its own size. Each packs to the item, whichever
+// buffer it took. It is not parallel: another test's allocations would count.
+func Test_Pack_largeItemAllocatesAtMostTwiceItsSize(t *testing.T) {
 	big := strings.Repeat("x", 399<<10)
 
 	many := Item{}
@@ -133,8 +132,8 @@ func Test_Pack_largeItemAllocatesItsSizeOnce(t *testing.T) {
 			// The runtime rounds a large allocation up to whole pages.
 			const page = 8 << 10
 
-			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(len(packed)+len(packed)/packSlack+page),
-				"%s: Pack allocated more than the item once", c.name)
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(2*(len(packed)+len(packed)/16)+page),
+				"%s: Pack allocated more than the buffer and a copy", c.name)
 		}
 
 		assert.True(t, EqualItems(Unpack(packed), c.item), "%s: the item unpacks as it was", c.name)

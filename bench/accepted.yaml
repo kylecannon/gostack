@@ -807,3 +807,30 @@
   reason: product code is identical; on main this cell ran after the large concurrency=16/64 GetItem cells and reused their pooled response buffers, so it ran faster in some runs (base spread 6-17%); the change runs every concurrency=1 cell first, so the head measures it without them (spread 2-4%)
   pr: 89
   commit: 706ba500755913f6e0f363270a91534bfbbba0d2
+
+- gate: benchstat
+  package: internal/service/dynamodb
+  benchmark: PutItem/payload=399KiB/concurrency=1
+  unit: B/op
+  max: +15%
+  reason: without unsafe.String, Pack copies an item of 32 KiB or more into its own string instead of aliasing the encode buffer, one extra item-sized copy per put with time unchanged; the project owner accepted it as the price of no unsafe in product code
+  pr: 114
+  commit: da6ec575dee8fdeb8967167c53990b37ea911fa7
+
+- gate: benchstat
+  package: internal/service/dynamodb
+  benchmark: PutItem/persist=on/payload=399KiB/concurrency=1
+  unit: B/op
+  max: +15%
+  reason: without unsafe.String, Pack copies an item of 32 KiB or more into its own string instead of aliasing the encode buffer, one extra item-sized copy per put with time unchanged; the project owner accepted it as the price of no unsafe in product code
+  pr: 114
+  commit: da6ec575dee8fdeb8967167c53990b37ea911fa7
+
+- gate: benchstat
+  package: internal/service/dynamodb
+  benchmark: PutItemConditionFailed/payload=399KiB
+  unit: B/op
+  max: +15%
+  reason: without unsafe.String, Pack copies an item of 32 KiB or more into its own string instead of aliasing the encode buffer, one extra item-sized copy per put with time unchanged; the project owner accepted it as the price of no unsafe in product code
+  pr: 114
+  commit: da6ec575dee8fdeb8967167c53990b37ea911fa7
