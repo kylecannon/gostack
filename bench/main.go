@@ -11,7 +11,7 @@ import (
 
 const (
 	cmdRun = "run"
-	usage1 = "usage: bench run|compare|loadgen|gate|select|join|page [flags]"
+	usage1 = "usage: bench run|compare|loadgen|cpumodel|gate|select|join|page [flags]"
 )
 
 func main() {
@@ -39,6 +39,8 @@ func dispatch(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 		return compareMain(ctx, args[1:], stdout)
 	case "loadgen":
 		return loadgenMain(ctx, args[1:], stdout)
+	case "cpumodel":
+		return cpuModelMain(stdout)
 	case "gate":
 		return gateMain(ctx, args[1:], stdin, stdout, nil)
 	case "select":
