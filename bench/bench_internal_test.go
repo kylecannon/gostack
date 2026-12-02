@@ -265,7 +265,7 @@ func Test_parseOptions(t *testing.T) {
 
 	all, err := parseOptions(nil)
 	require.NoError(t, err)
-	assert.Len(t, all.targets, 3)
+	assert.Len(t, all.targets, 4, "gostack, gostack-slim, localstack and localstack-persist")
 
 	_, err = parseOptions([]string{"-targets", "nothing"})
 	require.Error(t, err)

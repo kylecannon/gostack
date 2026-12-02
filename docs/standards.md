@@ -663,8 +663,8 @@ fingerprint and fails when a gostack cell regresses past its threshold;
 `make bench-system` runs it after measuring. CI never compares against the
 committed files, because a runner never has the fingerprint of the machine
 they came from: the scheduled run compares with the artifact the previous
-passing run on main uploaded. LocalStack cells are reference numbers and never
-gate. A latency also has to rise by 0.05 ms (p50) or 0.5 ms (p99) to regress,
+passing run on main uploaded. LocalStack and localstack-persist cells are
+reference numbers and never gate. A latency also has to rise by 0.05 ms (p50) or 0.5 ms (p99) to regress,
 so a tick of the 0.01 ms resolution at c=1 cannot fail the gate.
 
 The time to the first signed SNS publish, which a micro benchmark cannot hold

@@ -41,6 +41,11 @@ const (
 
 	persistDir = "/persisted-data"
 
+	// defaultLocalstackPersistImage is the exact tag of gresau/localstack-persist the
+	// full profile measures as the reference of the persistence-on cells. The result
+	// records it as the image of the localstack-persist target.
+	defaultLocalstackPersistImage = "gresau/localstack-persist:4.14.0"
+
 	// loadgenCellFlags are the arguments of `loadgen cell` a cell always has: four
 	// flags with a value each.
 	loadgenCellFlags = 8
@@ -50,6 +55,9 @@ const (
 	targetGostack    = "gostack"
 	targetSlim       = "gostack-slim"
 	targetLocalstack = "localstack"
+	// targetLocalstackPersist is gresau/localstack-persist, the reference for the
+	// persistence-on cells, which LocalStack Community cannot run.
+	targetLocalstackPersist = "localstack-persist"
 
 	variantHealthcheck   = "healthcheck"
 	variantNoHealthcheck = "no-healthcheck"
@@ -122,7 +130,7 @@ var profileSpecs = []profileSpec{
 	{
 		name:          profileFull,
 		about:         "the whole matrix",
-		targets:       targetGostack + "," + targetSlim + "," + targetLocalstack,
+		targets:       targetGostack + "," + targetSlim + "," + targetLocalstack + "," + targetLocalstackPersist,
 		settle:        fullSettle,
 		idle:          fullIdle,
 		footprint:     true,
@@ -186,6 +194,10 @@ func profileHelp() string {
 type target struct {
 	name, image string
 	persistable bool
+	// persistOnly is a target that runs the persistence-on cells and nothing else,
+	// no persistence-off cell, no footprint and no agentic workload: the reference
+	// for those cells, while LocalStack stays the reference for the others.
+	persistOnly bool
 	// side is sideBase or sideHead when the run measures two images of one target
 	// in alternation (-base-image), and empty otherwise.
 	side string
@@ -238,7 +250,10 @@ func parseOptions(args []string) (options, error) {
 	slim := flags.String("slim-image", "gostack:dev-slim", "the slim gostack image")
 	localstack := flags.String("localstack-image", "gostack-parity-localstack:8b9a79f",
 		"the LocalStack image the parity harness builds")
-	targets := flags.String("targets", "", "comma separated targets: gostack, gostack-slim, localstack "+
+	localstackPersist := flags.String("localstack-persist-image", defaultLocalstackPersistImage,
+		"the gresau/localstack-persist image, the reference of the persistence-on cells")
+	targets := flags.String("targets", "", "comma separated targets: gostack, gostack-slim, localstack, "+
+		"localstack-persist "+
 		"(default: all for the full profile, gostack for the others)")
 
 	services := flags.String("services", "", "comma separated services whose cells and agentic cycle run (default: all)")
@@ -272,6 +287,7 @@ func parseOptions(args []string) (options, error) {
 		{name: targetGostack, image: *gostack, persistable: true},
 		{name: targetSlim, image: *slim, persistable: true},
 		{name: targetLocalstack, image: *localstack},
+		{name: targetLocalstackPersist, image: *localstackPersist, persistable: true, persistOnly: true},
 	})
 
 	if len(opts.targets) == 0 {
@@ -800,8 +816,9 @@ func (r *runner) measureSides(ctx context.Context, sides []target) []targetResul
 	}
 
 	profile, _ := profileOf(r.opts.profile)
+	persistOnly := sides[0].persistOnly
 
-	if profile.footprint {
+	if profile.footprint && !persistOnly {
 		r.footprint(ctx, sides, res)
 	}
 
@@ -817,7 +834,7 @@ func (r *runner) measureSides(ctx context.Context, sides []target) []targetResul
 		}
 	}
 
-	if profile.agentic {
+	if profile.agentic && !persistOnly {
 		r.agenticAll(ctx, sides, res)
 	}
 

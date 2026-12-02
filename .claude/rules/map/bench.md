@@ -2,10 +2,10 @@
 paths:
   - "bench/**"
   - "docs/benchmarks.md"
-verified-at: a933af443224329fc5135dd9cf275f96426280e6
+verified-at: b3a693d54baf3d31b02bfee4f9fb38e974ef4e4a
 ---
 # Benchmarks
-The system benchmark (container workloads against gostack, gostack-slim and LocalStack), the CI regression gate, the committed results, and the generated `docs/benchmarks.md`.
+The system benchmark (container workloads against gostack, gostack-slim and LocalStack, and gresau/localstack-persist for the persistence-on cells), the CI regression gate, the committed results, and the generated `docs/benchmarks.md`.
 - Entry points: `bench/main.go` (subcommands), `doc.go`, `run.go`, `workload.go`, `page.go`, `gate.go`, `compare.go`, `accepted.go`.
 - How it works:
   - Workloads per service live in `dynamodb.go`, `s3.go`, `sns.go`, `sqs.go`, `kms.go` and `secrets.go`, plus `largetable.go` and `firstuse.go`.

@@ -46,7 +46,8 @@ func (r report) flags(b *strings.Builder) {
 		"of LocalStack's cycles a second when both targets run the same operations a cycle. A cycle rate does " +
 		"not say which operation is slow, and a cycle that is not the same work on both targets (a batch of " +
 		"ten, a listing that pages, a seeding phase counted in) is noted below the flags and not flagged. " +
-		"A persistence-on cell is held against LocalStack's persistence-off cell, which cannot persist.\n\n")
+		"A persistence-on cell is held against the same cell on localstack-persist when the result has it, and " +
+		"otherwise against LocalStack's persistence-off cell, which cannot persist.\n\n")
 
 	flags, notes := r.slowerFlags()
 	writeList(b, flags, "none (or LocalStack was not measured)")
@@ -80,6 +81,8 @@ func (r report) slowerFlags() (flags, notes []string) {
 		return nil, nil
 	}
 
+	persisted, _ := r.target(targetLocalstackPersist)
+
 	for _, t := range r.Targets {
 		if !isGostack(t) {
 			continue
@@ -90,6 +93,13 @@ func (r report) slowerFlags() (flags, notes []string) {
 			twin.PersistEnv = ""
 
 			ref, found := reference.cell(twin.id())
+
+			if c.Spec.persists() && persisted != nil {
+				if own, has := persisted.cell(c.ID); has {
+					ref, found = own, true
+				}
+			}
+
 			if c.Problem != "" || !found || ref.Problem != "" {
 				continue
 			}

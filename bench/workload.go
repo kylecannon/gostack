@@ -210,7 +210,8 @@ func (c cellSpec) id() string {
 
 // cellsFor lists the cells of a profile that a target runs, for the services
 // named, or for every service when none is. A target that does not persist
-// leaves the persistence-on cells out. The large profile lists the large
+// leaves the persistence-on cells out, and a target that only persists leaves the
+// persistence-off cells out. The large profile lists the large
 // workloads and no others, and no other profile lists them.
 func cellsFor(profile string, t target, services ...string) []cellSpec {
 	var out []cellSpec
@@ -227,7 +228,7 @@ func cellsFor(profile string, t target, services ...string) []cellSpec {
 		}
 
 		for _, c := range w.Cells(profile) {
-			if c.persists() && !t.persistable {
+			if c.persists() && !t.persistable || !c.persists() && t.persistOnly {
 				continue
 			}
 

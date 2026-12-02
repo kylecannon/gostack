@@ -77,6 +77,19 @@
 // is a full cell with the same id, so the two profiles compare. The persistence
 // cells are left out for a target that does not persist, which is LocalStack.
 //
+// # The persistence-on reference
+//
+// LocalStack Community has no persistence, so the full profile measures the
+// persistence-on cells of every service on a fourth target, localstack-persist
+// (gresau/localstack-persist, pinned to an exact tag by -localstack-persist-image
+// and recorded as the target's image in the result), and only those cells: no
+// persistence-off cell, no startup, idle or agentic run. It gets the same
+// PERSIST_* variable and the same tmpfs at /persisted-data that gostack's cell
+// gets, a fresh one for every container, so each run starts with an empty data
+// directory. The page holds a persistence-on cell against it and a
+// persistence-off cell against LocalStack. A result from before the target has no
+// such rows, and the page shows n/a for it.
+//
 // Each cell runs -reps times (3), each run -duration long (2s), each run
 // against a container of its own, so the memory of an earlier cell does not
 // carry into a later one. The result keeps, for every figure, the minimum,

@@ -46,6 +46,9 @@ endif
 
 # The LocalStack image parity-baseline builds, and parity-diff and the system bench run.
 LOCALSTACK_IMAGE ?= gostack-parity-localstack:8b9a79f
+# The gresau/localstack-persist image the system bench measures as the reference of the
+# persistence-on cells. Keep it in step with defaultLocalstackPersistImage in bench/run.go.
+LOCALSTACK_PERSIST_IMAGE ?= gresau/localstack-persist:4.14.0
 
 # Differential parity (docs/architecture.md, "Differential parity"). Needs Docker.
 #   make parity-diff                     the same SDK calls against the gostack image and LOCALSTACK_IMAGE;
@@ -109,8 +112,9 @@ IMAGE_BUILD_ARGS = --build-arg GOTOOLCHAIN=$(GOTOOLCHAIN) --build-arg VERSION=$(
 #                            ./bench select). Writes the shards to BENCH_MATRIX and prints the
 #                            selection.
 #   make bench-system      the system bench, full profile: builds the images, measures gostack,
-#                            gostack-slim and the LocalStack image the parity harness built (make
-#                            parity-baseline), writes bench/results/<date>-<sha>.json and .md, then
+#                            gostack-slim, the LocalStack image the parity harness built (make
+#                            parity-baseline) and gresau/localstack-persist for the persistence-on
+#                            cells, writes bench/results/<date>-<sha>.json and .md, then
 #                            compares the run with the newest committed result of the same host
 #                            (go run ./bench compare). Needs Docker. Takes over an hour.
 #   make bench-system-quick  the quick profile for gostack alone: builds one image, writes under
@@ -145,7 +149,7 @@ BENCH_TAG = $(lastword $(subst :, ,$(IMAGE)))
 BENCH_IMAGE_FLAGS = -gostack-image $(IMAGE) -loadgen-image gostack-bench-loadgen:$(BENCH_TAG) \
 	-name-suffix -$(BENCH_TAG)
 BENCH_RUN = $(BENCH_IMAGE_FLAGS) -slim-image $(IMAGE_SLIM) -localstack-image $(LOCALSTACK_IMAGE) \
-	-compare-dir bench/results $(BENCH_SYSTEM_ARGS)
+	-localstack-persist-image $(LOCALSTACK_PERSIST_IMAGE) -compare-dir bench/results $(BENCH_SYSTEM_ARGS)
 # bench-system-large runs one repetition of a cell, because a cell fills a table before it
 # measures. BENCH_LARGE_MEMORY, when set, is the container limit; when not, the bench's own default.
 BENCH_LARGE_MEMORY ?=

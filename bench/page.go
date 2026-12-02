@@ -264,7 +264,8 @@ type pairedCell struct {
 
 // pairCells lists the cells of the service the page compares: gostack's, with
 // persistence off and no memory limit, that completed. A persistence-on cell has
-// no LocalStack twin to be held against, and a limited cell is a stress test.
+// no LocalStack twin to be held against (pairPersistCells holds it against
+// localstack-persist), and a limited cell is a stress test.
 func pairCells(rep report, service string) []pairedCell {
 	g, ok := rep.target(targetGostack)
 	if !ok {
@@ -286,6 +287,41 @@ func pairCells(rep report, service string) []pairedCell {
 			if ref, found := l.cell(c.ID); found && ref.Problem == "" {
 				p.reference = &ref
 			}
+		}
+
+		pairs = append(pairs, p)
+	}
+
+	return pairs
+}
+
+// pairPersistCells lists the persistence-on cells of the service that completed,
+// each with the localstack-persist cell of the same id. LocalStack Community
+// cannot persist, so these are not held against it. A result with no
+// localstack-persist target has none: it predates the reference, and the page
+// shows no persistence-on comparison for it.
+func pairPersistCells(rep report, service string) []pairedCell {
+	g, ok := rep.target(targetGostack)
+	if !ok {
+		return nil
+	}
+
+	l, hasReference := rep.target(targetLocalstackPersist)
+	if !hasReference {
+		return nil
+	}
+
+	var pairs []pairedCell
+
+	for _, c := range g.Cells {
+		if c.Spec.Service != service || c.Problem != "" || !c.Spec.persists() || c.Spec.limited() {
+			continue
+		}
+
+		p := pairedCell{gostack: c}
+
+		if ref, found := l.cell(c.ID); found && ref.Problem == "" {
+			p.reference = &ref
 		}
 
 		pairs = append(pairs, p)
@@ -424,6 +460,7 @@ func (d pageData) markdown(linkDir string) string {
 
 	d.header(&b, linkDir)
 	d.summary(&b)
+	d.persistSummary(&b)
 
 	for _, service := range d.services {
 		if res, ok := d.chosen[service]; ok {
@@ -455,8 +492,9 @@ func (d pageData) header(b *strings.Builder, linkDir string) {
 		"-100.0% is twice LocalStack's p50 and -900.0% ten times. The p99 reduction is computed the same " +
 		"way from the p99 latencies. gostack is the " +
 		"full image; the slim image is in the full reports. Latency is the median over the runs of a cell, in " +
-		"milliseconds. A comparison is one operation of one cell with persistence off and no memory limit, timed " +
-		"on both targets. The Method column says how the cells of a result were timed.\n\n")
+		"milliseconds. A comparison is one operation of one cell with no memory limit, timed on both targets: " +
+		"with persistence off against LocalStack, and with persistence on against localstack-persist, in the section " +
+		"after the Summary. The Method column says how the cells of a result were timed.\n\n")
 
 	if len(d.used) > 0 {
 		b.WriteString("| Result | Commit | Host | Profile | Method | Services |\n|---|---|---|---|---|---|\n")
@@ -546,7 +584,62 @@ func (d pageData) summary(b *strings.Builder) {
 	b.WriteString("\n")
 }
 
+// persistSummary writes the persistence-on comparison: for each service, gostack's
+// persistence-on cells against the same cells on gresau/localstack-persist, the
+// image gostack also replaces. A result written before that reference was
+// measured has no such cells and its service reads n/a.
+func (d pageData) persistSummary(b *strings.Builder) {
+	b.WriteString("## Persistence on, against localstack-persist\n\n")
+	b.WriteString("LocalStack Community cannot persist, so a persistence-on cell is held against the same cell on " +
+		"[gresau/localstack-persist](https://github.com/GreSau/localstack-persist), run with the same `PERSIST_*` " +
+		"variable and its data directory on a fresh in-memory volume (tmpfs) for each run, as gostack's is. Reductions " +
+		"and the counting rules are those of the Summary above. Every comparison here is a persistence-on cell " +
+		"with no memory limit; the persistence-off cells are held against LocalStack. The reference column is " +
+		"the image the result recorded.\n\n")
+	b.WriteString("| Service | Result | Reference | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | " +
+		"p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | Peak RSS, gostack / localstack-persist |\n")
+	b.WriteString("|---|---|---|---:|---|---|---:|---|---|---:|\n")
+
+	for _, service := range d.services {
+		res, ok := d.chosen[service]
+		if !ok {
+			fmt.Fprintf(b, "| %s | %s |%s\n", service, notMeasured,
+				strings.Repeat(" "+noValue+" |", persistColumns-summaryLeadColumns))
+
+			continue
+		}
+
+		pairs := pairPersistCells(res.rep, service)
+		reference, typical, best, worst := noValue, noValue, noValue, noValue
+		typical99, best99, worst99 := noValue, noValue, noValue
+
+		if t, found := res.rep.target(targetLocalstackPersist); found {
+			reference = "`" + t.Image + "`"
+		}
+
+		if sum, found := summarizeRatios(pairs, p50Of); found {
+			typical = fmt.Sprintf("%s (%d)", reductionText(sum.median), sum.count)
+			best, worst = reductionCell(sum.best), reductionCell(sum.worst)
+		}
+
+		if sum, found := summarizeRatios(pairs, p99Of); found {
+			typical99 = fmt.Sprintf("%s (%d)", reductionText(sum.median), sum.count)
+			best99, worst99 = reductionCell(sum.best), reductionCell(sum.worst)
+		}
+
+		gostack, ref := peakRSS(pairs)
+
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s / %s |\n", service, res.rep.Date, reference,
+			typical, best, worst, typical99, best99, worst99, mib(uint64(gostack)), mib(uint64(ref)))
+	}
+
+	b.WriteString("\n")
+}
+
 const (
+	// persistColumns is the number of columns of the persistence-on summary.
+	persistColumns = 10
+
 	// summaryColumns is the number of columns of the summary table, and
 	// summaryLeadColumns the ones a service with no result fills: its name and
 	// the words that say so.
@@ -602,7 +695,11 @@ func serviceSection(b *strings.Builder, service string, res result, linkDir stri
 	pairs := pairCells(res.rep, service)
 
 	for _, group := range workloadPairs(pairs) {
-		workloadTable(b, group)
+		workloadTable(b, group, "LocalStack", "")
+	}
+
+	for _, group := range workloadPairs(pairPersistCells(res.rep, service)) {
+		workloadTable(b, group, targetLocalstackPersist, ", persistence on")
 	}
 
 	serviceFlags(b, service, res.rep)
@@ -677,11 +774,13 @@ func headlineLabel(s cellSpec) string {
 
 // workloadTable writes the table of one workload: a row for each operation at
 // each headline concurrency, then the peak RSS of those cells.
-func workloadTable(b *strings.Builder, group []pairedCell) {
+// reference names the target the rows are held against, and title is what follows
+// the workload's name in the heading.
+func workloadTable(b *strings.Builder, group []pairedCell, reference, title string) {
 	cells := headlineCells(group)
 	spec := group[0].gostack.Spec
 
-	fmt.Fprintf(b, "### %s/%s\n\n", spec.Service, spec.Workload)
+	fmt.Fprintf(b, "### %s/%s%s\n\n", spec.Service, spec.Workload, title)
 	fmt.Fprintf(b, "Headline cell: %s. Concurrency is c.\n\n", headlineLabel(spec))
 
 	own := make([]cellResult, len(cells))
@@ -689,8 +788,8 @@ func workloadTable(b *strings.Builder, group []pairedCell) {
 		own[i] = p.gostack
 	}
 
-	b.WriteString("| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | p50 reduction | " +
-		"p99 reduction |\n")
+	fmt.Fprintf(b, "| Operation | c | gostack p50 | gostack p99 | %s p50 | %s p99 | p50 reduction | "+
+		"p99 reduction |\n", reference, reference)
 	b.WriteString("|---|---:|---:|---:|---:|---:|---:|---:|\n")
 
 	for _, op := range orderedOps(spec.Service, spec.Workload, own) {
@@ -699,16 +798,16 @@ func workloadTable(b *strings.Builder, group []pairedCell) {
 		}
 	}
 
-	b.WriteString("\n| c | gostack peak RSS | LocalStack peak RSS |\n|---:|---:|---:|\n")
+	fmt.Fprintf(b, "\n| c | gostack peak RSS | %s peak RSS |\n|---:|---:|---:|\n", reference)
 
 	for _, p := range cells {
-		reference := noValue
+		refRSS := noValue
 		if p.reference != nil {
-			reference = mib(uint64(p.reference.PeakRSSBytes.Median))
+			refRSS = mib(uint64(p.reference.PeakRSSBytes.Median))
 		}
 
 		fmt.Fprintf(b, "| %d | %s | %s |\n", p.gostack.Spec.Concurrency,
-			mib(uint64(p.gostack.PeakRSSBytes.Median)), reference)
+			mib(uint64(p.gostack.PeakRSSBytes.Median)), refRSS)
 	}
 
 	b.WriteString("\n")
