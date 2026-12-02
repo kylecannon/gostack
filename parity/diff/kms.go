@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -123,15 +124,22 @@ func aliasARN(r, name string) string { return "arn:aws:kms:" + r + ":" + account
 // the call answered none: a CreateKey the later calls need runs as setup, so a
 // refusal on both sides stops the run.
 func createKey(ctx context.Context, s *Session, in *kms.CreateKeyInput) string {
-	var out *kms.CreateKeyOutput
+	id := s.setup(func() string {
+		out, _ := call(ctx, s, opCreateKey, in, s.side.kms().CreateKey)
 
-	s.setup(func() { out, _ = call(ctx, s, opCreateKey, in, s.side.kms().CreateKey) })
+		return keyIDOf(out)
+	})
 
-	if out == nil || out.KeyMetadata == nil || out.KeyMetadata.KeyId == nil {
-		return noKey
+	return cmp.Or(id, noKey)
+}
+
+// keyIDOf is the key id a CreateKey answered, "" for none.
+func keyIDOf(out *kms.CreateKeyOutput) string {
+	if out == nil || out.KeyMetadata == nil {
+		return ""
 	}
 
-	return *out.KeyMetadata.KeyId
+	return aws.ToString(out.KeyMetadata.KeyId)
 }
 
 // keyCase is a case with a key of its own, created with in (a symmetric
@@ -243,13 +251,13 @@ func kmsMessage(l labels, msg string) string {
 const mrkPrefix = "mrk-"
 
 // kmsCreated names the key a CreateKey answered, labelled "key".
-func kmsCreated(op string, out any) (id, noun string) {
+func kmsCreated(op string, out any) []createdID {
 	created, ok := out.(*kms.CreateKeyOutput)
-	if op != opCreateKey || !ok || created == nil || created.KeyMetadata == nil {
-		return "", ""
+	if op != opCreateKey || !ok {
+		return nil
 	}
 
-	return aws.ToString(created.KeyMetadata.KeyId), "key"
+	return []createdID{{id: keyIDOf(created), noun: "key"}}
 }
 
 // kmsRules is KMS's normalization (normalize.go). Every body is JSON, so a

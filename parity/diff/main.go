@@ -474,7 +474,7 @@ func (r *runner) runCase(ctx context.Context, c *Case) []Difference {
 
 	err := errors.Join(sa.fatal, sb.fatal)
 	if err == nil {
-		err = setupFailure(c, a, b)
+		err = setupFailure(c, sa, sb)
 	}
 
 	if err != nil {

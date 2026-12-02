@@ -136,12 +136,23 @@ func writeEntries(b *strings.Builder, title, lead string, entries []*staleEntry)
 	b.WriteString("\n")
 }
 
-func writeRules(b *strings.Builder, services []string) {
+// writeRules lists the rules of the run's services, then those of every
+// registered service with no corpus (SQS), whose rules apply to the calls
+// the cases make to it.
+func writeRules(b *strings.Builder, run []string) {
 	b.WriteString("## Normalized values\n\n")
 	b.WriteString("A normalized value is checked for presence only, unless its rule names the part that is compared.\n\n")
 	b.WriteString("- every timestamp a decoded answer holds; wire body numbers compare as values\n")
 
-	for _, svc := range services {
+	names := slices.Clone(run)
+
+	for _, name := range slices.Sorted(maps.Keys(services)) {
+		if services[name].corpus == nil {
+			names = append(names, name)
+		}
+	}
+
+	for _, svc := range names {
 		sr := rulesOf(svc)
 		if sr == nil {
 			continue

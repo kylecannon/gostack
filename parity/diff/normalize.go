@@ -42,11 +42,13 @@ type serviceRules struct {
 	// compares it as sent. messageWhy says why.
 	message    func(l labels, msg string) string
 	messageWhy string
-	// created, when set, names the resource a call created from the call's
-	// raw answer: its id, and the noun its label uses. The session labels
-	// that id by the call (Session.label), so a rule can tell two created
-	// resources apart without comparing their random ids.
-	created func(op string, out any) (id, noun string)
+	// created, when set, names the resources a call created from the call's
+	// raw answer: each id, and the noun its label uses. The session labels
+	// each id by the call (Session.label), so a rule can tell two created
+	// resources apart without comparing their random ids, and can tell that
+	// another service's answer names the same one (an SQS message carrying
+	// the MessageId a Publish answered).
+	created func(op string, out any) []createdID
 	// wire names, by operation, the members of a query protocol result whose
 	// XML element is not the decoded member's name: SNS's model names some
 	// members in lower case (<nextToken>, <isOptedOut>), and the SDK decodes
@@ -79,6 +81,27 @@ type rule struct {
 // other side's other resource differs. An id no call of the session created
 // has no label.
 type labels map[string]string
+
+// createdID is one resource a call created: its id and its label's noun.
+type createdID struct {
+	id   string
+	noun string
+}
+
+// labelled writes v, a string, as its label when a call of the session
+// created it, and as normalized otherwise.
+func labelled(l labels, v any) any {
+	s, ok := v.(string)
+	if !ok {
+		return normalized
+	}
+
+	if label, ok := l[s]; ok {
+		return label
+	}
+
+	return normalized
+}
 
 // labelOf is the label of the resource call index created, as a noun.
 func labelOf(noun string, index int) string { return "<" + noun + "@#" + strconv.Itoa(index) + ">" }
@@ -237,9 +260,9 @@ func normalize(service, op string, v any) any {
 	return rulesOf(service).walk(nil, op, nil, v)
 }
 
-// normalize applies the session's service rules with its labels.
-func (s *Session) normalize(op string, v any) any {
-	return rulesOf(s.service).walk(s.labels, op, nil, v)
+// normalize applies svc's rules with the session's labels.
+func (s *Session) normalize(svc, op string, v any) any {
+	return rulesOf(svc).walk(s.labels, op, nil, v)
 }
 
 func (sr *serviceRules) walk(l labels, op string, at []string, v any) any {

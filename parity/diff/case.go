@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
+	"slices"
+	"strings"
 
 	"github.com/aws/smithy-go"
 )
@@ -39,8 +42,11 @@ type Case struct {
 	Teardown     func(ctx context.Context, s *Session)
 }
 
-// Call is one SDK call of a case and its normalized answer.
+// Call is one SDK call of a case and its normalized answer. Service is the
+// service the call went to, whose rules normalized it: an SNS case reads
+// what SNS delivered with SQS calls.
 type Call struct {
+	Service string `json:"service"`
 	Op      string `json:"op"`
 	Phase   string `json:"phase"`
 	Request any    `json:"request,omitzero"`
@@ -89,30 +95,39 @@ type Session struct {
 	service string
 	phase   string
 	calls   []Call
-	// labels names what the session's calls created (labels).
+	// labels names what the session's calls created (labels), whichever
+	// service each call went to.
 	labels labels
+	// unmet holds, for each setup that answered nothing the case needs, the
+	// number of calls made before it ended (setupFailure).
+	unmet []int
 	// fatal is the first call that got no answer.
 	fatal error
 }
 
-// label records the resource a successful call created, when the service's
-// rules name one, under the index the call is about to take.
-func (s *Session) label(op string, out any) {
-	sr := rulesOf(s.service)
+// label records each resource a successful call to svc created, when the
+// service's rules name one, under the index the call is about to take. An id
+// already labelled keeps its label: a FIFO publish the topic deduplicated
+// answers the first publish's MessageId, and that id stays the first call's.
+func (s *Session) label(svc, op string, out any) {
+	sr := rulesOf(svc)
 	if sr == nil || sr.created == nil {
 		return
 	}
 
-	id, noun := sr.created(op, out)
-	if id == "" {
-		return
-	}
+	for _, c := range sr.created(op, out) {
+		if c.id == "" {
+			continue
+		}
 
-	if s.labels == nil {
-		s.labels = labels{}
-	}
+		if s.labels == nil {
+			s.labels = labels{}
+		}
 
-	s.labels[id] = labelOf(noun, len(s.calls)+1)
+		if _, ok := s.labels[c.id]; !ok {
+			s.labels[c.id] = labelOf(c.noun, len(s.calls)+1)
+		}
+	}
 }
 
 // fact records a check a case made on one side's raw answers, such as a data
@@ -121,7 +136,8 @@ func (s *Session) label(op string, out any) {
 // it is compared like any call; it sends nothing.
 func (s *Session) fact(name string, value any) {
 	s.calls = append(s.calls, Call{
-		Op: opFact, Phase: s.phase, Request: map[string]any{"fact": name}, Answer: Answer{Output: value},
+		Service: s.service, Op: opFact, Phase: s.phase, Request: map[string]any{"fact": name},
+		Answer: Answer{Output: value},
 	})
 }
 
@@ -152,15 +168,24 @@ func (s *Session) run(ctx context.Context, c *Case) []Call {
 	return s.calls
 }
 
-// setup runs fn's calls as setup calls. A case's body calls it around a
-// create whose answer the later calls use, such as a platform endpoint whose
-// ARN the server chooses: when that create fails on both sides, the run stops
-// (setupFailure) instead of comparing two failures of the case's own setup.
-func (s *Session) setup(fn func()) {
+// setup runs fn's calls as setup calls and answers what fn answers: what
+// the later calls need from them, such as the ARN a create answered, or ""
+// when they answered none. A case's body calls it around a create whose
+// answer the later calls use, such as a platform endpoint whose ARN the server
+// chooses: when that create fails on both sides, or succeeds on both without
+// what the case needs (a Subscribe answering "pending confirmation"), the run
+// stops (setupFailure) instead of comparing what follows from nothing.
+func (s *Session) setup(fn func() string) string {
 	prev := s.phase
 	s.phase = phaseSetup
-	fn()
+	got := fn()
 	s.phase = prev
+
+	if got == "" {
+		s.unmet = append(s.unmet, len(s.calls))
+	}
+
+	return got
 }
 
 // captureKey carries a call's *capture to the HTTP transport.
@@ -203,23 +228,39 @@ func (c capturing) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// call makes one SDK call through fn and records it under op.
+// call makes one SDK call through fn and records it under op, normalized by
+// the rules of the service fn's client belongs to (serviceOf).
 func call[I, O, P any](
 	ctx context.Context, s *Session, op string, in *I, fn func(context.Context, *I, ...func(*P)) (*O, error),
 ) (*O, error) {
 	got := &capture{}
 	out, err := fn(context.WithValue(ctx, captureKey{}, got), in)
-	s.record(op, in, out, err, got)
+	s.record(serviceOf[P](), op, in, out, err, got)
 
 	return out, err
 }
 
-func (s *Session) record(op string, in, out any, err error, got *capture) {
-	if err == nil {
-		s.label(op, out)
+// serviceOf is the registered service whose SDK client takes options P: the
+// name of P's package, which is each SDK client's service name (sns.Options is
+// sns). A client of no registered service panics, since its calls would
+// otherwise be normalized by another service's rules.
+func serviceOf[P any]() string {
+	pkg := reflect.TypeFor[P]().PkgPath()
+	name := pkg[strings.LastIndex(pkg, "/")+1:]
+
+	if _, ok := services[name]; !ok {
+		panic("parity-diff: a call through " + pkg + ", which no harness service registers")
 	}
 
-	c := Call{Op: op, Phase: s.phase, Request: s.normalize(op, toTree(in))}
+	return name
+}
+
+func (s *Session) record(svc, op string, in, out any, err error, got *capture) {
+	if err == nil {
+		s.label(svc, op, out)
+	}
+
+	c := Call{Service: svc, Op: op, Phase: s.phase, Request: s.normalize(svc, op, toTree(in))}
 
 	apiErr, isAPIErr := errors.AsType[smithy.APIError](err)
 
@@ -233,23 +274,27 @@ func (s *Session) record(op string, in, out any, err error, got *capture) {
 	case err != nil:
 		c.Answer.Error = &APIError{
 			Code:    apiErr.ErrorCode(),
-			Message: normalizeMessage(s.service, s.labels, apiErr.ErrorMessage()),
-			Fields:  s.normalize(op, errorFields(apiErr)),
+			Message: normalizeMessage(svc, s.labels, apiErr.ErrorMessage()),
+			Fields:  s.normalize(svc, op, errorFields(apiErr)),
 		}
 	default:
-		c.Answer.Output = s.normalize(op, toTree(out))
+		c.Answer.Output = s.normalize(svc, op, toTree(out))
 	}
 
-	c.Answer.Wire = s.wire(op, got, c.Answer.Output)
+	// The wire body is shaped after the answer as decoded, before any rule
+	// ran: a rule that sorts a list would leave its elements beside other
+	// elements of the body.
+	c.Answer.Wire = s.wire(svc, op, got, toTree(out))
 	s.calls = append(s.calls, c)
 }
 
-// wire builds the compared form of a response: its status, the headers the
-// service's rules name and the body, decoded when it is JSON or XML. output
-// is the decoded answer, which gives an empty XML list its type (emptyLists).
-func (s *Session) wire(op string, got *capture, output any) *wireAnswer {
+// wire builds the compared form of a response to a call to svc: its status,
+// the headers the service's rules name and the body, decoded when it is JSON
+// or XML. decoded is the answer as the SDK decoded it, not normalized, which
+// gives an empty XML list its type (emptyLists).
+func (s *Session) wire(svc, op string, got *capture, decoded any) *wireAnswer {
 	w := &wireAnswer{Status: got.status}
-	sr := rulesOf(s.service)
+	sr := rulesOf(svc)
 
 	if sr != nil {
 		for _, h := range sr.headers {
@@ -277,11 +322,11 @@ func (s *Session) wire(op string, got *capture, output any) *wireAnswer {
 	}
 
 	if m, ok := body.(map[string]any); ok {
-		normalizeMessages(s.service, s.labels, m)
-		emptyLists(sr, op, m, output)
+		normalizeMessages(svc, s.labels, m)
+		emptyLists(sr, op, m, decoded)
 	}
 
-	w.Body = s.normalize(op, body)
+	w.Body = s.normalize(svc, op, body)
 
 	return w
 }
@@ -361,13 +406,26 @@ func errorFields(err smithy.APIError) any {
 	return fields
 }
 
-// setupFailure reports a setup call that failed on both sides: the case would
-// then compare two equal failures and pass without testing anything.
-func setupFailure(c *Case, a, b []Call) error {
+// setupFailure reports a setup call that failed on both sides, or a setup
+// that answered nothing the case needs on both sides at the same point (the
+// sessions' unmet): the case would then compare two equal failures and pass
+// without testing anything.
+func setupFailure(c *Case, a, b *Session) error {
 	if c.SetupMayFail {
 		return nil
 	}
 
+	for _, n := range a.unmet {
+		if slices.Contains(b.unmet, n) {
+			return fmt.Errorf("the setup ending at call %d answered nothing the case needs on either side", n)
+		}
+	}
+
+	return failedOnBoth(a.calls, b.calls)
+}
+
+// failedOnBoth reports the first setup call that failed on both sides.
+func failedOnBoth(a, b []Call) error {
 	for i, ca := range a {
 		if i >= len(b) {
 			break

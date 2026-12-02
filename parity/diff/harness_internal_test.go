@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/kylecannon/gostack/codegen/spec"
+	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -122,6 +123,23 @@ func Test_execute(t *testing.T) {
 			assert.Positive(t, v.succeeded[svc], "a corpus whose every call failed compares nothing but failures")
 		})
 	}
+
+	t.Run("SNS that cannot deliver to SQS on both sides stops the run", func(t *testing.T) {
+		// The services are bound to a handler that answers every call they make
+		// to each other with a 500: no delivery reaches a queue on either side,
+		// and two empty queues would otherwise compare equal.
+		broken := func() string {
+			return serve(t, nil, func(*gateway.Gateway) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusInternalServerError)
+				})
+			})
+		}
+		opts := testOptions(t, serviceSNS, broken(), broken(), "^sns/deliver/envelope$", 0)
+
+		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
+		require.ErrorContains(t, err, "answered nothing the case needs on either side")
+	})
 
 	t.Run("a planted message in an XML body is found", func(t *testing.T) {
 		const msg = "Topic does not exist"
@@ -273,7 +291,7 @@ func Test_reportRules(t *testing.T) {
 func Test_wire(t *testing.T) {
 	s := newSession(&side{label: "a"}, serviceDynamoDB)
 	answer := func(header http.Header, body string) any {
-		w := s.wire("GetItem", &capture{status: http.StatusOK, header: header, body: []byte(body)}, nil)
+		w := s.wire(serviceDynamoDB, "GetItem", &capture{status: http.StatusOK, header: header, body: []byte(body)}, nil)
 
 		return toTree(Answer{Wire: w})
 	}
@@ -299,11 +317,26 @@ func Test_setupFailure(t *testing.T) {
 	ok := Call{Op: "CreateTable", Phase: phaseSetup}
 	body := Call{Op: "PutItem", Phase: phaseBody, Answer: Answer{Error: &APIError{Code: "X"}}}
 
+	calls := func(cs ...Call) *Session { return &Session{calls: cs} }
+	unmet := func(n ...int) *Session { return &Session{calls: []Call{ok}, unmet: n} }
+
 	c := &Case{Name: "c"}
-	require.Error(t, setupFailure(c, []Call{failed}, []Call{failed}), "both sides failed setup")
-	require.NoError(t, setupFailure(c, []Call{failed}, []Call{ok}), "one side: a difference, not a run error")
-	require.NoError(t, setupFailure(c, []Call{ok, body}, []Call{ok, body}), "a body error is an answer")
-	require.NoError(t, setupFailure(&Case{Name: "c", SetupMayFail: true}, []Call{failed}, []Call{failed}))
+	require.Error(t, setupFailure(c, calls(failed), calls(failed)), "both sides failed setup")
+	require.NoError(t, setupFailure(c, calls(failed), calls(ok)), "one side: a difference, not a run error")
+	require.NoError(t, setupFailure(c, calls(ok, body), calls(ok, body)), "a body error is an answer")
+	require.NoError(t, setupFailure(&Case{Name: "c", SetupMayFail: true}, calls(failed), calls(failed)))
+	require.Error(t, setupFailure(c, unmet(1), unmet(1)), "both setups answered no ARN")
+	require.NoError(t, setupFailure(c, unmet(1), unmet()), "one side answered no ARN: a difference")
+	require.NoError(t, setupFailure(c, unmet(1), unmet(2)), "different setups")
+
+	t.Run("a setup that answers nothing is unmet", func(t *testing.T) {
+		s := newSession(&side{label: "a"}, serviceSNS)
+		assert.Equal(t, "arn", s.setup(func() string { return "arn" }))
+		assert.Empty(t, s.unmet)
+		assert.Empty(t, s.setup(func() string { s.calls = append(s.calls, ok); return "" }))
+		assert.Equal(t, []int{1}, s.unmet)
+		assert.Equal(t, phaseSetup, s.phase, "the phase is put back")
+	})
 }
 
 func Test_generators(t *testing.T) {
