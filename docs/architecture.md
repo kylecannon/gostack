@@ -1450,7 +1450,7 @@ written by hand.
   member of a struct below an output whose shape is one of them, or a list or
   map that holds one, gets a sibling field, its name with `JSON` appended and
   tagged `json:"-"`, of the same list and map structure with
-  `awsjson.Encoded` (`[]byte`) in place of each encoded value:
+  `awsjson.Encoded` (a string) in place of each encoded value:
   `GetItemOutput.ItemJSON awsjson.Encoded`, `QueryOutput.ItemsJSON` and
   `ScanOutput.ItemsJSON []awsjson.Encoded`,
   `BatchGetItemOutput.ResponsesJSON map[string][]awsjson.Encoded`, and

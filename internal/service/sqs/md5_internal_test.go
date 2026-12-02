@@ -3,6 +3,7 @@ package sqs
 import (
 	"crypto/md5"
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	sqsapi "github.com/kylecannon/gostack/internal/api/sqs"
@@ -108,4 +109,26 @@ func Test_entryHeap(t *testing.T) {
 	assert.Equal(t, []uint64{1, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 100}, got)
 	assert.Zero(t, h.len())
 	assert.Equal(t, -1, entries[4].visibleAt, "an entry that left knows it")
+}
+
+// Test_md5Hex_matches_md5_across_chunk_boundaries: md5Hex hashes through a
+// fixed buffer, so a body of any length, on and around the buffer's size, has
+// the MD5 of the whole body.
+func Test_md5Hex_matches_md5_across_chunk_boundaries(t *testing.T) {
+	for _, n := range []int{0, 1, md5Chunk - 1, md5Chunk, md5Chunk + 1, 3*md5Chunk + 7, 1 << 20} {
+		body := strings.Repeat("abcdefghij", n/10+1)[:n]
+		sum := md5.Sum([]byte(body))
+
+		assert.Equal(t, hex.EncodeToString(sum[:]), md5Hex(body), "length %d", n)
+	}
+}
+
+// Test_md5Hex_does_not_copy_the_body: a 1 MiB body costs the hash state and the
+// hex string, not a copy of the body.
+func Test_md5Hex_does_not_copy_the_body(t *testing.T) {
+	body := strings.Repeat("x", 1<<20)
+
+	allocs := testing.AllocsPerRun(10, func() { _ = md5Hex(body) })
+
+	assert.LessOrEqual(t, allocs, 3.0)
 }
