@@ -52,6 +52,20 @@ func Test_compare_skips_persistence_on_cells_measured_at_another_save_frequency(
 	require.ErrorIs(t, err, errRegression, "the same frequency is still compared")
 }
 
+func Test_compare_holds_persistence_off_cells_at_another_save_frequency(t *testing.T) {
+	base := testReport(hostA, testCell(cellID, 800, 13000, 2700, 50*bytesPerMiB))
+	head := testReport(hostA, testCell(cellID, 1000, 13000, 2700, 50*bytesPerMiB))
+	head.Settings.PersistFrequency = persistFrequencySeconds
+
+	_, err := compared(t, base, head)
+	require.ErrorIs(t, err, errRegression, "a persistence-off cell does not save")
+}
+
+func Test_a_result_records_the_save_frequency_its_cells_ran_at(t *testing.T) {
+	assert.Equal(t, persistFrequencySeconds, (&options{}).settings().PersistFrequency)
+	assert.Equal(t, c1MinOps, (&options{}).settings().C1MinOps)
+}
+
 func Test_flags_hold_a_persistence_on_cell_against_localstack_persist_alone(t *testing.T) {
 	rep := withPersistReference(s3PageReport("2026-11-18", "10:00:00Z", "aaa1111", 1000, 2000), 50_000)
 	rep.Targets = slices.DeleteFunc(rep.Targets, func(t targetResult) bool { return t.Name == targetLocalstack })

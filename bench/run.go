@@ -43,7 +43,9 @@ const (
 
 	// persistFrequencySeconds is PERSIST_FREQUENCY for every persistence-on cell. Both
 	// products save every 10 s by default, and a cell runs 2 s, so at the default a
-	// cell would hold no save at all. One second puts a save inside every run.
+	// cell would hold no save at all. One second puts a save inside every run; a
+	// persistence-on cell at c=1 runs the duration too, not to its timings
+	// (loadLimitArgs), or a fast one would end before the first save.
 	persistFrequencySeconds = 1
 	// defaultPersistFrequencySeconds is the frequency of a result that did not record one.
 	defaultPersistFrequencySeconds = 10
@@ -726,17 +728,22 @@ func (r *runner) header(ctx context.Context) (report, error) {
 			Docker: info.ServerVersion, OS: info.OperatingSystem, Kernel: info.KernelVersion,
 			Arch: info.Architecture, CPUs: info.NCPU, MemoryBytes: info.MemTotal, Fingerprint: fingerprintOf(info),
 		},
-		Settings: settings{
-			Profile: r.opts.profile, Services: r.opts.services, Notes: r.opts.notes,
-			StartupRuns: r.opts.startupRuns, FirstUseRuns: r.opts.firstUseRuns, IdleRuns: r.opts.idleRuns,
-			SettleSeconds: r.opts.settle.Seconds(), IdleSeconds: r.opts.idle.Seconds(),
-			CellSeconds: r.opts.duration.Seconds(), Reps: r.opts.reps, PersistFrequency: persistFrequencySeconds,
-			C1MinOps: c1MinOps, C1MaxSeconds: c1MaxDuration.Seconds(),
-			Cycles: r.opts.cycles, CycleConcurrency: r.opts.cycleConcurrency,
-		},
+		Settings: r.opts.settings(),
 	}
 
 	return rep, nil
+}
+
+// settings are the options a result records, the ones its figures depend on.
+func (o *options) settings() settings {
+	return settings{
+		Profile: o.profile, Services: o.services, Notes: o.notes,
+		StartupRuns: o.startupRuns, FirstUseRuns: o.firstUseRuns, IdleRuns: o.idleRuns,
+		SettleSeconds: o.settle.Seconds(), IdleSeconds: o.idle.Seconds(),
+		CellSeconds: o.duration.Seconds(), Reps: o.reps, PersistFrequency: persistFrequencySeconds,
+		C1MinOps: c1MinOps, C1MaxSeconds: c1MaxDuration.Seconds(),
+		Cycles: o.cycles, CycleConcurrency: o.cycleConcurrency,
+	}
 }
 
 // buildLoadgen cross-compiles this program for the daemon's architecture and
@@ -1430,9 +1437,11 @@ func gitState(ctx context.Context) (string, bool, error) {
 }
 
 // loadLimitArgs are the flags that end a one-worker cell by the operations it has
-// timed instead of at the run duration.
+// timed instead of at the run duration. A persistence-on cell has none: it runs the
+// duration so a save falls inside it, where a fast cell would reach its timings in
+// a tenth of a second.
 func (c cellSpec) loadLimitArgs() []string {
-	if c.Concurrency != levelLow {
+	if !c.endsByTimings() {
 		return nil
 	}
 
@@ -1441,9 +1450,15 @@ func (c cellSpec) loadLimitArgs() []string {
 
 // runLimit is the longest one run of the cell lasts.
 func (c cellSpec) runLimit(duration time.Duration) time.Duration {
-	if c.Concurrency == levelLow {
+	if c.endsByTimings() {
 		return c1MaxDuration
 	}
 
 	return duration
+}
+
+// endsByTimings is whether a run of the cell ends at c1MinOps timings of its
+// slowest operation: a one-worker cell with persistence off.
+func (c cellSpec) endsByTimings() bool {
+	return c.Concurrency == levelLow && !c.persists()
 }

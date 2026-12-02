@@ -91,8 +91,10 @@
 // such rows, and the page shows n/a for it.
 //
 // Both products save every 10 s by default and a cell runs 2 s, so every
-// persistence-on cell runs with PERSIST_FREQUENCY=1 (persistFrequencySeconds),
-// which puts at least one save inside the run. The result records it in its
+// persistence-on cell runs with PERSIST_FREQUENCY=1 (persistFrequencySeconds) and
+// for the whole duration, at c=1 too (a persistence-off c=1 cell ends at its
+// timings, which a fast one reaches in a tenth of a second), which puts at least
+// one save inside the run. The result records it in its
 // settings; a result without it ran at 10. bench compare leaves out the
 // persistence-on cells of two results whose frequencies differ, so the change of
 // method is not reported as a regression.
@@ -104,9 +106,9 @@
 //
 // A worker's first cycle runs but is not timed when the worker runs another: it
 // holds the cold connection and the first request of a fresh container. A
-// worker that finished one cycle keeps its timings. A concurrency 1 cell does not run for
-// the duration: it ends when its slowest timed operation has 1,000 timings, or
-// after 15 s. The result keeps how long its runs took (cells[].seconds) and, for
+// worker that finished one cycle keeps its timings. A concurrency 1 cell with
+// persistence off does not run for the duration: it ends when its slowest timed
+// operation has 1,000 timings, or after 15 s. The result keeps how long its runs took (cells[].seconds) and, for
 // each operation, the fewest timings of any run (min_count). A p99 is the run's
 // maximum below 100 timings, so docs/benchmarks.md shows it as "max <value>" for
 // a side with a run under 100, prints it plain for a side whose every run had

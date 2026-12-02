@@ -436,4 +436,8 @@ func Test_method_reads_the_c1_limits_the_result_recorded(t *testing.T) {
 	old := report{Settings: settings{CellSeconds: 2}}
 	assert.Equal(t, "first cycle timed; every cell 2 s; no timing counts, so every p99 is a run's maximum",
 		old.method())
+
+	current.Settings.PersistFrequency = 1
+	assert.Equal(t, "first cycle untimed; c=1 with persistence off to 500 timings or 9 s, the rest 2 s; "+
+		"persistence on saves every 1 s", current.method())
 }

@@ -954,6 +954,12 @@ func (d pageData) agentic(b *strings.Builder) {
 // timing counts, so each of its p99s is a run's maximum.
 func (r report) method() string {
 	if s := r.Settings; s.C1MinOps > 0 {
+		if s.PersistFrequency > 0 {
+			return fmt.Sprintf("first cycle untimed; c=1 with persistence off to %d timings or %.0f s, "+
+				"the rest %.0f s; persistence on saves every %d s",
+				s.C1MinOps, s.C1MaxSeconds, s.CellSeconds, s.PersistFrequency)
+		}
+
 		return fmt.Sprintf("first cycle untimed; c=1 to %d timings or %.0f s, the rest %.0f s",
 			s.C1MinOps, s.C1MaxSeconds, s.CellSeconds)
 	}

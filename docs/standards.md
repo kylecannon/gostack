@@ -640,8 +640,8 @@ LocalStack image. Measured:
 
 A cell is 3 runs of 2 s, each in a container of its own. A worker's first cycle
 runs but is not timed, unless the worker completed no other (then it keeps its
-timings, and a worker's untimed operations still count in `ops_per_sec`). A concurrency 1 cell runs until its slowest timed
-operation has 1,000 timings or 15 s have passed, and the result keeps how long
+timings, and a worker's untimed operations still count in `ops_per_sec`). A concurrency 1 cell with persistence off runs
+until its slowest timed operation has 1,000 timings or 15 s have passed, and the result keeps how long
 each run lasted (`seconds`). The load generator runs with `GOGC=off` through
 `debug.SetGCPercent(-1)` and a 1 GiB soft memory limit, over four times its
 live heap at concurrency 64 with 1 MiB bodies (SQS, the heaviest, peaked at
