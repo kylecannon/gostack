@@ -9,8 +9,7 @@ A reduction is how much lower gostack's p50 latency is than LocalStack's, as a p
 | Result | Commit | Host | Profile | Method | Services |
 |---|---|---|---|---|---|
 | [`2026-11-18-3971cef`](../bench/results/2026-11-18-3971cef.md) | `3971cef` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | first cycle timed; every cell 2 s; no timing counts, so every p99 is a run's maximum | s3 |
-| [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md) | `188f7c49` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | first cycle timed; every cell 2 s; no timing counts, so every p99 is a run's maximum | dynamodb, secretsmanager, sns, sqs, ssm |
-| [`2026-12-02-b3a693d5`](../bench/results/2026-12-02-b3a693d5.md) | `b3a693d5` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, dirty tree | first cycle untimed; c=1 to 1000 timings or 15 s, the rest 2 s | kms |
+| [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md) | `188f7c49` | linux/aarch64, 10 CPUs, Docker 29.8.2, OrbStack true | full, clean tree | first cycle timed; every cell 2 s; no timing counts, so every p99 is a run's maximum | dynamodb, kms, secretsmanager, sns, sqs, ssm |
 
 Not drawn on:
 
@@ -24,7 +23,7 @@ A reduction column is the median of the reductions of the comparisons counted be
 | Service | Result | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | Peak RSS, gostack / LocalStack | Startup, gostack / LocalStack | Idle RSS, gostack / LocalStack |
 |---|---|---:|---|---|---:|---|---|---:|---:|---:|
 | dynamodb | 2026-11-30 | 98.8% (27) | 99.8% `dynamodb/transact/persist=off/payload=100B/c=64` transact | 44.1% `dynamodb/item/persist=off/payload=399KiB/c=64` get | n/a | n/a | n/a | 152.3 MiB / 901.9 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
-| kms | 2026-12-02 | 98.0% (27) | 99.9% `kms/sign/persist=off/payload=32B/spec=RSA_2048/c=64` verify | 87.8% `kms/sign/persist=off/payload=32B/spec=ECC_NIST_P256/c=1` verify | 81.8% (23) | 99.4% `kms/sign/persist=off/payload=32B/spec=RSA_2048/c=1` verify | 40.3% `kms/sign/persist=off/payload=32B/spec=ECC_NIST_P256/c=1` sign | 18.7 MiB / 162.7 MiB | 0.21 s / 2.05 s | 6.6 MiB / 90.4 MiB |
+| kms | 2026-11-30 | 96.9% (27) | 99.9% `kms/sign/persist=off/payload=32B/spec=RSA_2048/c=64` sign | 81.5% `kms/crypt/persist=off/payload=4KiB/c=16` encrypt | n/a | n/a | n/a | 18.5 MiB / 162.1 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
 | s3 | 2026-11-18 | 88.3% (42) | 96.7% `s3/listing/persist=off/keys=10000/mode=flat/c=64` list | -222.6% `s3/multipart/persist=off/payload=64MiB/c=1` complete | n/a | n/a | n/a | 100.7 MiB / 258.8 MiB | 0.23 s / 2.14 s | 5.7 MiB / 90.4 MiB |
 | secretsmanager | 2026-11-30 | 89.2% (12) | 98.3% `secretsmanager/value/persist=off/payload=256B/c=64` get-secret-value | 53.4% `secretsmanager/value/persist=off/payload=64KiB/c=16` get-secret-value | n/a | n/a | n/a | 35.6 MiB / 205.9 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
 | sns | 2026-11-30 | 92.8% (99) | 99.4% `sns/publish/persist=off/payload=256B/subs=1/topic=fifo/delivery=raw/filter=on/c=64` receive | 42.4% `sns/publish/persist=off/payload=250KiB/subs=1/topic=standard/delivery=envelope/filter=off/c=1` receive | n/a | n/a | n/a | 75.5 MiB / 304.0 MiB | 0.20 s / 2.06 s | 6.6 MiB / 90.4 MiB |
@@ -38,7 +37,7 @@ LocalStack Community cannot persist, so a persistence-on cell is held against th
 | Service | Result | Reference | p50 reduction, median (comparisons) | Best (p50) | Worst (p50) | p99 reduction, median (comparisons) | Best (p99) | Worst (p99) | Peak RSS, gostack / localstack-persist |
 |---|---|---|---:|---|---|---:|---|---|---:|
 | dynamodb | 2026-11-30 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a / n/a |
-| kms | 2026-12-02 | `gresau/localstack-persist:4.14.0` | 98.2% (27) | 99.9% `kms/sign/persist=on/payload=32B/spec=RSA_2048/c=64` verify | 90.4% `kms/sign/persist=on/payload=32B/spec=ECC_NIST_P256/c=1` verify | 83.0% (23) | 99.4% `kms/sign/persist=on/payload=32B/spec=RSA_2048/c=1` verify | 55.2% `kms/crypt/persist=on/payload=4KiB/c=1` encrypt | 18.9 MiB / 164.0 MiB |
+| kms | 2026-11-30 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a / n/a |
 | s3 | 2026-11-18 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a / n/a |
 | secretsmanager | 2026-11-30 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a / n/a |
 | sns | 2026-11-30 | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a / n/a |
@@ -157,7 +156,7 @@ none
 
 ## kms
 
-Result [`2026-12-02-b3a693d5`](../bench/results/2026-12-02-b3a693d5.md), 2026-12-02. Every other cell is in the full report.
+Result [`2026-11-30-188f7c49`](../bench/results/2026-11-30-188f7c49.md), 2026-11-30. Every other cell is in the full report.
 
 ### kms/crypt
 
@@ -165,18 +164,18 @@ Headline cell: payload=32B. Concurrency is c.
 
 | Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | p50 reduction | p99 reduction |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| encrypt | 1 | 0.04 | 0.23 | 0.73 | 1.36 | 94.3% | 82.8% |
-| encrypt | 16 | 0.22 | 4.67 | 12.02 | 20.40 | 98.2% | 77.1% |
-| encrypt | 64 | 0.51 | 9.44 | 48.99 | 87.22 | 99.0% | 89.2% |
-| decrypt | 1 | 0.04 | 0.21 | 0.73 | 1.34 | 94.3% | 84.4% |
-| decrypt | 16 | 0.22 | 4.68 | 11.90 | 20.46 | 98.2% | 77.1% |
-| decrypt | 64 | 0.51 | 9.45 | 48.98 | 92.02 | 99.0% | 89.7% |
+| encrypt | 1 | 0.04 | max 0.19 | 0.60 | max 1.19 | 93.9% | n/a |
+| encrypt | 16 | 0.22 | max 5.46 | 10.34 | max 17.21 | 97.8% | n/a |
+| encrypt | 64 | 0.63 | max 10.66 | 41.11 | max 78.11 | 98.5% | n/a |
+| decrypt | 1 | 0.04 | max 0.19 | 0.60 | max 1.11 | 93.9% | n/a |
+| decrypt | 16 | 0.22 | max 5.55 | 10.29 | max 16.82 | 97.8% | n/a |
+| decrypt | 64 | 0.62 | max 10.52 | 41.04 | max 78.15 | 98.5% | n/a |
 
 | c | gostack peak RSS | LocalStack peak RSS |
 |---:|---:|---:|
-| 1 | 11.3 MiB | 123.0 MiB |
-| 16 | 13.2 MiB | 124.0 MiB |
-| 64 | 16.3 MiB | 127.4 MiB |
+| 1 | 12.1 MiB | 122.9 MiB |
+| 16 | 13.4 MiB | 124.0 MiB |
+| 64 | 15.2 MiB | 127.5 MiB |
 
 ### kms/datakey
 
@@ -184,15 +183,15 @@ Headline cell: no axis but concurrency. Concurrency is c.
 
 | Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | p50 reduction | p99 reduction |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| datakey | 1 | 0.04 | 0.22 | 0.75 | 1.38 | 94.4% | 83.9% |
-| datakey | 16 | 0.22 | 4.60 | 12.22 | 20.74 | 98.2% | 77.8% |
-| datakey | 64 | 0.56 | 8.77 | 48.40 | 92.92 | 98.8% | 90.6% |
+| datakey | 1 | 0.04 | max 0.17 | 0.59 | max 1.10 | 93.9% | n/a |
+| datakey | 16 | 0.21 | max 5.65 | 10.42 | max 17.09 | 97.9% | n/a |
+| datakey | 64 | 0.64 | max 10.04 | 41.25 | max 77.63 | 98.4% | n/a |
 
 | c | gostack peak RSS | LocalStack peak RSS |
 |---:|---:|---:|
-| 1 | 10.7 MiB | 123.0 MiB |
-| 16 | 13.7 MiB | 123.9 MiB |
-| 64 | 15.5 MiB | 127.6 MiB |
+| 1 | 12.0 MiB | 123.9 MiB |
+| 16 | 13.6 MiB | 124.0 MiB |
+| 64 | 15.2 MiB | 127.7 MiB |
 
 ### kms/sign
 
@@ -200,72 +199,18 @@ Headline cell: payload=32B, spec=RSA_2048. Concurrency is c.
 
 | Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | p50 reduction | p99 reduction |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| sign | 1 | 1.14 | 2.05 | 37.64 | 42.03 | 97.0% | 95.1% |
-| sign | 16 | 2.47 | 11.44 | 593.54 | max 963.00 | 99.6% | n/a |
-| sign | 64 | 4.08 | 52.27 | 2705.32 | max 4546.80 | 99.8% | n/a |
-| verify | 1 | 0.09 | 0.25 | 36.81 | 41.09 | 99.8% | 99.4% |
-| verify | 16 | 0.97 | 8.95 | 331.79 | max 856.71 | 99.7% | n/a |
-| verify | 64 | 2.22 | 49.66 | 2032.09 | max 3932.20 | 99.9% | n/a |
+| sign | 1 | 1.12 | max 1.51 | 36.35 | max 37.85 | 96.9% | n/a |
+| sign | 16 | 2.52 | max 11.79 | 573.53 | max 963.93 | 99.6% | n/a |
+| sign | 64 | 4.23 | max 47.39 | 2821.94 | max 4500.02 | 99.9% | n/a |
+| verify | 1 | 0.08 | max 0.31 | 35.26 | max 36.71 | 99.8% | n/a |
+| verify | 16 | 1.01 | max 9.48 | 558.36 | max 920.48 | 99.8% | n/a |
+| verify | 64 | 2.70 | max 43.22 | 1732.72 | max 4086.91 | 99.8% | n/a |
 
 | c | gostack peak RSS | LocalStack peak RSS |
 |---:|---:|---:|
-| 1 | 11.2 MiB | 158.6 MiB |
-| 16 | 14.6 MiB | 124.4 MiB |
-| 64 | 18.0 MiB | 162.7 MiB |
-
-### kms/crypt, persistence on
-
-Headline cell: payload=32B. Concurrency is c.
-
-| Operation | c | gostack p50 | gostack p99 | localstack-persist p50 | localstack-persist p99 | p50 reduction | p99 reduction |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| encrypt | 1 | 0.04 | 0.18 | 0.97 | 1.65 | 95.8% | 88.8% |
-| encrypt | 16 | 0.22 | 4.69 | 14.08 | 27.43 | 98.4% | 82.9% |
-| encrypt | 64 | 0.52 | 9.26 | 55.90 | 105.07 | 99.1% | 91.2% |
-| decrypt | 1 | 0.04 | 0.17 | 0.97 | 1.60 | 95.9% | 89.5% |
-| decrypt | 16 | 0.22 | 4.72 | 13.70 | 25.23 | 98.4% | 81.3% |
-| decrypt | 64 | 0.52 | 9.44 | 55.93 | 102.68 | 99.1% | 90.8% |
-
-| c | gostack peak RSS | localstack-persist peak RSS |
-|---:|---:|---:|
-| 1 | 11.2 MiB | 124.8 MiB |
-| 16 | 13.2 MiB | 126.0 MiB |
-| 64 | 15.9 MiB | 131.5 MiB |
-
-### kms/datakey, persistence on
-
-Headline cell: no axis but concurrency. Concurrency is c.
-
-| Operation | c | gostack p50 | gostack p99 | localstack-persist p50 | localstack-persist p99 | p50 reduction | p99 reduction |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| datakey | 1 | 0.04 | 0.15 | 0.95 | 1.50 | 95.6% | 89.9% |
-| datakey | 16 | 0.21 | 4.76 | 13.87 | 25.71 | 98.5% | 81.5% |
-| datakey | 64 | 0.51 | 8.75 | 54.19 | 102.64 | 99.1% | 91.5% |
-
-| c | gostack peak RSS | localstack-persist peak RSS |
-|---:|---:|---:|
-| 1 | 11.2 MiB | 124.7 MiB |
-| 16 | 13.4 MiB | 126.4 MiB |
-| 64 | 16.2 MiB | 131.7 MiB |
-
-### kms/sign, persistence on
-
-Headline cell: payload=32B, spec=RSA_2048. Concurrency is c.
-
-| Operation | c | gostack p50 | gostack p99 | localstack-persist p50 | localstack-persist p99 | p50 reduction | p99 reduction |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| sign | 1 | 1.14 | 1.62 | 38.03 | 47.30 | 97.0% | 96.6% |
-| sign | 16 | 2.50 | 11.99 | 559.63 | max 747.65 | 99.6% | n/a |
-| sign | 64 | 3.94 | 49.16 | 2669.82 | max 4485.94 | 99.9% | n/a |
-| verify | 1 | 0.09 | 0.28 | 37.23 | 46.47 | 99.8% | 99.4% |
-| verify | 16 | 0.94 | 8.89 | 366.06 | max 661.21 | 99.7% | n/a |
-| verify | 64 | 2.10 | 45.63 | 1775.65 | max 3875.90 | 99.9% | n/a |
-
-| c | gostack peak RSS | localstack-persist peak RSS |
-|---:|---:|---:|
-| 1 | 11.8 MiB | 158.8 MiB |
-| 16 | 14.3 MiB | 125.8 MiB |
-| 64 | 17.9 MiB | 164.0 MiB |
+| 1 | 11.4 MiB | 122.8 MiB |
+| 16 | 14.0 MiB | 123.9 MiB |
+| 64 | 18.5 MiB | 162.1 MiB |
 
 ### Flags: kms
 
