@@ -120,6 +120,11 @@ func (p *Provider) ListAliases(ctx context.Context, in *api.ListAliasesInput) (*
 		return nil, err
 	}
 
+	size, err := pageSize(in.Limit, defaultAliasesLimit)
+	if err != nil {
+		return nil, err
+	}
+
 	var keyID string
 
 	if in.KeyId != nil && *in.KeyId != "" {
@@ -136,8 +141,7 @@ func (p *Provider) ListAliases(ctx context.Context, in *api.ListAliasesInput) (*
 		aliases = slices.DeleteFunc(aliases, func(a Alias) bool { return a.TargetKeyID != keyID })
 	}
 
-	aliases, next := page(aliases, func(a Alias) string { return a.Name }, in.Marker,
-		limitOr(in.Limit, defaultAliasesLimit))
+	aliases, next := page(aliases, func(a Alias) string { return a.Name }, in.Marker, size)
 
 	out := &api.ListAliasesOutput{Aliases: make([]api.AliasListEntry, 0, len(aliases)), Truncated: new(next != "")}
 	for _, a := range aliases {

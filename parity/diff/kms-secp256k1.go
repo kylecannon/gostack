@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/asn1"
 	"math/big"
 )
@@ -153,11 +154,19 @@ func k1Mul(p k1Point, k *big.Int) k1Point {
 
 // verifyK1 reports whether sig, an ECDSA signature in DER, signs digest under
 // pub (SEC 1, 4.1.4). A digest longer than n is cut to its leftmost bits.
+// Anything but the two INTEGERs is refused, as ecdsa.VerifyASN1 refuses it:
+// encoding/asn1 skips an element after S inside the SEQUENCE, so sig must be
+// what its two values marshal to.
 func verifyK1(pub k1Point, digest, sig []byte) bool {
 	var s ecdsaSig
 
 	rest, err := asn1.Unmarshal(sig, &s)
 	if err != nil || len(rest) != 0 || !inK1Range(s.R) || !inK1Range(s.S) {
+		return false
+	}
+
+	der, err := asn1.Marshal(s)
+	if err != nil || !bytes.Equal(der, sig) {
 		return false
 	}
 

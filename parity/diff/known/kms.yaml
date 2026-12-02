@@ -393,8 +393,8 @@
     follows from rotation#11: LocalStack reports rotation enabled on the RSA_2048 key
 - id: kms/list/aliases-paging#10
   op: ListAliases
-  a: ok 46cf090b3961
-  b: ok 954f02f1ed9f
+  a: ok e4240467963f
+  b: ok 028a41b001eb
   reason: aws-documented
   document: >-
     ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
@@ -412,6 +412,17 @@
   note: >-
     LocalStack leaves out LastUpdatedDate and a false Truncated
 - id: kms/list/aliases-paging#12
+  op: ListAliases
+  a: ValidationException f67277b7ff1e
+  b: ok 954f02f1ed9f
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListAliasesRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
+  note: >-
+    Limit 1001: LocalStack reads `limit or default`: 0 answers its default page, -1 all but the last item, 1001 up to
+    1001 items
+- id: kms/list/aliases-paging#13
   op: ListAliases
   a: ok e4240467963f
   b: ok 028a41b001eb
@@ -453,24 +464,26 @@
     LocalStack leaves out LastUpdatedDate and a false Truncated
 - id: kms/list/aliases-paging#8
   op: ListAliases
-  a: ok 46cf090b3961
+  a: ValidationException 6c9b603713e7
+  b: ok adeee7be9de1
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListAliasesRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
+  note: >-
+    Limit -1: LocalStack reads `limit or default`: 0 answers its default page, -1 all but the last item, 1001 up to
+    1001 items
+- id: kms/list/aliases-paging#9
+  op: ListAliases
+  a: ValidationException 886d4b213502
   b: ok 954f02f1ed9f
   reason: aws-documented
   document: >-
-    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
-    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
+    specs/botocore/kms/2014-11-01/service-2.json: ListAliasesRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
   note: >-
-    LocalStack leaves out LastUpdatedDate and a false Truncated
-- id: kms/list/aliases-paging#9
-  op: ListAliases
-  a: ok e4240467963f
-  b: ok 028a41b001eb
-  reason: aws-documented
-  document: >-
-    ListAliases API reference, Example Response: each alias carries LastUpdatedDate, and the response
-    "Truncated": false; botocore AliasListEntry.LastUpdatedDate
-  note: >-
-    LocalStack leaves out LastUpdatedDate and a false Truncated
+    Limit 0: LocalStack reads `limit or default`: 0 answers its default page, -1 all but the last item, 1001 up to
+    1001 items
 - id: kms/list/grants-paging#10
   op: ListRetirableGrants
   a: ok d1f99f62cb9b
@@ -481,7 +494,51 @@
     "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
   note: >-
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#11
+  op: ListGrants
+  a: ValidationException 6c9b603713e7
+  b: ok 1599e70d108f
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListGrantsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
+  note: >-
+    Limit -1: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
 - id: kms/list/grants-paging#12
+  op: ListRetirableGrants
+  a: ValidationException 6c9b603713e7
+  b: ok 1599e70d108f
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListRetirableGrantsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
+  note: >-
+    Limit -1: LocalStack reads `limit or default`: 0 answers its default page, -1 all but the last item, 1001 up to
+    1001 items
+- id: kms/list/grants-paging#13
+  op: ListGrants
+  a: ValidationException 886d4b213502
+  b: ok 13a08f4ed771
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListGrantsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
+  note: >-
+    Limit 0: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
+- id: kms/list/grants-paging#14
+  op: ListRetirableGrants
+  a: ValidationException 886d4b213502
+  b: ok a346ce115081
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListRetirableGrantsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
+  note: >-
+    Limit 0: LocalStack reads `limit or default`: 0 answers its default page, -1 all but the last item, 1001 up to
+    1001 items
+- id: kms/list/grants-paging#15
   op: ListGrants
   a: ok c604d0ec35f7
   b: ok 8b739856bf99
@@ -491,7 +548,17 @@
     "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
   note: >-
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
-- id: kms/list/grants-paging#13
+- id: kms/list/grants-paging#16
+  op: ListRetirableGrants
+  a: ok c604d0ec35f7
+  b: ok 8b739856bf99
+  reason: aws-documented
+  document: >-
+    ListGrants API reference, Example Response: each grant carries "IssuingAccount":
+    "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
+  note: >-
+    LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#17
   op: ListGrants
   a: ok d8c7d9dcd4ff
   b: ok a346ce115081
@@ -501,8 +568,8 @@
     "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
   note: >-
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
-- id: kms/list/grants-paging#14
-  op: ListGrants
+- id: kms/list/grants-paging#18
+  op: ListRetirableGrants
   a: ok d8c7d9dcd4ff
   b: ok a346ce115081
   reason: aws-documented
@@ -511,6 +578,28 @@
     "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
   note: >-
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/grants-paging#19
+  op: ListGrants
+  a: ValidationException f67277b7ff1e
+  b: ok a346ce115081
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListGrantsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
+  note: >-
+    Limit 1001: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
+- id: kms/list/grants-paging#20
+  op: ListRetirableGrants
+  a: ValidationException f67277b7ff1e
+  b: ok a346ce115081
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListRetirableGrantsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 100, inclusive."
+  note: >-
+    Limit 1001: LocalStack reads `limit or default`: 0 answers its default page, -1 all but the last item, 1001 up to
+    1001 items
 - id: kms/list/grants-paging#5
   op: ListGrants
   a: ok c604d0ec35f7
@@ -561,6 +650,102 @@
     "arn:aws:iam::111122223333:root" and "KeyId" the key ARN (docs/compat.md, KMS, the grant row)
   note: >-
     LocalStack answers the bare key id, no IssuingAccount and no false Truncated
+- id: kms/list/keys-paging#11
+  op: ListKeys
+  a: ValidationException f67277b7ff1e
+  b: ok a7447083706d
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListKeysRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 1000, inclusive."
+  note: >-
+    Limit 1001: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
+- id: kms/list/keys-paging#7
+  op: ListKeys
+  a: ValidationException 6c9b603713e7
+  b: ok 2addee0b4163
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListKeysRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 1000, inclusive."
+  note: >-
+    Limit -1: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
+- id: kms/list/keys-paging#8
+  op: ListKeys
+  a: ValidationException 886d4b213502
+  b: ok 479dd9b8f5fb
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListKeysRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 1000, inclusive."
+  note: >-
+    Limit 0: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
+- id: kms/list/policies#2
+  op: ListKeyPolicies
+  a: ValidationException 6c9b603713e7
+  b: ok 357a489fd57a
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListKeyPoliciesRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 1000, inclusive."
+  note: >-
+    Limit -1: LocalStack does not read Limit and answers the one policy name
+- id: kms/list/policies#3
+  op: ListKeyPolicies
+  a: ValidationException 886d4b213502
+  b: ok 357a489fd57a
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListKeyPoliciesRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 1000, inclusive."
+  note: >-
+    Limit 0: LocalStack does not read Limit and answers the one policy name
+- id: kms/list/policies#6
+  op: ListKeyPolicies
+  a: ValidationException f67277b7ff1e
+  b: ok 357a489fd57a
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListKeyPoliciesRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 1000, inclusive."
+  note: >-
+    Limit 1001: LocalStack does not read Limit and answers the one policy name
+- id: kms/list/tags-paging#10
+  op: ListResourceTags
+  a: ValidationException f67277b7ff1e
+  b: ok 7e9edc9a4530
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListResourceTagsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 50, inclusive."
+  note: >-
+    Limit 1001: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
+- id: kms/list/tags-paging#6
+  op: ListResourceTags
+  a: ValidationException 6c9b603713e7
+  b: ok 2c7b42a165b8
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListResourceTagsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 50, inclusive."
+  note: >-
+    Limit -1: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
+- id: kms/list/tags-paging#7
+  op: ListResourceTags
+  a: ValidationException 886d4b213502
+  b: ok 3721987ccb81
+  reason: aws-documented
+  document: >-
+    specs/botocore/kms/2014-11-01/service-2.json: ListResourceTagsRequest.Limit is a LimitType, min 1 and max 1000; its
+    documentation: "If you include a value, it must be between 1 and 50, inclusive."
+  note: >-
+    Limit 0: LocalStack slices by the Limit as sent: 0 answers no items, Truncated and the first item's token, -1 all
+    but the last item, 1001 up to 1001 items
 - id: kms/matrix/ECC_NIST_P256/KEY_AGREEMENT#1
   op: CreateKey
   a: ok 68a9883fd8dd

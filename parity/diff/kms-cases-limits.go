@@ -26,7 +26,6 @@ const (
 	grantTokensMax  = 10
 	tagsPerKeyMax   = 50
 	pagedItems      = 3
-	pagesMax        = pagedItems + 2
 	pagingPrincipal = "arn:aws:iam::" + account + ":role/paging"
 )
 
@@ -40,20 +39,20 @@ func kmsLimitCases() []*Case {
 	}
 }
 
-// limitsFor is each Limit a paging case sends once the pages are done: none
-// of the model's range, its ends, and past them.
-var limitsFor = []int32{0, 1, listLimitMax, listLimitMax + 1}
+// limitsFor is each Limit a list case sends once the pages are done: the
+// model's range, 1 to 1000, at its ends and past them on both sides.
+var limitsFor = []int32{-1, 0, 1, listLimitMax, listLimitMax + 1}
 
-// pageAll calls list with Limit 1 and each NextMarker, until an answer has
-// none or pagesMax pages were asked for. list answers the call's NextMarker.
+// pageAll calls list pagedItems times with Limit 1 and each NextMarker: the
+// last page has no NextMarker when the list holds the case's items alone.
+// list answers the call's NextMarker. The count is fixed, so a later call
+// keeps its index when the list holds more, as ListKeys does when the case
+// runs again on one server (Test_committedKnown): keys are never removed.
 func pageAll(list func(limit *int32, marker *string) *string) {
 	var marker *string
 
-	for range pagesMax {
+	for range pagedItems {
 		marker = list(aws.Int32(1), marker)
-		if marker == nil {
-			return
-		}
 	}
 }
 
@@ -168,6 +167,7 @@ func listGrantsPagingCase() *Case {
 
 		for _, n := range limitsFor {
 			grants(aws.Int32(n), nil)
+			retirable(aws.Int32(n), nil)
 		}
 
 		createGrant(ctx, s, &kms.CreateGrantInput{

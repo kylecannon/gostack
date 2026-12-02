@@ -50,8 +50,13 @@ func (p *Provider) ListKeys(ctx context.Context, in *api.ListKeysInput) (*api.Li
 		return nil, err
 	}
 
+	size, err := pageSize(in.Limit, defaultKeysLimit)
+	if err != nil {
+		return nil, err
+	}
+
 	keys := p.stateAt(rc.AccountID, rc.Region).keyList()
-	pageKeys, next := page(keys, func(k *Key) string { return k.ID }, in.Marker, limitOf(in.Limit, defaultKeysLimit))
+	pageKeys, next := page(keys, func(k *Key) string { return k.ID }, in.Marker, size)
 
 	out := &api.ListKeysOutput{Keys: make([]api.KeyListEntry, 0, len(pageKeys)), Truncated: new(next != "")}
 	for _, k := range pageKeys {
@@ -210,26 +215,33 @@ func (p *Provider) UpdateKeyDescription(
 	return &api.UpdateKeyDescriptionOutput{}, nil
 }
 
-// limitOf is the page size of ListKeys, ListGrants and ListResourceTags,
-// LocalStack's request.get("Limit", fallback): a Limit of 0 is a page of no
-// items with the first item's token as NextMarker. A negative Limit, which
-// LocalStack slices from the end, takes fallback.
-func limitOf(limit *int32, fallback int) int {
-	if limit == nil || *limit < 0 {
-		return fallback
+// The range of the model's LimitType, which every KMS list call's Limit is.
+const (
+	minListLimit = 1
+	maxListLimit = 1000
+)
+
+// pageSize is the page size a list call's Limit asks for, fallback when it
+// names none. A Limit outside the model's LimitType, 1 to 1000, is refused as
+// a model constraint; LocalStack takes 0 as a page of no items (or as its
+// default), a negative Limit as a slice from the end, and 1001 as a size.
+func pageSize(limit *int32, fallback int) (int, error) {
+	if limit == nil {
+		return fallback, nil
 	}
 
-	return int(*limit)
-}
+	var r constraint.Report
 
-// limitOr is the page size of ListAliases and ListRetirableGrants,
-// LocalStack's `limit or fallback`: fallback for a Limit of 0 too.
-func limitOr(limit *int32, fallback int) int {
-	if limit == nil || *limit <= 0 {
-		return fallback
+	switch n := *limit; {
+	case n < minListLimit:
+		r.Value(nil, "limit", constraint.Number(n), "Member must have value greater than or equal to 1")
+	case n > maxListLimit:
+		r.Value(nil, "limit", constraint.Number(n), "Member must have value less than or equal to 1000")
+	default:
+		return int(n), nil
 	}
 
-	return int(*limit)
+	return 0, validation(r.Message())
 }
 
 // page is LocalStack's PaginatedList.get_page: up to size items from the one

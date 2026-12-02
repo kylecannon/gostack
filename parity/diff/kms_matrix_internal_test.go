@@ -17,7 +17,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
@@ -49,6 +51,18 @@ func Test_runPair(t *testing.T) {
 		assert.Equal(t, phaseTeardown, a[1].Phase)
 		assert.Equal(t, "a", a[1].Answer.Output)
 	}
+
+	noBody := &Case{
+		Name:  "cross without a body",
+		Cross: func(_ context.Context, s, _ *Session) { s.fact("crossed", true) },
+	}
+	a, b := runPair(t.Context(), noBody, newSession(&side{label: "a"}, serviceKMS),
+		newSession(&side{label: "b"}, serviceKMS))
+
+	require.Len(t, a, 1)
+	require.Len(t, b, 1)
+	assert.Equal(t, phaseBody, a[0].Phase, "a Cross call is a body call when the case has no body")
+	assert.Equal(t, phaseBody, b[0].Phase)
 }
 
 // Test_verifyLocally checks that a signature verifies only by the scheme its
@@ -80,6 +94,11 @@ func Test_verifyLocally(t *testing.T) {
 		{"PKCS1 as PKCS1", publicDER(rsaKey), pkcs, raw, msg, signLocally(rsaKey, pkcs, raw, msg), verifies},
 		{"PKCS1 as PSS", publicDER(rsaKey), pss, raw, msg, signLocally(rsaKey, pkcs, raw, msg), notVerified},
 		{"PSS as PKCS1", publicDER(rsaKey), pkcs, raw, msg, signLocally(rsaKey, pss, raw, msg), notVerified},
+		{"PSS with no salt", publicDER(rsaKey), pss, raw, msg, signPSS(t, rsaKey, msg, 0), notVerified},
+		{
+			"PSS with the longest salt", publicDER(rsaKey), pss, raw, msg,
+			signPSS(t, rsaKey, msg, rsa.PSSSaltLengthAuto), notVerified,
+		},
 		{
 			"a digest", publicDER(rsaKey), pss, digest, digestOf(pss, raw, msg),
 			signLocally(rsaKey, pss, digest, digestOf(pss, raw, msg)), verifies,
@@ -98,6 +117,22 @@ func Test_verifyLocally(t *testing.T) {
 			assert.Equal(t, tt.want, verifyLocally(tt.givePub, tt.giveAlg, tt.giveKind, tt.giveMsg, tt.giveSig))
 		})
 	}
+}
+
+// signPSS signs msg under RSASSA_PSS_SHA_384 with a salt of salt bytes, or
+// as long as fits for rsa.PSSSaltLengthAuto: a salt AWS's scheme, as long as
+// the hash, does not use.
+func signPSS(t *testing.T, key *rsa.PrivateKey, msg []byte, salt int) []byte {
+	t.Helper()
+
+	alg := types.SigningAlgorithmSpecRsassaPssSha384
+	h := signingHash(alg)
+
+	sig, err := rsa.SignPSS(rand.Reader, key, h, digestOf(alg, types.MessageTypeRaw, msg),
+		&rsa.PSSOptions{SaltLength: salt, Hash: h})
+	require.NoError(t, err)
+
+	return sig
 }
 
 // Test_verifyK1 checks the harness's own secp256k1 verification: a DER
@@ -137,6 +172,14 @@ func Test_verifyK1(t *testing.T) {
 	assert.False(t, verifyK1(parsed, other, der))
 	assert.False(t, verifyK1(k1Mul(g, big.NewInt(2)), digest, der))
 	assert.False(t, verifyK1(parsed, digest, beyond))
+
+	// ecdsa.VerifyASN1 refuses both: bytes after the SEQUENCE, and an
+	// element after S inside it, which encoding/asn1 alone skips.
+	assert.False(t, verifyK1(parsed, digest, append(slices.Clone(der), 0)), "a byte after the SEQUENCE")
+
+	inside, err := asn1.Marshal(struct{ R, S, T *big.Int }{r, s, big.NewInt(1)})
+	require.NoError(t, err)
+	assert.False(t, verifyK1(parsed, digest, inside), "an element after S")
 
 	_, ok = parseK1Point(append([]byte{pointUncompressed}, make([]byte, 2*k1Size)...))
 	assert.False(t, ok, "(0, 0) is not on the curve")
@@ -216,8 +259,9 @@ func Test_kmsPolicyEnforcement(t *testing.T) {
 }
 
 // Test_kmsCrossCases runs the cross cases on two in-process gostacks: each
-// side's facts hold, and every read of the other side's answers succeeds but
-// the Decrypt that leaves out the encryption context.
+// side's facts hold, and on each side the Cross step makes calls, every one of
+// which reads the other side's answers successfully but the Decrypt that
+// leaves out the encryption context.
 func Test_kmsCrossCases(t *testing.T) {
 	a, b := newSide("a", newServer(t, nil)), newSide("b", newServer(t, nil))
 	c := services[serviceKMS].build(corpusOptions{}).filter(regexp.MustCompile("^kms/cross/"))
@@ -225,34 +269,56 @@ func Test_kmsCrossCases(t *testing.T) {
 
 	for _, cs := range c.cases {
 		t.Run(cs.Name, func(t *testing.T) {
-			calls, _ := runPair(t.Context(), cs, newSession(a, serviceKMS), newSession(b, serviceKMS))
-			factsAre(t, calls, verifies, matches, "24h")
+			require.NotNil(t, cs.Cross)
 
-			var crossed int
+			// marks is where each session's calls stood when its Cross began.
+			var mu sync.Mutex
 
-			for _, c := range calls {
-				if c.Op == opFact || c.Phase == phaseSetup {
-					continue
-				}
-
-				if c.Op == opDecrypt && !strings.Contains(compact(c.Request), "EncryptionContext") &&
-					!strings.Contains(compact(c.Request), "KeyId") {
-					require.NotNil(t, c.Answer.Error, "%v", c.Request)
-					assert.Equal(t, "InvalidCiphertextException", c.Answer.Error.Code)
-
-					continue
-				}
-
-				require.Nil(t, c.Answer.Error, "%s %v", c.Op, c.Request)
-
-				if out, ok := c.Answer.Output.(map[string]any); ok && out["SignatureValid"] != nil {
-					assert.Equal(t, true, out["SignatureValid"], "%v", c.Request)
-				}
-
-				crossed++
+			marks := map[*Session]int{}
+			wrapped := *cs
+			wrapped.Cross = func(ctx context.Context, s, peer *Session) {
+				mu.Lock()
+				marks[s] = len(s.calls)
+				mu.Unlock()
+				cs.Cross(ctx, s, peer)
 			}
 
-			assert.Positive(t, crossed)
+			sa, sb := newSession(a, serviceKMS), newSession(b, serviceKMS)
+			callsA, callsB := runPair(t.Context(), &wrapped, sa, sb)
+
+			for name, side := range map[string]struct {
+				s     *Session
+				calls []Call
+			}{"a": {sa, callsA}, "b": {sb, callsB}} {
+				factsAre(t, side.calls, verifies, matches, "24h")
+				require.Contains(t, marks, side.s, name)
+
+				var crossed int
+
+				for _, c := range side.calls[marks[side.s]:] {
+					if c.Op == opFact {
+						continue
+					}
+
+					crossed++
+
+					if c.Op == opDecrypt && !strings.Contains(compact(c.Request), "EncryptionContext") &&
+						!strings.Contains(compact(c.Request), "KeyId") {
+						require.NotNil(t, c.Answer.Error, "%s: %v", name, c.Request)
+						assert.Equal(t, "InvalidCiphertextException", c.Answer.Error.Code)
+
+						continue
+					}
+
+					require.Nil(t, c.Answer.Error, "%s: %s %v", name, c.Op, c.Request)
+
+					if out, ok := c.Answer.Output.(map[string]any); ok && out["SignatureValid"] != nil {
+						assert.Equal(t, true, out["SignatureValid"], "%s: %v", name, c.Request)
+					}
+				}
+
+				assert.Positive(t, crossed, "%s: the Cross step made no call", name)
+			}
 		})
 	}
 }

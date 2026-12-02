@@ -31,7 +31,9 @@ func runPair(ctx context.Context, c *Case, sa, sb *Session) (a, b []Call) {
 
 	both(func() { sa.run(ctx, &first) }, func() { sb.run(ctx, &first) })
 	// Each side's kept values are final once both bodies are done, and the
-	// Cross step only reads the peer's.
+	// Cross step only reads the peer's. Its calls are body calls, whether or
+	// not the case has a body.
+	sa.phase, sb.phase = phaseBody, phaseBody
 	both(func() { c.Cross(ctx, sa, sb) }, func() { c.Cross(ctx, sb, sa) })
 
 	if c.Teardown != nil {

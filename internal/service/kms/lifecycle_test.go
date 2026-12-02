@@ -1,6 +1,8 @@
 package kms_test
 
 import (
+	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -171,10 +173,10 @@ func Test_ListKeys(t *testing.T) {
 	require.Equal(t, ids, got)
 }
 
-// Test_listLimitZero checks a Limit of 0 as LocalStack reads it: ListKeys,
-// ListGrants and ListResourceTags answer no items and the first item's token,
-// and ListAliases and ListRetirableGrants answer their default page.
-func Test_listLimitZero(t *testing.T) {
+// Test_listLimit checks every KMS list call's Limit against the model's
+// LimitType, 1 to 1000: its ends answer a page, and 0, -1 and 1001 are
+// refused before the key is looked up.
+func Test_listLimit(t *testing.T) {
 	s := newStack(t)
 	id := keyID(t, s.createKey(nil))
 	principal := "arn:aws:iam::000000000000:role/limit"
@@ -183,34 +185,49 @@ func Test_listLimitZero(t *testing.T) {
 		fieldKeyID: id, fieldTags: []map[string]string{{fieldTagKey: tag1, fieldTagValue: value1}},
 	})
 	s.ok("CreateAlias", map[string]any{"AliasName": "alias/limit", "TargetKeyId": id})
-	grant := s.ok("CreateGrant", map[string]any{
+	s.ok("CreateGrant", map[string]any{
 		fieldKeyID: id, "GranteePrincipal": principal, "RetiringPrincipal": principal, "Operations": []string{"Encrypt"},
 	})
 
-	zero := map[string]any{fieldKeyID: id, fieldLimit: 0}
+	const (
+		below = "1 validation error detected: Value '%d' at 'limit' failed to satisfy constraint: " +
+			"Member must have value greater than or equal to 1"
+		above = "1 validation error detected: Value '%d' at 'limit' failed to satisfy constraint: " +
+			"Member must have value less than or equal to 1000"
+	)
 
 	for _, tt := range []struct {
 		op, items string
 		in        map[string]any
-		wantNext  any
 	}{
-		{"ListKeys", "Keys", map[string]any{fieldLimit: 0}, id},
-		{opListGrants, "Grants", zero, grant["GrantId"]},
-		{"ListResourceTags", fieldTags, zero, tag1},
+		{"ListKeys", "Keys", map[string]any{}},
+		{"ListAliases", "Aliases", map[string]any{fieldKeyID: id}},
+		{opListGrants, "Grants", map[string]any{fieldKeyID: id}},
+		{"ListRetirableGrants", "Grants", map[string]any{"RetiringPrincipal": principal}},
+		{"ListResourceTags", fieldTags, map[string]any{fieldKeyID: id}},
+		{"ListKeyPolicies", "PolicyNames", map[string]any{fieldKeyID: id}},
 	} {
-		out := s.ok(tt.op, tt.in)
-		require.Equal(t, []any{}, out[tt.items], tt.op)
-		require.Equal(t, true, out["Truncated"], tt.op)
-		require.Equal(t, tt.wantNext, out["NextMarker"], tt.op)
+		with := func(limit int) map[string]any {
+			in := maps.Clone(tt.in)
+			in[fieldLimit] = limit
+
+			return in
+		}
+
+		for _, n := range []int{1, 1000} {
+			out := s.ok(tt.op, with(n))
+			require.Len(t, out[tt.items], 1, "%s Limit %d", tt.op, n)
+		}
+
+		s.fails(tt.op, with(0), "ValidationException", fmt.Sprintf(below, 0))
+		s.fails(tt.op, with(-1), "ValidationException", fmt.Sprintf(below, -1))
+		s.fails(tt.op, with(1001), "ValidationException", fmt.Sprintf(above, 1001))
 	}
 
-	aliases := s.ok("ListAliases", zero)
-	require.Len(t, aliases["Aliases"], 1)
-	require.Equal(t, false, aliases["Truncated"])
+	const missing = "134f2428-cec1-4b25-a1ae-9048164dba47"
 
-	retirable := s.ok("ListRetirableGrants", map[string]any{"RetiringPrincipal": principal, fieldLimit: 0})
-	require.Len(t, retirable["Grants"], 1)
-	require.Equal(t, false, retirable["Truncated"])
+	s.fails("ListResourceTags", map[string]any{fieldKeyID: missing, fieldLimit: 0}, "ValidationException",
+		fmt.Sprintf(below, 0))
 }
 
 func Test_tags(t *testing.T) {
