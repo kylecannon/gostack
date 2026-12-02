@@ -354,6 +354,41 @@ func Test_buildCorpora(t *testing.T) {
 	assert.Equal(t, serviceDynamoDB, corpora[0].service)
 }
 
+// Test_warmNeeds checks that a run warms the services its corpus needs: an
+// SNS run reaches SQS with ListQueues, and a KMS run, which needs nothing,
+// never reaches SQS.
+func Test_warmNeeds(t *testing.T) {
+	sqsCalls := func(svc, filter string) []string {
+		var (
+			mu    sync.Mutex
+			calls []string
+		)
+
+		record := func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if target := r.Header.Get("X-Amz-Target"); strings.HasPrefix(target, "AmazonSQS.") {
+					mu.Lock()
+					calls = append(calls, target)
+					mu.Unlock()
+				}
+
+				next.ServeHTTP(w, r)
+			})
+		}
+
+		opts := testOptions(t, svc, newServer(t, record), newServer(t, nil), filter, 0)
+		_, err := execute(t.Context(), opts, io.Discard, io.Discard)
+		require.NoError(t, err)
+
+		return calls
+	}
+
+	sns := sqsCalls(serviceSNS, "^sns/publish/standard$")
+	require.NotEmpty(t, sns)
+	assert.Equal(t, "AmazonSQS.ListQueues", sns[0], "the SNS run warms SQS before its cases")
+	assert.Empty(t, sqsCalls(serviceKMS, "^kms/key/describe$"))
+}
+
 // Test_runCaseFacts checks that a fact is counted apart from calls: a case of
 // facts alone makes no call and no succeeded one.
 func Test_runCaseFacts(t *testing.T) {

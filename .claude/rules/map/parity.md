@@ -3,7 +3,7 @@ paths:
   - "parity/**"
   - "docs/features.md"
   - "docs/parity.md"
-verified-at: 14f5140842e11ecb500339d3b62d575066b8184f
+verified-at: e1fcabc368d191d18243becda0dfcf4230de3225
 ---
 # Parity oracle and differential harness
 Runs LocalStack's pytest suite against a gostack container into a per-test ledger, and the Go differential harness, which sends the same SDK calls to both and compares answers.
@@ -15,8 +15,8 @@ Runs LocalStack's pytest suite against a gostack container into a per-test ledge
   - `make parity-check` runs the Python unit tests, then `ledger.py check`: fails when a base pass now fails, unless a reviewed demotion.
   - `features.py` writes `docs/features.md` from the ledger, `features-services.json` and `Test_featureFacts` facts.
   - `make parity-diff` runs `go run ./parity/diff` on every registered service (`SERVICES` narrows it) against the gostack and LocalStack images.
-    - `<svc>.go` registers corpus, rules, client, its options type (a call's service) and warm-up; cases in `<svc>-cases*.go`, generated in `dynamodb-gen*.go`, `sns-gen-filter.go`. Today `dynamodb`, `sns`, `kms`; `sqs` has no corpus (SNS cases read deliveries through it).
-    - The in-process gostack the tests serve registers from `<svc>_internal_test.go`; the binary imports no gostack package.
+    - `<svc>.go` registers corpus, rules, client, options type (a call's service), warm-up call and `needs` (services its cases call, warmed and served too); cases in `<svc>-cases*.go`, generated in `dynamodb-gen*.go`, `sns-gen-filter.go`. Today `dynamodb`, `sns`, `kms`; `sqs` has no corpus (SNS needs it).
+    - Each `<svc>_internal_test.go` registers that one service's in-process gostack; the binary imports no gostack package.
     - Rules engine `normalize.go`, XML bodies `xml.go`. Known differences: `known/<svc>.yaml`. One without an allowed reason is a gostack bug to fix.
 - Touches: Docker; `../localstack` pinned at 8b9a79f; `docs/parity.md`, `docs/features.md`; the server card.
 - Watch out:

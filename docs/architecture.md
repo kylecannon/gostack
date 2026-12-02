@@ -199,9 +199,15 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   warmed nor run.
 - **Registration.** Each service registers one descriptor from its own
   `parity/diff/<service>.go` (`parity/diff/service.go`): its name, corpus,
-  rules, warm-up, SDK client and that client's Options type. The in-process gostack the harness's own
-  tests serve is registered from `parity/diff/<service>_internal_test.go`
-  (`serveGostack`), so the harness binary imports no gostack package. The
+  rules, warm-up call, SDK client and that client's Options type, and the
+  services its cases call besides its own (`needs`: SNS needs SQS). Before a
+  corpus runs, its service and each it needs are warmed once per run: the
+  warm-up call is repeated on each side until it answers. The in-process
+  gostack the harness's own tests serve is registered from
+  `parity/diff/<service>_internal_test.go` (`serveGostack`), one service each,
+  and the tests serve every service with a corpus and every service those
+  need, each built once from its own registration, so the harness binary
+  imports no gostack package. The
   run, the report, the known files and the tests all read those lists, so a
   new service adds its files and its client module and edits nothing shared.
   A self-diff of two in-process servers of one build fails when no call of a
