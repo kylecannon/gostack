@@ -1,6 +1,7 @@
 package value
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
@@ -20,13 +21,20 @@ func Test_Pack_reuses_a_large_items_buffer(t *testing.T) {
 	_, err := Pack(item)
 	require.NoError(t, err)
 
-	bytes := testing.Benchmark(func(b *testing.B) {
-		b.ReportAllocs()
+	// A fixed count, not testing.Benchmark, whose count follows -benchtime.
+	const calls = 200
 
-		for b.Loop() {
-			_, _ = Pack(item)
-		}
-	}).AllocedBytesPerOp()
+	var before, after runtime.MemStats
+
+	runtime.ReadMemStats(&before)
+
+	for range calls {
+		_, _ = Pack(item)
+	}
+
+	runtime.ReadMemStats(&after)
+
+	bytes := int64(after.TotalAlloc-before.TotalAlloc) / calls
 
 	assert.Less(t, bytes, int64(6*packOwnBuffer), "Pack allocated a buffer besides the copy")
 }
