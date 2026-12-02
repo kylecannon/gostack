@@ -142,6 +142,11 @@ func (p *Provider) ListGrants(ctx context.Context, in *api.ListGrantsInput) (*ap
 		return nil, err
 	}
 
+	size, err := pageSize(in.Limit, defaultGrantsLimit)
+	if err != nil {
+		return nil, err
+	}
+
 	if deref(in.KeyId) == "" {
 		return nil, grantValidation("Required input parameter KeyId not specified")
 	}
@@ -167,7 +172,7 @@ func (p *Provider) ListGrants(ctx context.Context, in *api.ListGrantsInput) (*ap
 		return g.KeyID == k.ID && (grantee == "" || g.GranteePrincipal == grantee)
 	})
 
-	return grantPage(matching, in.Marker, in.Limit), nil
+	return grantPage(matching, in.Marker, size), nil
 }
 
 // ListRetirableGrants pages the grants of the caller's account and region that
@@ -175,6 +180,11 @@ func (p *Provider) ListGrants(ctx context.Context, in *api.ListGrantsInput) (*ap
 func (p *Provider) ListRetirableGrants(ctx context.Context, in *api.ListRetirableGrantsInput,
 ) (*api.ListGrantsResponse, error) {
 	rc, err := call(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	size, err := pageSize(in.Limit, defaultGrantsLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -188,12 +198,12 @@ func (p *Provider) ListRetirableGrants(ctx context.Context, in *api.ListRetirabl
 		return g.RetiringPrincipal == principal
 	})
 
-	return grantPage(matching, in.Marker, in.Limit), nil
+	return grantPage(matching, in.Marker, size), nil
 }
 
 // grantPage is one page of grants, as the two list calls answer it.
-func grantPage(grants []Grant, marker *string, limit *int32) *api.ListGrantsResponse {
-	grants, next := page(grants, func(g Grant) string { return g.ID }, marker, limit, defaultGrantsLimit)
+func grantPage(grants []Grant, marker *string, size int) *api.ListGrantsResponse {
+	grants, next := page(grants, func(g Grant) string { return g.ID }, marker, size)
 
 	out := &api.ListGrantsResponse{Grants: make([]api.GrantListEntry, 0, len(grants)), Truncated: new(next != "")}
 	for _, g := range grants {

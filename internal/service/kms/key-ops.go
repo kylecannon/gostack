@@ -50,8 +50,13 @@ func (p *Provider) ListKeys(ctx context.Context, in *api.ListKeysInput) (*api.Li
 		return nil, err
 	}
 
+	size, err := pageSize(in.Limit, defaultKeysLimit)
+	if err != nil {
+		return nil, err
+	}
+
 	keys := p.stateAt(rc.AccountID, rc.Region).keyList()
-	pageKeys, next := page(keys, func(k *Key) string { return k.ID }, in.Marker, in.Limit, defaultKeysLimit)
+	pageKeys, next := page(keys, func(k *Key) string { return k.ID }, in.Marker, size)
 
 	out := &api.ListKeysOutput{Keys: make([]api.KeyListEntry, 0, len(pageKeys)), Truncated: new(next != "")}
 	for _, k := range pageKeys {
@@ -210,15 +215,39 @@ func (p *Provider) UpdateKeyDescription(
 	return &api.UpdateKeyDescriptionOutput{}, nil
 }
 
-// page is LocalStack's PaginatedList.get_page: up to limit items (fallback
-// when limit is missing or below one) from the one whose token is marker, or
-// from the first when no item has it, and the token of the item after them.
-func page[T any](items []T, token func(T) string, marker *string, limit *int32, fallback int) ([]T, string) {
-	size := fallback
-	if limit != nil && *limit > 0 {
-		size = int(*limit)
+// The range of the model's LimitType, which every KMS list call's Limit is.
+const (
+	minListLimit = 1
+	maxListLimit = 1000
+)
+
+// pageSize is the page size a list call's Limit asks for, fallback when it
+// names none. A Limit outside the model's LimitType, 1 to 1000, is refused as
+// a model constraint; LocalStack takes 0 as a page of no items (or as its
+// default), a negative Limit as a slice from the end, and 1001 as a size.
+func pageSize(limit *int32, fallback int) (int, error) {
+	if limit == nil {
+		return fallback, nil
 	}
 
+	var r constraint.Report
+
+	switch n := *limit; {
+	case n < minListLimit:
+		r.Value(nil, "limit", constraint.Number(n), "Member must have value greater than or equal to 1")
+	case n > maxListLimit:
+		r.Value(nil, "limit", constraint.Number(n), "Member must have value less than or equal to 1000")
+	default:
+		return int(n), nil
+	}
+
+	return 0, validation(r.Message())
+}
+
+// page is LocalStack's PaginatedList.get_page: up to size items from the one
+// whose token is marker, or from the first when no item has it, and the token
+// of the item after them.
+func page[T any](items []T, token func(T) string, marker *string, size int) ([]T, string) {
 	if marker == nil && len(items) <= size {
 		return items, ""
 	}

@@ -150,7 +150,13 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   named from the case, so cases run concurrently; a case that reads what a
   whole SNS or KMS region holds (ListTopics, ListKeys, ListAliases) runs in a
   region of its own. Each case runs on both
-  sides at once, and the calls are compared in order. A create whose answer
+  sides at once, and the calls are compared in order. A case with a `Cross`
+  step (`parity/diff/cross.go`) runs both bodies, then the step on each side
+  with the other side's session as its peer, then both teardowns; the step
+  reads what the other body kept (`Session.keep`). The KMS cross cases import
+  one key's material on both sides under one key id (the `_custom_id_` tag),
+  and each side decrypts the other's ciphertexts and data key and verifies its
+  signatures and MAC. A create whose answer
   later calls use (a subscription, a platform endpoint) runs as a setup call
   even inside the body.
 - **Comparison.** Per call: success or error; for an error, the code, the
@@ -220,7 +226,13 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   GenerateDataKeyWithoutPlaintext key and a ReEncrypt result decrypt to the
   plaintext or length they should, and records each outcome as a compared
   `fact`; another checks that a seven-day ScheduleKeyDeletion puts its
-  normalized DeletionDate about seven days out. A
+  normalized DeletionDate about seven days out. A KMS public key and shared
+  secret are compared by length. The matrix and cross cases check each side's
+  signatures in the harness against that side's own GetPublicKey answer, by
+  the scheme the algorithm names (RSASSA-PSS with a salt as long as the hash,
+  PKCS #1 v1.5, ECDSA in DER), and each shared secret against ECDH of the
+  harness's peer key, as facts: a side whose Sign and Verify agree on another
+  scheme differs there. A
   DynamoDB `LatestStreamArn` has only the stream label after `/stream/`
   replaced, so the table part is compared. An SNS subscription or platform
   endpoint ARN, in a member or in an error message, has only the random id
