@@ -140,12 +140,12 @@ func arnPlace(s string) (account, region string, ok bool) {
 // find looks a secret up for an operation: the SecretId is checked, its State
 // chosen and the secret found, or the not-found error returned.
 func (p *Provider) find(rc *request.Context, secretID *string) (*Secret, *awserr.Error) {
-	id := deref(secretID)
-
-	err := checkSecretID(id)
+	err := checkSecretIDOf(secretID)
 	if err != nil {
 		return nil, err
 	}
+
+	id := *secretID
 
 	secret := p.stateFor(rc, id).lookup(id)
 	if secret == nil {
