@@ -157,7 +157,7 @@ BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim smoke bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check smoke bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -297,6 +297,13 @@ image:
 
 image-slim:
 	$(DOCKER) build -f docker/Dockerfile.slim $(IMAGE_BUILD_ARGS) -t $(IMAGE_SLIM) .
+
+# licenses-check fails unless each image holds LICENSE, NOTICE and a licence
+# file for every module in its binary's build info (scripts/check-licenses.sh).
+# It checks the images as built: run make image image-slim first.
+licenses-check:
+	DOCKER='$(DOCKER)' scripts/check-licenses.sh $(IMAGE)
+	DOCKER='$(DOCKER)' scripts/check-licenses.sh $(IMAGE_SLIM)
 
 # Runs IMAGE the way the README does and checks every built service, then a
 # kill and restart on a volume. SMOKE_VERSION, when set, must match the
