@@ -20,7 +20,7 @@ The Makefile that pins and runs the Go toolchain, the two container images, the 
     - test: `make test`;
     - parity-ledger: `make parity-check`;
     - build.
-  - `parity.yml` builds the image and runs `make parity` for the services the change touches, then `make parity-check` and `ledger.py uncommitted`.
+  - `parity.yml` builds the image and runs `make parity` for the services the change touches, then `make parity-check` and `ledger.py uncommitted`; its localstack-operations job runs `make features-localstack-check` on every PR.
   - `fuzz.yml` runs `make fuzz` on a schedule. `release.yml` builds both images natively per arch on every event and publishes only from main (`:edge`, `:sha-<7>`) and `v*` tags (`:<version>`, `:latest`, `:slim`); `:latest` and `:slim` move only on a tag.
   - `scripts/go-packages.sh` maps files to packages (`make -s packages FILES=`) for the pre-commit gate.
   - `make smoke IMAGE=<ref>` runs the README compose block with the image: health, ready, `SMOKE_VERSION`, one call per service, state across a kill. Full uses its awslocal, slim `amazon/aws-cli`.
