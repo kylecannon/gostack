@@ -82,8 +82,16 @@ const dag = `$reduce([1..48], function($acc, $v){ {"a": $acc, "b": $acc} }, 1)`
 // matched objects, so the cycle check walks 10^12 members unless it ticks.
 const transformMany = `($v := [1..10000000]; {"m": [1..100000].{"n": $}} ~> |m|{"x": $v}|)`
 
-// slow is a case that must finish with a result, given 30s since the race
-// detector slows it several times.
+// sharedArray nests 64 arrays that each hold the one before twice around
+// leaf, so the value takes 64 allocations and a walk that does not notice
+// the shared parts makes 2^64 steps.
+func sharedArray(leaf string) string {
+	return `$reduce([1..64], function($a, $v){ [[$a], [$a]] }, ` + leaf + `)`
+}
+
+// slow is a case that must finish, given 30s since the race detector slows
+// it several times. The 30s is a guard against a hang, the regression these
+// cases exist for, not a measure of speed.
 func slow(name, expr, want string) hostileCase {
 	return hostileCase{name: name, expr: expr, want: want, timeout: 30 * time.Second}
 }
@@ -133,6 +141,48 @@ func hostileCases() []hostileCase {
 		{name: "nested elvis", expr: elvis, want: "D1011", compile: true},
 		{name: "edge numbers in every numeric builtin", each: edgeExpressions(), want: "ok", timeout: 5 * time.Second},
 		{name: "transform storing a large value many times", expr: transformMany, want: "D1012"},
+		{name: "tuple steps past the length limit", expr: `($x := [1..3000]; $count($x@$a.$x@$b))`, want: "D2015"},
+		{name: "index steps past the length limit", expr: `($x := [1..3000]; $count($x#$i.$x#$j))`, want: "D2015"},
+		{name: "index of a long array", expr: `($x := [1..2000000]; $count($x#$i))`, want: "D2015"},
+		{
+			name: "index of a long sorted array",
+			expr: `($x := [1..1100000]; $count($x^($)#$i))`,
+			want: "D2015", timeout: 30 * time.Second,
+		},
+		{name: "boolean of a shared array", expr: "(" + sharedArray("[0]") + ") ? 1 : 0", want: "=0"},
+		{name: "keys of a shared array", expr: "$keys(" + sharedArray(`[{"k": 1}]`) + ")", want: `="k"`},
+		slow("boolean of a deep array", `$boolean($reduce([1..1000000], function($a, $v){ [[$a]] }, [0]))`, "D1011"),
+		slow("keys of a deep array", `$keys($reduce([1..1000000], function($a, $v){ [[$a]] }, [{"k": 1}]))`, "D1011"),
+		{
+			name: "split into characters past the length limit",
+			expr: `($s := $pad("", 10000000, "a"); $count($split($s & $s & $s & $s & $s & $s, "")))`, want: "D2015",
+		},
+		{
+			name: "formatInteger with many separators",
+			expr: `$formatInteger(1, $pad("", 400000, "000,") & "000")`,
+			want: "D3143",
+		},
+		{
+			name: "formatNumber with many separators",
+			expr: `$formatNumber(1, $pad("", 400000, "000,") & "000")`,
+			want: "D3143",
+		},
+		{
+			name: "fromMillis with a long component",
+			expr: `$fromMillis(0, "[Y" & $pad("", 400000, "000,") & "000]")`,
+			want: "D3143",
+		},
+		{
+			name: "formatInteger at the picture bound",
+			expr: `$length($formatInteger(1, $pad("", 4092, "000,") & "000"))`,
+			want: "=4095",
+		},
+		{
+			name: "formatInteger with many optional separators",
+			expr: `$formatInteger(1, $pad("", 20000, "#,") & "#0")`,
+			want: "D3143",
+		},
+		{name: "parseInteger with a long picture", expr: `$parseInteger("1", $pad("", 20000, "#") & "0")`, want: "=1"},
 	}
 }
 

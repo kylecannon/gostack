@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // $formatNumber, ported from functions.js. Pictures are handled as runes.
@@ -322,6 +323,9 @@ func fnFormatNumber(_ *callCtx, args []any) (any, error) {
 		firstRune(props["decimal-separator"]), firstRune(props["exponent-separator"]),
 		firstRune(props["grouping-separator"]), firstRune(props["digit"]), firstRune(props["pattern-separator"]))
 
+	if utf8.RuneCountInString(picture) > maxPictureLength {
+		return nil, pictureTooLong()
+	}
 	subPictures := strings.Split(picture, props["pattern-separator"])
 	if len(subPictures) > 2 {
 		return nil, &Error{Code: "D3080"}

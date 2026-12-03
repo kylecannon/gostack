@@ -4,6 +4,13 @@
 // Values follow the JSON model: nil is undefined, Null is JSON null, and
 // numbers are float64. Objects and arrays are *Object and *Array, built by
 // DecodeJSON or FromGo; ToGo turns a result back into plain Go values.
+//
+// Four error codes are gostack's own, for what jsonata-js leaves to the
+// JavaScript engine or never bounds: D1015 (a transform that would make an
+// object contain itself), D2015 and D2017 (MaxLength, which also counts each
+// tuple of a path's tuple stream as 16 values), and D3143 (a picture longer
+// than 4096 characters, or asking for more digits or grouping separators
+// than that, given to $formatInteger, $formatNumber or $fromMillis).
 package jsonata
 
 import (

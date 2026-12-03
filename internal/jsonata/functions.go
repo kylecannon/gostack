@@ -673,21 +673,36 @@ func fnSplit(c *callCtx, args []any) (any, error) {
 		if hasLimit {
 			lim = toUint32(limit) // as String.prototype.split takes it
 		}
-		var parts []string
+		// The count is checked before anything is built: splitting into
+		// characters makes one string per character.
+		var n int
+		if sp == "" {
+			n = utf8.RuneCountInString(s)
+		} else {
+			n = strings.Count(s, sp) + 1
+		}
+		err := c.env.state.checkArray(min(n, lim))
+		if err != nil {
+			return nil, err
+		}
 		switch {
 		case lim == 0:
 		case sp == "":
 			for _, r := range s {
-				parts = append(parts, string(r))
+				if len(result.Items) >= lim {
+					break
+				}
+				result.push(string(r))
 			}
 		default:
-			parts = strings.Split(s, sp)
-		}
-		for i, p := range parts {
-			if i >= lim {
-				break
+			for len(result.Items) < lim {
+				before, after, found := strings.Cut(s, sp)
+				result.push(before)
+				if !found {
+					break
+				}
+				s = after
 			}
-			result.push(p)
 		}
 		return result, nil
 	}
@@ -906,28 +921,38 @@ func fnRandom(_ *callCtx, _ []any) (any, error) {
 
 // boolean is $boolean: undefined for undefined, otherwise a bool.
 func boolean(v any) (any, error) {
-	switch t := v.(type) {
-	case nil:
+	if v == nil {
 		return nil, nil
+	}
+	return truthy(v, 0, nil)
+}
+
+// truthy is $boolean of v nested depth arrays down. An array is true when
+// any item is. seen holds the nested arrays already found false: a true
+// item ends the whole walk, so an array met again through a shared part is
+// false and is not walked twice, and a value whose parts repeat takes one
+// step per distinct array. Past maxValueDepth it fails D1011, which keeps
+// the recursion off the end of the goroutine stack.
+func truthy(v any, depth int, seen map[*Array]struct{}) (bool, error) {
+	switch t := v.(type) {
 	case *Array:
-		switch len(t.Items) {
-		case 0:
+		if depth > maxValueDepth {
+			return false, depthError()
+		}
+		if _, ok := seen[t]; ok {
 			return false, nil
-		case 1:
-			b, err := boolize(t.Items[0])
-			if err != nil {
-				return nil, err
-			}
-			return b, nil
 		}
 		for _, it := range t.Items {
-			b, err := boolize(it)
-			if err != nil {
-				return nil, err
+			if inner, ok := it.(*Array); ok && seen == nil && len(inner.Items) > 0 {
+				seen = map[*Array]struct{}{}
 			}
-			if b {
-				return true, nil
+			b, err := truthy(it, depth+1, seen)
+			if err != nil || b {
+				return b, err
 			}
+		}
+		if seen != nil {
+			seen[t] = struct{}{}
 		}
 		return false, nil
 	case string:
@@ -935,7 +960,7 @@ func boolean(v any) (any, error) {
 	case float64:
 		n, err := isNumeric(t)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		return n && t != 0, nil
 	case *Object:
@@ -1137,29 +1162,58 @@ func fnSift(c *callCtx, args []any) (any, error) {
 	return result, nil
 }
 
-func keysOf(v any) *Array {
+// keysOf is $keys: an object's keys, or the keys of every object in an
+// array and the arrays nested in it, each once, in the order first met.
+func keysOf(v any) (*Array, error) {
 	result := newSequence()
 	switch t := v.(type) {
 	case *Array:
 		merged := NewObject()
-		for _, it := range t.Items {
-			for _, k := range keysOf(it).Items {
-				if key, ok := k.(string); ok {
-					merged.Set(key, true)
-				}
-			}
+		err := collectKeys(t, merged, 0, map[*Array]struct{}{})
+		if err != nil {
+			return nil, err
 		}
-		return keysOf(merged)
+		for _, k := range merged.keys {
+			result.push(k)
+		}
 	case *Object:
 		for _, k := range t.keys {
 			result.push(k)
 		}
 	default:
 	}
-	return result
+	return result, nil
 }
 
-func fnKeys(_ *callCtx, args []any) (any, error) { return keysOf(arg(args, 0)), nil }
+// collectKeys adds the keys of the objects in a, and in the arrays nested in
+// it, to into. An array met again through a shared part has nothing new to
+// add and is skipped; past maxValueDepth it fails D1011.
+func collectKeys(a *Array, into *Object, depth int, seen map[*Array]struct{}) error {
+	if depth > maxValueDepth {
+		return depthError()
+	}
+	seen[a] = struct{}{}
+	for _, it := range a.Items {
+		switch t := it.(type) {
+		case *Object:
+			for _, k := range t.keys {
+				into.Set(k, true)
+			}
+		case *Array:
+			if _, ok := seen[t]; ok {
+				continue
+			}
+			err := collectKeys(t, into, depth+1, seen)
+			if err != nil {
+				return err
+			}
+		default:
+		}
+	}
+	return nil
+}
+
+func fnKeys(_ *callCtx, args []any) (any, error) { return keysOf(arg(args, 0)) }
 
 // lookup is $lookup, which the evaluator also uses for every name step.
 func lookup(st *evalState, input any, key string) any {

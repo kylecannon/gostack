@@ -291,4 +291,8 @@ var errorCodes = map[string]string{
 	"D3140": "Malformed URL passed to ${{{functionName}}}(): {{value}}",
 	"D3141": "{{{message}}}",
 	"D3142": "A width modifier in a date/time picture string cannot be greater than 100: {{value}}",
+	// D3143 is gostack's own: jsonata-js has no bound and takes time
+	// quadratic in the picture's length to format with it.
+	"D3143": "A picture string that formats a number cannot be longer than {{value}} characters, " +
+		"or ask for more digits or grouping separators than that",
 }

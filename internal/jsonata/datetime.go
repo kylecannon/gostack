@@ -319,6 +319,12 @@ func formatIntegerValue(value float64, format *integerFormat) (string, error) {
 		default:
 		}
 	case fmtDecimal:
+		// The digits and separators a picture asks for are each at most
+		// its length, and the grouping below takes time quadratic in them.
+		if len(format.groupingSeparators) > 0 &&
+			(format.mandatoryDigits > maxPictureLength || len(format.groupingSeparators) > maxPictureLength) {
+			return "", pictureTooLong()
+		}
 		out = decimalDigitsToString(decimalDigits(value), 0)
 		if pad := format.mandatoryDigits - len(out); pad > 0 {
 			out = strings.Repeat("0", pad) + out
@@ -371,6 +377,20 @@ func formatIntegerValue(value float64, format *integerFormat) (string, error) {
 		out = "-" + out
 	}
 	return out, nil
+}
+
+// maxPictureLength bounds a picture that formats a number. Formatting
+// inserts one grouping separator at a time into the string, as datetime.js
+// and functions.js do, and $formatNumber's analysis rescans the picture for
+// each separator, so both take time quadratic in the picture; real pictures
+// are a few dozen characters. Parsing ($parseInteger, $toMillis) is not
+// bounded: it groups nothing.
+const maxPictureLength = 4096
+
+// pictureTooLong is D3143, gostack's own error for a picture past
+// maxPictureLength.
+func pictureTooLong() error {
+	return &Error{Code: "D3143", Value: float64(maxPictureLength)}
 }
 
 func analyseIntegerPicture(picture string) (*integerFormat, error) {

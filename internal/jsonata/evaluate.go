@@ -361,7 +361,12 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 				if expr.hasIndex {
 					indexName = expr.index
 				}
-				for i, v := range items(sorted) {
+				sortedItems := items(sorted)
+				err = checkTuples(env.state, len(sortedItems))
+				if err != nil {
+					return nil, err
+				}
+				for i, v := range sortedItems {
 					seq.push(tuple{"@": v, indexName: float64(i)})
 				}
 				result = seq
@@ -383,6 +388,10 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 	var bindings []any
 	if tupleBindings == nil {
 		in := items(input)
+		err := checkTuples(env.state, len(in))
+		if err != nil {
+			return nil, err
+		}
 		bindings = make([]any, len(in))
 		for i, it := range in {
 			bindings[i] = tuple{"@": it}
@@ -425,6 +434,17 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 					t[expr.ancestor.label] = context
 				}
 			}
+			// Each tuple copies the bindings, and one step can make as many
+			// tuples as its input times its result, so the stream is
+			// checked against MaxLength and the timeout as it grows.
+			err = checkTuples(env.state, len(result.Items)+1)
+			if err != nil {
+				return nil, err
+			}
+			err = env.state.tick()
+			if err != nil {
+				return nil, err
+			}
 			result.push(t)
 		}
 	}
@@ -437,6 +457,17 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 		return toArray(r), nil
 	}
 	return result, nil
+}
+
+// tupleWeight is what one tuple counts for against MaxLength. A tuple is a
+// map of its bindings, which takes about as much memory as sixteen items of
+// an array, so a tuple stream at the bound holds about what an array at the
+// bound does.
+const tupleWeight = 16
+
+// checkTuples fails D2015 for a tuple stream of n tuples past MaxLength.
+func checkTuples(st *evalState, n int) error {
+	return st.checkArray(n * tupleWeight)
 }
 
 func tupleCopy(t any) tuple {
