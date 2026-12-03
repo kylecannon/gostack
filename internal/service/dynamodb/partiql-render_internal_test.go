@@ -34,6 +34,23 @@ func Test_render_unknownKind(t *testing.T) {
 	require.ErrorIs(t, err, errNodeKind)
 }
 
+// Test_render_updateRefusesAComparison: a SET value that is itself a condition
+// is refused in the statement's own terms, naming no placeholder.
+func Test_render_updateRefusesAComparison(t *testing.T) {
+	for _, src := range []string{
+		"UPDATE A SET A=(0=0)", "UPDATE A SET A=(0<[0])", "UPDATE A SET A=(0>[])",
+		"UPDATE A SET A=list_append(b, (1=1))",
+	} {
+		stmt, err := partiql.Parse(src)
+		require.NoError(t, err, src)
+
+		_, _, err = newRender(nil).update(stmt.Actions)
+		require.ErrorContains(t, err, msgUpdateCond, src)
+		require.Regexp(t, `Operator: (=|<|>)$`, err.Error(), src)
+		require.NotRegexp(t, `[#:][nv][0-9]`, err.Error(), src)
+	}
+}
+
 // isLogic reports whether k is a kind of condition.
 func isLogic(k partiql.Kind) bool {
 	switch k {

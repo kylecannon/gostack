@@ -254,13 +254,33 @@ benchmarks-check:
 # Runs every Fuzz* function in a *_test.go file for FUZZTIME each, e.g.
 # `make fuzz FUZZTIME=5s`. go test accepts one -fuzz target and one package at a
 # time, so each target has its own invocation. A crash does not stop the loop:
-# the remaining targets still run and the target fails at the end.
+# the remaining targets still run and the target fails at the end. With
+# FUZZ_SHARDS=n and FUZZ_SHARD=i (0 to n-1) only every nth target, from the
+# ith, runs, so n jobs together run each target once.
+FUZZ_SHARDS ?= 1
+FUZZ_SHARD ?= 0
+# The recipe reads these from the environment and checks them first, so a value
+# never reaches the shell as text. Make itself expands a $(...) in a value given
+# on its command line before the recipe runs; CI sets FUZZTIME in the
+# environment instead.
+export FUZZTIME FUZZ_SHARDS FUZZ_SHARD
+
 fuzz:
-	@status=0; \
+	@case "$$FUZZTIME" in ''|*[!0-9a-z.]*|[!0-9]*) echo "FUZZTIME must be a duration such as 60s or 5m, or a count such as 1000x: got '$$FUZZTIME'" >&2; exit 2;; esac; \
+	for v in "$$FUZZ_SHARDS" "$$FUZZ_SHARD"; do \
+		case "$$v" in ''|*[!0-9]*|0?*|????*) echo "FUZZ_SHARDS and FUZZ_SHARD must be whole numbers below 1000, with no leading zero: got '$$v'" >&2; exit 2;; esac; \
+	done; \
+	if [ "$$FUZZ_SHARDS" -lt 1 ] || [ "$$FUZZ_SHARD" -ge "$$FUZZ_SHARDS" ]; then \
+		echo "FUZZ_SHARD must be below FUZZ_SHARDS, and FUZZ_SHARDS at least 1: got $$FUZZ_SHARD of $$FUZZ_SHARDS" >&2; exit 2; \
+	fi; \
+	status=0; n=0; \
 	for file in $$(grep -rl --include='*_test.go' '^func Fuzz' . | sort); do \
 		for target in $$(sed -n 's/^func \(Fuzz[A-Za-z0-9_]*\)(.*/\1/p' "$$file"); do \
-			echo "fuzz $$target in $$(dirname "$$file") for $(FUZZTIME)"; \
-			go test -run '^$$' -fuzz "^$$target\$$" -fuzztime $(FUZZTIME) "$$(dirname "$$file")" || status=1; \
+			if [ $$((n % FUZZ_SHARDS)) -eq "$$FUZZ_SHARD" ]; then \
+				echo "fuzz $$target in $$(dirname "$$file") for $$FUZZTIME"; \
+				go test -run '^$$' -fuzz "^$$target\$$" -fuzztime "$$FUZZTIME" "$$(dirname "$$file")" || status=1; \
+			fi; \
+			n=$$((n + 1)); \
 		done; \
 	done; \
 	exit $$status
