@@ -718,13 +718,13 @@ served at `/_aws/sns/SimpleNotificationService-6c6f63616c737461636b69736e696365.
 whatever `GOSTACK_COMPAT_PATHS` says, and `SigningCertURL` names that path on
 `SNS_CERT_URL_HOST` when it is set and on the external URL otherwise.
 
-**What the parity suite does not run.** 25 of LocalStack's 208 SNS tests are
+**What the parity suite does not run.** 24 of LocalStack's 208 SNS tests are
 excluded in `parity/exclusions/sns.yaml`, each with its reason:
 
-- 12 `requires_in_process`: 11 read SNS's store through `SnsProvider.get_store`,
-  which no container outside the server can reach, and `test_email_sender`
-  patches `config.SNS_SES_SENDER_ADDRESS` and reads SES's mailbox. The two
-  `TestSNSSubscriptionSES` tests are the story's SES rows.
+- 11 `requires_in_process`: each reads SNS's store through
+  `SnsProvider.get_store`, which no container outside the server can reach.
+  `test_email_sender` runs through the config bridge
+  (`parity/bridgeable.yaml`).
 - 5 skipped by LocalStack's own suite (`pytest.mark.skip`, or skipped unless run
   against AWS).
 - 7 `depends-on:lambda`: each deploys a Lambda function, directly or through the

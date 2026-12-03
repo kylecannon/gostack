@@ -65,7 +65,7 @@ Only tests LocalStack passes count toward Parity done and Complete. Excluded tes
 | [scheduler](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
 | [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
 | [ses](#ses) | Parity done | 47 of 71 | [2](parity.md#ses) | [row](parity.md#ses) |  |
-| [sns](#sns) | Parity done | 36 of 42 | [25](parity.md#sns) | [row](parity.md#sns) |  |
+| [sns](#sns) | Parity done | 36 of 42 | [24](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
 | [stepfunctions](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |

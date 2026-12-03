@@ -126,7 +126,7 @@
 "tests/aws/services/sns/test_sns.py::TestSNSSubscriptionLambda::test_python_lambda_subscribe_sns_topic": {"gostack": "excluded", "localstack": "excluded", "reason": "depends-on:lambda"},
 "tests/aws/services/sns/test_sns.py::TestSNSSubscriptionLambda::test_redrive_policy_lambda_subscription": {"gostack": "excluded", "localstack": "excluded", "reason": "depends-on:lambda"},
 "tests/aws/services/sns/test_sns.py::TestSNSSubscriptionLambda::test_sns_topic_as_lambda_dead_letter_queue": {"gostack": "excluded", "localstack": "excluded", "reason": "depends-on:lambda"},
-"tests/aws/services/sns/test_sns.py::TestSNSSubscriptionSES::test_email_sender": {"gostack": "excluded", "localstack": "excluded", "reason": "requires_in_process (patches config.SNS_SES_SENDER_ADDRESS and reads SES's mailbox)"},
+"tests/aws/services/sns/test_sns.py::TestSNSSubscriptionSES::test_email_sender": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/sns/test_sns.py::TestSNSSubscriptionSES::test_topic_email_subscription_confirmation": {"gostack": "excluded", "localstack": "excluded", "reason": "requires_in_process (reads the SNS store through SnsProvider.get_store)"},
 "tests/aws/services/sns/test_sns.py::TestSNSSubscriptionSQS::test_attribute_raw_subscribe": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/sns/test_sns.py::TestSNSSubscriptionSQS::test_empty_or_wrong_message_attributes": {"gostack": "pass", "localstack": "pass", "reason": ""},

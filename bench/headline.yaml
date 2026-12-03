@@ -17,7 +17,7 @@
 #            system cells are the 100 B ones.
 #
 # Not found, so not listed (the matrix has no such cell):
-#   - the system bench has no STS or gateway cell;
+#   - the system bench has no STS, SES or gateway cell;
 #   - the SQS and SNS micro benchmarks have no concurrency axis, and the DynamoDB
 #     Query at 4 KiB has no 100-item cell at concurrency 16 (the matrix leaves it
 #     out as too slow to gate);
@@ -85,6 +85,14 @@ benchstat:
     benchmark: GetParameter/params=10/concurrency=1
   - package: internal/service/ssm
     benchmark: GetParameter/params=10/concurrency=16
+
+  # SES SendEmail and SendRawEmail, the small message, not persisted.
+  - package: internal/service/ses
+    benchmark: SendEmail/payload=256B/concurrency=1
+  - package: internal/service/ses
+    benchmark: SendEmail/payload=256B/concurrency=16
+  - package: internal/service/ses
+    benchmark: SendRawEmail/payload=256B/concurrency=16
 
   # STS GetCallerIdentity, query protocol with the XML answer.
   - package: internal/service/sts
