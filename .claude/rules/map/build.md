@@ -12,7 +12,7 @@ verified-at: 1e93073e700d224e11c1bdcacb37d275ad65c59f
 ---
 # Build, images and CI
 The Makefile that pins and runs the Go toolchain, the two container images, the CI workflows, helper scripts and the separate golangci-lint module.
-- Entry points: `Makefile`, `docker/Dockerfile` (full image; `docker/docker-entrypoint.sh` is LocalStack's entrypoint path, for Testcontainers), `docker/Dockerfile.slim`, `.github/workflows/{ci,parity,bench,bench-system,bench-system-pr,fuzz,release}.yml`, `scripts/go-packages.sh`, `scripts/writeback-fault.sh`, `scripts/collect-licenses.sh`, `scripts/check-licenses.sh`, `tools/go.mod`, `.golangci.yml`.
+- Entry points: `Makefile`, `docker/Dockerfile` (full image; `docker/docker-entrypoint.sh` is LocalStack's entrypoint path, for Testcontainers), `docker/Dockerfile.slim`, `.github/workflows/{ci,parity,bench,bench-system,bench-system-pr,fuzz,release}.yml`, `scripts/{go-packages,smoke,writeback-fault,collect-licenses,check-licenses}.sh`, `tools/go.mod`, `.golangci.yml`.
 - How it works:
   - The Makefile reads the toolchain from `go.mod` and exports `GOTOOLCHAIN`. It refuses to run when `go.mod` pins none. Lint runs as `go tool -modfile=tools/go.mod golangci-lint`.
   - `ci.yml` jobs:
@@ -23,7 +23,8 @@ The Makefile that pins and runs the Go toolchain, the two container images, the 
   - `parity.yml` builds the image and runs `make parity` for the services the change touches, then `make parity-check` and `ledger.py uncommitted`.
   - `fuzz.yml` runs `make fuzz` on a schedule. `release.yml` builds both images natively per arch on every event and publishes only from main (`:edge`, `:sha-<7>`) and `v*` tags (`:<version>`, `:latest`, `:slim`); `:latest` and `:slim` move only on a tag.
   - `scripts/go-packages.sh` maps files to packages (`make -s packages FILES=`) for the pre-commit gate.
-  - `make licenses-check` runs `check-licenses.sh` on both images: LICENSE, NOTICE and a licence file per module in the binary's build info. The Dockerfiles call `collect-licenses.sh` to lay them out under `/usr/share/licenses/gostack`; both fail on an empty module list.
+  - `make smoke IMAGE=<ref>` runs the README compose block with the image: health, ready, `SMOKE_VERSION`, one call per service, state across a kill. Full uses its awslocal, slim `amazon/aws-cli`.
+  - `make licenses-check` checks both images hold LICENSE, NOTICE and a licence per module in the build info, laid out by `collect-licenses.sh` under `/usr/share/licenses/gostack`; an empty module list fails.
   - `scripts/writeback-fault.sh` runs persistence tests in a privileged Linux container.
 - Touches: every area through make targets; `go.mod`; the wire card (`gen`, `gen-check`).
 - Watch out:
