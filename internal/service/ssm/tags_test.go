@@ -1,6 +1,8 @@
 package ssm_test
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/service/ssm"
@@ -95,4 +97,50 @@ func Test_aTagNeedsAKeyAndAValue(t *testing.T) {
 	})
 	require.Equal(t, []any{map[string]any{fieldKey: "k", kValue: ""}},
 		list(c.ok(kListTagsForResource, obj{kResourceType: resourceParameter, kResourceID: tagParam}), kTagList))
+}
+
+// Test_tagsKeepTheOrderTheyWereAdded: ListTagsForResource lists a resource's
+// tags in the order their keys were first added, as LocalStack does; a key
+// added again keeps its place and takes the new value, and one removed and
+// added again goes last. They were listed sorted by key. The order is written
+// to a snapshot and read back from it.
+func Test_tagsKeepTheOrderTheyWereAdded(t *testing.T) {
+	p := ssm.New()
+	c := newClient(t, p)
+
+	tag := func(k, v string) obj { return obj{fieldKey: k, kValue: v} }
+	listed := func(c *client, resourceType string, id any) []any {
+		return list(c.ok(kListTagsForResource, obj{kResourceType: resourceType, kResourceID: id}), kTagList)
+	}
+	want := []any{tag("a", "2"), tag("c", "1"), tag("b", "3")}
+
+	c.ok(kPutParameter, obj{kName: tagParam, kValue: "1", kType: kString, kTags: []obj{tag("b", "1"), tag("a", "1")}})
+	c.ok(kAddTagsToResource, obj{
+		kResourceType: resourceParameter, kResourceID: tagParam, kTags: []obj{tag("c", "1"), tag("a", "2")},
+	})
+	c.ok(kRemoveTagsFromResource, obj{
+		kResourceType: resourceParameter, kResourceID: tagParam, fieldTagKeys: []string{"b"},
+	})
+	c.ok(kAddTagsToResource, obj{kResourceType: resourceParameter, kResourceID: tagParam, kTags: []obj{tag("b", "3")}})
+	require.Equal(t, want, listed(c, resourceParameter, tagParam))
+
+	w := dailyWindow("w")
+	w[kTags] = []obj{tag("z", "1"), tag("y", "1")}
+	id := c.ok(kCreateMaintenanceWindow, w)[fieldWindowID]
+	require.Equal(t, []any{tag("z", "1"), tag("y", "1")}, listed(c, "MaintenanceWindow", id))
+
+	var file bytes.Buffer
+	require.NoError(t, p.Snapshot(&file))
+	require.Contains(t, file.String(), `"tags":{"a":"2","c":"1","b":"3"}`)
+
+	q := ssm.New()
+	require.NoError(t, q.Restore(bytes.NewReader(file.Bytes())))
+
+	r := newClient(t, q)
+	require.Equal(t, want, listed(r, resourceParameter, tagParam))
+	require.Equal(t, []any{tag("z", "1"), tag("y", "1")}, listed(r, "MaintenanceWindow", id))
+
+	// Tags that are not an object of strings are no snapshot.
+	bad := strings.Replace(file.String(), `"tags":{"a":"2","c":"1","b":"3"}`, `"tags":["a"]`, 1)
+	require.Error(t, ssm.New().Restore(strings.NewReader(bad)))
 }
