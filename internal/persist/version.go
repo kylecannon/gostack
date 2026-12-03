@@ -131,7 +131,9 @@ func scanNewer(root *os.Root, file string, s Snapshotter) *newerError {
 		_, _ = br.Discard(len(bom))
 	}
 
-	dec := jsontext.NewDecoder(br)
+	// Services write with invalid UTF-8 allowed, so skipping what comes before
+	// "v" must not stop at it, nor at a repeated name.
+	dec := jsontext.NewDecoder(br, jsontext.AllowInvalidUTF8(true), jsontext.AllowDuplicateNames(true))
 
 	tok, err := dec.ReadToken()
 	if err != nil || tok.Kind() != '{' {

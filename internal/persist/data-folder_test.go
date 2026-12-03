@@ -81,6 +81,14 @@ func Test_Engine_Load_VersionCheck(t *testing.T) {
 		{name: "a newer version, spaced", give: " {\n \"v\" : 7 }", giveSnap: &versioned{}, wantUnsafe: true},
 		{name: "a newer version, the service not versioned", give: `{"v":2}`, giveSnap: &fake{}, wantMoved: true},
 		{name: "a newer version not first", give: `{"data":{"v":1},"v":2}`, giveSnap: &versioned{}, wantUnsafe: true},
+		{
+			name: "a newer version after invalid UTF-8", give: "{\"data\":\"\xff\",\"v\":2}",
+			giveSnap: &versioned{}, wantUnsafe: true,
+		},
+		{
+			name: "a newer version after a repeated name", give: `{"a":1,"a":2,"v":2}`,
+			giveSnap: &versioned{}, wantUnsafe: true,
+		},
 		{name: "a newer version after a BOM", give: "\xef\xbb\xbf" + `{"v":2}`, giveSnap: &versioned{}, wantUnsafe: true},
 		{
 			name: "a newer version past the head", give: strings.Repeat(" ", 300) + `{"v":2}`,
