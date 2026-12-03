@@ -1753,7 +1753,10 @@ with, and S3 sets all of them:
 - **`Fallback`** is asked last, after every other detection step has left other
   than one service, in registration order, and the first `true` wins. S3's is
   LocalStack's `legacy_s3_rules` (`service_router.py:232-297`) plus the
-  existing-bucket first path segment.
+  existing-bucket first path segment. A request signed for a scope that no
+  registered or known service has (bedrock, eks) skips the `Fallback`s and
+  gets the gateway's 501 for that scope (`docs/compat.md`, "Services gostack
+  does not build").
 - **`SigningDefault`** names the registration that takes a shared signing name
   when no `Claim` matches. S3 holds `s3`, so a signed request is S3's unless it
   carries s3control's `/v20180820` prefix. Two defaults for one signing name
