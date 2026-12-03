@@ -362,6 +362,7 @@ internal/
   dns/                       DNS server for *.localhost.localstack.cloud (DNS_ADDRESS=0 disables it)
   container/                 Lambda container lifecycle on the moby client
   tlscert/                   self-signed generation, custom cert, opt-in fetch
+  jsonata/                   JSONata 2.3 evaluator ported from jsonata-js, run against its test suite in specs/jsonata
   api/<svc>/                 GENERATED: types, operation enum, errors, codec, Handler interface, Unimplemented, OperationMethod
   service/<svc>/             hand-written providers and state
 tools/                       go.mod and go.sum for golangci-lint, kept out of the product module
