@@ -2,7 +2,7 @@
 paths:
   - "internal/service/sqs/**"
   - "internal/service/sns/**"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: eb0ee98ce439de451605d54fb074d21a84ed826b
 ---
 # SQS and SNS
 SQS queues, messages and move tasks; SNS topics, subscriptions, publishing and delivery.
@@ -20,6 +20,7 @@ SQS queues, messages and move tasks; SNS topics, subscriptions, publishing and d
 - Touches: `internal/inproc`, `internal/store`, the generated `internal/api/{sqs,sns}`, `internal/protocol/query`; S3 notifications deliver here.
 - Watch out:
   - SQS settings are read on every call, never cached, because the parity config bridge changes `SQS_ENDPOINT_STRATEGY` at runtime.
+  - Work on a message body that needs no queue state (the character check, the MD5) runs in `sendRequest.prepare` before `q.mu` is taken. Under the lock a 1 MiB send holds up every other call on the queue, DeleteMessage included.
   - Keep the State lock and a queue's lock separate: `replace()` stops queues only after releasing the State lock.
   - An SNS lane is unbounded and has no goroutine, so memory grows while a destination is slow.
   - SNS follows LocalStack's own provider, not moto. Its sequence number starts at LocalStack's `(now+100)<<33`.

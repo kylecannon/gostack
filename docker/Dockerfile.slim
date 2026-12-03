@@ -31,6 +31,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
       -o /out/gostack ./cmd/gostack
 
+# LICENSE, NOTICE and the licence text of every module in the binary's build
+# info, read from the module cache.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    bash scripts/collect-licenses.sh /out/gostack /out/licenses
+
 # distroless has no shell to create files, so the marker files, the state
 # directory and the localstack symlink are laid out here and copied over.
 RUN mkdir -p /rootfs/usr/local/bin /rootfs/var/lib/localstack /rootfs/usr/lib/localstack /rootfs/tmp/localstack && \
@@ -43,6 +48,7 @@ RUN mkdir -p /rootfs/usr/local/bin /rootfs/var/lib/localstack /rootfs/usr/lib/lo
 FROM gcr.io/distroless/static-debian12
 
 COPY --from=build /rootfs/ /
+COPY --from=build /out/licenses/ /usr/share/licenses/gostack/
 
 EXPOSE 4566 4510-4559
 

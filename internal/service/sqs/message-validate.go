@@ -54,6 +54,29 @@ type sendRequest struct {
 	system     map[string]sqsapi.MessageSystemAttributeValue
 	dedupID    *string
 	groupID    *string
+
+	// prepared reports that prepare worked out contentErr and md5 of the body
+	// before the queue's lock was taken.
+	prepared   bool
+	contentErr *awserr.Error
+	md5        string
+}
+
+// prepare does the work on the body of r that needs no queue state: the check of
+// its characters and its MD5. A 1 MiB body takes about a millisecond of each, so
+// it is done before the queue's lock is taken, where it would keep every other
+// call on the queue waiting, a DeleteMessage included. It leaves an empty body
+// and one that no queue takes (longer than maxBatchBytes) to the checks under
+// the lock, which refuse them by size before they read it.
+func (r *sendRequest) prepare() {
+	body := deref(r.body)
+	if body == "" || len(body) > maxBatchBytes {
+		return
+	}
+
+	r.contentErr = checkContent(body)
+	r.md5 = md5Hex(body)
+	r.prepared = true
 }
 
 // validateSend runs LocalStack's checks of a message in its order: size,
@@ -69,7 +92,13 @@ func validateSend(req *sendRequest, maxSize int) *awserr.Error {
 			strconv.Itoa(maxSize) + " bytes.")
 	}
 
-	err := checkContent(body)
+	var err *awserr.Error
+	if req.prepared {
+		err = req.contentErr
+	} else {
+		err = checkContent(body)
+	}
+
 	if err != nil {
 		return err
 	}
