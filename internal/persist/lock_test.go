@@ -3,6 +3,7 @@ package persist_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/persist"
@@ -111,6 +112,16 @@ func Test_Engine_Lock_Unwritable(t *testing.T) {
 	require.NoError(t, unlocked.Lock())
 	assert.Contains(t, logs.String(), "no lock can be taken on the dir")
 	assert.True(t, unlocked.Enabled(sqs), "a dir it cannot write to is no reason to turn the service off")
+
+	// A base dir it cannot make has no service dir to lock either.
+	var missingLogs syncBuffer
+
+	missing := persist.New(loggedCfg(filepath.Join(without, "missing"), &missingLogs))
+	missing.Register(sqs, &fake{})
+	require.NoError(t, missing.Lock())
+	assert.Equal(t, 2, strings.Count(missingLogs.String(), "no lock can be taken on the dir"),
+		"the base dir and the service's are each warned of")
+	assert.True(t, missing.Enabled(sqs), "a base dir it cannot make is no reason to turn the service off")
 }
 
 // Test_Engine_Lock_Unsafe turns a service off whose dir's lock cannot be taken

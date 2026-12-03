@@ -2392,7 +2392,8 @@ for the old child to exit before starting the new one.
 
 A directory where no lock can be taken is logged at `WARN` and gostack takes
 none there: one it cannot write to with no lock file in it (`EACCES`,
-`EROFS`), where it can neither sweep nor save, and a file system without
+`EROFS`), or cannot make, where it can neither sweep nor save, and a file
+system without
 `flock` (`ENOLCK`, `EOPNOTSUPP`, `ENOSYS`, or `EBADF` for a lock file opened
 read only, as NFS answers). A lock file in a directory it cannot write to is
 still locked, opened to read. Any other failure, such as a lock file it cannot
