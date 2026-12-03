@@ -39,9 +39,17 @@ const receiveMax = 10
 var _ = register(&harnessService{
 	name:    serviceSQS,
 	rules:   sqsRules,
+	warm:    warmSQS,
 	client:  func(cfg aws.Config) any { return sqs.NewFromConfig(cfg) },
 	options: reflect.TypeFor[sqs.Options](),
 })
+
+// warmSQS is SQS's warm-up call, ListQueues.
+func warmSQS(ctx context.Context, sd *side) error {
+	_, err := sd.sqs().ListQueues(ctx, &sqs.ListQueuesInput{})
+
+	return err //nolint:wrapcheck // warmUntil names the service and side
+}
 
 // sqs is the side's SQS client.
 func (sd *side) sqs() *sqs.Client {

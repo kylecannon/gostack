@@ -242,6 +242,11 @@ func (p *Provider) replicateTo(primary *Secret, region string, req replication) 
 func (p *Provider) ReplicateSecretToRegions(
 	ctx context.Context, in *api.ReplicateSecretToRegionsInput,
 ) (*api.ReplicateSecretToRegionsOutput, error) {
+	cerr := checkRequired(secretIDMember(in.SecretId), member{"addReplicaRegions", in.AddReplicaRegions != nil})
+	if cerr != nil {
+		return nil, cerr
+	}
+
 	primary, err := p.primaryFor(ctx, in.SecretId)
 	if err != nil {
 		return nil, err
@@ -270,6 +275,11 @@ func (p *Provider) ReplicateSecretToRegions(
 func (p *Provider) RemoveRegionsFromReplication(
 	ctx context.Context, in *api.RemoveRegionsFromReplicationInput,
 ) (*api.RemoveRegionsFromReplicationOutput, error) {
+	cerr := checkRequired(secretIDMember(in.SecretId), member{"removeReplicaRegions", in.RemoveReplicaRegions != nil})
+	if cerr != nil {
+		return nil, cerr
+	}
+
 	primary, err := p.primaryFor(ctx, in.SecretId)
 	if err != nil {
 		return nil, err

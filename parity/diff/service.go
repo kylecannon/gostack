@@ -2,10 +2,20 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"slices"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+)
+
+const (
+	// account is the account both images give the harness's credentials.
+	account = "000000000000"
+	// warmTimeout bounds the first call on a side: LocalStack starts DynamoDB
+	// Local on it.
+	warmTimeout = 2 * time.Minute
 )
 
 // harnessService is everything the harness knows about one service, held in
@@ -24,9 +34,14 @@ type harnessService struct {
 	// rules is the service's normalization (normalize.go). nil compares every
 	// value as sent.
 	rules *serviceRules
-	// warm waits until both sides answer, before the first case runs. nil
-	// skips the wait.
-	warm func(ctx context.Context, a, b *side) error
+	// needs names the services the service's cases call besides its own (SNS
+	// delivers to SQS): the run warms them before the cases, and the harness's
+	// tests serve each from its own in-process gostack.
+	needs []string
+	// warm is one call that answers once a side serves the service. Before
+	// the first case that reaches the service, the run repeats it on each side
+	// until it answers (warmUntil); nothing is recorded. nil skips the wait.
+	warm func(ctx context.Context, sd *side) error
 	// client builds the service's SDK client from the side's aws.Config;
 	// nil builds none.
 	client func(aws.Config) any
@@ -91,6 +106,61 @@ func registered() []string {
 			}
 		}
 	})
+}
+
+// withNeeds is each named service and every service it needs, transitively,
+// once each, sorted.
+func withNeeds(names ...string) []string {
+	var out []string
+
+	for len(names) > 0 {
+		name := names[0]
+		names = names[1:]
+
+		if slices.Contains(out, name) {
+			continue
+		}
+
+		out = append(out, name)
+		if s := services[name]; s != nil {
+			names = append(names, s.needs...)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out
+}
+
+// warmUntil repeats the warm call of the named service on each side until it
+// answers, for up to warmTimeout a side.
+func warmUntil(ctx context.Context, name string, a, b *side) error {
+	warm := services[name].warm
+	if warm == nil {
+		return nil
+	}
+
+	for _, sd := range []*side{a, b} {
+		deadline := time.Now().Add(warmTimeout)
+
+		for {
+			err := warm(ctx, sd)
+			if err == nil {
+				break
+			}
+
+			if time.Now().After(deadline) || ctx.Err() != nil {
+				return fmt.Errorf("side %s never answered %s's warm-up call: %w", sd.label, name, err)
+			}
+
+			select {
+			case <-ctx.Done():
+			case <-time.After(pollInterval):
+			}
+		}
+	}
+
+	return nil
 }
 
 // build is the service's corpus, named by the registration whatever the
