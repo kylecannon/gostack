@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -314,16 +315,11 @@ func listAliasesCase() *Case {
 
 			_, _ = call(ctx, s, "ListAliases", &kms.ListAliasesInput{}, list)
 
-			var out *kms.CreateKeyOutput
+			id := cmp.Or(s.setup(func() string {
+				out, _ := call(ctx, s, opCreateKey, &kms.CreateKeyInput{}, kmsIn(regionListAliases, s.side.kms().CreateKey))
 
-			s.setup(func() {
-				out, _ = call(ctx, s, opCreateKey, &kms.CreateKeyInput{}, kmsIn(regionListAliases, s.side.kms().CreateKey))
-			})
-
-			id := noKey
-			if out != nil && out.KeyMetadata != nil {
-				id = aws.ToString(out.KeyMetadata.KeyId)
-			}
+				return keyIDOf(out)
+			}), noKey)
 
 			_, _ = call(ctx, s, opCreateAlias,
 				&kms.CreateAliasInput{AliasName: aws.String(aliasName(name, "")), TargetKeyId: aws.String(id)},
