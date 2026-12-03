@@ -57,4 +57,12 @@ The Makefile sets the Go toolchain from `go.mod`. Editors and gopls need
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The vendored API definitions, test fixtures and
+the behaviour gostack follows come from botocore, LocalStack, moto and
+localstack-persist, all Apache-2.0: see [NOTICE](NOTICE) and
+[LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt). Both images carry LICENSE,
+NOTICE and the licence of every Go module in the binary under
+`/usr/share/licenses/gostack`.
+
+gostack is not affiliated with or endorsed by LocalStack, and "LocalStack" is
+a trademark of its owners.
