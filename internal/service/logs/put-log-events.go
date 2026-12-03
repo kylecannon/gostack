@@ -82,6 +82,11 @@ func (p *Provider) PutLogEvents(
 		return nil, err
 	}
 
+	err = in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
 	switch {
 	case in.LogGroupName == nil:
 		return nil, missing("logGroupName")

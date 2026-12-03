@@ -36,7 +36,7 @@ func fillEveryKind(c *client) {
 	c.ok("TagLogGroup", obj{kLogGroupName: groupA, kTags: obj{"b": "2"}})
 	c.ok("TagResource", obj{kResourceArn: arn, kTags: obj{"c": "3", "d": "4"}})
 	c.ok("UntagLogGroup", obj{kLogGroupName: groupA, kTags: []string{"b"}})
-	c.ok("UntagResource", obj{kResourceArn: arn, "tagKeys": []string{"d"}})
+	c.ok("UntagResource", obj{kResourceArn: arn, kTagKeys: []string{"d"}})
 
 	c.ok("CreateLogGroup", obj{kLogGroupName: sfnGroup, "logGroupClass": "INFREQUENT_ACCESS"})
 	c.ok("PutRetentionPolicy", obj{kLogGroupName: sfnGroup, kRetentionInDays: 1})

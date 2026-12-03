@@ -145,13 +145,18 @@ func (p *Provider) Restore(r io.Reader) error {
 	}
 
 	for i := range built {
-		s := p.states.Get(built[i].account, built[i].region)
-		s.mu.Lock()
-		s.groups = built[i].groups
-		s.mu.Unlock()
+		p.states.Get(built[i].account, built[i].region).replace(built[i].groups)
 	}
 
 	return nil
+}
+
+// replace puts groups in place of the State's own.
+func (s *State) replace(groups map[string]*group) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.groups = groups
 }
 
 // builtState is a State read from a snapshot, before it is put in place.

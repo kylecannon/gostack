@@ -69,6 +69,11 @@ func (p *Provider) CreateLogGroup(
 		return nil, err
 	}
 
+	err = checkTagKeys("tags", maps.Keys(in.Tags))
+	if err != nil {
+		return nil, err
+	}
+
 	class := classStandard
 	if in.LogGroupClass != nil {
 		class = *in.LogGroupClass
@@ -96,6 +101,11 @@ func (p *Provider) DeleteLogGroup(
 	ctx context.Context, in *logsapi.DeleteLogGroupInput,
 ) (*logsapi.DeleteLogGroupOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = in.Validate()
 	if err != nil {
 		return nil, err
 	}
@@ -279,6 +289,11 @@ func (p *Provider) PutRetentionPolicy(
 		return nil, err
 	}
 
+	err = in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
 	switch {
 	case in.LogGroupName == nil:
 		return nil, missing("logGroupName")
@@ -312,6 +327,11 @@ func (p *Provider) DeleteRetentionPolicy(
 	ctx context.Context, in *logsapi.DeleteRetentionPolicyInput,
 ) (*logsapi.DeleteRetentionPolicyOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = in.Validate()
 	if err != nil {
 		return nil, err
 	}

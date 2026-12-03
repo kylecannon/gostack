@@ -283,11 +283,12 @@ const (
 	// 0.27 ms.
 	decodeCost = 8
 	// filterBudget is the most events, weighted by decodeCost, one iteration
-	// of a cell returns, on 4 CPUs. It leaves out the pages of 1,000 at 64
-	// callers, which took 6.8 ms without a pattern and 7.9 ms with a term, and
-	// the JSON pages of 1,000 at 16 callers, 9.7 ms, and at 64, 33 ms. The
-	// largest cell it keeps, pages of 1,000 at 16 callers, took 1.9 to 2.1 ms.
-	filterBudget = 16_000
+	// of a cell returns, on 4 CPUs. It leaves out the pages of 1,000 at 16
+	// callers, which in a 4 CPU container took 8.6 to 14.8 ms without a
+	// pattern and 11.3 to 13.0 ms with a term, and every cell that reads more.
+	// The largest cells it keeps took 5.1 to 7.6 ms (JSON, 100 events, 64
+	// callers) and 3.0 to 4.1 ms (JSON, a page of 1,000, one caller).
+	filterBudget = 15_000
 )
 
 // cost is the weighted events one iteration reads over n events: a page of
@@ -409,11 +410,10 @@ func benchFilter(b *testing.B, cell filterCell) {
 var getSizes = []int{100, 10_000}
 
 // getBudget is the most events one iteration of a BenchmarkGetLogEvents cell
-// returns, as filterBudget weighs a page with no pattern. It leaves out pages
-// of 1,000 at 64 callers: at 16 callers they took 4.9 to 5.5 ms in a 4 CPU
-// container. The largest cell it keeps at 100 events, 64 callers, took 2.2 to
-// 3.2 ms.
-const getBudget = filterBudget
+// returns. It leaves out pages of 1,000 at 64 callers: at 16 callers they took
+// 3.8 to 5.5 ms in a 4 CPU container. The cell at 100 events, 64 callers, took
+// 2.2 to 3.2 ms.
+const getBudget = 16_000
 
 // BenchmarkGetLogEvents reads the first page of up to 1,000 events of a stream
 // from its head, as a client that pages does.

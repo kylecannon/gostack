@@ -218,6 +218,34 @@ var serviceTable = map[string]serviceOptions{
 		// describe_log_groups reads no limit (docs/compat.md).
 		"DescribeLogGroupsRequest.limit":  checkMin | checkMax,
 		"DescribeLogStreamsRequest.limit": checkMin | checkMax,
+		// botocore gives every name, prefix, identifier and ARN a min length
+		// of 1, and AWS refuses an empty one before it looks for the group.
+		// moto reads them unchecked; CreateLogGroup and CreateLogStream check
+		// the name they create in the handler (docs/compat.md).
+		"CreateLogStreamRequest.logGroupName":           checkMin,
+		"DeleteLogGroupRequest.logGroupName":            checkMin,
+		"DeleteLogStreamRequest.logGroupName":           checkMin,
+		"DeleteLogStreamRequest.logStreamName":          checkMin,
+		"DeleteRetentionPolicyRequest.logGroupName":     checkMin,
+		"DescribeLogGroupsRequest.logGroupNamePrefix":   checkMin,
+		"DescribeLogStreamsRequest.logGroupName":        checkMin,
+		"DescribeLogStreamsRequest.logGroupIdentifier":  checkMin,
+		"DescribeLogStreamsRequest.logStreamNamePrefix": checkMin,
+		"FilterLogEventsRequest.logGroupName":           checkMin,
+		"FilterLogEventsRequest.logGroupIdentifier":     checkMin,
+		"FilterLogEventsRequest.logStreamNamePrefix":    checkMin,
+		"GetLogEventsRequest.logGroupName":              checkMin,
+		"GetLogEventsRequest.logGroupIdentifier":        checkMin,
+		"GetLogEventsRequest.logStreamName":             checkMin,
+		"ListTagsForResourceRequest.resourceArn":        checkMin,
+		"ListTagsLogGroupRequest.logGroupName":          checkMin,
+		"PutLogEventsRequest.logGroupName":              checkMin,
+		"PutLogEventsRequest.logStreamName":             checkMin,
+		"PutRetentionPolicyRequest.logGroupName":        checkMin,
+		"TagLogGroupRequest.logGroupName":               checkMin,
+		"TagResourceRequest.resourceArn":                checkMin,
+		"UntagLogGroupRequest.logGroupName":             checkMin,
+		"UntagResourceRequest.resourceArn":              checkMin,
 	}}},
 	"s3": {
 		// LocalStack's S3 serializer writes <Error><Code/><Message/><RequestId/>

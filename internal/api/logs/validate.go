@@ -74,7 +74,12 @@ func (*CreateLogGroupInput) Validate() error {
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*CreateLogStreamInput) Validate() error {
+func (v *CreateLogStreamInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
@@ -158,14 +163,24 @@ func (*DeleteLogAnomalyDetectorInput) Validate() error {
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*DeleteLogGroupInput) Validate() error {
+func (v *DeleteLogGroupInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*DeleteLogStreamInput) Validate() error {
+func (v *DeleteLogStreamInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
@@ -193,7 +208,12 @@ func (*DeleteResourcePolicyInput) Validate() error {
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*DeleteRetentionPolicyInput) Validate() error {
+func (v *DeleteRetentionPolicyInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
@@ -556,14 +576,24 @@ func (*ListSourcesForS3TableIntegrationInput) Validate() error {
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*ListTagsForResourceInput) Validate() error {
+func (v *ListTagsForResourceInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*ListTagsLogGroupInput) Validate() error {
+func (v *ListTagsLogGroupInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
@@ -633,7 +663,12 @@ func (*PutIntegrationInput) Validate() error {
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*PutLogEventsInput) Validate() error {
+func (v *PutLogEventsInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
@@ -668,7 +703,12 @@ func (*PutResourcePolicyInput) Validate() error {
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*PutRetentionPolicyInput) Validate() error {
+func (v *PutRetentionPolicyInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
@@ -710,14 +750,24 @@ func (*StopQueryInput) Validate() error {
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*TagLogGroupInput) Validate() error {
+func (v *TagLogGroupInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*TagResourceInput) Validate() error {
+func (v *TagResourceInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
@@ -738,14 +788,24 @@ func (*TestTransformerInput) Validate() error {
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*UntagLogGroupInput) Validate() error {
+func (v *UntagLogGroupInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
 // Validate returns the error for the listed constraints v breaks, or nil.
 // The dispatch never calls it: the handler does, where LocalStack makes the
 // check, after its own earlier checks and any filtering of the input.
-func (*UntagResourceInput) Validate() error {
+func (v *UntagResourceInput) Validate() error {
+	var r constraint.Report
+	v.validate(&r, nil)
+	if r.Failed() {
+		return newValidationError(&r)
+	}
 	return nil
 }
 
@@ -778,7 +838,53 @@ func (*UpdateScheduledQueryInput) Validate() error {
 }
 
 // validate records in r every listed constraint v breaks, at the path at.
+func (v *CreateLogStreamInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *DeleteLogGroupInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *DeleteLogStreamInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+	if v.LogStreamName != nil {
+		if constraint.Length(*v.LogStreamName) < 1 {
+			r.Value(at, "logStreamName", *v.LogStreamName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *DeleteRetentionPolicyInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
 func (v *DescribeLogGroupsInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupNamePrefix != nil {
+		if constraint.Length(*v.LogGroupNamePrefix) < 1 {
+			r.Value(at, "logGroupNamePrefix", *v.LogGroupNamePrefix, "Member must have length greater than or equal to 1")
+		}
+	}
 	if v.Limit != nil {
 		if *v.Limit < 1 {
 			r.Value(at, "limit", constraint.Number(*v.Limit), "Member must have value greater than or equal to 1")
@@ -791,6 +897,21 @@ func (v *DescribeLogGroupsInput) validate(r *constraint.Report, at *constraint.P
 
 // validate records in r every listed constraint v breaks, at the path at.
 func (v *DescribeLogStreamsInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+	if v.LogGroupIdentifier != nil {
+		if constraint.Length(*v.LogGroupIdentifier) < 1 {
+			r.Value(at, "logGroupIdentifier", *v.LogGroupIdentifier, "Member must have length greater than or equal to 1")
+		}
+	}
+	if v.LogStreamNamePrefix != nil {
+		if constraint.Length(*v.LogStreamNamePrefix) < 1 {
+			r.Value(at, "logStreamNamePrefix", *v.LogStreamNamePrefix, "Member must have length greater than or equal to 1")
+		}
+	}
 	if v.Limit != nil {
 		if *v.Limit < 1 {
 			r.Value(at, "limit", constraint.Number(*v.Limit), "Member must have value greater than or equal to 1")
@@ -803,6 +924,21 @@ func (v *DescribeLogStreamsInput) validate(r *constraint.Report, at *constraint.
 
 // validate records in r every listed constraint v breaks, at the path at.
 func (v *FilterLogEventsInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+	if v.LogGroupIdentifier != nil {
+		if constraint.Length(*v.LogGroupIdentifier) < 1 {
+			r.Value(at, "logGroupIdentifier", *v.LogGroupIdentifier, "Member must have length greater than or equal to 1")
+		}
+	}
+	if v.LogStreamNamePrefix != nil {
+		if constraint.Length(*v.LogStreamNamePrefix) < 1 {
+			r.Value(at, "logStreamNamePrefix", *v.LogStreamNamePrefix, "Member must have length greater than or equal to 1")
+		}
+	}
 	if v.Limit != nil {
 		if *v.Limit < 1 {
 			r.Value(at, "limit", constraint.Number(*v.Limit), "Member must have value greater than or equal to 1")
@@ -815,12 +951,104 @@ func (v *FilterLogEventsInput) validate(r *constraint.Report, at *constraint.Pat
 
 // validate records in r every listed constraint v breaks, at the path at.
 func (v *GetLogEventsInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+	if v.LogGroupIdentifier != nil {
+		if constraint.Length(*v.LogGroupIdentifier) < 1 {
+			r.Value(at, "logGroupIdentifier", *v.LogGroupIdentifier, "Member must have length greater than or equal to 1")
+		}
+	}
+	if v.LogStreamName != nil {
+		if constraint.Length(*v.LogStreamName) < 1 {
+			r.Value(at, "logStreamName", *v.LogStreamName, "Member must have length greater than or equal to 1")
+		}
+	}
 	if v.Limit != nil {
 		if *v.Limit < 1 {
 			r.Value(at, "limit", constraint.Number(*v.Limit), "Member must have value greater than or equal to 1")
 		}
 		if *v.Limit > 10000 {
 			r.Value(at, "limit", constraint.Number(*v.Limit), "Member must have value less than or equal to 10000")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *ListTagsForResourceInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.ResourceArn != nil {
+		if constraint.Length(*v.ResourceArn) < 1 {
+			r.Value(at, "resourceArn", *v.ResourceArn, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *ListTagsLogGroupInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *PutLogEventsInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+	if v.LogStreamName != nil {
+		if constraint.Length(*v.LogStreamName) < 1 {
+			r.Value(at, "logStreamName", *v.LogStreamName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *PutRetentionPolicyInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *TagLogGroupInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *TagResourceInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.ResourceArn != nil {
+		if constraint.Length(*v.ResourceArn) < 1 {
+			r.Value(at, "resourceArn", *v.ResourceArn, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *UntagLogGroupInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.LogGroupName != nil {
+		if constraint.Length(*v.LogGroupName) < 1 {
+			r.Value(at, "logGroupName", *v.LogGroupName, "Member must have length greater than or equal to 1")
+		}
+	}
+}
+
+// validate records in r every listed constraint v breaks, at the path at.
+func (v *UntagResourceInput) validate(r *constraint.Report, at *constraint.Path) {
+	if v.ResourceArn != nil {
+		if constraint.Length(*v.ResourceArn) < 1 {
+			r.Value(at, "resourceArn", *v.ResourceArn, "Member must have length greater than or equal to 1")
 		}
 	}
 }

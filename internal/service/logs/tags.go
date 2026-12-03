@@ -2,7 +2,9 @@ package logs
 
 import (
 	"context"
+	"iter"
 	"maps"
+	"slices"
 
 	logsapi "github.com/kylecannon/gostack/internal/api/logs"
 )
@@ -23,6 +25,18 @@ func (s *State) tagGroup(name string, edit func(tags map[string]string)) error {
 	}
 
 	edit(g.tags)
+
+	return nil
+}
+
+// checkTagKeys refuses an empty tag key: botocore bounds a key to 1..128
+// characters.
+func checkTagKeys(member string, keys iter.Seq[string]) error {
+	for key := range keys {
+		if key == "" {
+			return tooShort(member)
+		}
+	}
 
 	return nil
 }
@@ -68,6 +82,16 @@ func (p *Provider) TagLogGroup(
 		return nil, err
 	}
 
+	err = in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkTagKeys("tags", maps.Keys(in.Tags))
+	if err != nil {
+		return nil, err
+	}
+
 	if in.LogGroupName == nil {
 		return nil, missing("logGroupName")
 	}
@@ -85,6 +109,16 @@ func (p *Provider) UntagLogGroup(
 	ctx context.Context, in *logsapi.UntagLogGroupInput,
 ) (*logsapi.UntagLogGroupOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkTagKeys("tags", slices.Values(in.Tags))
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +148,11 @@ func (p *Provider) ListTagsLogGroup(
 		return nil, err
 	}
 
+	err = in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
 	if in.LogGroupName == nil {
 		return nil, missing("logGroupName")
 	}
@@ -130,6 +169,16 @@ func (p *Provider) ListTagsLogGroup(
 func (p *Provider) TagResource(
 	_ context.Context, in *logsapi.TagResourceInput,
 ) (*logsapi.TagResourceOutput, error) {
+	err := in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkTagKeys("tags", maps.Keys(in.Tags))
+	if err != nil {
+		return nil, err
+	}
+
 	state, name, err := p.arnState(in.ResourceArn)
 	if err != nil {
 		return nil, err
@@ -147,6 +196,16 @@ func (p *Provider) TagResource(
 func (p *Provider) UntagResource(
 	_ context.Context, in *logsapi.UntagResourceInput,
 ) (*logsapi.UntagResourceOutput, error) {
+	err := in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkTagKeys("tagKeys", slices.Values(in.TagKeys))
+	if err != nil {
+		return nil, err
+	}
+
 	state, name, err := p.arnState(in.ResourceArn)
 	if err != nil {
 		return nil, err
@@ -168,6 +227,11 @@ func (p *Provider) UntagResource(
 func (p *Provider) ListTagsForResource(
 	_ context.Context, in *logsapi.ListTagsForResourceInput,
 ) (*logsapi.ListTagsForResourceOutput, error) {
+	err := in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
 	state, name, err := p.arnState(in.ResourceArn)
 	if err != nil {
 		return nil, err

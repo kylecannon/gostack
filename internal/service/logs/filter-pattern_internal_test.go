@@ -153,7 +153,8 @@ func Test_compileJSONPatternGuide(t *testing.T) {
 		{`{ $.number[0] = 1e+3 }`, guideEvent, true},
 		{`{ $.number[0] != 1e-3 }`, guideEvent, true},
 		{`{ $.number[0] = 1* }`, guideEvent, true},
-		// A selector that points to an array or an object matches with no op.
+		// A selector that points to an array or an object never matches,
+		// whatever the operator.
 		{`{ $.arrayKey = "value" }`, guideEvent, false},
 		{`{ $.objectList != "x" }`, guideEvent, false},
 		{`{ $.objectList[0] != 1 }`, guideEvent, false},
@@ -179,6 +180,11 @@ func Test_compileJSONPatternGuide(t *testing.T) {
 		{`{ $.v = "16" }`, `{"v":16}`, false},
 		{`{ $.v != 16 }`, `{"v":"16"}`, true},
 		{`{ $.v = 1 }`, `not json`, false},
+		// A value the encoder escaped matches its text.
+		{`{ $.m = "a<b" }`, `{"m":"a\u003cb"}`, true},
+		{`{ $.p = "a/b" }`, `{"p":"a\/b"}`, true},
+		{`{ $.u = "café" }`, `{"u":"caf\u00e9"}`, true},
+		{`{ $.u = "cafe" }`, `{"u":"\u0063afe"}`, true},
 	} {
 		t.Run(tc.pattern+" "+tc.message, func(t *testing.T) {
 			require.Equal(t, tc.want, compilePattern(tc.pattern)(tc.message))

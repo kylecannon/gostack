@@ -49,6 +49,11 @@ func (p *Provider) CreateLogStream(
 		return nil, missing("logGroupName")
 	}
 
+	err = in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
 	err = checkStreamName(in.LogStreamName)
 	if err != nil {
 		return nil, err
@@ -76,6 +81,11 @@ func (p *Provider) DeleteLogStream(
 	ctx context.Context, in *logsapi.DeleteLogStreamInput,
 ) (*logsapi.DeleteLogStreamOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = in.Validate()
 	if err != nil {
 		return nil, err
 	}

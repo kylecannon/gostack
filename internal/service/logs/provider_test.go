@@ -238,9 +238,9 @@ func TestGroupsAndStreams(t *testing.T) {
 		"The specified log group does not exist.")
 	c.fail("DescribeLogGroups", obj{kLogGroupNamePrefix: "/aws", kLogGroupNamePattern: "fn"},
 		errParam, "LogGroup name prefix and LogGroup name pattern are mutually exclusive parameters.")
-	c.fail("DescribeLogStreams", obj{kLogGroupName: groupA, "logGroupIdentifier": groupA},
+	c.fail("DescribeLogStreams", obj{kLogGroupName: groupA, kLogGroupIdentifier: groupA},
 		"ValidationException", "LogGroup name and LogGroup ARN are mutually exclusive parameters.")
-	c.fail("DescribeLogStreams", obj{kLogGroupName: groupA, "orderBy": "LastEventTime", "logStreamNamePrefix": "x"},
+	c.fail("DescribeLogStreams", obj{kLogGroupName: groupA, "orderBy": "LastEventTime", kLogStreamNamePrefix: "x"},
 		errParam, "Cannot order by LastEventTime with a logStreamNamePrefix.")
 	c.fail("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA, kLimit: 10001},
 		errParam, "1 validation error detected: Value '10001' at 'limit' failed to satisfy "+
@@ -282,7 +282,7 @@ func TestGroupsAndStreams(t *testing.T) {
 	out = c.ok("DescribeLogGroups", obj{kLogGroupNamePrefix: groupA})
 	require.NotContains(t, list(t, out, "logGroups")[0], kRetentionInDays)
 
-	out = c.ok("DescribeLogStreams", obj{"logGroupIdentifier": arn + ":*"})
+	out = c.ok("DescribeLogStreams", obj{kLogGroupIdentifier: arn + ":*"})
 	streams := list(t, out, "logStreams")
 	require.Len(t, streams, 1)
 	require.Equal(t, arn+":log-stream:"+streamA, streams[0]["arn"])
@@ -350,7 +350,7 @@ func TestTags(t *testing.T) {
 	c.ok("TagLogGroup", obj{kLogGroupName: groupA, kTags: obj{"c": "3"}})
 	require.Equal(t, obj{"a": "1", "b": "2", "c": "3"}, c.ok("ListTagsForResource", obj{kResourceArn: arn})[kTags])
 
-	c.ok("UntagResource", obj{kResourceArn: arn, "tagKeys": []string{"a", "b"}})
+	c.ok("UntagResource", obj{kResourceArn: arn, kTagKeys: []string{"a", "b"}})
 	c.ok("UntagLogGroup", obj{kLogGroupName: groupA, kTags: []string{"c"}})
 	require.Equal(t, obj{}, c.ok("ListTagsLogGroup", obj{kLogGroupName: groupA})[kTags])
 	require.Equal(t, obj{}, c.ok("ListTagsForResource", obj{kResourceArn: arn})[kTags])
@@ -379,4 +379,75 @@ func TestUnimplementedAnswers501(t *testing.T) {
 
 	status, _ := c.call("PutMetricFilter", obj{kLogGroupName: groupA})
 	require.Equal(t, http.StatusNotImplemented, status)
+}
+
+// TestEmptyMembersAreRefused sends each name, prefix, identifier, ARN and tag
+// key botocore gives a min length of 1 empty, to a group and stream that
+// exist, and expects the length error, never a lookup.
+func TestEmptyMembersAreRefused(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.group(groupA, nameShared)
+
+	arn := "arn:aws:logs:us-east-1:000000000000:log-group:" + groupA
+	group, stream := obj{kLogGroupName: groupA}, obj{kLogGroupName: groupA, kLogStreamName: nameShared}
+
+	with := func(base obj, member string, value any) obj {
+		body := obj{member: value}
+		for k, v := range base {
+			if k != member {
+				body[k] = v
+			}
+		}
+
+		return body
+	}
+
+	for _, tc := range []struct {
+		op, member string
+		body       obj
+	}{
+		{opCreateLogGroup, kTags, obj{kLogGroupName: "/new", kTags: obj{"": "v"}}},
+		{opCreateLogStream, kLogGroupName, with(stream, kLogGroupName, "")},
+		{opDeleteLogGroup, kLogGroupName, with(group, kLogGroupName, "")},
+		{opDeleteLogStream, kLogGroupName, with(stream, kLogGroupName, "")},
+		{opDeleteLogStream, kLogStreamName, with(stream, kLogStreamName, "")},
+		{opDeleteRetentionPolicy, kLogGroupName, with(group, kLogGroupName, "")},
+		{opPutRetentionPolicy, kLogGroupName, obj{kLogGroupName: "", kRetentionInDays: 1}},
+		{opDescribeLogGroups, kLogGroupNamePrefix, obj{kLogGroupNamePrefix: ""}},
+		{opDescribeLogStreams, kLogGroupName, with(group, kLogGroupName, "")},
+		{opDescribeLogStreams, kLogGroupIdentifier, obj{kLogGroupIdentifier: ""}},
+		{opDescribeLogStreams, kLogStreamNamePrefix, with(group, kLogStreamNamePrefix, "")},
+		{opFilterLogEvents, kLogGroupName, with(group, kLogGroupName, "")},
+		{opFilterLogEvents, kLogGroupIdentifier, obj{kLogGroupIdentifier: ""}},
+		{opFilterLogEvents, kLogStreamNamePrefix, with(group, kLogStreamNamePrefix, "")},
+		{opGetLogEvents, kLogGroupName, with(stream, kLogGroupName, "")},
+		{opGetLogEvents, kLogGroupIdentifier, obj{kLogGroupIdentifier: "", kLogStreamName: nameShared}},
+		{opGetLogEvents, kLogStreamName, with(stream, kLogStreamName, "")},
+		{opPutLogEvents, kLogGroupName, with(stream, kLogGroupName, "")},
+		{opPutLogEvents, kLogStreamName, with(stream, kLogStreamName, "")},
+		{opListTagsLogGroup, kLogGroupName, with(group, kLogGroupName, "")},
+		{opTagLogGroup, kLogGroupName, obj{kLogGroupName: "", kTags: obj{"k": "v"}}},
+		{opTagLogGroup, kTags, obj{kLogGroupName: groupA, kTags: obj{"": "v"}}},
+		{opUntagLogGroup, kLogGroupName, obj{kLogGroupName: "", kTags: []string{"k"}}},
+		{opUntagLogGroup, kTags, obj{kLogGroupName: groupA, kTags: []string{""}}},
+		{opListTagsForResource, kResourceArn, obj{kResourceArn: ""}},
+		{opTagResource, kResourceArn, obj{kResourceArn: "", kTags: obj{"k": "v"}}},
+		{opTagResource, kTags, obj{kResourceArn: arn, kTags: obj{"": "v"}}},
+		{opUntagResource, kResourceArn, obj{kResourceArn: "", kTagKeys: []string{"k"}}},
+		{opUntagResource, kTagKeys, obj{kResourceArn: arn, kTagKeys: []string{""}}},
+	} {
+		t.Run(tc.op+" "+tc.member, func(t *testing.T) {
+			c.t = t
+			if tc.op == opPutLogEvents {
+				tc.body[kLogEvents] = []obj{{kTimestamp: now(), kMessage: "m"}}
+			}
+
+			c.fail(tc.op, tc.body, errParam, "1 validation error detected: Value '' at '"+tc.member+
+				"' failed to satisfy constraint: Member must have length greater than or equal to 1")
+		})
+	}
+
+	c.t = t
+	_, out := c.call("ListTagsLogGroup", group)
+	require.Empty(t, out[kTags])
 }
