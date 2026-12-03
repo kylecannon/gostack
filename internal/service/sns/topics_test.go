@@ -435,6 +435,13 @@ func Test_Provider_tags(t *testing.T) {
 		"Tags.member.2.Key", "k1", "Tags.member.2.Value", "v1")
 	assert.Empty(t, c.tags(arn))
 
+	// A call without its required list is AWS's ValidationError; LocalStack
+	// answers it 500.
+	c.fails(http.StatusBadRequest, codeValidationError, "1 validation error detected: Value null at 'tags' "+
+		"failed to satisfy constraint: Member must not be null", "TagResource", "ResourceArn", arn)
+	c.fails(http.StatusBadRequest, codeValidationError, "1 validation error detected: Value null at 'tagKeys' "+
+		"failed to satisfy constraint: Member must not be null", "UntagResource", "ResourceArn", arn)
+
 	c.ok(nil, "TagResource", "ResourceArn", arn, tagKey1, "k1", tagValue1, "v1",
 		"Tags.member.2.Key", "k2", "Tags.member.2.Value", "v2")
 	assert.Equal(t, [][2]string{{"k1", "v1"}, {"k2", "v2"}}, c.tags(arn))

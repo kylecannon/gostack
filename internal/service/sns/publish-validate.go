@@ -3,13 +3,11 @@ package sns
 import (
 	"encoding/json"
 	"maps"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
 	api "github.com/kylecannon/gostack/internal/api/sns"
-	"github.com/kylecannon/gostack/internal/awserr"
 )
 
 const (
@@ -58,13 +56,7 @@ func checkMessageAttribute(name string, attr api.MessageAttributeValue, position
 			at = "publishBatchRequestEntries." + strconv.Itoa(position) + ".member." + at
 		}
 
-		return &awserr.Error{
-			Code: "ValidationError",
-			Message: "1 validation error detected: Value null at '" + at +
-				"' failed to satisfy constraint: Member must not be null",
-			StatusCode: http.StatusBadRequest,
-			Fault:      awserr.FaultSender,
-		}
+		return nullMember(at)
 	}
 
 	dataType := *attr.DataType
