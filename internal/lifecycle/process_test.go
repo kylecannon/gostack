@@ -2,7 +2,6 @@ package lifecycle_test
 
 import (
 	"bytes"
-	"strings"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/lifecycle"
@@ -69,33 +68,10 @@ func Test_Process(t *testing.T) {
 	})
 }
 
-func Test_WriteStartupWarnings(t *testing.T) {
-	tests := []struct {
-		name          string
-		give          map[string]string
-		wantCommunity bool
-		wantWrongPro  bool
-	}{
-		{name: "no token", give: map[string]string{}, wantCommunity: true},
-		{
-			name: "api key without token", give: map[string]string{"LOCALSTACK_API_KEY": "k"},
-			wantCommunity: true, wantWrongPro: true,
-		},
-		{name: "auth token", give: map[string]string{"LOCALSTACK_AUTH_TOKEN": "t"}, wantWrongPro: true},
-		{name: "both", give: map[string]string{"LOCALSTACK_AUTH_TOKEN": "t", "LOCALSTACK_API_KEY": "k"}, wantWrongPro: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var out bytes.Buffer
+func Test_WriteStartupLine(t *testing.T) {
+	var out bytes.Buffer
 
-			lifecycle.WriteStartupWarnings(&out, func(name string) string { return tt.give[name] })
+	lifecycle.WriteStartupLine(&out, "1.2.3")
 
-			require.Equal(t, tt.wantCommunity, strings.Contains(out.String(), "LocalStack Community Docker image"))
-			require.Equal(t, tt.wantWrongPro, strings.Contains(out.String(), "localstack/localstack-pro"))
-			if out.Len() > 0 {
-				require.True(t, strings.HasPrefix(out.String(), "WARNING\n===="))
-				require.True(t, strings.HasSuffix(out.String(), "====\n\n"))
-			}
-		})
-	}
+	require.Equal(t, "gostack 1.2.3\n", out.String())
 }
