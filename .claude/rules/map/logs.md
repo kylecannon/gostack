@@ -2,7 +2,7 @@
 paths:
   - "internal/service/logs/**"
   - "internal/logsink/**"
-verified-at: 7980f638e1cd769fcd42995267da29a2cf4ae6c8
+verified-at: ef52683ccfabdf15df38329354c031b36a8aa38d
 ---
 # CloudWatch Logs
 Log groups, log streams and their events, as far as Lambda and Step Functions write and read them; the client other services write their output through.
@@ -18,5 +18,5 @@ Log groups, log streams and their events, as far as Lambda and Step Functions wr
 - Touches: wire (`internal/api/logs`), state (`snapshot.go`, `{"v":1}` envelope), server (inproc, registration).
 - Watch out:
   - PutLogEvents never creates a group or stream; only the sink does.
-  - Every handler calls `Validate`, whose generated min checks refuse an empty name, prefix, identifier or ARN; `checkTagKeys` refuses an empty tag key. Restore refuses a nameless group or stream.
+  - Every handler calls `Validate`, whose generated min checks refuse an empty name, prefix, identifier or ARN; `refuseEmpty` refuses an empty tag key or list element. Restore refuses a nameless group or stream.
   - Logs' validation errors are `InvalidParameterException` (`codegen` `config.go`), and handlers call `Validate` themselves.

@@ -70,6 +70,11 @@ func (p *Provider) FilterLogEvents(
 		return nil, err
 	}
 
+	err = refuseEmpty("logStreamNames", slices.Values(in.LogStreamNames))
+	if err != nil {
+		return nil, err
+	}
+
 	if len(in.LogStreamNames) > 0 && in.LogStreamNamePrefix != nil {
 		return nil, logsapi.NewInvalidParameterException(
 			"Cannot specify both logStreamNames and logStreamNamePrefix.")

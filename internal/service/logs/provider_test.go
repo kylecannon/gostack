@@ -381,8 +381,8 @@ func TestUnimplementedAnswers501(t *testing.T) {
 	require.Equal(t, http.StatusNotImplemented, status)
 }
 
-// TestEmptyMembersAreRefused sends each name, prefix, identifier, ARN and tag
-// key botocore gives a min length of 1 empty, to a group and stream that
+// TestEmptyMembersAreRefused sends each name, prefix, identifier, ARN, list
+// element and tag key botocore gives a min length of 1 empty, to a group and stream that
 // exist, and expects the length error, never a lookup.
 func TestEmptyMembersAreRefused(t *testing.T) {
 	c := newClient(t, logs.New())
@@ -414,12 +414,14 @@ func TestEmptyMembersAreRefused(t *testing.T) {
 		{opDeleteRetentionPolicy, kLogGroupName, with(group, kLogGroupName, "")},
 		{opPutRetentionPolicy, kLogGroupName, obj{kLogGroupName: "", kRetentionInDays: 1}},
 		{opDescribeLogGroups, kLogGroupNamePrefix, obj{kLogGroupNamePrefix: ""}},
+		{opDescribeLogGroups, "logGroupIdentifiers", obj{"logGroupIdentifiers": []string{groupA, ""}}},
 		{opDescribeLogStreams, kLogGroupName, with(group, kLogGroupName, "")},
 		{opDescribeLogStreams, kLogGroupIdentifier, obj{kLogGroupIdentifier: ""}},
 		{opDescribeLogStreams, kLogStreamNamePrefix, with(group, kLogStreamNamePrefix, "")},
 		{opFilterLogEvents, kLogGroupName, with(group, kLogGroupName, "")},
 		{opFilterLogEvents, kLogGroupIdentifier, obj{kLogGroupIdentifier: ""}},
 		{opFilterLogEvents, kLogStreamNamePrefix, with(group, kLogStreamNamePrefix, "")},
+		{opFilterLogEvents, kLogStreamNames, with(group, kLogStreamNames, []string{nameShared, ""})},
 		{opGetLogEvents, kLogGroupName, with(stream, kLogGroupName, "")},
 		{opGetLogEvents, kLogGroupIdentifier, obj{kLogGroupIdentifier: "", kLogStreamName: nameShared}},
 		{opGetLogEvents, kLogStreamName, with(stream, kLogStreamName, "")},

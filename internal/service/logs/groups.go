@@ -69,7 +69,7 @@ func (p *Provider) CreateLogGroup(
 		return nil, err
 	}
 
-	err = checkTagKeys("tags", maps.Keys(in.Tags))
+	err = refuseEmpty("tags", maps.Keys(in.Tags))
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +193,11 @@ func (p *Provider) DescribeLogGroups(
 	}
 
 	err = in.Validate()
+	if err != nil {
+		return nil, err
+	}
+
+	err = refuseEmpty("logGroupIdentifiers", slices.Values(in.LogGroupIdentifiers))
 	if err != nil {
 		return nil, err
 	}

@@ -221,7 +221,8 @@ var serviceTable = map[string]serviceOptions{
 		// botocore gives every name, prefix, identifier and ARN a min length
 		// of 1, and AWS refuses an empty one before it looks for the group.
 		// moto reads them unchecked; CreateLogGroup and CreateLogStream check
-		// the name they create in the handler (docs/compat.md).
+		// the name they create in the handler, and refuseEmpty checks tag keys
+		// and list elements, which these checks do not reach (docs/compat.md).
 		"CreateLogStreamRequest.logGroupName":           checkMin,
 		"DeleteLogGroupRequest.logGroupName":            checkMin,
 		"DeleteLogStreamRequest.logGroupName":           checkMin,

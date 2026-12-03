@@ -2,7 +2,6 @@ package logs
 
 import (
 	"context"
-	"iter"
 	"maps"
 	"slices"
 
@@ -25,18 +24,6 @@ func (s *State) tagGroup(name string, edit func(tags map[string]string)) error {
 	}
 
 	edit(g.tags)
-
-	return nil
-}
-
-// checkTagKeys refuses an empty tag key: botocore bounds a key to 1..128
-// characters.
-func checkTagKeys(member string, keys iter.Seq[string]) error {
-	for key := range keys {
-		if key == "" {
-			return tooShort(member)
-		}
-	}
 
 	return nil
 }
@@ -87,7 +74,7 @@ func (p *Provider) TagLogGroup(
 		return nil, err
 	}
 
-	err = checkTagKeys("tags", maps.Keys(in.Tags))
+	err = refuseEmpty("tags", maps.Keys(in.Tags))
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +105,7 @@ func (p *Provider) UntagLogGroup(
 		return nil, err
 	}
 
-	err = checkTagKeys("tags", slices.Values(in.Tags))
+	err = refuseEmpty("tags", slices.Values(in.Tags))
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +161,7 @@ func (p *Provider) TagResource(
 		return nil, err
 	}
 
-	err = checkTagKeys("tags", maps.Keys(in.Tags))
+	err = refuseEmpty("tags", maps.Keys(in.Tags))
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +188,7 @@ func (p *Provider) UntagResource(
 		return nil, err
 	}
 
-	err = checkTagKeys("tagKeys", slices.Values(in.TagKeys))
+	err = refuseEmpty("tagKeys", slices.Values(in.TagKeys))
 	if err != nil {
 		return nil, err
 	}
