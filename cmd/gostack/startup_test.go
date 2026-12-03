@@ -1,6 +1,8 @@
 package main_test
 
 import (
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,8 +24,10 @@ func Test_gostack_startup_line(t *testing.T) {
 		{name: "auth token", env: []string{"LOCALSTACK_AUTH_TOKEN=token"}},
 		{name: "api key", env: []string{"LOCALSTACK_API_KEY=key"}},
 		// The supervisor runs its child with SUPERVISOR_PID set. The child
-		// stays quiet so the line appears once per container.
-		{name: "supervised child", env: []string{"SUPERVISOR_PID=1"}, quiet: true},
+		// stays quiet so the line appears once per container. The PID names
+		// this test process, never PID 1, so a stray restart request cannot
+		// signal a container's init.
+		{name: "supervised child", env: []string{"SUPERVISOR_PID=" + strconv.Itoa(os.Getpid())}, quiet: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
