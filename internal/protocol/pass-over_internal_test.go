@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -126,34 +127,77 @@ func Test_DecodeHold_AFittingDecodingPassesAShortOne(t *testing.T) {
 // its wait is what bounds how long it is passed over. A new body that arrives
 // behind it, with a longer wait, is not let in while it waits, and is admitted
 // once it is answered. Every request gives back all it held.
+//
+// It runs in a synctest bubble: the clock moves only when every goroutine
+// waits, so setup takes no time and each answer is asserted at its exact
+// instant, however loaded the machine.
 func Test_DecodeHold_APassedOverDecodingIsAnsweredAtItsWait(t *testing.T) {
+	synctest.Test(t, passedOverDecodingIsAnsweredAtItsWait)
+}
+
+// answered is a request's answer and the instant it came.
+type answered struct {
+	err error
+	at  time.Time
+}
+
+// answerLater runs ask in the background and returns where its answer comes,
+// with the instant ask returned.
+func answerLater(ask func() error) <-chan answered {
+	done := make(chan answered, 1)
+
+	go func() {
+		err := ask()
+		done <- answered{err: err, at: time.Now()}
+	}()
+
+	return done
+}
+
+func passedOverDecodingIsAnsweredAtItsWait(t *testing.T) {
 	const wait = 500 * time.Millisecond
 
 	SetMaxBody(DefaultMaxBody)
-	// The new body's wait, set before any request queues: A's wait is its
-	// request's context, which ends a wait as the body wait does.
+	// The new body's wait. A's wait is its request's context, which the test
+	// ends at wait, long before this one.
 	withBound(t, DefaultInFlight, 4*wait)
 
-	start := time.Now()
-	aCtx, cancel := context.WithTimeout(t.Context(), wait)
+	aCtx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
 	a, b := statedChargeIn(aCtx, t, 16*passMiB), statedCharge(t, 4*passMiB)
-	aDone := decodeLater(t, a, FreeDecode+46*passMiB, 1)
+	aDone := answerLater(func() error {
+		_, err := a.HoldDecode(FreeDecode + 46*passMiB)
+		a.Release()
+
+		return err
+	})
+	synctest.Wait()
+	require.Equal(t, 1, poolState(func(p *bodyPool) int { return len(p.growing) }), "A's decoding waits")
 
 	_, err := b.HoldDecode(FreeDecode + 16*passMiB)
 	require.NoError(t, err, "B's decoding is granted past A's")
 
-	newDone := readLater(t, passMiB)
+	m, ctx := meteredBody(t, passMiB, passMiB)
+	newDone := answerLater(func() error {
+		_, err := ReadBody(m, passMiB)
+		ChargeOf(ctx).Release()
 
-	require.ErrorIs(t, <-aDone, ErrBusy, "A's decoding is answered at its wait")
+		return err
+	})
+	synctest.Wait()
+	require.Equal(t, 1, poolState(func(p *bodyPool) int { return len(p.starting) }), "the new body waits")
 
-	answered := time.Since(start)
-	assert.GreaterOrEqual(t, answered, wait, "not before its wait")
-	assert.Less(t, answered, 2*wait, "nor long after it")
+	start := time.Now()
+	time.AfterFunc(wait, cancel)
 
-	require.NoError(t, <-newDone, "the new body is admitted once A is answered")
-	assert.Less(t, time.Since(start), 3*wait, "then, not at its own wait")
+	aGot := <-aDone
+	require.ErrorIs(t, aGot.err, ErrBusy, "A's decoding is answered at its wait")
+	assert.Equal(t, start.Add(wait), aGot.at, "at its own wait, not before it and not at the body wait")
+
+	newGot := <-newDone
+	require.NoError(t, newGot.err, "the new body is admitted once A is answered")
+	assert.Equal(t, aGot.at, newGot.at, "as A is answered, not at its own wait")
 
 	b.Release()
 

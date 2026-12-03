@@ -1,9 +1,11 @@
 name: fuzz
 
 # Every Fuzz* function in the repo, run by `make fuzz` for 60 seconds each
-# (docs/standards.md, "Gates"). A manual run can pick another FUZZTIME. When a
-# target crashes, go test writes the failing input to testdata/fuzz/<Target>/
-# beside the package, and the job uploads every such new file with the log.
+# (docs/standards.md, "Gates"). The targets are split over four jobs so that
+# each finishes inside its time limit. A manual run can pick another FUZZTIME.
+# When a target crashes, go test writes the failing input to
+# testdata/fuzz/<Target>/ beside the package, and the job uploads every such new
+# file with the log, also when the job is cancelled or runs out of time.
 # Commit the file next to the fix: it replays as a seed from then on.
 
 on:
@@ -12,8 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "How long each target runs, as go test -fuzztime takes it."
-        type: string
+        description: "How long each target runs. A shard has about 18 targets and 60 minutes, so 2m is the longest."
+        type: choice
+        options: [10s, 30s, 60s, 120s]
         default: 60s
 
 permissions:
@@ -29,6 +32,10 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       FUZZTIME: ${{ inputs.fuzztime || '60s' }}
     steps:
@@ -38,19 +45,20 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Fuzz every target
+        id: fuzz
         shell: bash
-        run: make fuzz FUZZTIME="$FUZZTIME" 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
+        run: make fuzz FUZZ_SHARDS=4 FUZZ_SHARD=${{ matrix.shard }} 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
       - name: Collect the failing inputs
-        if: failure()
+        if: ${{ always() && steps.fuzz.outcome != 'success' }}
         run: |
           mkdir -p "$RUNNER_TEMP/fuzz-crashes"
           git ls-files --others --exclude-standard -- '*/testdata/fuzz/*' |
             xargs -r -I{} cp --parents {} "$RUNNER_TEMP/fuzz-crashes"
           find "$RUNNER_TEMP/fuzz-crashes" -type f
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
+        if: ${{ always() && steps.fuzz.outcome != 'success' }}
         with:
-          name: fuzz-crashes
+          name: fuzz-crashes-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/fuzz-crashes
             ${{ runner.temp }}/fuzz.log
