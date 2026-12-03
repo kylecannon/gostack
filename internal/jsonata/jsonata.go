@@ -1,0 +1,176 @@
+// Package jsonata is a JSONata 2.x evaluator, ported from jsonata-js 2.3.0
+// and checked against that release's test suite.
+//
+// Values follow the JSON model: nil is undefined, Null is JSON null, and
+// numbers are float64. Objects and arrays are *Object and *Array, built by
+// DecodeJSON or FromGo; ToGo turns a result back into plain Go values.
+//
+// Four error codes are gostack's own, for what jsonata-js leaves to the
+// JavaScript engine or never bounds: D1015 (a transform that would make an
+// object contain itself), D2015 and D2017 (MaxLength, which also counts each
+// tuple of a path's tuple stream as 16 values), and D3143 (a picture longer
+// than 4096 characters, or asking for more digits or grouping separators
+// than that, given to $formatInteger, $formatNumber or $fromMillis).
+package jsonata
+
+import (
+	"context"
+	"fmt"
+	"runtime/debug"
+	"time"
+)
+
+// DefaultMaxDepth bounds the evaluator's recursion when Options leaves
+// MaxDepth unset. jsonata-js relies on the JavaScript stack for this.
+const DefaultMaxDepth = 10000
+
+// Options are the guardrails of an evaluation, jsonata-js's timeout and
+// stack options.
+type Options struct {
+	// Timeout fails the evaluation with D1012 once it has run this long.
+	Timeout time.Duration
+	// MaxDepth fails the evaluation with D1011 once expressions nest this
+	// deep. Zero means DefaultMaxDepth.
+	MaxDepth int
+	// MaxLength bounds the size of what an evaluation builds: a string
+	// longer than four bytes per allowed character (4×MaxLength bytes, the
+	// most MaxLength characters can take in UTF-8) fails D2017, and an array
+	// with more items, or a result that would hold more values once written
+	// out, fails D2015. Zero means DefaultMaxLength.
+	MaxLength int
+}
+
+// DefaultMaxLength is MaxLength when Options leaves it unset: 16Mi
+// characters of string, or 16Mi array items. jsonata-js has no such bound below the
+// JavaScript engine's own string limit.
+const DefaultMaxLength = 1 << 24
+
+// Expression is a compiled JSONata expression. It is safe for concurrent
+// evaluation once Assign and RegisterFunction calls are done.
+type Expression struct {
+	ast      *node
+	options  Options
+	bindings map[string]any
+}
+
+var builtins = newBuiltins()
+
+// Compile parses a JSONata expression. A syntax error is an *Error.
+func Compile(expr string, options Options) (*Expression, error) {
+	ast, err := parse(expr)
+	if err != nil {
+		e := asError(err)
+		if e != nil {
+			e.populate()
+		}
+		return nil, err
+	}
+	return &Expression{ast: ast, options: options, bindings: map[string]any{}}, nil
+}
+
+// Assign binds a variable for every later evaluation.
+func (e *Expression) Assign(name string, value any) {
+	e.bindings[name] = value
+}
+
+// RegisterFunction binds a Go function as $name. The signature uses
+// JSONata's signature syntax, such as "<s-n?:s>", and may be empty.
+func (e *Expression) RegisterFunction(name, sig string, fn func(args []any) (any, error)) error {
+	var parsed *signature
+	arity := 0
+	if sig != "" {
+		s, err := parseSignature(sig)
+		if err != nil {
+			err.populate()
+			return err
+		}
+		parsed = s
+		arity = len(s.params)
+	}
+	e.bindings[name] = &native{
+		name:   name,
+		arity:  arity,
+		params: []string{"...args"},
+		sig:    parsed,
+		fn:     func(_ *callCtx, args []any) (any, error) { return fn(args) },
+	}
+	return nil
+}
+
+// Evaluate runs the expression against input, with bindings as extra
+// variables. Input and bindings must already be in the package's value
+// model (DecodeJSON or FromGo); Evaluate never writes to them. A JSONata
+// error is an *Error with its message filled in. A Go panic inside the
+// evaluator, such as one from a registered function, comes back as an error
+// that is not an *Error.
+func (e *Expression) Evaluate(ctx context.Context, input any, bindings map[string]any) (any, error) {
+	result, err := e.run(ctx, input, bindings)
+	if err != nil {
+		je := asError(err)
+		if je != nil {
+			je.populate()
+		}
+		return nil, err
+	}
+	return result, nil
+}
+
+// internalError is a Go panic that Evaluate recovered. Stack is where it
+// happened, kept for a debugger rather than the message.
+type internalError struct {
+	value any
+	stack []byte
+}
+
+func (e *internalError) Error() string {
+	return fmt.Sprintf("jsonata: internal error: %v", e.value)
+}
+
+func (e *Expression) run(ctx context.Context, input any, bindings map[string]any) (result any, err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if a, ok := r.(abort); ok {
+			result, err = nil, a.err
+			return
+		}
+		result, err = nil, &internalError{value: r, stack: debug.Stack()}
+	}()
+	maxDepth := e.options.MaxDepth
+	if maxDepth <= 0 {
+		maxDepth = DefaultMaxDepth
+	}
+	maxLength := e.options.MaxLength
+	if maxLength <= 0 {
+		maxLength = DefaultMaxLength
+	}
+	now := time.Now()
+	state := &evalState{
+		ctx: ctx, maxDepth: maxDepth, maxLength: maxLength,
+		start: now, timeout: e.options.Timeout, timestamp: now,
+	}
+	root := &frame{state: state, global: builtins}
+	env := newFrame(root)
+	for k, v := range e.bindings {
+		env.bind(k, v)
+	}
+	exec := newFrame(env)
+	for k, v := range bindings {
+		exec.bind(k, v)
+	}
+	exec.bind("$", input)
+	if a, ok := input.(*Array); ok && !a.sequence {
+		input = &Array{Items: []any{a}, sequence: true, outerWrapper: true}
+	}
+	result, err = evaluate(e.ast, input, exec)
+	if err != nil {
+		return nil, err
+	}
+	err = settle(result, state)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
