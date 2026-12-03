@@ -222,6 +222,58 @@ func Test_Do_ServesEveryProtocolThroughTheGateway(t *testing.T) {
 	}
 }
 
+// Test_Response_NotEnabled: the gateway's real answer for a service it does not
+// serve is recognised in every protocol a caller can meet it in, and no other
+// answer is.
+func Test_Response_NotEnabled(t *testing.T) {
+	s := newStack(t)
+
+	tests := []struct {
+		name string
+		call inproc.Call
+		want bool
+	}{
+		{
+			name: "json, kms", want: true,
+			call: inproc.Call{
+				Account: account, Region: region, Service: "kms", Target: "TrentService.ListKeys", Body: []byte("{}"),
+			},
+		},
+		{
+			name: "query, sns", want: true,
+			call: inproc.Call{
+				Account: account, Region: region, Service: "sns", ContentType: "application/x-www-form-urlencoded",
+				Body: []byte("Action=ListTopics&Version=2010-03-31"),
+			},
+		},
+		{
+			name: "rest-json, lambda", want: true,
+			call: inproc.Call{
+				Account: account, Region: region, Service: "lambda", Method: http.MethodGet, Path: "/2015-03-31/functions",
+			},
+		},
+		{
+			name: "a service neither knows", want: true,
+			call: inproc.Call{
+				Account: account, Region: region, Service: "bedrock", Method: http.MethodGet, Path: "/foundation-models",
+			},
+		},
+		{
+			name: "an operation S3 does not implement", want: false,
+			call: s3Call(http.MethodGet, "/bucket/key", url.Values{"torrent": {""}}),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := s.client.Do(t.Context(), tt.call)
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusNotImplemented, resp.Status, string(resp.Body))
+			assert.Equal(t, tt.want, resp.NotEnabled(), string(resp.Body))
+		})
+	}
+}
+
 func Test_Do_ACallerContentTypeHeaderIsKept(t *testing.T) {
 	var got string
 

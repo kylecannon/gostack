@@ -40,11 +40,11 @@ const (
 )
 
 // errStatusUsage is returned by [parseStatus] for a command line it cannot use.
-var errStatusUsage = errors.New("usage: status [services] [--format=json|plain]")
+var errStatusUsage = errors.New("usage: status [services] [--format=json|plain|table]")
 
 // parseStatus reads the arguments after the program name. It reports whether
-// they are a status command at all, so that any other command line takes the
-// normal startup path, and returns the output format when they are.
+// they are a status command at all, so that the caller handles any other
+// command line, and returns the output format when they are.
 //
 // Both names the image installs, gostack and localstack, take the same command
 // line: "status services [--format=...]", and "status" alone, which means the

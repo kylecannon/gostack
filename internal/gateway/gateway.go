@@ -58,6 +58,10 @@ type Gateway struct {
 	// that succeeded without naming its operation, so it logs only the first.
 	unnamed []atomic.Bool
 
+	// unimplemented logs the first call to each service gostack does not
+	// implement (refuseUnclaimed).
+	unimplemented unimplementedLog
+
 	phase   atomic.Int32
 	handler http.Handler
 

@@ -108,22 +108,44 @@ func Test_gostack_unsignedQueryWithoutVersion(t *testing.T) {
 }
 
 // Test_gostack_serviceNotEnabled: a signed call to a service gostack does not
-// run is answered the way LocalStack answers one for a service that is not in
-// SERVICES.
+// run is answered with LocalStack's 501 for a service that is not enabled,
+// saying gostack does not implement it, and the first call to each such
+// service is logged once. A call signed for a service LocalStack's known list
+// lacks too, such as bedrock, gets the same answer, not S3's.
 func Test_gostack_serviceNotEnabled(t *testing.T) {
 	g := startGostack(t)
 
-	got := g.request(t, http.MethodPost, "/", "{}", map[string]string{
-		"Authorization": "AWS4-HMAC-SHA256 Credential=test/20240101/us-east-1/cloudcontrolapi/aws4_request, " +
-			"SignedHeaders=host, Signature=abc",
-		"X-Amz-Target":    "CloudApiService.ListResources",
-		headerContentType: "application/x-amz-json-1.0",
-	})
+	signedFor := func(signing string) string {
+		return "AWS4-HMAC-SHA256 Credential=test/20240101/us-east-1/" + signing + "/aws4_request, " +
+			"SignedHeaders=host, Signature=abc"
+	}
 
-	require.NoError(t, got.err)
-	assert.Equal(t, http.StatusNotImplemented, got.status, got.body)
-	assert.JSONEq(t, `{"__type":"InternalFailure","message":"Service 'cloudcontrol' is not enabled. `+
-		`Please check your 'SERVICES' configuration variable."}`, got.body)
+	for range 2 {
+		got := g.request(t, http.MethodPost, "/", "{}", map[string]string{
+			authHeader:        signedFor("cloudcontrolapi"),
+			"X-Amz-Target":    "CloudApiService.ListResources",
+			headerContentType: "application/x-amz-json-1.0",
+		})
+
+		require.NoError(t, got.err)
+		assert.Equal(t, http.StatusNotImplemented, got.status, got.body)
+		assert.JSONEq(t,
+			`{"__type":"InternalFailure","message":"Service 'cloudcontrol' is not enabled: gostack does not implement it"}`,
+			got.body)
+
+		got = g.request(t, http.MethodGet, "/foundation-models", "", map[string]string{authHeader: signedFor("bedrock")})
+
+		require.NoError(t, got.err)
+		assert.Equal(t, http.StatusNotImplemented, got.status, got.body)
+		assert.JSONEq(t,
+			`{"__type":"InternalFailure","message":"Service 'bedrock' is not enabled: gostack does not implement it"}`,
+			got.body)
+	}
+
+	for _, name := range []string{"cloudcontrol", "bedrock"} {
+		assert.Equal(t, 1, strings.Count(g.stderr.String(), "WARN gostack does not implement this service; "+
+			"its calls answer 501 service="+name+"\n"), "one log line for %s:\n%s", name, g.stderr.String())
+	}
 }
 
 // Test_gostack_sigtermEndsLongPolls is LocalStack's on_before_stop

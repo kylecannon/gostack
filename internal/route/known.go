@@ -3,6 +3,7 @@ package route
 import (
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/kylecannon/gostack/internal/service"
@@ -19,6 +20,10 @@ import (
 // as service_router.py:496-497 does last: a call signed for apigateway, which
 // apigatewayv2 shares, is apigateway's.
 //
+// A signing name that no registered or known service has, such as bedrock, is
+// named as the service when the other indicators settle on none; its protocol is
+// read from the request (unknownProtocol).
+//
 // Match.Index is meaningless for an unregistered service; Match.Service and
 // Match.Protocol are the answer. The result is false when no single unregistered
 // service claims the request, which includes a service that is registered.
@@ -27,8 +32,14 @@ func (t *Table) Unregistered(r *http.Request) (Match, bool) {
 	// signing name two services share is still told apart by its target.
 	match, err := t.known.Detect(r, nil)
 	if err != nil {
-		i := t.known.index(signingName(r))
+		signing := signingName(r)
+
+		i := t.known.index(signing)
 		if i < 0 {
+			if t.signedForUnknown(r) {
+				return Match{Service: signing, Protocol: unknownProtocol(r)}, true
+			}
+
 			return Match{}, false
 		}
 
@@ -43,6 +54,58 @@ func (t *Table) Unregistered(r *http.Request) (Match, bool) {
 	}
 
 	return match, true
+}
+
+// maxSigningName bounds a signing name signedForUnknown takes as a service's.
+// The longest botocore signing name is under 40 characters.
+const maxSigningName = 64
+
+// s3SigningNames are the signing names besides "s3" that S3's own data calls
+// carry: directory buckets (s3express) and Object Lambda access points. They
+// keep S3's Fallback, as LocalStack's legacy_s3_rules take them.
+var s3SigningNames = []string{"s3express", "s3-object-lambda"}
+
+// signedForUnknown reports whether r's Authorization header carries a signing
+// name that looks like a service's and that no registered or known service has.
+// A name with a character no service name has, or one of s3SigningNames, is not
+// one: such a call is detected as before, its Fallback included.
+func (t *Table) signedForUnknown(r *http.Request) bool {
+	signing := signingName(r)
+	if !serviceName(signing) || slices.Contains(s3SigningNames, signing) || len(t.bySigning[signing]) > 0 {
+		return false
+	}
+
+	return t.known == nil || len(t.known.bySigning[signing]) == 0
+}
+
+// serviceName reports whether s has the form of a signing name: 1 to
+// maxSigningName lowercase letters, digits and hyphens.
+func serviceName(s string) bool {
+	if s == "" || len(s) > maxSigningName {
+		return false
+	}
+
+	for _, c := range []byte(s) {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+
+	return true
+}
+
+// unknownProtocol is the protocol of a call to a service gostack has no spec
+// for: json with an X-Amz-Target, query with a form body, and rest-json, the
+// protocol of most services botocore added since, otherwise.
+func unknownProtocol(r *http.Request) protocol.Kind {
+	switch {
+	case r.Header.Get("X-Amz-Target") != "":
+		return protocol.KindJSON
+	case strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/x-www-form-urlencoded"):
+		return protocol.KindQuery
+	default:
+		return protocol.KindRestJSON
+	}
 }
 
 var (

@@ -307,6 +307,49 @@ func Test_gostack_restartWithoutSupervisor(t *testing.T) {
 	require.NoError(t, <-g.exited)
 }
 
+// Test_gostack_unknownCommand: a command line gostack does not know, such as
+// LocalStack's "localstack wait" run with docker exec, exits 2 with a usage line
+// and starts nothing. Before, it started a second gostack.
+func Test_gostack_unknownCommand(t *testing.T) {
+	g := startGostack(t)
+
+	listen := strings.TrimPrefix(g.base, "http://")
+
+	tests := []struct {
+		name       string
+		giveBinary string
+		giveArgs   []string
+		wantStderr string
+	}{
+		{
+			name: "localstack wait", giveBinary: localstackLink(t), giveArgs: []string{"wait", "-t", "5"},
+			wantStderr: "localstack: unknown command \"wait -t 5\"\nusage: localstack [--version] | " +
+				"localstack status [services] [--format=json|plain|table]\n",
+		},
+		{
+			name: "localstack config show", giveBinary: localstackLink(t), giveArgs: []string{"config", "show"},
+			wantStderr: "localstack: unknown command \"config show\"\n",
+		},
+		{
+			name: "gostack version", giveBinary: binary, giveArgs: []string{"version"},
+			wantStderr: "gostack: unknown command \"version\"\nusage: gostack [--version] | ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, stderr, code := statusBinary(t, tt.giveBinary, listen, tt.giveArgs...)
+
+			assert.Equal(t, 2, code)
+			assert.Empty(t, stdout)
+			assert.True(t, strings.HasPrefix(stderr, tt.wantStderr), stderr)
+		})
+	}
+
+	status, _ := g.do(t, http.MethodGet, "/_gostack/health", "")
+	assert.Equal(t, http.StatusOK, status, "the running gostack still answers")
+}
+
 func Test_gostack_version(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), binary, "-version").Output()
 	require.NoError(t, err)

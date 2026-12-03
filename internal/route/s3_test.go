@@ -353,6 +353,103 @@ func Test_Table_Detect_unregisteredSigningName(t *testing.T) {
 	})
 }
 
+// Test_Table_Detect_unknownSigningName: a call signed for a service that
+// neither gostack nor LocalStack's known services have is that service's, not
+// S3's: the Fallback is not asked and Unregistered names the signing name, with
+// the protocol the request shows. Without the check, s3's Fallback took a GET
+// signed for bedrock and S3 answered NoSuchBucket.
+func Test_Table_Detect_unknownSigningName(t *testing.T) {
+	tests := []struct {
+		name         string
+		giveMethod   string
+		giveTarget   string
+		giveSigning  string
+		giveHeaders  map[string]string
+		wantProtocol protocol.Kind
+	}{
+		{
+			name: "bedrock", giveMethod: http.MethodGet, giveTarget: "/foundation-models",
+			giveSigning: "bedrock", wantProtocol: protocol.KindRestJSON,
+		},
+		{
+			name: "eks", giveMethod: http.MethodGet, giveTarget: "/clusters",
+			giveSigning: "eks", wantProtocol: protocol.KindRestJSON,
+		},
+		{
+			name: "a json service", giveMethod: http.MethodPost, giveTarget: "/", giveSigning: "codebuild",
+			giveHeaders:  map[string]string{headerTarget: "CodeBuild_20161006.ListProjects"},
+			wantProtocol: protocol.KindJSON,
+		},
+		{
+			name: "a query service", giveMethod: http.MethodPost, giveTarget: "/", giveSigning: "elasticache",
+			giveHeaders:  map[string]string{headerType: "application/x-www-form-urlencoded; charset=utf-8"},
+			wantProtocol: protocol.KindQuery,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var asked int
+
+			s3 := s3Registration()
+			s3.Fallback = func(*http.Request) bool { asked++; return true }
+
+			table, err := route.NewTable([]service.Registration{{Metadata: sqs}, {Metadata: sts}, s3})
+			require.NoError(t, err)
+
+			r := s3Request(t, tt.giveMethod, localHost, tt.giveTarget, scope(tt.giveSigning))
+			for name, value := range tt.giveHeaders {
+				r.Header.Set(name, value)
+			}
+
+			_, err = table.Detect(r, formOf(""))
+			require.ErrorIs(t, err, route.ErrNoService)
+			assert.Zero(t, asked, "the Fallback is not asked")
+
+			got, found := table.Unregistered(r)
+			require.True(t, found)
+			assert.Equal(t, tt.giveSigning, got.Service)
+			assert.Equal(t, tt.wantProtocol, got.Protocol)
+		})
+	}
+
+	fallbackTests := []struct {
+		name          string
+		authorization string
+	}{
+		{name: "s3express, S3's directory buckets", authorization: scope("s3express")},
+		{name: "s3-object-lambda, S3's Object Lambda access points", authorization: scope("s3-object-lambda")},
+		{name: "a signing name no service could have", authorization: scope("Bedrock!")},
+		{name: "a signing name longer than any service's", authorization: scope(strings.Repeat("a", 65))},
+		{name: "unsigned", authorization: ""},
+		{name: "SigV2", authorization: "AWS test:abc"},
+	}
+
+	for _, tt := range fallbackTests {
+		t.Run("still S3's: "+tt.name, func(t *testing.T) {
+			table, err := route.NewTable([]service.Registration{{Metadata: sqs}, {Metadata: sts}, s3Registration()})
+			require.NoError(t, err)
+
+			got, err := table.Detect(s3Request(t, http.MethodGet, localHost, pathObject, tt.authorization), formOf(""))
+			require.NoError(t, err)
+			assert.Equal(t, nameS3, got.Service)
+		})
+	}
+
+	t.Run("a target of a registered service still finds it", func(t *testing.T) {
+		table, err := route.NewTable([]service.Registration{{Metadata: sqs}, {Metadata: sts}, s3Registration()})
+		require.NoError(t, err)
+
+		r := s3Request(t, http.MethodPost, localHost, "/", scope("bedrock"))
+		r.Header.Set(headerTarget, targetSendMessage)
+		r.Header.Set(headerType, "application/x-amz-json-1.0")
+
+		got, err := table.Detect(r, formOf(""))
+		require.NoError(t, err)
+		assert.Equal(t, nameSQS, got.Service)
+	})
+}
+
 // Test_Table_Detect_owner covers aws/handlers/service.py:38: the service a
 // Preprocess marked with service.Own comes ahead of every other step.
 func Test_Table_Detect_owner(t *testing.T) {
