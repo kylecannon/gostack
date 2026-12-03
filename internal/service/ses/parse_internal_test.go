@@ -253,7 +253,7 @@ func Test_addressDepthIsBounded(t *testing.T) {
 		})
 	}
 
-	inside := strings.Repeat("(", maxAddrDepth-1) + "c" + strings.Repeat(")", maxAddrDepth-1)
+	inside := strings.Repeat("(", maxAddrDepth) + "c" + strings.Repeat(")", maxAddrDepth)
 	assert.Equal(t, []string{"c <a@b.c>"}, rawRecipients("To: a@b.c "+inside))
 
 	over := strings.Repeat("(", maxAddrDepth+1) + "c" + strings.Repeat(")", maxAddrDepth+1)

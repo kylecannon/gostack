@@ -18,10 +18,12 @@ const (
 	addrAtomEnds = addrSpecials + addrFWS
 	// addrPhraseEnds is addrAtomEnds without '.', which a display name may hold.
 	addrPhraseEnds = "()<>@,:;\"[]" + addrFWS
-	// maxAddrDepth bounds how deep groups and nested comments go. Python
-	// recurses for both and raises RecursionError near its limit of 1,000
-	// frames; Go would grow the stack until the process dies, so past this
-	// depth the parse fails and finds no address.
+	// maxAddrDepth bounds how deep the parse recurses: each open group and
+	// each delimited part (a comment, a quoted string, a domain literal)
+	// counts one level, on one counter. Python recurses for groups and nested
+	// comments and raises RecursionError near its limit of 1,000 frames; Go
+	// would grow the stack until the process dies, so past this depth the
+	// parse fails and finds no address.
 	maxAddrDepth = 1000
 )
 
@@ -35,8 +37,8 @@ type addrList struct {
 	f        string
 	pos      int
 	comments []string
-	// depth counts the groups and comments open now; tooDeep is set once it
-	// passes maxAddrDepth, and ends the parse.
+	// depth counts the groups and delimited parts open now; tooDeep is set
+	// once a level past maxAddrDepth is asked for, and ends the parse.
 	depth   int
 	tooDeep bool
 }

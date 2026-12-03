@@ -386,9 +386,10 @@ var mailboxSizes = []int{10, 1_000}
 
 // BenchmarkMailboxList is a GET of /_aws/ses, the whole mailbox, holding
 // messages=N SendEmail messages of 256 B. It changes nothing, so it has no
-// persistence row. Concurrency 64 is left out, and so is 1,000 messages at
-// concurrency 16: that cell's slowest run in the 4-CPU container was 30.7 ms,
-// where 1,000 at concurrency 1 was 1.5 ms and 10 at 16 was 0.35 ms.
+// persistence row. Its concurrency ladder stops at 16, as the other read
+// matrices do, and 1,000 messages at 16 is left out: that cell's slowest run
+// in the 4-CPU container was 30.7 ms, where 1,000 at concurrency 1 was 1.5 ms
+// and 10 at 16 was 0.35 ms.
 //
 //	BenchmarkMailboxList/messages=1000/concurrency=1
 func BenchmarkMailboxList(b *testing.B) {
