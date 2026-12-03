@@ -322,9 +322,14 @@ A call signed for a service that is not in gostack's list of LocalStack's
 services (`internal/route/known.go`), such as bedrock or eks, gets the same
 answer, named after its signing name, where it used to fall through to S3 and
 answer `NoSuchBucket`. Its protocol is read from the request: json with an
-`X-Amz-Target`, query with a form body, rest-json otherwise. A call signed for
+`X-Amz-Target`, query with a form body, rest-json otherwise, so a rest-xml
+client (CloudFront, Route 53), a CBOR client, or a query call sent as a GET
+gets the 501 status with a body it cannot parse. A call signed for
 `s3express` or `s3-object-lambda`, which S3's own calls use, still reaches S3,
 and so does a signing name that is not lowercase letters, digits and hyphens.
+A path-style call whose first path segment names a bucket that exists is S3's
+whatever it is signed for, as in LocalStack: GET `/foundation-models` signed
+for bedrock lists that bucket when there is one.
 
 ## Request nesting limits
 
