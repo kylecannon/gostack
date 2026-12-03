@@ -325,15 +325,23 @@ func (sc *jsonScan) quotedAt() ([]byte, bool, bool) {
 
 	escaped := false
 
+	// quote is the next '"' at or after i. It is searched for again only when
+	// an escape took it, so a string with many escapes is read in one pass.
+	quote := -1
+
 	for {
-		end := bytes.IndexByte(sc.s[sc.i:], '"')
-		if end < 0 {
-			return nil, false, false
+		if quote < sc.i {
+			end := bytes.IndexByte(sc.s[sc.i:], '"')
+			if end < 0 {
+				return nil, false, false
+			}
+
+			quote = sc.i + end
 		}
 
-		slash := bytes.IndexByte(sc.s[sc.i:sc.i+end], '\\')
+		slash := bytes.IndexByte(sc.s[sc.i:quote], '\\')
 		if slash < 0 {
-			sc.i += end + 1
+			sc.i = quote + 1
 
 			return sc.s[start:sc.i], escaped, true
 		}

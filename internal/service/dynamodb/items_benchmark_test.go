@@ -55,7 +55,8 @@ type itemText struct {
 
 // itemTexts are two-byte Latin among ASCII, three-byte CJK, four-byte emoji,
 // json text, a third of it escaped quotes, Vietnamese, CJK and ASCII
-// alternating, and pretty-printed json, escaped quotes among newlines.
+// alternating, pretty-printed json, escaped quotes among newlines, and log
+// lines, a newline every 80 bytes with no quote between.
 var itemTexts = []itemText{
 	{"latin", "caf\u00e9 na\u00efve "},
 	{"cjk", "\u65e5\u672c\u8a9e\u30c6\u30ad\u30b9\u30c8"},
@@ -64,6 +65,7 @@ var itemTexts = []itemText{
 	{"viet", "Ti\u1ebfng Vi\u1ec7t c\u00f3 nhi\u1ec1u d\u1ea5u thanh \u0111i\u1ec7u "},
 	{"cjkascii", "\u65e5a\u672cb\u8a9ec"},
 	{"jsonpretty", "{\n  \"name\": \"value\",\n  \"count\": 12\n}\n"},
+	{"lines", "2026-12-02T18:00:00Z INFO request served path=/items/42 status=200 took=3ms\n"},
 }
 
 // itemTextPayloads are the sizes of the text cells.
@@ -176,6 +178,8 @@ func (s *stack) fanOut(b *testing.B, operation string, workers int, body func(wo
 
 func BenchmarkPutItem(b *testing.B) {
 	itemMatrix(b, maxIterationPutBytes, benchPut)
+	benchPutTexts(b)
+	benchPutBodies(b)
 	b.Run(persistOn, func(b *testing.B) {
 		itemMatrixOn(b, persistedStack, itemConcurrency, maxIterationPutBytes, benchPut)
 	})
@@ -194,6 +198,80 @@ func benchPut(b *testing.B, s *stack, p itemPayload, workers int) {
 
 	for b.Loop() {
 		require.NoError(b, s.fanOut(b, opPut, workers, func(worker int) string { return bodies[worker] }))
+	}
+}
+
+// benchPutTexts is BenchmarkPutItem's text axis: the item's d is each of
+// itemTexts, so a put reads multi-byte text and escaped strings as well as
+// ASCII.
+func benchPutTexts(b *testing.B) {
+	b.Helper()
+
+	for _, p := range itemTextPayloads {
+		for _, text := range itemTexts {
+			b.Run(fmt.Sprintf("payload=%s/concurrency=1/text=%s", p.name, text.name), func(b *testing.B) {
+				s := newStack(b)
+				s.ok(b, opCreate, hashTable(benchTable))
+
+				benchPutOne(b, s, putValue(0, text.value(p.size)), p.size)
+			})
+		}
+	}
+}
+
+// indexedBenchTable is bench, keyed by id, with a global index on g that
+// projects every attribute.
+const indexedBenchTable = `{"TableName":"bench","BillingMode":"PAY_PER_REQUEST",` +
+	`"KeySchema":[{"AttributeName":"id","KeyType":"HASH"}],` +
+	`"AttributeDefinitions":[{"AttributeName":"id","AttributeType":"S"},{"AttributeName":"g","AttributeType":"S"}],` +
+	`"GlobalSecondaryIndexes":[{"IndexName":"gall","KeySchema":[{"AttributeName":"g","KeyType":"HASH"}],` +
+	`"Projection":{"ProjectionType":"ALL"}}]}`
+
+// putBodies are the request shapes a put reads other than compact json of a
+// plain item: boto3's separators, an item the packer refuses and so decodes
+// (a number not written canonically), and a table with an index the item is
+// in.
+var putBodies = []struct {
+	name  string
+	table string
+	body  func(size int) string
+}{
+	{"spaced", hashTable(benchTable), func(size int) string {
+		return strings.NewReplacer(`":`, `": `, `,"`, `, "`).Replace(putBody(0, size))
+	}},
+	{"fallback", hashTable(benchTable), func(size int) string {
+		return strings.Replace(putBody(0, size), `"Item":{`, `"Item":{"n":{"N":"1.0"},`, 1)
+	}},
+	{"gsi", indexedBenchTable, func(size int) string {
+		return strings.Replace(putBody(0, size), `"Item":{`, `"Item":{"g":{"S":"group"},`, 1)
+	}},
+}
+
+// benchPutBodies is BenchmarkPutItem's body axis, at concurrency 1.
+func benchPutBodies(b *testing.B) {
+	b.Helper()
+
+	for _, p := range itemTextPayloads {
+		for _, shape := range putBodies {
+			b.Run(fmt.Sprintf("payload=%s/concurrency=1/body=%s", p.name, shape.name), func(b *testing.B) {
+				s := newStack(b)
+				s.ok(b, opCreate, shape.table)
+
+				benchPutOne(b, s, shape.body(p.size), p.size)
+			})
+		}
+	}
+}
+
+// benchPutOne puts body, an item of size bytes, on each iteration.
+func benchPutOne(b *testing.B, s *stack, body string, size int) {
+	b.Helper()
+
+	b.SetBytes(int64(size))
+	b.ReportAllocs()
+
+	for b.Loop() {
+		s.ok(b, opPut, body)
 	}
 }
 
