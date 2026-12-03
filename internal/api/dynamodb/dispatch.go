@@ -1673,8 +1673,8 @@ func readPutItem(rc *request.Context) (*PutItemInput, *awserr.Error) {
 		if err != nil {
 			return nil, err
 		}
-		return decodeJSONRaw(rc, body, func(in *PutItemInput) (*map[string]AttributeValue, *[]byte) {
-			return &in.Item, &in.ItemJSON
+		return decodeJSONRaw(rc, body, func(w *putItemInputRaw) (*PutItemInput, *awsjson.RawMember, *[]byte) {
+			return &w.PutItemInput, &w.Item, &w.PutItemInput.ItemJSON
 		})
 	default:
 		return nil, errUnsupportedProtocol(rc)
@@ -2503,16 +2503,23 @@ func decodeJSON[T any](rc *request.Context, body []byte) (*T, *awserr.Error) {
 	return in, err
 }
 
-// decodeJSONRaw is decodeJSON for an input whose member pick returns is left as
-// json, in the field pick returns beside it (awsjson.DecodeRawWithin).
-func decodeJSONRaw[T, V any](
-	rc *request.Context, body []byte, pick func(*T) (*V, *[]byte),
+// decodeJSONRaw is decodeJSON for an input T read through W, which leaves one
+// member as json in the field split returns (awsjson.DecodeRawWithin).
+func decodeJSONRaw[T, W any](
+	rc *request.Context, body []byte, split func(*W) (*T, *awsjson.RawMember, *[]byte),
 ) (*T, *awserr.Error) {
-	in, lenient, err := awsjson.DecodeRawWithin(body, rc.DecodeBudget(len(body)), rc, pick)
+	in, lenient, err := awsjson.DecodeRawWithin(body, rc.DecodeBudget(len(body)), rc, split)
 	if lenient {
 		rc.Request.Body = io.NopCloser(bytes.NewReader(body))
 	}
 	return in, err
+}
+
+// putItemInputRaw is PutItemInput as readPutItem decodes it: Item is left as json.
+type putItemInputRaw struct {
+	PutItemInput
+
+	Item awsjson.RawMember `json:"Item"`
 }
 
 // errBodyNotUTF8 is the answer to a json body that is not valid UTF-8: the same as

@@ -2,8 +2,6 @@ package table
 
 import (
 	"errors"
-	"slices"
-	"strings"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/awserr"
@@ -123,62 +121,42 @@ func (t *Table) checkStoredSize(item value.Item, size int) error {
 	return nil
 }
 
+// PackedKeys is the key attributes of a packed item, of the table and of the
+// indexes CheckPacked saw, for WritePackedKeys.
+type PackedKeys struct {
+	// Item is the key attributes. Its strings may be views of the packed
+	// item: a holder past the request copies them (as a stream record does).
+	Item value.Item
+	// list is the index list Item was read for.
+	list *[]*index
+}
+
 // CheckPacked is CheckItem for an item given packed, which ValidateItem has
 // accepted: it reads the key attributes of the table and of its indexes from
-// the item in place, checks them as CheckItem does, and returns them as an
-// item of their own. That item is what WritePackedKeys takes, and it holds no
-// byte of p.
-func (t *Table) CheckPacked(p value.Packed) (value.Item, error) {
-	list := t.indexList()
-	names := keyNames(t.key, specsOf(list))
+// the item in place, and checks them as CheckItem does.
+func (t *Table) CheckPacked(p value.Packed) (PackedKeys, error) {
+	// The list is read before the names, which publish sets first: names
+	// newer than the list come with a newer list, which WritePackedKeys sees.
+	list := t.indexes.Load()
+	names := *t.published.Load()
 
 	keys := p.Attrs(names)
 
 	err := t.checkStoredSize(keys, p.Size())
 	if err != nil {
-		return nil, err
+		return PackedKeys{}, err
 	}
 
-	for _, idx := range list {
-		err := checkIndexKey(&idx.spec, keys)
-		if err != nil {
-			return nil, err
+	if list != nil {
+		for _, idx := range *list {
+			err := checkIndexKey(&idx.spec, keys)
+			if err != nil {
+				return PackedKeys{}, err
+			}
 		}
 	}
 
-	return cloneItem(keys), nil
-}
-
-// cloneItem is item with strings and bytes of their own, for one whose
-// strings are views of a packed item that it must not pin.
-func cloneItem(item value.Item) value.Item {
-	out := make(value.Item, len(item))
-
-	for name, v := range item {
-		out[strings.Clone(name)] = cloneAttribute(v)
-	}
-
-	return out
-}
-
-// cloneAttribute is v, a key attribute, a string, number or binary, with
-// bytes of its own.
-func cloneAttribute(v api.AttributeValue) api.AttributeValue {
-	var out api.AttributeValue
-
-	if v.S != nil {
-		out.S = new(strings.Clone(*v.S))
-	}
-
-	if v.N != nil {
-		out.N = new(strings.Clone(*v.N))
-	}
-
-	if v.B != nil {
-		out.B = slices.Clone(v.B)
-	}
-
-	return out
+	return PackedKeys{Item: keys, list: list}, nil
 }
 
 func (t *Table) keyAttributes() []KeyAttribute {

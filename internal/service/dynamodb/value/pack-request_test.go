@@ -137,3 +137,39 @@ func FuzzPackRequest(f *testing.F) {
 		require.True(t, value.EqualItems(typed, value.Unpack(got)), string(raw))
 	})
 }
+
+// FuzzPackRequest_escapes: PackRequest takes a string exactly when it is
+// quoted as the encoder quotes the text it decodes to, which is what lets two
+// packed strings be compared by their json (value.SamePacked), and counts that
+// text's length.
+func FuzzPackRequest_escapes(f *testing.F) {
+	for _, seed := range []string{
+		`"x"`, `"\n\t\b\f\r"`, `"\u0001\u001f"`, `"\u001F"`, `"\u000a"`, `"A"`, `"\/"`,
+		`"\"\\"`, `"é😀"`, `"é"`, `"😀"`, `"<>&"`, `" "`, "\" \"", `"\u007f"`,
+		`"a\u0000b"`, `"\\u0001"`,
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, quoted string) {
+		// One json string, with no white space around it.
+		if !jsontext.Value(quoted).IsValid() || !strings.HasPrefix(quoted, `"`) || !strings.HasSuffix(quoted, `"`) {
+			return
+		}
+
+		text, err := jsontext.AppendUnquote(nil, quoted)
+		require.NoError(t, err)
+
+		canonical := string(awsjson.AppendQuote(nil, string(text))) == quoted
+
+		var k value.JSONPacker
+
+		got, ok := k.PackRequest([]byte(`{"a":{"S":` + quoted + `}}`))
+		require.Equal(t, canonical, ok, "%s", quoted)
+
+		if ok {
+			require.Equal(t, string(text), *value.Unpack(got)["a"].S)
+			require.Equal(t, len("a")+len(text), got.Size())
+		}
+	})
+}

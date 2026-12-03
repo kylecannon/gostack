@@ -1512,13 +1512,21 @@ written by hand.
   holds the member's json as a view of the request body, valid json and UTF-8
   but with its types unchecked, and the member itself stays nil. The reader is
   `awsjson.DecodeRawWithin`: the same budget, strict pass and lenient pass as
-  `DecodeWithin`, with an unmarshaler that takes the one member by its
-  address, so another member of the same Go type (`ExpressionAttributeValues`)
-  is decoded as ever. An absent or null member leaves both nil, and a repeated
-  member keeps the last. The json is a view of the body, so a handler uses it
-  before it returns and keeps no byte of it. A handler that does not pack the
-  json reads it with `awsjson.DecodeMember`, which gives what decoding the
-  whole body gave, or the same SerializationException.
+  `DecodeWithin`, into a generated struct (`putItemInputRaw` in `dispatch.go`)
+  that embeds the input beside an `awsjson.RawMember` of the member's json
+  name. That field is nearer the top than the input's own, so json fills it in
+  place of the input's, and another member of the same Go type
+  (`ExpressionAttributeValues`) is decoded as ever. `RawMember` takes the json
+  with its own `UnmarshalJSONFrom`, so the decode adds no caller-supplied
+  unmarshaler and keeps v2's cached arshalers. An absent or null member leaves
+  both nil. A member given twice, both times not null, is merged when the body
+  is decoded, so such a body is decoded whole instead, and the input is the
+  typed one. The json is a view of the body, so a handler uses it before it
+  returns and keeps no byte of it. A handler that does not pack the json reads
+  it with `awsjson.DecodeMember`, which gives what decoding the whole body
+  gave, or the same SerializationException. Codegen refuses a raw member that
+  a `Validation` check reaches, a second one in an input, and one in an input
+  with json methods.
   `PutItem` calls `value.JSONPacker.PackRequest` first: it packs the json as it
   is, one allocation of the item's size, when the json is what `Pack` would
   write for an item `ValidateItem` accepts, apart from white space between
@@ -1529,8 +1537,12 @@ written by hand.
   path as before. A put packed from json checks the item's keys in the packed
   item (`Table.CheckPacked`) and writes through `Table.WritePackedKeys`, whose
   `Change.New` holds only the key attributes of the table and its indexes
-  (`Change.NewKeys`). Only `PutItem` reads its item this way: BatchWriteItem,
-  TransactWriteItems and PartiQL decode theirs.
+  (`Change.NewKeys`); an index published between the two has the keys read
+  again under the lock. Whether such a put changed the stored item is decided
+  by comparing the two packed items in place (`value.SamePacked`); only items
+  whose json differs where equal items can, members in another order or a
+  set's elements, unpack the new one. Only `PutItem` reads its item this way:
+  BatchWriteItem, TransactWriteItems and PartiQL decode theirs.
 - **Response buffers.** The json and query protocols each write a response
   into a reused buffer, given back only after the body's `Write` returned, so
   that a large body called for again does not grow its buffer from nothing

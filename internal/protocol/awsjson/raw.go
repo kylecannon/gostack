@@ -4,33 +4,97 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
-	"io"
 	"net/http"
-	"sync"
 
 	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/protocol"
 )
 
-// DecodeRawWithin is DecodeWithin for a body whose member pick names is not
-// decoded: pick returns the member of the T being decoded, and the field the
-// member's json is left in. The json is a view of body, with no copy, valid
-// json and valid UTF-8 as the decoder read it; its types are not checked, and
-// the caller reads it with Unmarshal when it needs them. A member that is
-// absent or null leaves both the member and the field nil, and a member given
-// twice keeps the last, as decoding does. A V that another member of the T
-// holds is decoded as it always is.
+// RawMember is a member of a request that its reader leaves as json: a field
+// of this type, in a struct the reader decodes in place of the input, takes the
+// member's json in place of the input's own field, by Go's rule that the field
+// nearer the top wins (DecodeRawWithin).
+type RawMember struct {
+	// JSON is the member's json, a view of the body with no copy, valid json
+	// and valid UTF-8 as the decoder read it; its types are not checked. It is
+	// nil for a member that is absent or null.
+	JSON []byte
+	// repeated marks a member given twice, both times not null, which
+	// decoding the whole body would merge.
+	repeated bool
+}
+
+// UnmarshalJSONFrom takes the member's json as the decoder has it. The body
+// is decoded from a []byte, so the value is a view of it.
+func (r *RawMember) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	raw, err := dec.ReadValue()
+	if err != nil {
+		return err //nolint:wrapcheck // an unmarshaler returns the decoder's error as is
+	}
+
+	if raw.Kind() == 'n' {
+		// A null sets the member to nil, and a later one starts afresh.
+		r.JSON, r.repeated = nil, false
+
+		return nil
+	}
+
+	if r.JSON != nil {
+		r.repeated = true
+	}
+
+	r.JSON = raw
+
+	return nil
+}
+
+// DecodeRawWithin is DecodeWithin for an input T with one member left as
+// json: the body is decoded into a W, a struct that embeds T and holds a
+// RawMember of the same json name, and split returns the T, the RawMember and
+// the field of T the member's json goes to. The member of T stays nil.
+//
+// A body that gives the member twice, both times not null, is decoded whole
+// as DecodeWithin decodes it, since decoding merges the two, and the field is
+// left nil: the input is then the decoded one.
 //
 // The decoding of the member's json is what a large member costs, so a caller
 // that packs it from the json holds the body and one copy, and not a decoded
 // one beside them.
-func DecodeRawWithin[T, V any](
-	body []byte, budget int64, hold protocol.DecodeHolder, pick func(*T) (*V, *[]byte),
+func DecodeRawWithin[T, W any](
+	body []byte, budget int64, hold protocol.DecodeHolder, split func(*W) (*T, *RawMember, *[]byte),
 ) (*T, bool, *awserr.Error) {
 	return decodeCharged(body, budget, hold, func(body []byte) (*T, bool, *awserr.Error) {
-		return decodeRaw(body, pick)
+		return decodeRaw(body, split)
 	})
+}
+
+// decodeRaw is DecodeLenient with the member split names left as json.
+func decodeRaw[T, W any](body []byte, split func(*W) (*T, *RawMember, *[]byte)) (*T, bool, *awserr.Error) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return new(T), false, nil
+	}
+
+	usedLenient := false
+
+	w := new(W)
+	if json.Unmarshal(body, w, strict) != nil {
+		// What the strict pass set is dropped: it can have stopped part way.
+		usedLenient = true
+		w = new(W)
+
+		if json.Unmarshal(body, w, lenient) != nil {
+			return nil, true, errSerialization()
+		}
+	}
+
+	in, member, field := split(w)
+	if member.repeated {
+		return DecodeLenient[T](body)
+	}
+
+	*field = member.JSON
+
+	return in, usedLenient, nil
 }
 
 // DecodeMember reads the json of a member DecodeRawWithin left, into a V, as
@@ -57,82 +121,4 @@ func errSerialization() *awserr.Error {
 		StatusCode: http.StatusBadRequest,
 		Fault:      awserr.FaultSender,
 	}
-}
-
-// decodeRaw is DecodeLenient with the member pick names left as json.
-func decodeRaw[T, V any](body []byte, pick func(*T) (*V, *[]byte)) (*T, bool, *awserr.Error) {
-	v := new(T)
-	if len(bytes.TrimSpace(body)) == 0 {
-		return v, false, nil
-	}
-
-	if unmarshalRaw(body, v, strict, nil, pick) == nil {
-		return v, false, nil
-	}
-
-	v = new(T)
-	if unmarshalRaw(body, v, lenient, lenientReaders, pick) != nil {
-		return nil, true, errSerialization()
-	}
-
-	return v, true, nil
-}
-
-// rawDecoders keep the decoders unmarshalRaw reads a body with, whose buffer a
-// new one allocates, as json.Unmarshal keeps its own.
-var rawDecoders = sync.Pool{New: func() any { return jsontext.NewDecoder(bytes.NewBuffer(nil)) }}
-
-// unmarshalRaw reads body into v with opts, which hold readers, if any, as
-// their own unmarshalers, and leaves the member pick names as json. A
-// *bytes.Buffer is read in place, so what the decoder returns for the member
-// is a view of body.
-func unmarshalRaw[T, V any](
-	body []byte, v *T, opts json.Options, readers *json.Unmarshalers, pick func(*T) (*V, *[]byte),
-) error {
-	member, field := pick(v)
-
-	capture := json.UnmarshalFromFunc(func(dec *jsontext.Decoder, m *V) error {
-		if m != member {
-			return errors.ErrUnsupported
-		}
-
-		*field = nil
-
-		raw, err := dec.ReadValue()
-		if err != nil {
-			return err //nolint:wrapcheck // an unmarshaler returns the decoder's error as is
-		}
-
-		if raw.Kind() != 'n' {
-			*field = raw
-		}
-
-		return nil
-	})
-
-	if readers != nil {
-		capture = json.JoinUnmarshalers(capture, readers)
-	}
-
-	dec, _ := rawDecoders.Get().(*jsontext.Decoder)
-	dec.Reset(bytes.NewBuffer(body), jsontext.AllowDuplicateNames(true))
-
-	defer func() {
-		// The decoder keeps no view of the body while it waits.
-		dec.Reset(bytes.NewBuffer(nil))
-		rawDecoders.Put(dec)
-	}()
-
-	err := json.UnmarshalDecode(dec, v, opts, json.WithUnmarshalers(capture))
-	if err != nil {
-		return err //nolint:wrapcheck // decodeRaw answers it
-	}
-
-	// Unmarshal refuses what follows the value, and so does this.
-	_, err = dec.ReadToken()
-	if !errors.Is(err, io.EOF) {
-		return errors.New("json: data after the top-level value")
-	}
-
-	return nil
 }

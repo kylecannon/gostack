@@ -98,7 +98,7 @@ func (p *Provider) PutItem(ctx context.Context, in *api.PutItemInput) (*api.PutI
 type putWrite struct {
 	item   value.Item
 	packed value.Packed
-	keys   value.Item
+	keys   table.PackedKeys
 }
 
 // check is the item's validation and its table's checks, which give the errors
@@ -124,9 +124,7 @@ func (w *putWrite) check(e *tableEntry) error {
 func (w *putWrite) write(e *tableEntry, guard *writeGuard) (table.Change, error) {
 	if w.packed != "" {
 		//nolint:wrapcheck // PutItem wraps it
-		return e.data.WritePackedKeys(w.keys, func(old value.Packed) (value.Item, value.Packed, error) {
-			return w.keys, w.packed, guard.checkPacked(old)
-		})
+		return e.data.WritePackedKeys(w.keys, w.packed, guard.checkPacked)
 	}
 
 	packed := prepack(w.item)

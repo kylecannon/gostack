@@ -47,6 +47,9 @@ type Table struct {
 	// each index: what a write reads of the item it stores or removes. It is
 	// set with each index list, under mu.
 	names []string
+	// published is names for a reader without mu: a new slice each time,
+	// never changed once stored.
+	published atomic.Pointer[[]string]
 
 	// observer is told of every write that changes what is stored, under mu,
 	// so it sees the writes in the order they applied. Nil when no one
@@ -110,10 +113,15 @@ func (c Change) Changed() bool {
 	}
 
 	if c.NewKeys {
-		// Items that are equal pack to the same length: the numbers and
-		// strings are written one way, and only the order of the members
-		// differs.
-		return len(c.OldPacked) != len(c.NewPacked) || !value.EqualPacked(c.OldPacked, value.Unpack(c.NewPacked))
+		// The two are compared in place; only items whose json differs
+		// where equal items can differ, members in another order or a set's
+		// elements, unpack the new one.
+		equal, known := value.SamePacked(c.OldPacked, c.NewPacked)
+		if !known {
+			equal = value.EqualPacked(c.OldPacked, value.Unpack(c.NewPacked))
+		}
+
+		return !equal
 	}
 
 	return !value.EqualPacked(c.OldPacked, c.New)
@@ -273,17 +281,25 @@ func (t *Table) WriteHeldPacked(key value.Item, decide DecidePacked) (Change, er
 	return t.apply(hash, rng, decide, false, false)
 }
 
-// WritePackedKeys is WritePacked for a put that holds its item packed alone:
-// the item decide returns is only the key attributes of the table and its
-// indexes (CheckPacked), and so is the New of the Change. decide must return
-// the packed item.
-func (t *Table) WritePackedKeys(keys value.Item, decide DecidePacked) (Change, error) {
+// WritePackedKeys is WritePacked for a put that holds its item packed alone,
+// p, and its key attributes as CheckPacked read them: the New of the Change
+// is only those keys. The put stores p when check, given the stored item,
+// returns nil. An index list published since CheckPacked has the keys read
+// again from p, and checked against it, under the lock.
+func (t *Table) WritePackedKeys(keys PackedKeys, p value.Packed, check func(old value.Packed) error) (Change, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	hash, rng := t.primaryKey(keys)
+	item := keys.Item
+	if t.indexes.Load() != keys.list {
+		item = p.Attrs(t.names)
+	}
 
-	return t.apply(hash, rng, decide, false, true)
+	hash, rng := t.primaryKey(item)
+
+	return t.apply(hash, rng, func(old value.Packed) (value.Item, value.Packed, error) {
+		return item, p, check(old)
+	}, false, true)
 }
 
 // errKept is how Expire's write keeps the item it finds.
@@ -583,9 +599,12 @@ func (t *Table) scanFrom(indexName string, start value.Item, from *Digest,
 }
 
 // publish makes list the table's indexes, and names their key attributes and
-// the table's. The caller holds mu for writing, or is New.
+// the table's. The caller holds mu for writing, or is New. The names are
+// published before the list (CheckPacked).
 func (t *Table) publish(list []*index) {
-	t.names = keyNames(t.key, specsOf(list))
+	names := keyNames(t.key, specsOf(list))
+	t.names = names
+	t.published.Store(&names)
 	t.indexes.Store(&list)
 }
 

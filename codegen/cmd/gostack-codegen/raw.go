@@ -72,12 +72,33 @@ func (g *generator) markRawMember(entry, shape, member string) error {
 		return fmt.Errorf("raw member %s: %s is taken", entry, name)
 	}
 
+	if rawFieldOf(holder) != nil {
+		return fmt.Errorf("raw member %s: %s has a raw member already", entry, shape)
+	}
+
+	// The reader embeds the input in a struct of its own, which json can do
+	// only for a struct with no json methods (emitTimeMarshalers).
+	if len(timeFields(holder)) > 0 {
+		return fmt.Errorf("raw member %s: %s has json methods", entry, shape)
+	}
+
+	// The reader leaves the member undecoded, so a generated check of it, or
+	// of a struct inside it, would never see it.
+	if f.checks != 0 || slices.ContainsFunc(g.checkedStructs(f.pair.p), func(n string) bool {
+		st := g.structs[g.goTypeName(n)]
+
+		return st != nil && st.validates
+	}) {
+		return fmt.Errorf("raw member %s: a Validation check reaches it", entry)
+	}
+
 	f.raw = &rawField{goName: name}
 
 	return nil
 }
 
-// rawFieldOf returns the raw member of an operation input, or nil.
+// rawFieldOf returns the raw member of an operation input, or nil. An input
+// has one at most (markRawMember).
 func rawFieldOf(st *structType) *field {
 	for _, f := range st.fields {
 		if f.raw != nil {
@@ -86,4 +107,36 @@ func rawFieldOf(st *structType) *field {
 	}
 
 	return nil
+}
+
+// rawReadName is the Go name of the struct a raw member's input is read
+// through: the input embedded, and the member as an awsjson.RawMember.
+func rawReadName(st *structType) string {
+	return lowerFirst(st.goName) + "Raw"
+}
+
+// emitRawReads writes, for each input with a raw member, the struct its reader
+// decodes the body into. Its member field is nearer the top than the input's
+// own, so the decoder fills it in place of the input's (awsjson.RawMember).
+func (g *generator) emitRawReads(p *printer) {
+	for _, name := range g.opNames {
+		op := g.ops[name]
+		if op.input == nil {
+			continue
+		}
+
+		f := rawFieldOf(op.input)
+		if f == nil {
+			continue
+		}
+
+		p.f("// %s is %s as read%s decodes it: %s is left as json.",
+			rawReadName(op.input), op.input.goName, op.name, f.goName)
+		p.f("type %s struct {", rawReadName(op.input))
+		p.f("\t%s", op.input.goName)
+		p.blank()
+		p.f("\t%s awsjson.RawMember `json:%q`", f.goName, f.jsonName)
+		p.f("}")
+		p.blank()
+	}
 }

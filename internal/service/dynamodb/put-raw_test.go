@@ -57,13 +57,30 @@ type putOutcome struct {
 	records  int
 }
 
+// indexedStreamTable is the table streamed, streamed as streamTable is, with
+// an index keyed by d, a string, and one keyed by n, a number: a put checks
+// and indexes those attributes too.
+const indexedStreamTable = `{"TableName":"streamed","KeySchema":[{"AttributeName":"id","KeyType":"HASH"}],` +
+	`"AttributeDefinitions":[{"AttributeName":"id","AttributeType":"S"},{"AttributeName":"d","AttributeType":"S"},` +
+	`{"AttributeName":"n","AttributeType":"N"}],"GlobalSecondaryIndexes":[` +
+	`{"IndexName":"by-d","KeySchema":[{"AttributeName":"d","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}},` +
+	`{"IndexName":"by-n","KeySchema":[{"AttributeName":"n","KeyType":"HASH"}],` +
+	`"Projection":{"ProjectionType":"KEYS_ONLY"}}],` +
+	`"BillingMode":"PAY_PER_REQUEST","StreamSpecification":{"StreamEnabled":true,"StreamViewType":"NEW_AND_OLD_IMAGES"}}`
+
+// putTables are the shapes of the table streamed the put cases run against.
+var putTables = map[string]string{
+	"hash":    fmt.Sprintf(streamTable, "NEW_AND_OLD_IMAGES"),
+	"indexed": indexedStreamTable,
+}
+
 // putWith runs put twice, the second time an unchanged item, against a fresh
-// table and reports what shows.
-func putWith(t *testing.T, put func(s *stack, withKeys bool) (*api.PutItemOutput, error)) putOutcome {
+// table made by create and reports what shows.
+func putWith(t *testing.T, create string, put func(s *stack, withKeys bool) (*api.PutItemOutput, error)) putOutcome {
 	t.Helper()
 
 	s := newStack(t)
-	s.ok(t, opCreate, fmt.Sprintf(streamTable, "NEW_AND_OLD_IMAGES"))
+	s.ok(t, opCreate, create)
 
 	var got putOutcome
 
@@ -115,29 +132,39 @@ func putWith(t *testing.T, put func(s *stack, withKeys bool) (*api.PutItemOutput
 func Test_putItem_jsonItemAgreesWithTypedItem(t *testing.T) {
 	t.Parallel()
 
-	for name, raw := range putRawCases() {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	for shape, create := range putTables {
+		for name, raw := range putRawCases() {
+			t.Run(shape+"/"+name, func(t *testing.T) {
+				t.Parallel()
 
-			typed := putWith(t, func(s *stack, _ bool) (*api.PutItemOutput, error) {
-				item, derr := awsjson.DecodeMember[map[string]api.AttributeValue]([]byte(raw))
-				if derr != nil {
-					return nil, derr
-				}
-
-				return s.provider.PutItem(streamCtx(t), &api.PutItemInput{
-					TableName: new("streamed"), Item: item, ReturnConsumedCapacity: new("TOTAL"),
-				})
+				putAgrees(t, create, raw)
 			})
-			fromJSON := putWith(t, func(s *stack, _ bool) (*api.PutItemOutput, error) {
-				return s.provider.PutItem(streamCtx(t), &api.PutItemInput{
-					TableName: new("streamed"), ItemJSON: []byte(raw), ReturnConsumedCapacity: new("TOTAL"),
-				})
-			})
-
-			require.Equal(t, typed, fromJSON)
-		})
+		}
 	}
+}
+
+// putAgrees puts raw, an item's json, packed from the json and decoded first,
+// on a table made by create, and checks both show the same.
+func putAgrees(t *testing.T, create, raw string) {
+	t.Helper()
+
+	typed := putWith(t, create, func(s *stack, _ bool) (*api.PutItemOutput, error) {
+		item, derr := awsjson.DecodeMember[map[string]api.AttributeValue]([]byte(raw))
+		if derr != nil {
+			return nil, derr
+		}
+
+		return s.provider.PutItem(streamCtx(t), &api.PutItemInput{
+			TableName: new("streamed"), Item: item, ReturnConsumedCapacity: new("TOTAL"),
+		})
+	})
+	fromJSON := putWith(t, create, func(s *stack, _ bool) (*api.PutItemOutput, error) {
+		return s.provider.PutItem(streamCtx(t), &api.PutItemInput{
+			TableName: new("streamed"), ItemJSON: []byte(raw), ReturnConsumedCapacity: new("TOTAL"),
+		})
+	})
+
+	require.Equal(t, typed, fromJSON)
 }
 
 // Test_putItem_jsonItemStores: through the gateway, a body whose json is not
@@ -156,9 +183,14 @@ func Test_putItem_jsonItemStores(t *testing.T) {
 	require.Equal(t, "7", path(t, got, "n", "N"))
 	require.Equal(t, "a b", path(t, got, "l", "L", 0, "S"))
 
-	// The last of a repeated Item, and of a repeated name, is the one put.
-	s.ok(t, opPut, `{"TableName":"tab1","Item":{"id":{"S":"zz"}},"Item":{"id":{"S":"id1"},"n":{"N":"1"},"n":{"N":"2"}}}`)
-	require.Equal(t, "2", path(t, s.ok(t, opGet, getID1)[keyItem], "n", "N"))
+	// A repeated Item is merged, as decoding the request merges it, and the
+	// last of a repeated name is the one put.
+	s.ok(t, opPut, `{"TableName":"tab1","Item":{"id":{"S":"zz"},"k":{"S":"kept"}},`+
+		`"Item":{"id":{"S":"id1"},"n":{"N":"1"},"n":{"N":"2"}}}`)
+
+	got = s.ok(t, opGet, getID1)[keyItem]
+	require.Equal(t, "2", path(t, got, "n", "N"))
+	require.Equal(t, "kept", path(t, got, "k", "S"))
 
 	// A null item and a missing one are the null item, an Item that is not a
 	// map is not read.
@@ -179,8 +211,7 @@ func Test_putItem_jsonItemIsHeldOnce(t *testing.T) {
 
 	body := `{"TableName":"tab1","Item":{"id":{"S":"k"},"d":{"S":"` + strings.Repeat("x", size) + `"}}}`
 
-	pick := func(in *api.PutItemInput) (*map[string]api.AttributeValue, *[]byte) { return &in.Item, &in.ItemJSON }
-	in, _, derr := awsjson.DecodeRawWithin([]byte(body), 1<<30, nil, pick)
+	in, _, derr := awsjson.DecodeRawWithin([]byte(body), 1<<30, nil, splitPutItem)
 	require.Nil(t, derr)
 	require.Nil(t, in.Item)
 	require.NotEmpty(t, in.ItemJSON)
@@ -209,10 +240,69 @@ func Test_putItem_jsonItemIsHeldOnce(t *testing.T) {
 	runtime.ReadMemStats(&before)
 
 	for range runs {
-		_, _, derr = awsjson.DecodeRawWithin([]byte(body), 1<<30, nil, pick)
+		_, _, derr = awsjson.DecodeRawWithin([]byte(body), 1<<30, nil, splitPutItem)
 		require.Nil(t, derr)
 	}
 
 	runtime.ReadMemStats(&after)
 	require.Less(t, (after.TotalAlloc-before.TotalAlloc)/runs, uint64(size/2)+uint64(len(body)), "no copy of the item")
+}
+
+// putItemRead is api.PutItemInput as the generated reader reads it, with Item
+// left as json.
+type putItemRead struct {
+	api.PutItemInput
+
+	Item awsjson.RawMember `json:"Item"`
+}
+
+func splitPutItem(w *putItemRead) (*api.PutItemInput, *awsjson.RawMember, *[]byte) {
+	return &w.PutItemInput, &w.Item, &w.ItemJSON
+}
+
+// Test_putItem_jsonItemStreamsChanges: a put of an item packed from its json
+// leaves a stream record only when it changes the item stored: an equal item
+// whose members come in another order, at the top, in a map or in a set,
+// leaves none, and one that differs in a value, at the top or below, leaves a
+// MODIFY record.
+func Test_putItem_jsonItemStreamsChanges(t *testing.T) {
+	t.Parallel()
+
+	const first = `{"id":{"S":"a"},"n":{"N":"1"},"m":{"M":{"x":{"S":"1"},"y":{"NS":["1","2"]}}},"l":{"L":[{"S":"e"}]}}`
+
+	for _, shape := range []string{"hash", "indexed"} {
+		s := newStack(t)
+		s.ok(t, opCreate, putTables[shape])
+
+		put := func(item string) {
+			t.Helper()
+			s.ok(t, opPut, `{"TableName":"streamed","Item":`+item+`}`)
+		}
+
+		put(first)
+
+		for _, equal := range []string{
+			first,
+			`{"l":{"L":[{"S":"e"}]},"m":{"M":{"x":{"S":"1"},"y":{"NS":["1","2"]}}},"n":{"N":"1"},"id":{"S":"a"}}`,
+			`{"id":{"S":"a"},"n":{"N":"1"},"m":{"M":{"y":{"NS":["2","1"]},"x":{"S":"1"}}},"l":{"L":[{"S":"e"}]}}`,
+		} {
+			put(equal)
+		}
+
+		require.Len(t, s.records(t, "streamed"), 1, "%s: an equal item leaves no record", shape)
+
+		for i, differs := range []string{
+			`{"id":{"S":"a"},"n":{"N":"2"},"m":{"M":{"x":{"S":"1"},"y":{"NS":["1","2"]}}},"l":{"L":[{"S":"e"}]}}`,
+			`{"id":{"S":"a"},"n":{"N":"2"},"m":{"M":{"x":{"S":"2"},"y":{"NS":["1","2"]}}},"l":{"L":[{"S":"e"}]}}`,
+			`{"id":{"S":"a"},"n":{"N":"2"},"m":{"M":{"x":{"S":"2"},"y":{"NS":["1","3"]}}},"l":{"L":[{"S":"e"}]}}`,
+			`{"id":{"S":"a"},"n":{"N":"2"},"m":{"M":{"x":{"S":"2"},"y":{"NS":["1","3"]}}},"l":{"L":[{"S":"f"}]}}`,
+			`{"id":{"S":"a"},"n":{"N":"2"},"m":{"M":{"x":{"S":"2"},"y":{"NS":["1","3"]}}},"l":{"L":[]}}`,
+		} {
+			put(differs)
+
+			records := s.records(t, "streamed")
+			require.Len(t, records, i+2, "%s: %s", shape, differs)
+			require.Equal(t, "MODIFY", records[i+1].Event.String(), "%s: %s", shape, differs)
+		}
+	}
 }
