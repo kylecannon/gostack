@@ -67,6 +67,40 @@ env:
   GOSTACK_IMAGE: gostack:parity
 
 jobs:
+  # parity/features-localstack.json, which docs/features.md reads, re-derived
+  # from LocalStack's code at the pinned commit and moto's vendored coverage
+  # file. It runs on every pull request: the file is not bound to its sources
+  # any other way, and ci.yml has no LocalStack checkout.
+  localstack-operations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: gostack
+
+      - name: Read the LocalStack commit
+        id: pin
+        working-directory: gostack
+        run: |
+          sha=$(awk '$1 == "localstack_sha" { print $2 }' specs/SOURCES.lock)
+          case "$sha" in
+          *[!0-9a-f]* | '') echo "specs/SOURCES.lock has no localstack_sha" >&2; exit 1 ;;
+          esac
+          [ "${#sha}" = 40 ] || { echo "localstack_sha '$sha' is not a full commit sha" >&2; exit 1; }
+          echo "localstack_sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch LocalStack at the pinned commit
+        uses: actions/checkout@v7
+        with:
+          repository: localstack/localstack
+          ref: ${{ steps.pin.outputs.localstack_sha }}
+          path: localstack
+
+      - name: Fail when the committed operations differ from the pinned sources
+        working-directory: gostack
+        run: make features-localstack-check
+
   parity:
     runs-on: ubuntu-latest
     timeout-minutes: 150

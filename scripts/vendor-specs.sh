@@ -16,6 +16,10 @@
 #     protocol-tests-ignore-list.json beside them. The wheel does not ship
 #     tests. They go to internal/protocol/testdata/botocore/, which the codec
 #     conformance tests in internal/protocol/{query,awsjson} read.
+#   - moto's IMPLEMENTATION_COVERAGE.md at the localstack/moto tag of the
+#     moto-ext version LocalStack pins (the sdist does not ship it), fetched by
+#     the tag's commit. parity/localstack_operations.py reads it to tell which
+#     operations moto answers for a provider that falls back to moto.
 #
 # Idempotent: specs/botocore, specs/localstack and the fixture directory are
 # rebuilt from scratch on every run, so a re-run over unchanged sources leaves
@@ -33,6 +37,8 @@
 #   localstack_repo <url>
 #   localstack_sha <full 40-char commit sha>
 #   moto_ext_version <exact moto-ext version in LocalStack's requirements-runtime.txt>
+#   moto_repo <url>
+#   moto_commit <full 40-char commit sha the moto_ext_version tag points at>
 #   file <sha256> <path relative to specs/>     (one per vendored file, sorted by path)
 #   fixture <sha256> <path relative to the repo root>   (one per fixture, sorted by path)
 set -euo pipefail
@@ -41,6 +47,7 @@ BOTOCORE_VERSION=1.42.59
 BOTOCORE_TARBALL_URL=https://github.com/boto/botocore/archive/refs/tags/$BOTOCORE_VERSION.tar.gz
 LOCALSTACK_REPO=https://github.com/localstack/localstack.git
 LOCALSTACK_SHA_PREFIX=8b9a79f05
+MOTO_REPO=https://github.com/localstack/moto.git
 
 # Fixtures taken from the tarball, relative to tests/unit/protocols/.
 FIXTURES=(
@@ -141,6 +148,18 @@ for f in "${FIXTURES[@]}"; do
   [ -s "$FIXTURE_STAGE/$f" ] || { echo "fixture $f missing from the botocore tarball" >&2; exit 1; }
 done
 
+# moto's coverage file at the commit the moto-ext tag points at (the peeled
+# annotated tag), so a moved tag cannot change it unnoticed.
+MOTO_COMMIT=$(git ls-remote "$MOTO_REPO" "refs/tags/$MOTO_EXT_VERSION^{}" | cut -f1)
+case "$MOTO_COMMIT" in
+  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
+  *) echo "no tag $MOTO_EXT_VERSION in $MOTO_REPO" >&2; exit 1 ;;
+esac
+mkdir -p "$STAGE/moto"
+curl -fsSL --retry 3 -o "$STAGE/moto/IMPLEMENTATION_COVERAGE.md" \
+  "https://raw.githubusercontent.com/localstack/moto/$MOTO_COMMIT/IMPLEMENTATION_COVERAGE.md"
+[ -s "$STAGE/moto/IMPLEMENTATION_COVERAGE.md" ] || { echo "moto IMPLEMENTATION_COVERAGE.md is empty" >&2; exit 1; }
+
 ls_show "$LS_SRC/aws/spec-patches.json" >"$STAGE/localstack/spec-patches.json"
 ls_show "$LS_SRC/aws/data/sqs-query/2012-11-05/service-2.json" >"$STAGE/localstack/sqs-query/2012-11-05/service-2.json"
 ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
@@ -154,7 +173,9 @@ ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
   echo "localstack_repo $LOCALSTACK_REPO"
   echo "localstack_sha $LS_SHA"
   echo "moto_ext_version $MOTO_EXT_VERSION"
-  (cd "$STAGE" && find botocore localstack -type f | LC_ALL=C sort) | while IFS= read -r f; do
+  echo "moto_repo $MOTO_REPO"
+  echo "moto_commit $MOTO_COMMIT"
+  (cd "$STAGE" && find botocore localstack moto -type f | LC_ALL=C sort) | while IFS= read -r f; do
     echo "file $(sha256 "$STAGE/$f") $f"
   done
   (cd "$FIXTURE_STAGE" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | while IFS= read -r f; do
@@ -164,8 +185,8 @@ ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
 
 # Every step succeeded: replace specs/ and the fixtures from the staged copies.
 mkdir -p "$SPECS" "$ROOT/$FIXTURE_DIR"
-rm -rf "$SPECS/botocore" "$SPECS/localstack" "$ROOT/$FIXTURE_DIR"
-cp -R "$STAGE/botocore" "$STAGE/localstack" "$STAGE/SOURCES.lock" "$SPECS/"
+rm -rf "$SPECS/botocore" "$SPECS/localstack" "$SPECS/moto" "$ROOT/$FIXTURE_DIR"
+cp -R "$STAGE/botocore" "$STAGE/localstack" "$STAGE/moto" "$STAGE/SOURCES.lock" "$SPECS/"
 cp -R "$FIXTURE_STAGE" "$ROOT/$FIXTURE_DIR"
 
 echo "vendored $(find "$SPECS" -type f | wc -l | tr -d ' ') files into $SPECS" \

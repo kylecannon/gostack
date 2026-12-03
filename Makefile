@@ -160,7 +160,7 @@ BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint vulncheck fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check smoke bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint vulncheck fix fix-check test build tidy-check toolchain packages gen gen-check features features-check features-localstack features-localstack-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check smoke bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -234,6 +234,19 @@ features:
 
 features-check:
 	@$(call run-features,check)
+
+# parity/features-localstack.json holds, per service gostack builds, the
+# operations LocalStack Community implements, read from the code of the pinned
+# LocalStack checkout (git show at the SOURCES.lock commit) and moto's vendored
+# coverage file. features and features-check read the committed file, so they
+# need neither the checkout nor the network. LOCALSTACK_DIR picks the checkout.
+# features-localstack-check fails when the committed file is not what the
+# checkout derives; parity.yml runs it.
+features-localstack:
+	python3 -I parity/localstack_operations.py write $(if $(LOCALSTACK_DIR),--localstack $(LOCALSTACK_DIR))
+
+features-localstack-check:
+	python3 -I parity/localstack_operations.py check $(if $(LOCALSTACK_DIR),--localstack $(LOCALSTACK_DIR))
 
 # docs/benchmarks.md sets gostack against LocalStack, per service, from the
 # newest committed result under bench/results (`go run ./bench page`). It reads
