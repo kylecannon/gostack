@@ -52,6 +52,8 @@ dc() { "$docker" compose -p "$project" -f "$base" "$@"; }
 cleanup() {
   status=$?
   trap - EXIT
+  # A second Ctrl-C or a TERM must not cut the teardown short.
+  trap '' INT TERM
   set +e
   "$docker" rm -f "$cli_name" >/dev/null 2>&1
   dc -f "$override" down --volumes --remove-orphans --timeout 5 >/dev/null 2>&1
