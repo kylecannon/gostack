@@ -301,9 +301,12 @@ image-slim:
 # Runs IMAGE the way the README does and checks every built service, then a
 # kill and restart on a volume. SMOKE_VERSION, when set, must match the
 # version the image reports. Needs Docker; scripts/smoke.sh lists the knobs.
+# IMAGE reaches the script through the environment, never through the shell
+# command line, and the script refuses anything but a plain image reference.
+smoke: export SMOKE_IMAGE = $(IMAGE)
 smoke:
-	@test -n "$(IMAGE)" || { echo "usage: make smoke IMAGE=<ref>" >&2; exit 2; }
-	scripts/smoke.sh $(IMAGE)
+	@test -n "$$SMOKE_IMAGE" || { echo "usage: make smoke IMAGE=<ref>" >&2; exit 2; }
+	@scripts/smoke.sh "$$SMOKE_IMAGE"
 
 # -run '^$' skips the tests. -vet=off because go test starts the first
 # package's benchmarks once every test binary is linked, while vet of the later

@@ -10,31 +10,39 @@
 # survive a kill. Containers, networks and volumes carry a unique project name
 # and are removed on every exit.
 #
-# SMOKE_VERSION  when set, /_gostack/health must report exactly this version
+# SMOKE_VERSION  when set and not empty, /_gostack/health must report exactly
+#                this version; empty or unset skips the version check
 # SMOKE_TIMEOUT  seconds to wait for "Ready." (default 90)
 # SMOKE_FLUSH_WAIT  seconds to wait for saved state before the kill (default 60)
 # SMOKE_AWSCLI   image that runs the calls when the image has no awslocal
-#                (default amazon/aws-cli)
+#                (default amazon/aws-cli:2.27.50, only the slim image uses it)
 # DOCKER         the docker binary (default docker)
 #
-# Only Docker is needed on the host, plus curl, jq and awk. Host :4566 is never
-# bound: the port is published on 127.0.0.1 at a random port.
+# The host needs Docker with compose, curl, jq, awk, sed and base64. Host :4566
+# is never bound: the port is published on 127.0.0.1 at a random port.
 
 set -euo pipefail
 
 image="${1:-${IMAGE:-}}"
 [ -n "$image" ] || { echo "usage: smoke.sh <image>" >&2; exit 2; }
+# The image goes into a compose file and a sed script: refuse anything that is
+# not a plain image reference before it is used anywhere.
+if ! [[ $image =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]]; then
+  echo "smoke: refusing image reference with characters outside A-Za-z0-9._/:@-" >&2
+  exit 2
+fi
 
 docker="${DOCKER:-docker}"
 timeout="${SMOKE_TIMEOUT:-90}"
-awscli_image="${SMOKE_AWSCLI:-amazon/aws-cli}"
+awscli_image="${SMOKE_AWSCLI:-amazon/aws-cli:2.27.50}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 project="gostack-smoke-$$-$RANDOM"
 work="$(mktemp -d)"
 base="$work/compose.yml"
 override="$work/persist.yml"
 network="${project}_default"
-volume="${project}-data"
+# Compose names the volume <project>_<key>; the override's key is "data".
+volume="${project}_data"
 cli_name="${project}-cli"
 port=""
 out=""
@@ -69,7 +77,11 @@ step() {
   local rc=0
   out="$(set -e; "$@" 2>&1)" || rc=$?
   if [ "$rc" -eq 0 ]; then
-    echo "ok   $name"
+    # A step's one-line output (the version, the CLI in use) goes on its line.
+    case "$out" in
+      "" | *$'\n'*) echo "ok   $name" ;;
+      *) echo "ok   $name: $out" ;;
+    esac
   else
     echo "FAIL $name"
     printf '%s\n' "$out" | sed 's/^/     /'
@@ -119,7 +131,7 @@ render() {
     -e "s|image: ghcr.io/kylecannon/gostack.*|image: $image|" \
     -e 's|"4566:4566"|"127.0.0.1::4566"|' \
     "$base.in" >"$base"
-  grep -q "image: $image\$" "$base" || { echo "image line not substituted"; return 1; }
+  grep -qF "image: $image" "$base" || { echo "image line not substituted"; return 1; }
   grep -q '127.0.0.1::4566' "$base" || { echo "port line not substituted"; return 1; }
   cat >"$override" <<EOF
 services:
@@ -127,18 +139,28 @@ services:
     environment:
       PERSIST_DEFAULT: "1"
     volumes:
-      - $volume:/persisted-data
+      - data:/persisted-data
 volumes:
-  $volume:
+  data:
 EOF
 }
 
 up() { dc "$@" up -d; }
 
+# ready_count prints how many "Ready." lines the container log holds. The logs
+# are captured before grep reads them, so grep never closes a pipe on docker.
+ready_count() {
+  local logs
+  logs="$(dc logs --no-color aws 2>&1 || true)"
+  printf '%s\n' "$logs" | grep -c 'Ready\.' || true
+}
+
+# wait_ready [seen]: waits for more than <seen> "Ready." lines (default 0). A
+# restarted container keeps its old log, so a restart passes the count it had.
 wait_ready() {
-  local i=0
+  local i=0 seen="${1:-0}" state
   while [ "$i" -lt "$timeout" ]; do
-    if dc logs --no-color aws 2>&1 | grep -q 'Ready\.'; then
+    if [ "$(ready_count)" -gt "$seen" ]; then
       return 0
     fi
     state="$("$docker" inspect -f '{{.State.Status}}' "$(dc ps -aq aws)" 2>/dev/null || echo gone)"
@@ -182,19 +204,28 @@ check_ready() {
 detect_cli() {
   if dc exec -T aws awslocal --version >/dev/null 2>&1; then
     : >"$work/awslocal"
-    echo "awslocal in the image"
+    echo "calls run with awslocal in the image"
+  elif dc exec -T aws bash -c true >/dev/null 2>&1; then
+    # An image with a shell is the full image: it ships awslocal, so a failure
+    # to run it is the image's fault and no other CLI may stand in.
+    echo "the image has bash but awslocal does not run"
+    return 1
   else
-    "$docker" pull -q "$awscli_image" >/dev/null 2>&1 || true
-    echo "$awscli_image on $network"
+    "$docker" pull -q "$awscli_image" >/dev/null || { echo "cannot pull $awscli_image"; return 1; }
+    echo "calls run with $awscli_image on $network (image has no shell)"
   fi
 }
 
 svc_sqs() {
-  local q body
+  local q body handle
   q="$(aws sqs create-queue --queue-name smoke-q --query QueueUrl --output text)"
   aws sqs send-message --queue-url "$q" --message-body direct >/dev/null
-  body="$(aws sqs receive-message --queue-url "$q" --query 'Messages[0].Body' --output text)"
+  body="$(aws sqs receive-message --queue-url "$q" --query 'Messages[0].[Body,ReceiptHandle]' --output text)"
+  handle="${body#*$'\t'}"
+  body="${body%%$'\t'*}"
   [ "$body" = direct ] || { echo "received '$body'"; return 1; }
+  # Delete it, or it comes back to the sns step once its visibility timeout ends.
+  aws sqs delete-message --queue-url "$q" --receipt-handle "$handle" >/dev/null
 }
 
 svc_sns() {
@@ -305,9 +336,11 @@ write_state() {
   while [ "$i" -lt "${SMOKE_FLUSH_WAIT:-60}" ]; do
     rm -rf "$dir"
     mkdir -p "$dir"
+    # Only the finished state file counts, never a temp or abandoned marker.
     if dc cp aws:/persisted-data/. "$dir" >/dev/null 2>&1 &&
-        [ "$(find "$dir/sqs" -type f | wc -l)" -gt 0 ] && [ "$(find "$dir/s3" -type f | wc -l)" -gt 0 ] &&
-      [ "$(find "$dir/ssm" -type f | wc -l)" -gt 0 ]; then
+      [ -n "$(find "$dir/sqs" \( -name store.json -o -name store.bin \) -type f 2>/dev/null | head -1)" ] &&
+      [ -n "$(find "$dir/s3" \( -name store.json -o -name store.bin \) -type f 2>/dev/null | head -1)" ] &&
+      [ -n "$(find "$dir/ssm" \( -name store.json -o -name store.bin \) -type f 2>/dev/null | head -1)" ]; then
       return 0
     fi
     sleep 1
@@ -319,9 +352,15 @@ write_state() {
 }
 
 kill_and_restart() {
-  "$docker" kill "$(dc ps -aq aws)" >/dev/null
+  local seen id
+  seen="$(ready_count)"
+  id="$(dc ps -aq aws)"
+  [ "$seen" -ge 1 ] || { echo "no Ready. in the log before the kill"; return 1; }
+  "$docker" kill "$id" >/dev/null
   dc -f "$override" up -d >/dev/null
-  wait_ready && find_port
+  # A recreated container starts with an empty log.
+  [ "$(dc ps -aq aws)" = "$id" ] || seen=0
+  wait_ready "$seen" && find_port
 }
 
 read_state() {
@@ -340,7 +379,7 @@ step "up" up
 step "wait for Ready." wait_ready
 step "GET /_gostack/health" check_health
 step "GET /_gostack/ready" check_ready
-step "pick awscli" detect_cli
+step "pick the awscli that runs the calls" detect_cli
 step "sqs" svc_sqs
 step "sns" svc_sns
 step "s3" svc_s3

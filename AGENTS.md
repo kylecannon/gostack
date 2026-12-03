@@ -44,8 +44,8 @@ make -s toolchain        # print the pinned toolchain
 make -s packages FILES=  # print the packages that hold FILES
 ```
 
-`make parity`, the image targets and the system bench need Docker. Targets are
-added with the code that needs them.
+`make parity`, the image targets, `make smoke` and the system
+bench need Docker. Targets are added with the code that needs them.
 
 ## Where things are written down
 
