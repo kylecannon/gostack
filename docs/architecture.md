@@ -109,7 +109,20 @@ carries a nodeid and a reason: `requires_in_process`, `engine-deferred`,
 - `docs/parity.md` is generated from the ledger and shows percentages per
   service. `docs/features.md` is generated from the registered services and
   the ledger (`make features`, `parity/features.py`) and gives each service a
-  status, the operations it implements and the ones that answer 501.
+  status, the operations it implements and the ones that answer 501, and
+  against them the operations LocalStack implements. Those are read statically
+  by `make features-localstack` (`parity/localstack_operations.py`) into the
+  committed `parity/features-localstack.json`: a handler on the provider class
+  of the service's default registration at 8b9a79f, or, where that
+  registration falls back to moto, a ticked row of moto's vendored
+  `IMPLEMENTATION_COVERAGE.md`. A handler counts as none when it is a stub
+  (past its docstring and any logging it only raises `NotImplementedError` or
+  `NotImplementedAvoidFallbackError`), or when it only returns `call_moto`'s
+  answer after argument checks and moto's row for the operation is unticked,
+  since LocalStack then answers 501 (Secrets Manager's
+  `StopReplicationToReplica` and `ValidateResourcePolicy`). Operations a
+  registration forwards to another server (DynamoDB to DynamoDB Local) are
+  listed and not counted.
 - CI runs one job for the selected services; sharding with `pytest-split` and LocalStack's `.test_durations` comes with the service count that needs it.
 
 ### Spec sources (vendored into `specs/`, with a `specs/SOURCES.lock`)
@@ -119,6 +132,9 @@ carries a nodeid and a reason: `requires_in_process`, `engine-deferred`,
 - LocalStack's `aws/spec-patches.json` (S3, apigateway, apigatewayv2).
 - `aws/data/sqs-query/2012-11-05/service-2.json`.
 - `openapi.yaml` for the internal endpoints.
+- moto's `IMPLEMENTATION_COVERAGE.md` from `localstack/moto` at the tag of the
+  pinned moto-ext version (5.1.25), recorded by commit as `moto_commit`. The
+  moto-ext sdist does not ship it.
 
 This departs on purpose from rustack and aws-emulator, which use Smithy.
 LocalStack's snapshots were recorded against patched botocore, so those specs
@@ -2159,10 +2175,18 @@ Tests split along the same line:
   create the marker files LocalStack's Dockerfile creates (lines 74 and 179):
   `/tmp/localstack/.marker` and `/usr/lib/localstack/.community-version`.
   A merge to `main` publishes `:edge`, `:edge-slim`, `:sha-<7 hex>` and
-  `:sha-<7 hex>-slim`; `gostack --version` there prints `main-<7 hex>`. A `v*`
-  tag publishes `:<version>`, `:latest`, `:<version>-slim`, `:latest-slim` and
-  `:slim`. `:latest` and `:slim` move only on a tag. Pull requests build both
-  images and publish nothing.
+  `:sha-<7 hex>-slim`; `gostack --version` there prints `main-<7 hex>`. A
+  release tag is `v<major>.<minor>.<patch>` or
+  `v<major>.<minor>.<patch>-<alpha|beta|rc>.<n>`; `<version>` is the tag without
+  its `v`, and `gostack --version` and `/_gostack/health` report it. It publishes
+  `:<version>` and `:<version>-slim`, and moves `:latest`, `:latest-slim` and
+  `:slim` for a stable tag, and for a prerelease tag while no stable tag exists.
+  Nothing is pushed until the tagged commit is on `main` with a green `ci` run
+  and both images, built for amd64, pass `make smoke`; after the push both are
+  smoked again on arm64. Published images carry provenance (`mode=max`) and SBOM
+  attestations. `scripts/release.sh` holds these rules; a manual run of
+  `release.yml` with a `tag` input is a dry run that pushes nothing. Pull
+  requests build both images and publish nothing.
 - **Container detection.** `internal/config` mirrors LocalStack's `in_docker()`
   (`config.py`), in the same order. The first check that answers decides:
   1. `OVERRIDE_IN_DOCKER`, when set, wins.

@@ -23,8 +23,8 @@ The AWS wire codecs, plus a generator that reads vendored botocore specs and wri
 - Touches:
   - Service providers in `internal/service/<svc>` implement the generated interfaces and are served through `<svc>.Serve(impl, w, ctx)`.
   - The dispatchers use the codecs here and `internal/awserr`.
-  - The gateway (server card) calls the dispatchers.
+  - The gateway (server card) calls them.
 - Watch out:
   - Files under `internal/api/**` with the DO NOT EDIT header are generated, as are the `fixturegen_test` dirs; the unmarked `*_test.go` there are hand-written. Change the codegen or the spec patches, then run `make gen`.
-  - `specs/**` and `internal/protocol/testdata/botocore/**` change only by re-running `scripts/vendor-specs.sh`, which pins botocore 1.42.59 and LocalStack 8b9a79f, needs the network and a LocalStack checkout, and writes `specs/SOURCES.lock`.
-  - `awsjson` has strict and lenient modes and its own writer. Read `awsjson/doc.go` before changing it.
+  - `specs/**` and `internal/protocol/testdata/botocore/**` change only by re-running `scripts/vendor-specs.sh`, which pins botocore 1.42.59, LocalStack 8b9a79f and moto's `IMPLEMENTATION_COVERAGE.md` (`specs/moto/`, at the moto-ext tag), needs the network and a LocalStack checkout, and writes `specs/SOURCES.lock`.
+  - `awsjson` has strict and lenient modes and its own writer. Read `awsjson/doc.go` first.
