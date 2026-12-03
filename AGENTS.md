@@ -35,6 +35,7 @@ make parity-check        # ledger unit tests, then fail when a test that passed 
 make parity-prune        # drop ledger rows whose test left the pinned LocalStack; DRY_RUN=1 lists them
 make image               # docker/Dockerfile as IMAGE (gostack:dev)
 make image-slim          # docker/Dockerfile.slim as IMAGE_SLIM
+make smoke               # run IMAGE as the README does, check every service and a restart; SMOKE_VERSION=
 make bench               # every Benchmark*, BENCH_COUNT runs into BENCH_OUT
 make bench-system        # system bench, full profile; builds both images, over an hour
 make bench-system-quick  # system bench, quick profile, gostack only; about 5 minutes
@@ -43,8 +44,8 @@ make -s toolchain        # print the pinned toolchain
 make -s packages FILES=  # print the packages that hold FILES
 ```
 
-`make parity`, the image targets and the system bench need Docker. Targets are
-added with the code that needs them.
+`make parity`, the image targets, `make smoke` and the system
+bench need Docker. Targets are added with the code that needs them.
 
 ## Where things are written down
 
