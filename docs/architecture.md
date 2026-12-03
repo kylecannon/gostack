@@ -115,7 +115,16 @@ carries a nodeid and a reason: `requires_in_process`, `engine-deferred`,
   committed `parity/features-localstack.json`: a handler on the provider class
   of the service's default registration at 8b9a79f, or, where that
   registration falls back to moto, a ticked row of moto's vendored
-  `IMPLEMENTATION_COVERAGE.md`.
+  `IMPLEMENTATION_COVERAGE.md`. A handler counts as none when it is a stub
+  (past its docstring and any logging it only raises `NotImplementedError` or
+  `NotImplementedAvoidFallbackError`), or when it only returns `call_moto`'s
+  answer after argument checks and moto's row for the operation is unticked,
+  since LocalStack then answers 501 (Secrets Manager's
+  `StopReplicationToReplica` and `ValidateResourcePolicy`). Operations a
+  registration forwards to another server (DynamoDB to DynamoDB Local) are
+  listed and not counted. `make features-localstack-check`, which `parity.yml`
+  runs against the pinned checkout, fails when the committed file is not what
+  the sources derive.
 - CI runs one job for the selected services; sharding with `pytest-split` and LocalStack's `.test_durations` comes with the service count that needs it.
 
 ### Spec sources (vendored into `specs/`, with a `specs/SOURCES.lock`)

@@ -8,7 +8,7 @@ paths:
   - "scripts/**"
   - "tools/**"
   - "/.golangci.yml"
-verified-at: a052501367d4945c9942fa15ef9f16405779b780
+verified-at: e164c6f7ec6a44697c34e0b7c7b36f0161d4efbe
 ---
 # Build, images and CI
 The Makefile that pins and runs the Go toolchain, the two container images, the CI workflows, helper scripts and the separate golangci-lint module.
@@ -20,7 +20,7 @@ The Makefile that pins and runs the Go toolchain, the two container images, the 
     - test: `make test`;
     - parity-ledger: `make parity-check`;
     - build.
-  - `parity.yml` builds the image and runs `make parity` for the services the change touches, then `make parity-check` and `ledger.py uncommitted`.
+  - `parity.yml` builds the image and runs `make parity` for the services the change touches, then `make parity-check` and `ledger.py uncommitted`; its localstack-operations job runs `make features-localstack-check` against the pinned LocalStack on every pull request.
   - `fuzz.yml` runs `make fuzz` on a schedule. `release.yml` builds both images natively per arch on every event and publishes only from main (`:edge`, `:sha-<7>`) and `v*` tags (`:<version>`, `:latest`, `:slim`); `:latest` and `:slim` move only on a tag.
   - `scripts/go-packages.sh` maps files to packages (`make -s packages FILES=`) for the pre-commit gate.
   - `scripts/writeback-fault.sh` runs persistence tests in a privileged Linux container.

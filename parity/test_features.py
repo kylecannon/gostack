@@ -55,14 +55,16 @@ def row(localstack: str | None, gostack: str | None, reason: str = "") -> dict:
 
 def localstack_of(facts: list[dict], handled: dict[str, list[str]] | None = None, moto: dict[str, list[str]] | None = None) -> dict:
     """A parity/features-localstack.json for the facts: LocalStack's provider
-    handles every operation unless `handled` names its own list."""
+    handles every operation moto does not unless `handled` names its own list."""
     handled, moto = handled or {}, moto or {}
     services = {
         f["name"]: {
             "fallback": "moto" if f["name"] in moto else "none",
             "operations": f["operations"],
-            "handled": handled.get(f["name"], f["operations"]),
+            "handled": handled.get(f["name"], [op for op in f["operations"] if op not in moto.get(f["name"], [])]),
             "moto": moto.get(f["name"], []),
+            "moto_lacks": [],
+            "forwarded": [],
         }
         for f in facts
     }
@@ -280,18 +282,78 @@ class LocalStackTest(unittest.TestCase):
         self.assertIn("`ListQueues`†", missing)
         self.assertNotIn("`DeleteQueue`†", missing)
 
-    def test_operations_forwarded_to_another_server_are_said_to_be_uncounted(self) -> None:
+    def forwarded(self) -> dict:
         document = localstack_of([self.SQS], handled={"sqs": ["CreateQueue"]})
-        document["services"]["sqs"]["fallback"] = "forwarded"
+        document["services"]["sqs"].update(fallback="forwarded", forwarded=["DeleteQueue", "ListQueues", "TagQueue"])
+        return document
+
+    def test_operations_forwarded_to_another_server_are_marked_and_said_to_be_uncounted(self) -> None:
+        page = render([self.SQS], localstack=self.forwarded())
+        body = section(page, "sqs")
+        self.assertIn("LocalStack's provider handles 1 of the 4 operations; gostack implements 1 of those.", body)
+        self.assertIn("LocalStack forwards 3 more to a second server, which the count does not read; they carry ‡.", body)
+        self.assertIn("- Tag (1): `TagQueue`‡\n", body)
+        self.assertIn("`DeleteQueue`‡", body)
+        self.assertEqual(summary_row(page, "sqs")[3:5], ["1‡", "1 of 1‡"])
+        self.assertIn("- [sqs](#sqs) (0): none; the 3 LocalStack forwards to another server‡ are not counted.", page)
+
+    def test_operations_moto_lacks_are_named_as_501_in_localstack_too(self) -> None:
+        document = localstack_of([self.SQS], handled={"sqs": ["CreateQueue"]})
+        document["services"]["sqs"].update(fallback="moto", moto_lacks=["DeleteQueue", "ListQueues"])
         body = section(render([self.SQS], localstack=document), "sqs")
-        self.assertIn("LocalStack forwards the other 3 to a second server, which the count does not read.", body)
+        self.assertIn(
+            "LocalStack's provider only passes `DeleteQueue` and `ListQueues` to moto, whose coverage does not tick "
+            "them, so LocalStack answers 501 for both too.",
+            body,
+        )
+        self.assertNotIn("`DeleteQueue`†", body)
 
     def test_the_legend_says_how_the_column_is_decided_and_its_limit(self) -> None:
         page = self.page()
         self.assertIn("provider class of the service's default registration has a handler", page)
         self.assertIn("moto-ext 5.1.25's `IMPLEMENTATION_COVERAGE.md`", page)
         self.assertIn("a handler may still answer NotImplemented", page)
-        self.assertIn("DynamoDB's count is a floor", page)
+        self.assertIn("only returns `call_moto`'s answer after argument checks, when moto's coverage does not tick", page)
+        self.assertIn("`NotImplementedAvoidFallbackError`", page)
+        self.assertIn("a count marked ‡ is a floor", page)
+
+    def refused(self, pattern: str, change) -> None:
+        document = localstack_of([self.SQS], handled={"sqs": ["CreateQueue"]})
+        change(document["services"]["sqs"])
+        with self.assertRaisesRegex(features.FeaturesError, pattern):
+            render([self.SQS], localstack=document)
+
+    def test_an_operation_the_api_lacks_is_refused(self) -> None:
+        self.refused(r"handled names operations the API lacks: \['Bogus'\]", lambda e: e["handled"].append("Bogus"))
+        self.refused(r"moto_lacks names operations the API lacks", lambda e: e["moto_lacks"].append("Bogus"))
+
+    def test_an_operation_in_two_lists_is_refused(self) -> None:
+        def both(entry: dict) -> None:
+            entry.update(fallback="moto", moto=["CreateQueue"])
+
+        self.refused(r"handled and moto share \['CreateQueue'\]", both)
+
+    def test_moto_operations_without_the_moto_fallback_are_refused(self) -> None:
+        self.refused("moto operations, but the fallback is none", lambda e: e.update(moto=["DeleteQueue"]))
+        self.refused("forwarded operations, but the fallback is none", lambda e: e.update(forwarded=["DeleteQueue"]))
+
+    def test_an_unknown_fallback_is_refused(self) -> None:
+        self.refused("unknown fallback 'proxy'", lambda e: e.update(fallback="proxy"))
+
+    def test_an_entry_missing_a_key_is_refused(self) -> None:
+        for key in ("fallback", "operations", "handled", "moto", "moto_lacks", "forwarded"):
+            self.refused(f"sqs: no {key}", lambda e, key=key: e.pop(key))
+
+    def test_a_file_missing_a_key_is_refused(self) -> None:
+        for key in features.LOCALSTACK_KEYS:
+            document = localstack_of([self.SQS])
+            del document[key]
+            with self.assertRaisesRegex(features.FeaturesError, f"no {key}"):
+                render([self.SQS], localstack=document)
+
+    def test_an_empty_commit_is_refused(self) -> None:
+        with self.assertRaisesRegex(features.FeaturesError, "make features-localstack"):
+            features.render("", SERVICES, {"sqs": self.SQS}, {}, PARITY, COMPAT, localstack_of([self.SQS]))
 
     def test_unknown_implemented_operations_leave_the_lacking_list_unknown(self) -> None:
         unknown = fact("sqs", ["CreateQueue"], None)
@@ -314,6 +376,29 @@ class LocalStackTest(unittest.TestCase):
         document["localstack_sha"] = "a" * 40
         with self.assertRaisesRegex(features.FeaturesError, "make features-localstack"):
             render([self.SQS], localstack=document)
+
+
+class LoadLocalStackTest(unittest.TestCase):
+    SHA = "8b9a79f05846835cf4dff63ab7eefdde9df83783"
+
+    def load(self, lock: str, sha: str) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path, path = Path(tmp) / "SOURCES.lock", Path(tmp) / "features-localstack.json"
+            lock_path.write_text(lock, encoding="utf-8")
+            path.write_text(json.dumps({"localstack_sha": sha, "moto_ext_version": "5.1.25", "services": {}}), encoding="utf-8")
+            return features.load_localstack(path, lock_path)
+
+    def test_a_file_read_at_the_pinned_commit_loads(self) -> None:
+        self.assertEqual(self.load(f"localstack_sha {self.SHA}\n", self.SHA)["localstack_sha"], self.SHA)
+
+    def test_a_lock_with_no_full_localstack_sha_is_refused(self) -> None:
+        for lock in ("", "localstack_sha \n", "localstack_sha 8b9a79f\n"):
+            with self.assertRaisesRegex(features.FeaturesError, "SOURCES.lock has no full localstack_sha"):
+                self.load(lock, "")
+
+    def test_a_file_read_at_another_commit_is_refused(self) -> None:
+        with self.assertRaisesRegex(features.FeaturesError, "make features-localstack"):
+            self.load(f"localstack_sha {self.SHA}\n", "a" * 40)
 
 
 class NamingTest(unittest.TestCase):
@@ -429,8 +514,9 @@ class CommittedFilesTest(unittest.TestCase):
         self.assertEqual(document["localstack_sha"], lock["localstack_sha"])
         self.assertEqual(document["moto_ext_version"], lock["moto_ext_version"])
         self.assertEqual(document["moto_commit"], lock["moto_commit"])
-        self.assertEqual(sorted(document["services"]), sorted(localstack_operations.SERVICES))
-        self.assertEqual(len(localstack_operations.SERVICES), 9)
+        self.assertEqual(sorted(document["services"]), sorted(ledger.service_dirs()))
+        self.assertEqual(sorted(localstack_operations.SERVICES), sorted(ledger.service_dirs()))
+        self.assertEqual(features.load_localstack(features.LOCALSTACK_FILE, localstack_operations.SOURCES_LOCK), document)
 
     def test_the_vendored_moto_coverage_matches_its_lock_hash(self) -> None:
         digest = hashlib.sha256(localstack_operations.MOTO_COVERAGE.read_bytes()).hexdigest()

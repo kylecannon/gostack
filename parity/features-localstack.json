@@ -5,6 +5,31 @@
   "services": {
     "dynamodb": {
       "fallback": "forwarded",
+      "forwarded": [
+        "CreateBackup",
+        "DeleteBackup",
+        "DeleteResourcePolicy",
+        "DescribeBackup",
+        "DescribeEndpoints",
+        "DescribeExport",
+        "DescribeGlobalTableSettings",
+        "DescribeImport",
+        "DescribeLimits",
+        "DescribeTableReplicaAutoScaling",
+        "ExportTableToPointInTime",
+        "GetResourcePolicy",
+        "ImportTable",
+        "ListBackups",
+        "ListContributorInsights",
+        "ListExports",
+        "ListImports",
+        "PutResourcePolicy",
+        "RestoreTableFromBackup",
+        "RestoreTableToPointInTime",
+        "UpdateContributorInsights",
+        "UpdateGlobalTableSettings",
+        "UpdateTableReplicaAutoScaling"
+      ],
       "handled": [
         "BatchExecuteStatement",
         "BatchGetItem",
@@ -42,6 +67,7 @@
         "UpdateTimeToLive"
       ],
       "moto": [],
+      "moto_lacks": [],
       "operations": [
         "BatchExecuteStatement",
         "BatchGetItem",
@@ -105,6 +131,7 @@
     },
     "dynamodbstreams": {
       "fallback": "none",
+      "forwarded": [],
       "handled": [
         "DescribeStream",
         "GetRecords",
@@ -112,6 +139,7 @@
         "ListStreams"
       ],
       "moto": [],
+      "moto_lacks": [],
       "operations": [
         "DescribeStream",
         "GetRecords",
@@ -122,6 +150,7 @@
     },
     "kms": {
       "fallback": "none",
+      "forwarded": [],
       "handled": [
         "CancelKeyDeletion",
         "CreateAlias",
@@ -170,6 +199,7 @@
         "VerifyMac"
       ],
       "moto": [],
+      "moto_lacks": [],
       "operations": [
         "CancelKeyDeletion",
         "ConnectCustomKeyStore",
@@ -229,6 +259,7 @@
     },
     "s3": {
       "fallback": "none",
+      "forwarded": [],
       "handled": [
         "AbortMultipartUpload",
         "CompleteMultipartUpload",
@@ -322,6 +353,7 @@
         "UploadPartCopy"
       ],
       "moto": [],
+      "moto_lacks": [],
       "operations": [
         "AbortMultipartUpload",
         "CompleteMultipartUpload",
@@ -440,6 +472,7 @@
     },
     "secretsmanager": {
       "fallback": "moto",
+      "forwarded": [],
       "handled": [
         "CancelRotateSecret",
         "CreateSecret",
@@ -455,17 +488,19 @@
         "ReplicateSecretToRegions",
         "RestoreSecret",
         "RotateSecret",
-        "StopReplicationToReplica",
         "TagResource",
         "UntagResource",
         "UpdateSecret",
-        "UpdateSecretVersionStage",
-        "ValidateResourcePolicy"
+        "UpdateSecretVersionStage"
       ],
       "moto": [
         "BatchGetSecretValue",
         "GetRandomPassword",
         "ListSecrets"
+      ],
+      "moto_lacks": [
+        "StopReplicationToReplica",
+        "ValidateResourcePolicy"
       ],
       "operations": [
         "BatchGetSecretValue",
@@ -496,6 +531,7 @@
     },
     "sns": {
       "fallback": "none",
+      "forwarded": [],
       "handled": [
         "AddPermission",
         "CheckIfPhoneNumberIsOptedOut",
@@ -535,6 +571,7 @@
         "UntagResource"
       ],
       "moto": [],
+      "moto_lacks": [],
       "operations": [
         "AddPermission",
         "CheckIfPhoneNumberIsOptedOut",
@@ -583,6 +620,7 @@
     },
     "sqs": {
       "fallback": "none",
+      "forwarded": [],
       "handled": [
         "AddPermission",
         "CancelMessageMoveTask",
@@ -609,6 +647,7 @@
         "UntagQueue"
       ],
       "moto": [],
+      "moto_lacks": [],
       "operations": [
         "AddPermission",
         "CancelMessageMoveTask",
@@ -638,6 +677,7 @@
     },
     "ssm": {
       "fallback": "moto",
+      "forwarded": [],
       "handled": [
         "CreateMaintenanceWindow",
         "CreatePatchBaseline",
@@ -683,6 +723,7 @@
         "UpdateDocument",
         "UpdateDocumentDefaultVersion"
       ],
+      "moto_lacks": [],
       "operations": [
         "AddTagsToResource",
         "AssociateOpsItemRelatedItem",
@@ -835,6 +876,7 @@
     },
     "sts": {
       "fallback": "moto",
+      "forwarded": [],
       "handled": [
         "AssumeRole",
         "GetCallerIdentity"
@@ -845,6 +887,7 @@
         "GetFederationToken",
         "GetSessionToken"
       ],
+      "moto_lacks": [],
       "operations": [
         "AssumeRole",
         "AssumeRoleWithSAML",

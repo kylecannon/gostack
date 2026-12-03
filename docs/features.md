@@ -15,7 +15,7 @@ The services are the 39 directories under `localstack-core/localstack/services` 
 
 Only tests LocalStack passes count toward Parity done and Complete. Excluded tests, and tests LocalStack does not pass, never make a service either. A service marked "engine deferred" has its control-plane API in scope and its engine not (`docs/architecture.md`, Scope); the mark stays once the service is built. An operation a service does not implement answers 501.
 
-The LocalStack columns, and the † after an operation in a service's lists, say which operations LocalStack Community implements at `8b9a79f`. `make features-localstack` reads them from its code into `parity/features-localstack.json`: an operation counts when the provider class of the service's default registration has a handler for it (a method that only raises `NotImplementedError` is none), or, where that registration falls back to moto (`MotoFallbackDispatcher`), when moto-ext 5.1.25's `IMPLEMENTATION_COVERAGE.md` (`specs/moto/`) ticks it. That is read from code, not from a run: a handler may still answer NotImplemented for some or all of its input, and a ticked moto row may cover part of the operation. Operations LocalStack forwards to another server (DynamoDB to DynamoDB Local) are not counted, so DynamoDB's count is a floor.
+The LocalStack columns, and the † after an operation in a service's lists, say which operations LocalStack Community implements at `8b9a79f`. `make features-localstack` reads them from its code into `parity/features-localstack.json`: an operation counts when the provider class of the service's default registration has a handler for it, or, where that registration falls back to moto (`MotoFallbackDispatcher`), when moto-ext 5.1.25's `IMPLEMENTATION_COVERAGE.md` (`specs/moto/`) ticks it. Two kinds of handler count as none: a stub, which past its docstring and any logging only raises `NotImplementedError` or `NotImplementedAvoidFallbackError`; and a pass to moto, which only returns `call_moto`'s answer after argument checks, when moto's coverage does not tick the operation, since LocalStack then answers 501. That is read from code, not from a run: a handler may still answer NotImplemented for some or all of its input, and a ticked moto row may cover part of the operation. Operations LocalStack forwards to another server (DynamoDB to DynamoDB Local) carry ‡ and are not counted, so a count marked ‡ is a floor.
 
 ## Contents
 
@@ -42,7 +42,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [cloudformation](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [cloudwatch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [configservice](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [dynamodb](#dynamodb) | Parity done | 36 of 57 | 34 | 34 of 34 | [5](parity.md#dynamodb) | [row](parity.md#dynamodb) |  |
+| [dynamodb](#dynamodb) | Parity done | 36 of 57 | 34‡ | 34 of 34‡ | [5](parity.md#dynamodb) | [row](parity.md#dynamodb) |  |
 | [dynamodbstreams](#dynamodbstreams) | Complete | 4 of 4 | 4 | 4 of 4 | [3](parity.md#dynamodbstreams) | [row](parity.md#dynamodbstreams) |  |
 | [ec2](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [ecr](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
@@ -64,7 +64,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [s3](#s3) | Parity done | 90 of 112 | 90 | 90 of 90 | [24](parity.md#s3) | [row](parity.md#s3) |  |
 | [s3control](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [scheduler](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | 23 | 21 of 23 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
+| [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | 21 | 21 of 21 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
 | [ses](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [sns](#sns) | Parity done | 36 of 42 | 36 | 36 of 36 | [25](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
@@ -77,14 +77,14 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 
 Operations LocalStack implements that gostack does not:
 
-- [dynamodb](#dynamodb) (0): none.
+- [dynamodb](#dynamodb) (0): none; the 23 LocalStack forwards to another server‡ are not counted.
 - [dynamodbstreams](#dynamodbstreams) (0): none.
 - [kms](#kms) (0): none.
 - [s3](#s3) (0): none.
-- [secretsmanager](#secretsmanager) (2): `StopReplicationToReplica`, `ValidateResourcePolicy`
+- [secretsmanager](#secretsmanager) (0): none.
 - [sns](#sns) (0): none.
 - [sqs](#sqs) (0): none.
-- [ssm](#ssm) (24): `CreateDocument`, `CreatePatchBaseline`, `DeleteDocument`, `DeletePatchBaseline`, `DeregisterPatchBaselineForPatchGroup`, `DeregisterTargetFromMaintenanceWindow`, `DeregisterTaskFromMaintenanceWindow`, `DescribeDocument`, `DescribeDocumentPermission`, `DescribeMaintenanceWindowTargets`, `DescribeMaintenanceWindowTasks`, `DescribePatchBaselines`, `GetCommandInvocation`, `GetDocument`, `GetPatchBaselineForPatchGroup`, `ListCommands`, `ListDocuments`, `ModifyDocumentPermission`, `RegisterPatchBaselineForPatchGroup`, `RegisterTargetWithMaintenanceWindow`, `RegisterTaskWithMaintenanceWindow`, `SendCommand`, `UpdateDocument`, `UpdateDocumentDefaultVersion`
+- [ssm](#ssm) (24): `CreateDocument`, `CreatePatchBaseline`, `DeleteDocument`, `DeletePatchBaseline`, `DeregisterPatchBaselineForPatchGroup`, `DeregisterTargetFromMaintenanceWindow`, `DeregisterTaskFromMaintenanceWindow`, `DescribeDocument`, `DescribeDocumentPermission`, `DescribeMaintenanceWindowTargets`, `DescribeMaintenanceWindowTasks`, `DescribePatchBaselines`, `GetCommandInvocation`, `GetDocument`, `GetPatchBaselineForPatchGroup`, `ListCommands`, `ListDocuments`, `ModifyDocumentPermission`, `RegisterPatchBaselineForPatchGroup`, `RegisterTargetWithMaintenanceWindow`, `RegisterTaskWithMaintenanceWindow`, `SendCommand`, `UpdateDocument`, `UpdateDocumentDefaultVersion`.
 - [sts](#sts) (0): none.
 
 ## Services with code
@@ -93,8 +93,8 @@ Operations LocalStack implements that gostack does not:
 
 Status: Parity done. Operations implemented: 36 of 57.
 
-LocalStack implements 34 of the 57 operations; gostack implements 34 of those.
-LocalStack forwards the other 23 to a second server, which the count does not read.
+LocalStack's provider handles 34 of the 57 operations; gostack implements 34 of those.
+LocalStack forwards 23 more to a second server, which the count does not read; they carry ‡.
 
 Parity: [dynamodb in parity.md](parity.md#dynamodb), which counts its excluded tests.
 
@@ -109,7 +109,7 @@ Other headings of compat.md with a table row under them that names dynamodb: [Ga
 - Batch (3): `BatchExecuteStatement`†, `BatchGetItem`†, `BatchWriteItem`†
 - Create (2): `CreateGlobalTable`†, `CreateTable`†
 - Delete (2): `DeleteItem`†, `DeleteTable`†
-- Describe (8): `DescribeContinuousBackups`†, `DescribeContributorInsights`†, `DescribeEndpoints`, `DescribeGlobalTable`†, `DescribeKinesisStreamingDestination`†, `DescribeLimits`, `DescribeTable`†, `DescribeTimeToLive`†
+- Describe (8): `DescribeContinuousBackups`†, `DescribeContributorInsights`†, `DescribeEndpoints`‡, `DescribeGlobalTable`†, `DescribeKinesisStreamingDestination`†, `DescribeLimits`‡, `DescribeTable`†, `DescribeTimeToLive`†
 - Disable (1): `DisableKinesisStreamingDestination`†
 - Enable (1): `EnableKinesisStreamingDestination`†
 - Execute (2): `ExecuteStatement`†, `ExecuteTransaction`†
@@ -125,16 +125,16 @@ Other headings of compat.md with a table row under them that names dynamodb: [Ga
 
 **Not implemented, answered 501 (21)**
 
-- Create (1): `CreateBackup`
-- Delete (2): `DeleteBackup`, `DeleteResourcePolicy`
-- Describe (5): `DescribeBackup`, `DescribeExport`, `DescribeGlobalTableSettings`, `DescribeImport`, `DescribeTableReplicaAutoScaling`
-- Export (1): `ExportTableToPointInTime`
-- Get (1): `GetResourcePolicy`
-- Import (1): `ImportTable`
-- List (4): `ListBackups`, `ListContributorInsights`, `ListExports`, `ListImports`
-- Put (1): `PutResourcePolicy`
-- Restore (2): `RestoreTableFromBackup`, `RestoreTableToPointInTime`
-- Update (3): `UpdateContributorInsights`, `UpdateGlobalTableSettings`, `UpdateTableReplicaAutoScaling`
+- Create (1): `CreateBackup`‡
+- Delete (2): `DeleteBackup`‡, `DeleteResourcePolicy`‡
+- Describe (5): `DescribeBackup`‡, `DescribeExport`‡, `DescribeGlobalTableSettings`‡, `DescribeImport`‡, `DescribeTableReplicaAutoScaling`‡
+- Export (1): `ExportTableToPointInTime`‡
+- Get (1): `GetResourcePolicy`‡
+- Import (1): `ImportTable`‡
+- List (4): `ListBackups`‡, `ListContributorInsights`‡, `ListExports`‡, `ListImports`‡
+- Put (1): `PutResourcePolicy`‡
+- Restore (2): `RestoreTableFromBackup`‡, `RestoreTableToPointInTime`‡
+- Update (3): `UpdateContributorInsights`‡, `UpdateGlobalTableSettings`‡, `UpdateTableReplicaAutoScaling`‡
 
 ### dynamodbstreams
 
@@ -257,7 +257,8 @@ Other headings of compat.md with a table row under them that names s3: [Gateway 
 
 Status: Parity done. Operations implemented: 21 of 23.
 
-LocalStack implements 23 of the 23 operations; gostack implements 21 of those.
+LocalStack implements 21 of the 23 operations; gostack implements 21 of those.
+LocalStack's provider only passes `StopReplicationToReplica` and `ValidateResourcePolicy` to moto, whose coverage does not tick them, so LocalStack answers 501 for both too.
 
 Parity: [secretsmanager in parity.md](parity.md#secretsmanager), which counts its excluded tests.
 
@@ -287,8 +288,8 @@ Other headings of compat.md with a table row under them that names secretsmanage
 
 **Not implemented, answered 501 (2)**
 
-- Stop (1): `StopReplicationToReplica`†
-- Validate (1): `ValidateResourcePolicy`†
+- Stop (1): `StopReplicationToReplica`
+- Validate (1): `ValidateResourcePolicy`
 
 ### sns
 
