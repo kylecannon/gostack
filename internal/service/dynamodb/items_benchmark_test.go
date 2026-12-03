@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
 )
@@ -22,9 +23,12 @@ import (
 // key, so ns/op and the byte rate are per sixteen calls. The largest payload
 // keeps the item just under DynamoDB's 400 KB limit.
 //
-// GetItem also has a text axis, at concurrency 1: the item's string is
-// non-ASCII or escape-dense text, which json quotes differently from the
-// ASCII of the other cells. Its value changes nothing else a call does.
+// PutItem and GetItem also have a text axis, at concurrency 1: the item's
+// string is non-ASCII or escape-dense text, which json quotes differently from
+// the ASCII of the other cells. Its value changes nothing else a call does.
+// PutItem has a body axis at concurrency 1 too, for example
+//
+//	BenchmarkPutItem/payload=399KiB/concurrency=1/body=ascii
 //
 // A family runs its cells at concurrency 1 before its cells at 16 and 64. The
 // json encoder keeps the large response buffers (over 256 KiB) that a burst of
@@ -56,7 +60,7 @@ type itemText struct {
 // itemTexts are two-byte Latin among ASCII, three-byte CJK, four-byte emoji,
 // json text, a third of it escaped quotes, Vietnamese, CJK and ASCII
 // alternating, pretty-printed json, escaped quotes among newlines, and log
-// lines, a newline every 80 bytes with no quote between.
+// lines, a newline every 76 bytes with no quote between.
 var itemTexts = []itemText{
 	{"latin", "caf\u00e9 na\u00efve "},
 	{"cjk", "\u65e5\u672c\u8a9e\u30c6\u30ad\u30b9\u30c8"},
@@ -228,9 +232,10 @@ const indexedBenchTable = `{"TableName":"bench","BillingMode":"PAY_PER_REQUEST",
 	`"Projection":{"ProjectionType":"ALL"}}]}`
 
 // putBodies are the request shapes a put reads other than compact json of a
-// plain item: boto3's separators, an item the packer refuses and so decodes
-// (a number not written canonically), and a table with an index the item is
-// in.
+// plain item: boto3's separators, an item the packer refuses at once and so
+// decodes (a number not written canonically, first), CJK text escaped as
+// \uXXXX as boto3 writes non-ASCII, which the packer reads to the end before
+// it refuses it, and a table with an index the item is in.
 var putBodies = []struct {
 	name  string
 	table string
@@ -242,9 +247,33 @@ var putBodies = []struct {
 	{"fallback", hashTable(benchTable), func(size int) string {
 		return strings.Replace(putBody(0, size), `"Item":{`, `"Item":{"n":{"N":"1.0"},`, 1)
 	}},
+	{"ascii", hashTable(benchTable), func(size int) string {
+		return fmt.Sprintf(`{"TableName":%q,"Item":{"id":{"S":"k-0"},"d":{"S":"%s"}}}`,
+			benchTable, asciiEscaped(itemTexts[1].value(size)))
+	}},
 	{"gsi", indexedBenchTable, func(size int) string {
 		return strings.Replace(putBody(0, size), `"Item":{`, `"Item":{"g":{"S":"group"},`, 1)
 	}},
+}
+
+// asciiEscaped is s as json with ensure_ascii writes it, without the quotes:
+// every rune above 0x7f as \uXXXX, a surrogate pair above 0xFFFF.
+func asciiEscaped(s string) string {
+	var out strings.Builder
+
+	for _, r := range s {
+		switch {
+		case r < 0x80:
+			out.WriteRune(r)
+		case r <= 0xFFFF:
+			fmt.Fprintf(&out, `\u%04x`, r)
+		default:
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&out, `\u%04x\u%04x`, hi, lo)
+		}
+	}
+
+	return out.String()
 }
 
 // benchPutBodies is BenchmarkPutItem's body axis, at concurrency 1.

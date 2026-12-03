@@ -349,9 +349,27 @@ func (sc *jsonScan) quotedAt() ([]byte, bool, bool) {
 		escaped = true
 		sc.i += slash + len(`\"`) // the backslash and the byte it escapes
 
-		if sc.i > len(sc.s) {
+		if sc.i > len(sc.s) || !encoderEscape(sc.s[sc.i-1:]) {
 			return nil, false, false
 		}
+	}
+}
+
+// encoderEscape reports whether esc, the json after a backslash, opens an
+// escape the encoder writes (canonicalEscapes). quotedAt refuses any other at
+// once, so a string the packer would refuse is not read to its end first: a
+// client that escapes every non-ASCII rune as \uXXXX, as boto3 does, has its
+// item decoded without the packer reading the whole of it before.
+func encoderEscape(esc []byte) bool {
+	const hexDigits = len("001f")
+
+	switch esc[0] {
+	case '"', '\\', 'b', 'f', 'n', 'r', 't':
+		return true
+	case 'u':
+		return len(esc) > hexDigits && controlEscape(esc[1:1+hexDigits])
+	default:
+		return false
 	}
 }
 

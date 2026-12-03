@@ -83,6 +83,9 @@ func Test_JSONPacker_PackRequest_leavesTheRest(t *testing.T) {
 		`{"a":{"S":"x"},"a":{"S":"y"}}`, `{"a":{"M":{"b":{"S":"x"},"b":{"S":"y"}}}}`,
 		`{"a":{"S":"x"},"b":{"S":"x"},"a":{"N":"1"}}`,
 		`{"` + `\` + `u0061":{"S":"x"}}`, `{"a":{"S":"` + `\` + `u0078"}}`, `{"":{"S":"x"}}`,
+		// A non-ASCII rune escaped as boto3 escapes it, after an escape the
+		// encoder writes, in a value and in a name.
+		`{"a":{"S":"x\n` + `\` + `u00e9y"}}`, `{"a\t` + `\` + `u4e2db":{"S":"x"}}`,
 		`{"a":{}}`, `{"a":{"S":"x","N":"1"}}`, `{"a":{"N":"01"}}`, `{"a":{"B":"AQ"}}`,
 		`{"a":{"SS":["x","x"]}}`, `{"a":{"SS":[]}}`, `{"a":{"S":"x"}`, `{"a":{"S":"x"}} x`, `[]`, `null`, ` `,
 		"{\"a\":{\"S\":\"\xff\"}}",
@@ -146,7 +149,7 @@ func FuzzPackRequest_escapes(f *testing.F) {
 	for _, seed := range []string{
 		`"x"`, `"\n\t\b\f\r"`, `"\u0001\u001f"`, `"\u001F"`, `"\u000a"`, `"A"`, `"\/"`,
 		`"\"\\"`, `"é😀"`, `"é"`, `"😀"`, `"<>&"`, `" "`, "\" \"", `"\u007f"`,
-		`"a\u0000b"`, `"\\u0001"`,
+		`"a\u0000b"`, `"\\u0001"`, `"ab\u00e9cd"`, `"\n\u4e2d\u6587"`, `"a\u0001\ud83d\ude00"`,
 	} {
 		f.Add(seed)
 	}
