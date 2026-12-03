@@ -32,6 +32,7 @@ func (p *Provider) SendMessage(ctx context.Context, in *sqsapi.SendMessageInput)
 		body: in.MessageBody, delay: in.DelaySeconds, attributes: in.MessageAttributes,
 		system: in.MessageSystemAttributes, dedupID: in.MessageDeduplicationId, groupID: in.MessageGroupId,
 	}
+	req.prepare()
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -94,13 +95,24 @@ func (p *Provider) SendMessageBatch(
 		return nil, batchTooLong(size)
 	}
 
+	reqs := make([]sendRequest, len(in.Entries))
+
+	for i := range in.Entries {
+		entry := &in.Entries[i]
+		reqs[i] = sendRequest{
+			body: entry.MessageBody, delay: entry.DelaySeconds, attributes: entry.MessageAttributes,
+			system: entry.MessageSystemAttributes, dedupID: entry.MessageDeduplicationId, groupID: entry.MessageGroupId,
+		}
+		reqs[i].prepare()
+	}
+
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
 	out := &sqsapi.SendMessageBatchOutput{}
 
 	for i := range in.Entries {
-		result, failure := q.sendEntryLocked(rc, &in.Entries[i], ids[i])
+		result, failure := q.sendEntryLocked(rc, &reqs[i], &in.Entries[i], ids[i])
 		if failure != nil {
 			out.Failed = append(out.Failed, *failure)
 		} else {
@@ -115,13 +127,8 @@ func (p *Provider) SendMessageBatch(
 // the failure entry when the message was refused. The caller holds the queue's
 // lock.
 func (q *Queue) sendEntryLocked(
-	rc *request.Context, entry *sqsapi.SendMessageBatchRequestEntry, id string,
+	rc *request.Context, req *sendRequest, entry *sqsapi.SendMessageBatchRequestEntry, id string,
 ) (*sqsapi.SendMessageBatchResultEntry, *sqsapi.BatchResultErrorEntry) {
-	req := &sendRequest{
-		body: entry.MessageBody, delay: entry.DelaySeconds, attributes: entry.MessageAttributes,
-		system: entry.MessageSystemAttributes, dedupID: entry.MessageDeduplicationId, groupID: entry.MessageGroupId,
-	}
-
 	m, err := q.sendLocked(rc, req)
 	if err != nil {
 		failure := failedEntry(id, err, err.Fault == awserr.FaultSender)
