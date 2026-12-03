@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\u03bb($s, $n)<s-n?:s>{ $substring($s, $n) }")
