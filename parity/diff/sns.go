@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -57,11 +59,12 @@ const (
 )
 
 var _ = register(&harnessService{
-	name:   serviceSNS,
-	corpus: snsCorpus,
-	rules:  snsRules,
-	warm:   warmSNS,
-	client: func(cfg aws.Config) any { return sns.NewFromConfig(cfg) },
+	name:    serviceSNS,
+	corpus:  snsCorpus,
+	rules:   snsRules,
+	warm:    warmSNS,
+	client:  func(cfg aws.Config) any { return sns.NewFromConfig(cfg) },
+	options: reflect.TypeFor[sns.Options](),
 })
 
 // sns is the side's SNS client.
@@ -75,13 +78,16 @@ func (sd *side) sns() *sns.Client {
 // what a whole region holds (ListTopics, ListSubscriptions,
 // ListPlatformApplications, GetSMSAttributes) runs in a region of its own,
 // since the other cases run concurrently in region.
-func snsCorpus(corpusOptions) *corpus {
+func snsCorpus(opts corpusOptions) *corpus {
 	c := &corpus{}
 	c.cases = append(c.cases, snsTopicCases()...)
 	c.cases = append(c.cases, snsSubscriptionCases()...)
 	c.cases = append(c.cases, snsPublishCases()...)
 	c.cases = append(c.cases, snsPlatformCases()...)
 	c.cases = append(c.cases, snsSMSCases()...)
+	c.cases = append(c.cases, snsDeliveryCases()...)
+	c.cases = append(c.cases, snsPageCases()...)
+	c.cases = append(c.cases, snsFilterCases(opts)...)
 
 	return c
 }
@@ -136,6 +142,15 @@ func createTopic(ctx context.Context, s *Session, in *sns.CreateTopicInput) {
 	_, _ = call(ctx, s, "CreateTopic", in, s.side.sns().CreateTopic)
 }
 
+// topicARNOf is the ARN a CreateTopic answered, "" for none.
+func topicARNOf(out *sns.CreateTopicOutput) string {
+	if out == nil {
+		return ""
+	}
+
+	return aws.ToString(out.TopicArn)
+}
+
 func deleteTopic(ctx context.Context, s *Session, arn string) {
 	_, _ = call(ctx, s, "DeleteTopic", &sns.DeleteTopicInput{TopicArn: aws.String(arn)}, s.side.sns().DeleteTopic)
 }
@@ -178,16 +193,23 @@ func subscribe(ctx context.Context, s *Session, in *sns.SubscribeInput) *sns.Sub
 	return out
 }
 
-// subscriptionARN is the ARN a Subscribe answered, or a made-up one when it
-// answered none. A Subscribe the later calls need runs as setup, so a refusal
-// on both sides stops the run; one refused on one side only goes on with the
-// made-up ARN, and the calls after it show the difference.
-func subscriptionARN(out *sns.SubscribeOutput, topic string) string {
-	if out == nil || out.SubscriptionArn == nil {
-		return topic + ":00000000-0000-0000-0000-000000000000"
-	}
+// subscribeSetup subscribes as a setup call and answers the subscription's
+// ARN, or a made-up one when the Subscribe answered none: a refusal, or an
+// answer that is no ARN ("pending confirmation"). A Subscribe the later calls
+// need runs as setup, so either on both sides stops the run (setupFailure);
+// one side alone goes on with the made-up ARN, and the calls after it show
+// the difference.
+func subscribeSetup(ctx context.Context, s *Session, in *sns.SubscribeInput) string {
+	arn := s.setup(func() string {
+		out := subscribe(ctx, s, in)
+		if out == nil || !strings.HasPrefix(aws.ToString(out.SubscriptionArn), "arn:") {
+			return ""
+		}
 
-	return *out.SubscriptionArn
+		return *out.SubscriptionArn
+	})
+
+	return cmp.Or(arn, aws.ToString(in.TopicArn)+":00000000-0000-0000-0000-000000000000")
 }
 
 func queueARN(name string) string { return "arn:aws:sqs:" + region + ":" + account + ":" + name }
@@ -278,8 +300,8 @@ var snsRules = &serviceRules{
 			paths: []string{"*Response.ResponseMetadata.RequestId", "ErrorResponse.RequestId"}, apply: replace,
 			why: "a random id per request, in the XML body",
 		},
-		resultRule([]string{opPublish}, []string{"MessageId"}, replace, "a random UUID per message"),
-		resultRule([]string{opPublishBatch}, []string{"Successful.MessageId"}, replace, "a random UUID per message"),
+		{ops: []string{opPublish}, members: []string{memberMessageID}, labelled: labelled, why: whyMessageID},
+		{ops: []string{opPublishBatch}, members: []string{"Successful.MessageId"}, labelled: labelled, why: whyMessageID},
 		resultRule([]string{opPublish}, []string{"SequenceNumber"}, replace, whySequence),
 		resultRule([]string{opPublishBatch}, []string{"Successful.SequenceNumber"}, replace, whySequence),
 		resultRule([]string{
@@ -316,24 +338,61 @@ var snsRules = &serviceRules{
 	message: snsMessage,
 	messageWhy: "the random UUID a subscription or platform endpoint ARN ends with is replaced; " +
 		"the rest of the message is compared",
+	created: snsCreated,
+}
+
+// memberMessageID is the id of a published or received message.
+const memberMessageID = "MessageId"
+
+// snsCreated names the messages a Publish or PublishBatch answered: "msg"
+// for a Publish, "msg/<entry id>" for each successful batch entry.
+func snsCreated(op string, out any) []createdID {
+	switch o := out.(type) {
+	case *sns.PublishOutput:
+		if op == opPublish && o != nil {
+			return []createdID{{id: aws.ToString(o.MessageId), noun: "msg"}}
+		}
+	case *sns.PublishBatchOutput:
+		if op != opPublishBatch || o == nil {
+			return nil
+		}
+
+		ids := make([]createdID, 0, len(o.Successful))
+		for _, e := range o.Successful {
+			ids = append(ids, createdID{id: aws.ToString(e.MessageId), noun: "msg/" + aws.ToString(e.Id)})
+		}
+
+		return ids
+	default:
+	}
+
+	return nil
 }
 
 // The reasons the SNS rules share.
 const (
+	whyMessageID = "a random UUID per message, written as the label of the case's call that answered it, " +
+		"<msg@#N> (<msg/<entry id>@#N> for a batch entry), so the message SNS delivers to a queue " +
+		"must carry the id its publish answered; an id no call of the case answered is normalized"
 	whySequence        = "a per-process counter that concurrent cases draw from in any order"
 	whySubscriptionARN = "ends with a random UUID chosen at Subscribe; the topic part is checked"
 	whyEndpointARN     = "ends with a random UUID chosen at CreatePlatformEndpoint; the application part is checked"
 	whyContinuation    = "an opaque continuation token; each server encodes its own"
 )
 
-// snsARNTail is the random UUID an SNS subscription or platform endpoint ARN
-// ends with, after the topic or application part.
+// snsARNTail is the random UUID an SNS subscription ARN
+// (arn:aws:sns:<region>:<account>:<topic>:<uuid>) or platform endpoint ARN
+// (...:<account>:endpoint/<platform>/<application>/<uuid>) ends with, anchored
+// at both ends: the topic or application part must be there, and the UUID
+// must end the ARN. A topic named like a UUID, or a UUID that runs on into
+// more of a name, is compared.
 var snsARNTail = regexp.MustCompile(
-	`(arn:aws:sns:[^\s"']*[:/])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	`(arn:aws:sns:[a-z0-9-]+:[0-9]{12}:(?:[A-Za-z0-9_.-]+:|endpoint/[A-Za-z0-9_]+/[A-Za-z0-9_.-]+/))` +
+		`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}([^A-Za-z0-9_-]|$)`)
 
 // snsMessage replaces the random tail of each subscription or endpoint ARN an
 // error message names ("Endpoint <arn> already exists ..."), as the ARN rules
 // do in a member; the rest of the message is compared.
 func snsMessage(_ labels, msg string) string {
-	return snsARNTail.ReplaceAllString(msg, "${1}"+normalized)
+	return snsARNTail.ReplaceAllString(msg, "${1}"+normalized+"${2}")
 }

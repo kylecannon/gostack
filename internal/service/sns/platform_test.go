@@ -328,7 +328,25 @@ func Test_Provider_PlatformEndpoint_crud(t *testing.T) {
 
 	c.ok(&noToken, "CreatePlatformEndpoint", paramAppARN, app)
 	assert.Equal(t, map[string]string{attrEnabled: textTrue}, c.endpointAttributes(noToken.ARN))
+
+	// The endpoint of no Token is not the endpoint of the token "", as
+	// LocalStack keys the first by None; a second call with no Token answers
+	// the first.
+	empty := c.createEndpoint(app, "")
+	assert.NotEqual(t, noToken.ARN, empty)
+	assert.Equal(t, map[string]string{attrEnabled: textTrue, paramToken: ""}, c.endpointAttributes(empty))
+
+	var again2 struct {
+		ARN string `xml:"CreatePlatformEndpointResult>EndpointArn"`
+	}
+
+	c.ok(&again2, "CreatePlatformEndpoint", paramAppARN, app)
+	assert.Equal(t, noToken.ARN, again2.ARN)
+
+	// Deleting one frees only its own key.
 	c.ok(nil, "DeleteEndpoint", paramEndpointAR, noToken.ARN)
+	assert.Equal(t, empty, c.createEndpoint(app, ""))
+	c.ok(nil, "DeleteEndpoint", paramEndpointAR, empty)
 
 	// An application's endpoints outlive it, and can still be deleted.
 	c.ok(nil, "DeletePlatformApplication", paramAppARN, app)
@@ -570,6 +588,11 @@ func Test_Provider_SMS_attributes(t *testing.T) {
 	assert.NotContains(t, r.body, "LSTest")
 
 	c.ok(nil, "SetSMSAttributes", pairs("attributes", "MonthlySpendLimit", "5")...)
+	assert.Equal(t, "5", get()["MonthlySpendLimit"])
+
+	// A call without attributes is AWS's ValidationError for a missing
+	// required member; LocalStack answers it 500.
+	c.fails(http.StatusBadRequest, codeValidationError, msgNullAttributes, "SetSMSAttributes")
 	assert.Equal(t, "5", get()["MonthlySpendLimit"])
 
 	for _, tt := range []struct{ name, key, value, message string }{

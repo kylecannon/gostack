@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -49,7 +50,14 @@ func platformApplications(ctx context.Context, s *Session) {
 	arn := platformARN("GCM", appName)
 
 	_, _ = call(ctx, s, "ListPlatformApplications", &sns.ListPlatformApplicationsInput{}, listApps)
-	s.setup(func() { _, _ = call(ctx, s, "CreatePlatformApplication", app(appName, "GCM", keys("key")), createApp) })
+	s.setup(func() string {
+		out, _ := call(ctx, s, "CreatePlatformApplication", app(appName, "GCM", keys("key")), createApp)
+		if out == nil {
+			return ""
+		}
+
+		return aws.ToString(out.PlatformApplicationArn)
+	})
 
 	for _, in := range []*sns.CreatePlatformApplicationInput{
 		app(appName, "GCM", keys("key")),
@@ -97,15 +105,23 @@ func platformEndpoints(ctx context.Context, s *Session) {
 		}
 	}
 
-	var ep *sns.CreatePlatformEndpointOutput
+	created := s.setup(func() string {
+		ep, _ := call(ctx, s, "CreatePlatformEndpoint",
+			endpoint(app, aws.String("device-1"), aws.String("user")), createEP)
+		if ep == nil {
+			return ""
+		}
 
-	s.setup(func() {
-		ep, _ = call(ctx, s, "CreatePlatformEndpoint", endpoint(app, aws.String("device-1"), aws.String("user")), createEP)
+		return aws.ToString(ep.EndpointArn)
 	})
 
+	// No Token and an empty one are two tokens: the second makes an endpoint
+	// of its own, and the third finds the first.
 	for _, in := range []*sns.CreatePlatformEndpointInput{
 		endpoint(app, aws.String("device-1"), nil),
 		endpoint(app, aws.String("device-1"), aws.String("other")),
+		endpoint(app, nil, nil),
+		endpoint(app, aws.String(""), nil),
 		endpoint(app, nil, nil),
 		endpoint(app+"-missing", aws.String("t"), nil),
 	} {
@@ -114,10 +130,8 @@ func platformEndpoints(ctx context.Context, s *Session) {
 
 	// A side whose create failed while the other's worked goes on with an ARN
 	// of no endpoint, so the difference is reported call by call.
-	epARN := aws.String("arn:aws:sns:" + regionPlatform + ":" + account + ":endpoint/GCM/" + appName + "/none")
-	if ep != nil && ep.EndpointArn != nil {
-		epARN = ep.EndpointArn
-	}
+	epARN := aws.String(cmp.Or(created,
+		"arn:aws:sns:"+regionPlatform+":"+account+":endpoint/GCM/"+appName+"/none"))
 
 	_, _ = call(ctx, s, "GetEndpointAttributes", &sns.GetEndpointAttributesInput{EndpointArn: epARN}, getEP)
 	_, _ = call(ctx, s, "SetEndpointAttributes", &sns.SetEndpointAttributesInput{
