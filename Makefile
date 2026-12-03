@@ -157,7 +157,7 @@ BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim smoke bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -297,6 +297,13 @@ image:
 
 image-slim:
 	$(DOCKER) build -f docker/Dockerfile.slim $(IMAGE_BUILD_ARGS) -t $(IMAGE_SLIM) .
+
+# Runs IMAGE the way the README does and checks every built service, then a
+# kill and restart on a volume. SMOKE_VERSION, when set, must match the
+# version the image reports. Needs Docker; scripts/smoke.sh lists the knobs.
+smoke:
+	@test -n "$(IMAGE)" || { echo "usage: make smoke IMAGE=<ref>" >&2; exit 2; }
+	scripts/smoke.sh $(IMAGE)
 
 # -run '^$' skips the tests. -vet=off because go test starts the first
 # package's benchmarks once every test binary is linked, while vet of the later
