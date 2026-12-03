@@ -145,10 +145,19 @@ func Test_Table_Unregistered(t *testing.T) {
 			wantFound:    true,
 		},
 		{
-			name:         "an unknown signing name",
+			name:         "an unknown signing name is its own service's",
 			giveServices: []service.Metadata{sqs, sts},
 			giveHost:     localHost,
 			giveHeaders:  map[string]string{headerAuth: scope("bogus")},
+			wantService:  "bogus",
+			wantProtocol: protocol.KindRestJSON,
+			wantFound:    true,
+		},
+		{
+			name:         "a signing name no service could have",
+			giveServices: []service.Metadata{sqs, sts},
+			giveHost:     localHost,
+			giveHeaders:  map[string]string{headerAuth: scope("Bogus!")},
 		},
 		{
 			name:         "a bare Action is not enough",
