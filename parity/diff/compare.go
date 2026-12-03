@@ -23,6 +23,7 @@ type Difference struct {
 	Case    string  `json:"case"`
 	Seed    uint64  `json:"seed,omitzero"`
 	Index   int     `json:"index"`
+	Service string  `json:"service"`
 	Op      string  `json:"op"`
 	Phase   string  `json:"phase"`
 	Request any     `json:"request,omitzero"`
@@ -56,13 +57,14 @@ func compareCalls(c *Case, a, b []Call) []Difference {
 
 		switch {
 		case i >= len(a):
-			d.Op, d.Phase, d.Request, d.B = b[i].Op, b[i].Phase, b[i].Request, &b[i].Answer
+			d.Service, d.Op, d.Phase, d.Request, d.B = b[i].Service, b[i].Op, b[i].Phase, b[i].Request, &b[i].Answer
 			d.Paths = []string{"call made on b only"}
 		case i >= len(b):
-			d.Op, d.Phase, d.Request, d.A = a[i].Op, a[i].Phase, a[i].Request, &a[i].Answer
+			d.Service, d.Op, d.Phase, d.Request, d.A = a[i].Service, a[i].Op, a[i].Phase, a[i].Request, &a[i].Answer
 			d.Paths = []string{"call made on a only"}
 		default:
-			d.Op, d.Phase, d.Request, d.A, d.B = a[i].Op, a[i].Phase, a[i].Request, &a[i].Answer, &b[i].Answer
+			d.Service, d.Op, d.Phase, d.Request = a[i].Service, a[i].Op, a[i].Phase, a[i].Request
+			d.A, d.B = &a[i].Answer, &b[i].Answer
 			if a[i].Op != b[i].Op {
 				d.Paths = []string{fmt.Sprintf("operation: a called %s, b called %s", a[i].Op, b[i].Op)}
 

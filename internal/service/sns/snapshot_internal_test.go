@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	api "github.com/kylecannon/gostack/internal/api/sns"
 	"github.com/kylecannon/gostack/internal/request"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -547,4 +548,60 @@ func Test_restore_of_a_snapshot_without_noValue(t *testing.T) {
 	again := fuzzProvider()
 	require.NoError(t, again.Restore(bytes.NewReader(saved)))
 	assert.Contains(t, again.accounts.Get("000000000000", accountRegion).list(arn), tag{key: "bare", noValue: true})
+}
+
+// endpointsBeforeNoToken is a snapshot written before noToken: application a
+// keys its endpoint with no Token by "", application b its endpoint of the
+// Token "" by "".
+const endpointsBeforeNoToken = `{"v":1,"data":{"sequence":0,"states":[{"account":"000000000000",` +
+	`"region":"us-east-1","applications":[` +
+	`{"seq":0,"arn":"arn:aws:sns:us-east-1:000000000000:app/ADM/a","attributes":{},` +
+	`"endpoints":{"":"arn:aws:sns:us-east-1:000000000000:endpoint/ADM/a/e"}},` +
+	`{"seq":1,"arn":"arn:aws:sns:us-east-1:000000000000:app/ADM/b","attributes":{},` +
+	`"endpoints":{"":"arn:aws:sns:us-east-1:000000000000:endpoint/ADM/b/e"}}],"applicationNext":2,` +
+	`"endpoints":[{"seq":0,"arn":"arn:aws:sns:us-east-1:000000000000:endpoint/ADM/a/e",` +
+	`"applicationArn":"arn:aws:sns:us-east-1:000000000000:app/ADM/a","attributes":{"Enabled":"true"}},` +
+	`{"seq":1,"arn":"arn:aws:sns:us-east-1:000000000000:endpoint/ADM/b/e",` +
+	`"applicationArn":"arn:aws:sns:us-east-1:000000000000:app/ADM/b","attributes":{"Enabled":"true","Token":""}}],` +
+	`"endpointNext":2}],"accounts":[]}}`
+
+// Test_restore_of_endpoints_before_noToken checks that a snapshot written
+// before noToken restores its endpoint with no Token under noToken, where
+// CreatePlatformEndpoint and DeleteEndpoint look for it, and its endpoint of
+// the Token "" under "".
+func Test_restore_of_endpoints_before_noToken(t *testing.T) {
+	const (
+		appA      = "arn:aws:sns:us-east-1:000000000000:app/ADM/a"
+		appB      = "arn:aws:sns:us-east-1:000000000000:app/ADM/b"
+		endpointA = "arn:aws:sns:us-east-1:000000000000:endpoint/ADM/a/e"
+		endpointB = "arn:aws:sns:us-east-1:000000000000:endpoint/ADM/b/e"
+	)
+
+	p := fuzzProvider()
+	require.NoError(t, p.Restore(strings.NewReader(endpointsBeforeNoToken)))
+
+	st := p.regions.Get("000000000000", usEast1)
+	assert.Equal(t, map[string]string{noToken: endpointA}, st.applications[appA].Endpoints)
+	assert.Equal(t, map[string]string{"": endpointB}, st.applications[appB].Endpoints)
+
+	ctx := request.With(t.Context(), &request.Context{AccountID: "000000000000", Region: usEast1})
+
+	out, err := p.CreatePlatformEndpoint(ctx, &api.CreatePlatformEndpointInput{PlatformApplicationArn: new(appA)})
+	require.NoError(t, err)
+	assert.Equal(t, endpointA, deref(out.EndpointArn), "a create with no Token finds the restored endpoint")
+
+	out, err = p.CreatePlatformEndpoint(ctx, &api.CreatePlatformEndpointInput{
+		PlatformApplicationArn: new(appB), Token: new(""),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, endpointB, deref(out.EndpointArn), "a create with the Token \"\" finds the restored endpoint")
+
+	_, err = p.DeleteEndpoint(ctx, &api.DeleteEndpointInput{EndpointArn: new(endpointA)})
+	require.NoError(t, err)
+	assert.Empty(t, st.applications[appA].Endpoints, "the delete clears the application's index")
+
+	again := fuzzProvider()
+	require.NoError(t, again.Restore(bytes.NewReader(snapshotOf(t, p))))
+	assert.Equal(t, map[string]string{"": endpointB},
+		again.regions.Get("000000000000", usEast1).applications[appB].Endpoints)
 }

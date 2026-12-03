@@ -667,7 +667,35 @@ func (b *builtState) buildPlatform(saved *stateData) error {
 		b.endpoints[data.ARN] = e
 	}
 
+	for _, app := range b.applications {
+		noTokenKey(app, b.endpoints)
+	}
+
 	return nil
+}
+
+// noTokenKey moves an application's endpoint with no Token from the key ""
+// to noToken. A snapshot written before noToken keyed such an endpoint by
+// "", which an endpoint of the Token "" now holds; the endpoint's own
+// attributes tell the two apart, so a snapshot of either format restores the
+// same index.
+func noTokenKey(app *PlatformApplication, endpoints map[string]*PlatformEndpoint) {
+	arn, ok := app.Endpoints[""]
+	if !ok {
+		return
+	}
+
+	e := endpoints[arn]
+	if e == nil || tokenKey(e.Attributes) != noToken {
+		return
+	}
+
+	if _, taken := app.Endpoints[noToken]; taken {
+		return
+	}
+
+	delete(app.Endpoints, "")
+	app.Endpoints[noToken] = arn
 }
 
 // buildAccount builds a saved AccountState. A tag key that appears twice for a

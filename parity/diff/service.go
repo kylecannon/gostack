@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"reflect"
 	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -29,6 +30,10 @@ type harnessService struct {
 	// client builds the service's SDK client from the side's aws.Config;
 	// nil builds none.
 	client func(aws.Config) any
+	// options is the Options type of the SDK client that client builds: a call
+	// through a client method, which takes functions of *Options, goes to the
+	// service registered with that type (serviceOf).
+	options reflect.Type
 }
 
 // services holds every registered service by name.
@@ -40,17 +45,40 @@ var services = map[string]*harnessService{}
 //nolint:unparam // the result is what lets a package-level declaration call it
 func register(s *harnessService) *harnessService { return registerIn(services, s) }
 
-// registerIn adds s to m, and panics when m already holds its name: two
-// files registering one service is a build mistake, found when the harness
-// starts.
+// registerIn adds s to m, and panics when m already holds its name or its
+// client options type: two files registering one service, or one client, is
+// a build mistake, found when the harness starts.
 func registerIn(m map[string]*harnessService, s *harnessService) *harnessService {
 	if _, ok := m[s.name]; ok {
 		panic("parity-diff: service " + s.name + " registered twice")
 	}
 
+	for _, have := range m {
+		if s.options != nil && have.options == s.options {
+			panic("parity-diff: services " + have.name + " and " + s.name + " register one client, " +
+				s.options.String())
+		}
+	}
+
 	m[s.name] = s
 
 	return s
+}
+
+// serviceOf is the registered service whose SDK client takes options P, the
+// one a call through that client goes to. A client no service registers
+// panics, since its calls would otherwise be normalized by another service's
+// rules.
+func serviceOf[P any]() string {
+	want := reflect.TypeFor[P]()
+
+	for name, s := range services {
+		if s.options == want {
+			return name
+		}
+	}
+
+	panic("parity-diff: a call through a client of " + want.String() + ", which no harness service registers")
 }
 
 // registered is the name of every registered service with a corpus, sorted:

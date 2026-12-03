@@ -84,7 +84,7 @@ func (p *Provider) CreatePlatformEndpoint(
 	}
 
 	st := p.regions.Get(rc.AccountID, rc.Region)
-	appARN, token := deref(in.PlatformApplicationArn), deref(in.Token)
+	appARN := deref(in.PlatformApplicationArn)
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -97,6 +97,11 @@ func (p *Provider) CreatePlatformEndpoint(
 	want, aerr := newEndpointAttributes(in)
 	if aerr != nil {
 		return nil, aerr
+	}
+
+	token := noToken
+	if in.Token != nil {
+		token = *in.Token
 	}
 
 	if arn, exists := app.Endpoints[token]; exists {
@@ -116,6 +121,22 @@ func (p *Provider) CreatePlatformEndpoint(
 	app.Endpoints[token] = arn
 
 	return &api.CreatePlatformEndpointOutput{EndpointArn: new(arn)}, nil
+}
+
+// noToken is the key an application finds an endpoint by that has no Token
+// attribute. LocalStack keys such an endpoint by None, apart from the
+// endpoint of the token "". A device token cannot hold a NUL: the query
+// protocol answers it in XML, which has no NUL character.
+const noToken = "\x00"
+
+// tokenKey is the key an application finds the endpoint with attrs by: its
+// Token, or noToken when it has none.
+func tokenKey(attrs map[string]string) string {
+	if token, ok := attrs[attrToken]; ok {
+		return token
+	}
+
+	return noToken
 }
 
 // hasAttributes reports whether the endpoint's attributes are exactly want.
@@ -167,7 +188,7 @@ func (p *Provider) DeleteEndpoint(ctx context.Context, in *api.DeleteEndpointInp
 	delete(st.endpoints, arn)
 
 	if app, found := st.applications[endpoint.ApplicationARN]; found {
-		token := endpoint.attributes()[attrToken]
+		token := tokenKey(endpoint.attributes())
 		if app.Endpoints[token] == arn {
 			delete(app.Endpoints, token)
 		}
@@ -280,9 +301,9 @@ func (p *Provider) SetEndpointAttributes(
 	defer st.mu.Unlock()
 
 	endpoint.mu.Lock()
-	old := endpoint.Attributes[attrToken]
+	old := tokenKey(endpoint.Attributes)
 	maps.Copy(endpoint.Attributes, in.Attributes)
-	token := endpoint.Attributes[attrToken]
+	token := tokenKey(endpoint.Attributes)
 	endpoint.mu.Unlock()
 
 	app, ok := st.applications[endpoint.ApplicationARN]
