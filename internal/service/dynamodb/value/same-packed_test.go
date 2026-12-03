@@ -18,6 +18,11 @@ func samePackedOracle(t *testing.T, a, b value.Item) (equal, known bool) {
 
 	pa, pb := mustPack(t, a), mustPack(t, b)
 
+	if value.EqualItems(a, b) {
+		// What a put's Change.Changed tells apart by length alone.
+		require.Len(t, pb, len(pa), "equal items pack to one length")
+	}
+
 	equal, known = value.SamePacked(pa, pb)
 	if known {
 		require.Equal(t, value.EqualItems(a, b), equal, "%s\n%s", pa.JSON(), pb.JSON())
@@ -132,7 +137,9 @@ func Test_SamePacked_random(t *testing.T) {
 	t.Parallel()
 
 	r := rand.New(rand.NewPCG(3, 5))
-	knewSelf := 0
+	knewSelf, fromJSON := 0, 0
+
+	var k value.JSONPacker
 
 	const items = 2000
 
@@ -140,6 +147,16 @@ func Test_SamePacked_random(t *testing.T) {
 		a, b := randomPackItem(r), randomPackItem(r)
 
 		samePackedOracle(t, a, b)
+
+		// Packed from a request's json, the item has the length Pack gives it.
+		plain, err := value.Pack(a)
+		require.NoError(t, err)
+
+		if packed, ok := k.PackRequest([]byte(plain.JSON())); ok {
+			require.Len(t, packed, len(plain), plain.JSON())
+
+			fromJSON++
+		}
 
 		equal, known := samePackedOracle(t, a, maps.Clone(a))
 		if known {
@@ -159,6 +176,7 @@ func Test_SamePacked_random(t *testing.T) {
 	}
 
 	require.Greater(t, knewSelf, items/4, "most items in order are known to equal themselves")
+	require.Greater(t, fromJSON, items/4, "most items' json packs from a request")
 }
 
 // Test_SamePacked_allocates: comparing two packed items in place allocates

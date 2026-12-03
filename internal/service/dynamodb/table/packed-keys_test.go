@@ -98,4 +98,16 @@ func Test_Change_Changed_packedInPlace(t *testing.T) {
 
 	same := table.Change{New: keys, OldPacked: old, NewPacked: reordered, NewKeys: true}
 	require.False(t, same.Changed())
+
+	// Members in another order and a value of another length: told apart by
+	// the length alone, with nothing unpacked.
+	longer := pack(`{"d":{"S":"` + big + `z"},"id":{"S":"a"}}`)
+
+	grown := table.Change{New: keys, OldPacked: old, NewPacked: longer, NewKeys: true}
+	require.True(t, grown.Changed())
+	require.Zero(t, testing.AllocsPerRun(20, func() {
+		if !grown.Changed() {
+			t.Fatal("no change")
+		}
+	}))
 }

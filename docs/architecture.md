@@ -1539,7 +1539,8 @@ written by hand.
   `Change.New` holds only the key attributes of the table and its indexes
   (`Change.NewKeys`); an index published between the two has the keys read
   again under the lock. Whether such a put changed the stored item is decided
-  by comparing the two packed items in place (`value.SamePacked`); only items
+  by the two packed lengths, which are one for equal items, and then by
+  comparing the two packed items in place (`value.SamePacked`); only items
   whose json differs where equal items can, members in another order or a
   set's elements, unpack the new one. Only `PutItem` reads its item this way:
   BatchWriteItem, TransactWriteItems and PartiQL decode theirs.

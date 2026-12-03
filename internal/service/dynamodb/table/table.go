@@ -113,9 +113,15 @@ func (c Change) Changed() bool {
 	}
 
 	if c.NewKeys {
-		// The two are compared in place; only items whose json differs
-		// where equal items can differ, members in another order or a set's
-		// elements, unpack the new one.
+		// Items that are equal pack to the same length: the numbers and
+		// strings are written one way, and only the order of the members
+		// and of a set's elements differs. Two of one length are compared
+		// in place; only those whose json differs where equal items can
+		// unpack the new one.
+		if len(c.OldPacked) != len(c.NewPacked) {
+			return true
+		}
+
 		equal, known := value.SamePacked(c.OldPacked, c.NewPacked)
 		if !known {
 			equal = value.EqualPacked(c.OldPacked, value.Unpack(c.NewPacked))
