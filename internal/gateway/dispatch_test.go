@@ -551,9 +551,11 @@ func Test_Gateway_noService(t *testing.T) {
 		{name: "root", give: newRequest(t, http.MethodGet, "http://localhost:4566/", "", nil)},
 		{name: "unknown path", give: newRequest(t, http.MethodGet, "http://localhost:4566/nothing/here", "", nil)},
 		{
-			name: "a signing name no service has",
+			// A name of the form of a service's is that service's call, which
+			// answers 501 (Test_Gateway_serviceNotEnabledBeforeFallback).
+			name: "a signing name no service could have",
 			give: newRequest(t, http.MethodPost, "http://localhost:4566/", "", map[string]string{
-				headerAuth: signed("test", usEast1, "bogus"),
+				headerAuth: signed("test", usEast1, "Bogus!"),
 			}),
 		},
 		{
