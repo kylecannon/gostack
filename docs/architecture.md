@@ -1785,15 +1785,17 @@ read: the secret of an access key, or the user that owns one.
   issued.
 - S3 reads IAM's secrets (`iam.Provider.SecretOf`) to check a URL presigned with
   a user's key from `CreateAccessKey`. LocalStack's S3 reads both from moto's
-  IAM `access_keys` (`get_secret_access_key_from_access_key_id`).
+  IAM `access_keys` (`get_secret_access_key_from_access_key_id`), and caches
+  what it read.
 - STS reads IAM's users (`iam.Provider.UserOfAccessKey`) to answer
   `GetCallerIdentity` for a user's key, as moto's STS does.
 
-Each is a read under the owner's read lock, in the account the key ID decodes
-to. S3 and STS take plain function values and import neither package outside
-their tests; `cmd/gostack` alone joins them. A key no lookup finds is checked
-with `test`. STS reads a role's `RoleId` through the in-process client (`GetRole`), not
-through `wire`, since IAM answers it.
+Each runs under the owner's lock, in the account the key ID decodes to: IAM's
+read lock, or the mutex of STS's session table. An expired session is not
+found. S3 and STS take plain function values and import neither package
+outside their tests; `cmd/gostack` alone joins them. A key no lookup finds is
+checked with `test`. STS reads a role's `RoleId` through the in-process client
+(`GetRole`), not through `wire`, since IAM answers it.
 
 An `inproc.Call` names the method, path, query, content type, headers and body,
 so it speaks every protocol. Its zero values are a json 1.0 call: `POST /`,
