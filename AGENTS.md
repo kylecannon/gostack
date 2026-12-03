@@ -43,6 +43,7 @@ make bench               # every Benchmark*, BENCH_COUNT runs into BENCH_OUT
 make bench-system        # system bench, full profile; builds both images, over an hour
 make bench-system-quick  # system bench, quick profile, gostack only; about 5 minutes
 make bench-system-large  # large DynamoDB tables under a container memory limit (BENCH_LARGE_MEMORY)
+make bench-system-soak   # mixed cross-service cells, then an hour's soak each of gostack and LocalStack
 make -s toolchain        # print the pinned toolchain
 make -s packages FILES=  # print the packages that hold FILES
 ```

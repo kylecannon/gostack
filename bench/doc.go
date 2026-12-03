@@ -12,7 +12,8 @@
 // Seven subcommands share the one binary:
 //
 //	bench run       the orchestrator, on the host. `make bench-system`,
-//	                `make bench-system-quick` and `make bench-system-large` run it.
+//	                `make bench-system-quick`, `make bench-system-large` and
+//	                `make bench-system-soak` run it.
 //	bench compare   the regression gate for result files.
 //	bench loadgen   the load generator. The orchestrator cross-compiles this
 //	                binary into a scratch image and runs it in a container that
@@ -44,7 +45,8 @@
 //
 // A workload (workload.go) is one service's load shape: it names the service,
 // the operations it times, its cells, and how to run one cell against an
-// endpoint. sqs.go and s3.go hold them. The orchestrator, the result file,
+// endpoint. A file of each service holds them, and mixed.go the workload of
+// several services at once. The orchestrator, the result file,
 // the report and the compare gate know nothing of the service; they read the
 // operations from the cell. A cell id is <service>/<workload>/<options...>, with
 // a mem=<limit> segment after the options and before c=<concurrency> when the
@@ -321,6 +323,48 @@
 // parameter at 256 B and 4 KiB, path and reference at 256 B, and value and
 // parameter at 256 B with persistence on; LocalStack runs the first 6. Neither
 // service has an agentic workload.
+//
+// # The mixed workload
+//
+// mixed.go loads seven services on one target at once, as an application does.
+// It has one workload, mixed/traffic, whose workers split three to one:
+//
+//	steady  PutObject and GetObject of 1 KiB, PutItem and GetItem of 100 B,
+//	        Encrypt of 32 B, GetParameter and GetSecretValue of 256 B, then
+//	        SendMessage to the worker's queue and Publish to its topic, which
+//	        delivers to that queue raw, ReceiveMessage until both are taken, and
+//	        DeleteMessageBatch of them
+//	churn   create a queue, a topic subscribed to it, a bucket, a table and a
+//	        parameter; publish and take the delivery, put and get an object and
+//	        an item, read the parameter; delete all of it. Each phase is one
+//	        timed operation (churn-create, churn-use, churn-delete)
+//
+// Everything the steady workers use is made before the clock starts, which also
+// loads every provider a target starts lazily, and the run deletes it after the
+// clock stops. The cells run at concurrency 16 and 64 with persistence off: a
+// cell sets one PERSIST_* variable and this one loads seven services. -profile
+// full runs both, -profile quick the one at 16.
+//
+// # The soak profile
+//
+// -profile soak (`make bench-system-soak`) runs the mixed cells, then soaks the
+// mixed cell at concurrency 16 (soak.go): -soak-segments segments (30) of
+// -soak-segment (2m) each, back to back on one container of each target,
+// gostack and LocalStack by default. Each segment is one `loadgen cell` run, a
+// fresh load generator whose timings start empty, against the container the
+// first segment started; the cell deletes what it made at the end of a segment,
+// so what the target holds after it is its own, save the KMS key, which can only
+// be scheduled for deletion and stays pending for 7 days: one key a segment.
+// The result keeps every segment
+// (targets[].soaks) with its operations, cycles, memory, CPU and the time from
+// the start of the soak to its end, and records the two flags in its settings.
+// The report and the page show, for each target, the first segment against the
+// last and the RSS growth: the least-squares slope of each segment's end RSS from
+// the end of the first segment on, in MiB an hour. A segment that fails ends the
+// soak and is a problem of the target; an operation with errors in a segment is
+// one too. bench compare holds no soak figure against the base, but a soak
+// problem fails it like any other problem of the target. The profile runs no startup,
+// idle, first-use or agentic measurement.
 //
 // # What else is measured
 //
