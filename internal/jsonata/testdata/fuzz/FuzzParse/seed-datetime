@@ -1,0 +1,2 @@
+go test fuzz v1
+string("$fromMillis(1521801216617, '[D1o] [MNn] [Y] [H01]:[m01]')")

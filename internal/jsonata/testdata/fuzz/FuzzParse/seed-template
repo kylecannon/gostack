@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\u00ab{name} is {age}\u00bb")
