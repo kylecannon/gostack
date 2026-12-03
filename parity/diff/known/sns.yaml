@@ -6,16 +6,20 @@
   note: CreateTopic with no Name; LocalStack answers 500 InternalError (expected string or bytes-like object, got NoneType)
 - id: sns/topic/tags#13
   op: TagResource
-  a: ok ffa686d11ab3
+  a: ValidationError 498b797bb42f
   b: InternalError 698a523dd15e
   reason: localstack-crash
-  note: TagResource with no Tags; LocalStack answers 500 InternalError (NoneType object is not iterable)
+  note: >-
+    TagResource with no Tags; LocalStack answers 500 InternalError (NoneType object is not iterable),
+    gostack the ValidationError of a member the model marks required ("Value null at 'tags'")
 - id: sns/topic/tags#14
   op: UntagResource
-  a: ok f51a7f71f9fa
+  a: ValidationError f17959f4e934
   b: InternalError 3a05d76ea731
   reason: localstack-crash
-  note: UntagResource with no TagKeys; LocalStack answers 500 InternalError (NoneType object is not iterable)
+  note: >-
+    UntagResource with no TagKeys; LocalStack answers 500 InternalError (NoneType object is not iterable),
+    gostack the ValidationError of a member the model marks required ("Value null at 'tagKeys'")
 - id: sns/topic/permissions#5
   op: AddPermission
   a: InvalidParameter 9dc67ed6f822
@@ -42,16 +46,22 @@
   note: PublishBatch with no entries; LocalStack answers 500 InternalError (object of type NoneType has no len())
 - id: sns/publish/batch#7
   op: PublishBatch
-  a: ok ce25ae191586
+  a: ValidationError 08b105553b79
   b: InternalError 366c906ca805
   reason: localstack-crash
-  note: PublishBatch with an entry that has no Message; LocalStack answers 500 InternalError (object of type NoneType has no len())
+  note: >-
+    PublishBatch with an entry that has no Message; LocalStack answers 500 InternalError (object of type
+    NoneType has no len()), gostack the ValidationError of a member the model marks required
+    ("Value null at 'publishBatchRequestEntries.2.member.message'")
 - id: sns/sms/attributes#4
   op: SetSMSAttributes
-  a: ok 0d72ef44739e
+  a: ValidationError c2b83c7f5ce3
   b: InternalError fed2accb49ef
   reason: localstack-crash
-  note: SetSMSAttributes with no attributes; LocalStack answers 500 InternalError (NoneType object has no attribute items)
+  note: >-
+    SetSMSAttributes with no attributes; LocalStack answers 500 InternalError (NoneType object has no
+    attribute items),
+    gostack the ValidationError of a member the model marks required ("Value null at 'attributes'")
 - id: sns/sms/opt-out#6
   op: OptInPhoneNumber
   a: InvalidParameter 531910578071
@@ -84,3 +94,86 @@
   note: >-
     LocalStack provider.py _validate_platform_application_name formats the missing Name as Python's None
     ("Invalid parameter: None Reason: cannot be empty"); gostack writes the empty name it would for Name ""
+- id: sns/deliver/fifo#7
+  op: Publish
+  a: ok c6cf58d203d7
+  b: ok 52af6ca06935
+  reason: aws-documented
+  document: &fifodedup >-
+    Amazon SNS Developer Guide, Message deduplication for FIFO topics: "If a message with a particular message
+    deduplication ID is published successfully, any messages published with the same message deduplication ID,
+    within the five-minute deduplication interval, are accepted successfully but aren't delivered";
+    tests/aws/services/sns/test_sns.py::TestSNSPublishDelivery::test_publish_to_fifo_topic_deduplication_on_topic_level,
+    aws.validated
+  note: &fifodedupnote >-
+    gostack deduplicates at the topic and answers a repeated deduplication id with the first message's
+    MessageId (docs/compat.md); LocalStack deduplicates in each FIFO queue only and answers a new MessageId.
+    Both deliver the message once
+- id: sns/deliver/fifo#11
+  op: PublishBatch
+  a: ok ad4f9bb6932e
+  b: ok b9007cd70bb7
+  reason: aws-documented
+  document: *fifodedup
+  note: *fifodedupnote
+- id: sns/deliver/content-dedup#6
+  op: Publish
+  a: ok c6cf58d203d7
+  b: ok 16bb5e21e4de
+  reason: aws-documented
+  document: *fifodedup
+  note: >-
+    With ContentBasedDeduplication the deduplication id is the SHA-256 of the message: gostack deduplicates
+    at the topic and answers the repeated body with the first message's MessageId (docs/compat.md); LocalStack
+    answers a new MessageId and leaves the deduplication to the FIFO queue. Both deliver the message once
+- id: sns/gen/filter/seed=22#14
+  op: fact
+  a: ok 1e0e34b0559a
+  b: ok 9fb4647270f2
+  reason: localstack-defect
+  note: &anythingbut >-
+    LocalStack filter.py _evaluate_condition compares a Number attribute's string value to the numbers of an
+    anything-but list ("1" not in [0, 1]), so it lets through a message whose number the list names; gostack
+    compares the numbers and does not
+- id: sns/gen/filter/seed=63#14
+  op: fact
+  a: ok 82dd02854d9b
+  b: ok 55d8ea4f10c8
+  reason: localstack-defect
+  note: *anythingbut
+- id: sns/gen/filter/seed=74#14
+  op: fact
+  a: ok 4bcecdfdd413
+  b: ok a2bf6496204b
+  reason: localstack-defect
+  note: *anythingbut
+- id: sns/gen/filter/seed=75#14
+  op: fact
+  a: ok ab3a18f718e9
+  b: ok 3381d00fda4d
+  reason: localstack-defect
+  note: *anythingbut
+- id: sns/gen/filter/seed=86#14
+  op: fact
+  a: ok 366d9800bf69
+  b: ok 804e93d89cec
+  reason: localstack-defect
+  note: *anythingbut
+- id: sns/gen/filter/seed=107#14
+  op: fact
+  a: ok 247c589179d0
+  b: ok a2bf6496204b
+  reason: localstack-defect
+  note: *anythingbut
+- id: sns/gen/filter/seed=154#14
+  op: fact
+  a: ok 20e0ddbcdc7e
+  b: ok 57a0221b42fc
+  reason: localstack-defect
+  note: *anythingbut
+- id: sns/gen/filter/seed=172#14
+  op: fact
+  a: ok 3381d00fda4d
+  b: ok 92204b5ceb98
+  reason: localstack-defect
+  note: *anythingbut
