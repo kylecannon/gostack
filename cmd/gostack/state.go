@@ -31,13 +31,13 @@ type serviceTable struct {
 }
 
 // States returns every registered service as running, and says whether its state
-// is saved to disk.
+// is saved to disk: persisted, and its last save did not fail.
 func (t *serviceTable) States() map[string]internalapi.ServiceState {
 	states := make(map[string]internalapi.ServiceState, len(t.regs))
 
 	for i := range t.regs {
 		name := t.regs[i].Metadata.Name
-		persisted := t.regs[i].Persist != nil && t.eng.Enabled(name)
+		persisted := t.regs[i].Persist != nil && t.eng.Saving(name)
 		states[name] = internalapi.ServiceState{State: stateRunning, Persisted: persisted}
 	}
 

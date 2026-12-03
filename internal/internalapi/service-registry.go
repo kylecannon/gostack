@@ -5,7 +5,9 @@ type ServiceState struct {
 	// State is "available", "running", "disabled", "error" and so on, as
 	// LocalStack's ServiceState values.
 	State string
-	// Persisted is whether the service's state is saved to disk.
+	// Persisted is whether the service's state is saved to disk. It is false
+	// while the service's saves are failing, as on a full disk or a read-only
+	// state dir.
 	Persisted bool
 }
 

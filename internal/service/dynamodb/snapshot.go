@@ -982,3 +982,9 @@ func readArray(dec *jsontext.Decoder, each func() error) error {
 
 	return readKind(dec, ']')
 }
+
+// SnapshotVersion implements persist.Versioned: Load leaves a file of a later
+// version where it is, and never gives it to Restore.
+func (*Provider) SnapshotVersion() int {
+	return snapshotVersion
+}

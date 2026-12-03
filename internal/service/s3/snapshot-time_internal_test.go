@@ -148,7 +148,7 @@ func Test_Restore_readsEarlierSnapshots(t *testing.T) {
 
 	snapshot := func(creation, modified, until, initiated string) string {
 		return `{"v":1,"data":{"buckets":[{"Name":"a","Account":"1","Region":"us-east-1","CreationDate":` + creation +
-			`,"Objects":[{"Key":"k","Versions":[{"ID":"null","LastModified":` + modified +
+			`,"Objects":[{"Key":"k","Versions":[{"ID":"null","BlobID":"x","LastModified":` + modified +
 			`,"Lock":{"Mode":"GOVERNANCE","Until":` + until + `}}]}]` +
 			`,"Uploads":[{"ID":"u","Key":"k","Initiated":` + initiated + `,"Lock":{"Until":` + until + `},` +
 			`"Parts":{"1":{"Number":1,"BlobID":"x","LastModified":` + modified + `}}}]}]}}`

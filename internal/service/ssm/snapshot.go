@@ -230,3 +230,9 @@ func buildParameter(saved *parameterData) (*parameter, error) {
 
 	return &parameter{versions: saved.Versions, tags: saved.Tags}, nil
 }
+
+// SnapshotVersion implements persist.Versioned: Load leaves a file of a later
+// version where it is, and never gives it to Restore.
+func (*Provider) SnapshotVersion() int {
+	return snapshotVersion
+}
