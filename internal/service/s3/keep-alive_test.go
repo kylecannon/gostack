@@ -417,8 +417,15 @@ func TestASlowBodyToAMissingBucketKeepsTheConnection(t *testing.T) {
 	sent := make(chan time.Time, 1)
 
 	go func() {
+		// The server answers once the last piece is in, which can be before
+		// this goroutine runs again after the write; the time is taken before
+		// that write, so no answer can precede it.
+		var last time.Time
+
 		for range pieces {
 			time.Sleep(200 * time.Millisecond)
+
+			last = time.Now()
 
 			_, err := io.WriteString(c.conn, body[:piece])
 			if err != nil {
@@ -426,7 +433,7 @@ func TestASlowBodyToAMissingBucketKeepsTheConnection(t *testing.T) {
 			}
 		}
 
-		sent <- time.Now()
+		sent <- last
 	}()
 
 	status, closes, got := c.answer()
