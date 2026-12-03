@@ -135,6 +135,25 @@ linters:
           - funlen
           - goconst
           - mnd
+      # internal/jsonata follows jsonata-js 2.3.0 function by function, so a fix
+      # upstream maps across: its numbers and strings are the reference's own
+      # (date fields, word tables, AST node types, error codes), its long
+      # functions are the reference's, and `nil, nil` returns JSONata's
+      # undefined, a valid result.
+      - path: (^|/)internal/jsonata/
+        linters:
+          - funlen
+          - gocognit
+          - gocyclo
+          - goconst
+          - maintidx
+          - mnd
+          - nestif
+          - nilnil
+      - path: (^|/)internal/jsonata/
+        linters:
+          - revive
+        text: '^(max-control-nesting|flag-parameter):'
       # The SDK models a DynamoDB attribute value as a union interface, so a
       # constructor of one returns that interface.
       - path: (^|/)parity/diff/
