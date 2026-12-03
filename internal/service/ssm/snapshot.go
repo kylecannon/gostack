@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 )
@@ -45,10 +44,12 @@ type stateData struct {
 }
 
 // parameterData is a parameter: every kept version, oldest first, with the
-// SecureString values as stored, and its tags.
+// SecureString values as stored, and its tags. Tags is a pointer, nil for a
+// parameter with none: a restore decodes a slice of these, and a slice header
+// in each would make that slice half as large again.
 type parameterData struct {
-	Versions []*version        `json:"versions"`
-	Tags     map[string]string `json:"tags,omitempty"`
+	Versions []*version `json:"versions"`
+	Tags     *tagSet    `json:"tags,omitzero"`
 }
 
 // Snapshot writes the state of every account and region to w as json. It
@@ -99,12 +100,18 @@ func (s *State) save(account, region string) stateData {
 			versions[i] = &one
 		}
 
-		saved.Parameters = append(saved.Parameters, parameterData{Versions: versions, Tags: maps.Clone(param.tags)})
+		one := parameterData{Versions: versions}
+		if len(param.tags) > 0 {
+			tags := slices.Clone(param.tags)
+			one.Tags = &tags
+		}
+
+		saved.Parameters = append(saved.Parameters, one)
 	}
 
 	for _, id := range s.windowOrder {
 		one := *s.windows[id]
-		one.Tags = maps.Clone(one.Tags)
+		one.Tags = slices.Clone(one.Tags)
 		saved.Windows = append(saved.Windows, &one)
 	}
 
@@ -228,5 +235,10 @@ func buildParameter(saved *parameterData) (*parameter, error) {
 		}
 	}
 
-	return &parameter{versions: saved.Versions, tags: saved.Tags}, nil
+	p := &parameter{versions: saved.Versions}
+	if saved.Tags != nil {
+		p.tags = *saved.Tags
+	}
+
+	return p, nil
 }

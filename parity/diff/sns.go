@@ -7,19 +7,14 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sns/types"
 )
 
-const (
-	// serviceSNS is the service name the corpus, the rules and the known file use.
-	serviceSNS = "sns"
-	// account is the account both images give the harness's credentials.
-	account = "000000000000"
-)
+// serviceSNS is the service name the corpus, the rules and the known file use.
+const serviceSNS = "sns"
 
 // Operation, attribute and protocol names the cases send more than once.
 const (
@@ -62,6 +57,7 @@ var _ = register(&harnessService{
 	name:    serviceSNS,
 	corpus:  snsCorpus,
 	rules:   snsRules,
+	needs:   []string{serviceSQS},
 	warm:    warmSNS,
 	client:  func(cfg aws.Config) any { return sns.NewFromConfig(cfg) },
 	options: reflect.TypeFor[sns.Options](),
@@ -92,29 +88,11 @@ func snsCorpus(opts corpusOptions) *corpus {
 	return c
 }
 
-// warmSNS waits until both sides answer ListTopics. Nothing is recorded.
-func warmSNS(ctx context.Context, a, b *side) error {
-	for _, sd := range []*side{a, b} {
-		deadline := time.Now().Add(warmTimeout)
+// warmSNS is SNS's warm-up call, ListTopics.
+func warmSNS(ctx context.Context, sd *side) error {
+	_, err := sd.sns().ListTopics(ctx, &sns.ListTopicsInput{})
 
-		for {
-			_, err := sd.sns().ListTopics(ctx, &sns.ListTopicsInput{})
-			if err == nil {
-				break
-			}
-
-			if time.Now().After(deadline) || ctx.Err() != nil {
-				return fmt.Errorf("side %s never answered ListTopics: %w", sd.label, err)
-			}
-
-			select {
-			case <-ctx.Done():
-			case <-time.After(pollInterval):
-			}
-		}
-	}
-
-	return nil
+	return err //nolint:wrapcheck // warmUntil names the service and side
 }
 
 // snsFn is the shape of an SNS client method.

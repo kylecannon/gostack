@@ -15,7 +15,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/kylecannon/gostack/internal/service"
 	gostacksns "github.com/kylecannon/gostack/internal/service/sns"
-	gostacksqs "github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -123,13 +122,10 @@ func leftPad(s string) string {
 	return s
 }
 
-// SNS delivers to SQS, and serves its signing certificate on a protocol route
-// the gateway mounts.
+// SNS serves its signing certificate on a protocol route the gateway mounts.
+// It delivers to SQS, which its registration needs and serves on its own.
 var _ = serveGostack(serviceSNS, func() gostackServices {
 	topics := gostacksns.New(nil, func(string) {})
 
-	return gostackServices{
-		regs:     []service.Registration{topics.Registration(), gostacksqs.New(nil, func(string) {}).Registration()},
-		internal: topics.MountProtocol,
-	}
+	return gostackServices{regs: []service.Registration{topics.Registration()}, internal: topics.MountProtocol}
 })
