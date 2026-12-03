@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
 	"strconv"
@@ -107,7 +108,7 @@ func hostileCases() []hostileCase {
 		{name: "formatInteger infinite words", expr: `$formatInteger(1/0, 'w')`, want: "D1001"},
 		{name: "formatInteger infinite letters", expr: `$formatInteger(1/0, 'a')`, want: "D1001"},
 		{name: "formatInteger infinite decimal", expr: `$formatInteger(-1/0, '0')`, want: `="-Infinity"`},
-		{name: "nested eval error", expr: `($e := '$eval($e)'; $eval($e))`, want: "D3121"},
+		slow("nested eval error", `($e := '$eval($e)'; $eval($e))`, "D3121"),
 		{name: "range at 2^53", expr: `[$power(2, 53)..$power(2, 53)]`, want: "=[9007199254740992]"},
 		slow("distinct of many numbers", `$count($distinct([1..2000000]))`, "=2000000"),
 		{name: "distinct of many objects", expr: `$count($distinct([1..200000].{"a": $}))`, want: "D1012"},
@@ -128,7 +129,7 @@ func hostileCases() []hostileCase {
 			name: "reduce doubling with append",
 			expr: `$count($reduce([1..64], function($acc, $v){ $append($acc, $acc) }, [1]))`, want: "D2015",
 		},
-		{name: "string of a shared value", expr: "$string(" + dag + ")", want: "D2017"},
+		slow("string of a shared value", "$string("+dag+")", "D2017"),
 		{name: "result of a shared value", expr: dag, want: "D2015"},
 		{name: "equality of shared values", expr: "(" + dag + " = " + dag + ")", want: "D1012"},
 		{name: "distinct of shared values", expr: "$count($distinct([" + dag + ", " + dag + "]))", want: "D1012"},
@@ -141,9 +142,9 @@ func hostileCases() []hostileCase {
 		{name: "nested elvis", expr: elvis, want: "D1011", compile: true},
 		{name: "edge numbers in every numeric builtin", each: edgeExpressions(), want: "ok", timeout: 5 * time.Second},
 		{name: "transform storing a large value many times", expr: transformMany, want: "D1012"},
-		{name: "tuple steps past the length limit", expr: `($x := [1..3000]; $count($x@$a.$x@$b))`, want: "D2015"},
-		{name: "index steps past the length limit", expr: `($x := [1..3000]; $count($x#$i.$x#$j))`, want: "D2015"},
-		{name: "index of a long array", expr: `($x := [1..2000000]; $count($x#$i))`, want: "D2015"},
+		slow("tuple steps past the length limit", `($x := [1..3000]; $count($x@$a.$x@$b))`, "D2015"),
+		slow("index steps past the length limit", `($x := [1..3000]; $count($x#$i.$x#$j))`, "D2015"),
+		slow("index of a long array", `($x := [1..2000000]; $count($x#$i))`, "D2015"),
 		{
 			name: "index of a long sorted array",
 			expr: `($x := [1..1100000]; $count($x^($)#$i))`,
@@ -183,7 +184,47 @@ func hostileCases() []hostileCase {
 			want: "D3143",
 		},
 		{name: "parseInteger with a long picture", expr: `$parseInteger("1", $pad("", 20000, "#") & "0")`, want: "=1"},
+		slow("lookup of one large array many times",
+			`($o := {"a": [1..10000000]}; $count($lookup([1..1000].($o), "a")))`, "D2015"),
+		slow("fromMillis with many fractional-second separators",
+			`$length($fromMillis(0, "[f" & $pad("", 1000000, "x") & "0]"))`, "D2017"),
+		slow("fromMillis with many components",
+			`($p := $pad("", 9999999, "[Y]"); $length($fromMillis(0, $p & $p)))`, "D2017"),
+		{
+			name:      "split on a contextual regex into many parts",
+			expr:      `($s := $pad("", 1000000, "a "); $count($split($s, /\ba/)))`,
+			want:      "D2015",
+			maxLength: 1 << 20, timeout: 30 * time.Second,
+		},
+		slow("formatNumber with a long decimal separator",
+			`$length($formatNumber(1e300, "#,##0", {"decimal-separator": $pad("", 10000000, ".")}))`, "D2017"),
+		{
+			name: "keys of one large object many times",
+			expr: `($o := $merge([1..100000].{$string($): 1}); $count($keys([1..100000].($o))))`,
+			want: "D1012",
+		},
+		{name: "tuple stream with many bindings", expr: chainedTuples(1000000, 60), want: "D2015", timeout: 30 * time.Second},
+		{
+			name: "transform deleting every key of a large object",
+			expr: `($o := [1..300000]{$string($): 1}; $count($keys($o ~> |$|{}, $keys($o)|)))`,
+			// Long enough that building the object never reaches it, even
+			// under the race detector, so the deletes decide the result.
+			want: "D1012", timeout: 10 * time.Second,
+		},
 	}
+}
+
+// chainedTuples is a path that binds n numbers, then adds one focus
+// variable per step for steps steps, so that each tuple of its stream holds
+// steps+1 bindings while the stream stays n tuples long.
+func chainedTuples(n, steps int) string {
+	var b strings.Builder
+	b.WriteString("($x := [1.." + strconv.Itoa(n) + "]; $count($x@$v")
+	for i := range steps {
+		b.WriteString(`.{"a": 1}@$v` + strconv.Itoa(i))
+	}
+	b.WriteString("))")
+	return b.String()
 }
 
 func Test_hostileExpressions(t *testing.T) {
@@ -279,4 +320,48 @@ func watchHeap() {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Test_tupleStreamBudget shows a tuple stream whose tuples each hold many
+// bindings: the fixed tupleWeight admits it under a MaxLength, though it
+// allocates far more than that weight stands for, and the memory budget
+// for the same MaxLength stops it.
+func Test_tupleStreamBudget(t *testing.T) {
+	const n, steps, maxLength = 200, 40, 1 << 16
+	expr := chainedTuples(n, steps)
+	evaluate := func(opts Options) (any, error) {
+		e, err := Compile(expr, opts)
+		require.NoError(t, err)
+		return e.Evaluate(context.Background(), nil, nil)
+	}
+
+	// What the stream allocates with nothing in its way, against what the
+	// fixed weight counts for its n tuples at each step.
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := evaluate(Options{})
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	require.InDelta(t, float64(n), got, 0)
+	allocated := int(after.TotalAlloc - before.TotalAlloc)
+	counted := n * steps * tupleWeight * itemBytes
+	t.Logf("allocated %d bytes, %.1f times what the fixed weight counts", allocated, float64(allocated)/float64(counted))
+	require.Greater(t, allocated, 4*counted, "the fixed weight counts a tuple of many bindings for under a quarter of it")
+
+	// The fixed weight admits the stream under maxLength, and the stream
+	// allocates past the budget maxLength sets, which stops it.
+	require.NoError(t, checkTuples(&evalState{maxLength: maxLength}, n))
+	require.Greater(t, allocated, budgetFor(maxLength))
+	_, err = evaluate(Options{MaxLength: maxLength})
+	require.Equal(t, "D2015", errorCode(t, err))
+	var je *Error
+	require.ErrorAs(t, err, &je)
+	require.Contains(t, je.Message, "memory budget")
+
+	// The same stream with two steps fits the budget.
+	e, err := Compile(chainedTuples(n, 2), Options{MaxLength: maxLength})
+	require.NoError(t, err)
+	got, err = e.Evaluate(context.Background(), nil, nil)
+	require.NoError(t, err)
+	require.InDelta(t, float64(n), got, 0)
 }
