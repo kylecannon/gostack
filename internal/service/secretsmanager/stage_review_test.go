@@ -79,8 +79,8 @@ func Test_moving_AWSCURRENT_with_no_holder_is_refused_without_an_empty_id(t *tes
 	assert.Contains(t, named["Message"], "currently attached to version "+token2+",")
 }
 
-// An UpdateSecretVersionStage without a VersionStage changes nothing, as on
-// LocalStack: no stage named "" appears on the version it moves to.
+// An UpdateSecretVersionStage without a VersionStage is the model's
+// ValidationException, whatever versions it names, and changes nothing.
 func Test_UpdateSecretVersionStage_without_a_stage_changes_nothing(t *testing.T) {
 	h := newHandler(t)
 
@@ -89,18 +89,18 @@ func Test_UpdateSecretVersionStage_without_a_stage_changes_nothing(t *testing.T)
 
 	before := stagesOf(t, h, "bare")
 
-	mustCall(t, h, "UpdateSecretVersionStage", `{"SecretId":"bare","MoveToVersionId":"`+token1+`"}`)
-	mustCall(t, h, "UpdateSecretVersionStage", `{"SecretId":"bare","VersionStage":null,"MoveToVersionId":"`+token2+`"}`)
+	for _, body := range []string{
+		`{"SecretId":"bare","MoveToVersionId":"` + token1 + `"}`,
+		`{"SecretId":"bare","VersionStage":null,"MoveToVersionId":"` + token2 + `"}`,
+		`{"SecretId":"bare","RemoveFromVersionId":"` + token1 + `"}`,
+		`{"SecretId":"bare","MoveToVersionId":"` + token3 + `"}`,
+	} {
+		missing := requireError(t, h, "UpdateSecretVersionStage", body, "ValidationException")
+		assert.Equal(t, "1 validation error detected: Value null at 'versionStage' failed to satisfy constraint: "+
+			"Member must not be null", missing["message"], body)
+	}
+
 	assert.Equal(t, before, stagesOf(t, h, "bare"))
-
-	// The versions are still checked, and a stage None is never on the one to
-	// remove it from.
-	missing := requireError(t, h, "UpdateSecretVersionStage",
-		`{"SecretId":"bare","RemoveFromVersionId":"`+token1+`"}`, "InvalidParameterException")
-	assert.Equal(t, "Version stage None not found in version "+token1, missing["Message"])
-
-	requireError(t, h, "UpdateSecretVersionStage", `{"SecretId":"bare","MoveToVersionId":"`+token3+`"}`,
-		"InvalidParameterException")
 }
 
 // A null in VersionStages is no stage, as on LocalStack: it does not become a

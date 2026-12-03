@@ -10,6 +10,7 @@ import (
 	ssmapi "github.com/kylecannon/gostack/internal/api/ssm"
 	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/inproc"
+	"github.com/kylecannon/gostack/internal/protocol/constraint"
 	"github.com/kylecannon/gostack/internal/request"
 	"github.com/kylecannon/gostack/internal/service"
 	"github.com/kylecannon/gostack/internal/store"
@@ -114,10 +115,36 @@ func (c *call) arn(name string) string {
 		strings.TrimPrefix(name, "/")
 }
 
+// memberName is the Name member, as a constraint text names it.
+const memberName = "name"
+
 // missing is the error for a required member the request left out.
 func missing(member string) error {
 	return ssmapi.NewValidationException("1 validation error detected: Value null at '" + member +
 		"' failed to satisfy constraint: Member must not be null")
+}
+
+// member is a required member of a request, by the name its constraint text
+// gives it, and whether the request set it.
+type member struct {
+	name string
+	set  bool
+}
+
+// required is the error for the required members the request left out, one
+// failure for each, in the order given; nil when it set them all. AWS checks
+// the model's required members before the call runs; LocalStack crashes on
+// most of them (docs/compat.md).
+func required(members ...member) error {
+	var report constraint.Report
+
+	for _, m := range members {
+		if !m.set {
+			report.Null(nil, m.name)
+		}
+	}
+
+	return validationOf(&report)
 }
 
 // deref is the string p points to, or "".

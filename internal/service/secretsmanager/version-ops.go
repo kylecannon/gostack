@@ -71,13 +71,14 @@ func (p *Provider) ListSecretVersionIds(
 // version it left and makes the target the current version, and every version
 // left without a stage is deleted. Both version ids are checked before
 // anything changes.
-//
-// Without a VersionStage nothing changes. moto looks for a stage named None in
-// the version to remove it from, which is never there, and adds one to the
-// version to move it to, which nothing shows; gostack keeps no such stage.
 func (p *Provider) UpdateSecretVersionStage(
 	ctx context.Context, in *api.UpdateSecretVersionStageInput,
 ) (*api.UpdateSecretVersionStageOutput, error) {
+	cerr := checkRequired(secretIDMember(in.SecretId), member{"versionStage", in.VersionStage != nil})
+	if cerr != nil {
+		return nil, cerr
+	}
+
 	var out *api.UpdateSecretVersionStageOutput
 
 	err := p.withSecret(ctx, in.SecretId, func(_ *request.Context, secret *Secret) error {
@@ -86,9 +87,7 @@ func (p *Provider) UpdateSecretVersionStage(
 			return err
 		}
 
-		if in.VersionStage != nil {
-			secret.moveStage(*in.VersionStage, from, to)
-		}
+		secret.moveStage(*in.VersionStage, from, to)
 
 		out = &api.UpdateSecretVersionStageOutput{ARN: new(secret.arn), Name: new(secret.name)}
 
@@ -113,10 +112,6 @@ func (s *Secret) stageEnds(in *api.UpdateSecretVersionStageInput) (from, to *ver
 	case removeFrom != "":
 		if from = s.version(removeFrom); from == nil {
 			return nil, nil, api.NewInvalidParameterException("Not a valid version: " + removeFrom)
-		}
-
-		if in.VersionStage == nil {
-			return nil, nil, api.NewInvalidParameterException("Version stage None not found in version " + removeFrom)
 		}
 
 		if !from.hasStage(stage) {

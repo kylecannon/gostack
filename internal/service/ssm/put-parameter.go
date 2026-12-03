@@ -9,15 +9,17 @@ import (
 
 // PutParameter creates a parameter or, with Overwrite, adds a version to one.
 // LocalStack cleans the name without checking it (provider.py:135-146); the
-// checks are moto's (models.py put_parameter), in its order.
+// checks after the model's required Name and Value are moto's (models.py
+// put_parameter), in its order.
 func (p *Provider) PutParameter(ctx context.Context, in *ssmapi.PutParameterInput) (*ssmapi.PutParameterOutput, error) {
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	if in.Name == nil {
-		return nil, missing("name")
+	err = required(member{memberName, in.Name != nil}, member{"value", in.Value != nil})
+	if err != nil {
+		return nil, err
 	}
 
 	name := normalizeName(*in.Name)
@@ -141,9 +143,7 @@ func (s *State) store(name string, in *ssmapi.PutParameterInput, now timeNow) (*
 
 	existing.versions = append(existing.versions, v)
 
-	if len(in.Tags) > 0 {
-		existing.tags = mergeTags(existing.tags, in.Tags)
-	}
+	existing.tags.merge(in.Tags)
 
 	return v, created, nil
 }
@@ -218,17 +218,4 @@ func cmpOr[T any](a, b *T) *T {
 	}
 
 	return b
-}
-
-// mergeTags adds tags to into, a new map when into is nil, and returns it.
-func mergeTags(into map[string]string, tags []ssmapi.Tag) map[string]string {
-	if into == nil {
-		into = make(map[string]string, len(tags))
-	}
-
-	for _, tag := range tags {
-		into[deref(tag.Key)] = deref(tag.Value)
-	}
-
-	return into
 }
