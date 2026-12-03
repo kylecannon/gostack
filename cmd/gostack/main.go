@@ -48,10 +48,10 @@ func run() int {
 	}
 
 	// The supervisor puts SUPERVISOR_PID in its child's environment. Only the
-	// process that is not that child prints the entrypoint notices, so they
-	// appear once per container.
+	// process that is not that child prints the startup line, so it appears
+	// once per container.
 	if os.Getenv(lifecycle.SupervisorPIDEnv) == "" {
-		lifecycle.WriteStartupWarnings(os.Stdout, os.Getenv)
+		lifecycle.WriteStartupLine(os.Stdout, version)
 	}
 
 	if lifecycle.NeedsSupervisor() {
