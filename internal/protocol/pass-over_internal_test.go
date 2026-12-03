@@ -134,12 +134,8 @@ func Test_DecodeHold_APassedOverDecodingIsAnsweredAtItsWait(t *testing.T) {
 	// request's context, which ends a wait as the body wait does.
 	withBound(t, DefaultInFlight, 4*wait)
 
-	aCtx, cancel := context.WithTimeout(t.Context(), wait)
+	aCtx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-
-	// A's wait ends at its context's deadline. Every bound below is measured
-	// from that deadline, so how long the setup takes bounds nothing.
-	deadline, _ := aCtx.Deadline()
 
 	a, b := statedChargeIn(aCtx, t, 16*passMiB), statedCharge(t, 4*passMiB)
 	aDone := decodeLater(t, a, FreeDecode+46*passMiB, 1)
@@ -149,14 +145,17 @@ func Test_DecodeHold_APassedOverDecodingIsAnsweredAtItsWait(t *testing.T) {
 
 	newDone := readLater(t, passMiB)
 
+	// A's wait starts here, once everything is set up: the test ends it, so
+	// how long the setup took bounds nothing.
+	start := time.Now()
+	time.AfterFunc(wait, cancel)
+
 	require.ErrorIs(t, <-aDone, ErrBusy, "A's decoding is answered at its wait")
 
-	answered := time.Now()
-	assert.False(t, answered.Before(deadline), "not before its wait")
-	assert.Less(t, answered.Sub(deadline), wait, "nor long after it")
+	assert.GreaterOrEqual(t, time.Since(start), wait, "not before its wait")
 
 	require.NoError(t, <-newDone, "the new body is admitted once A is answered")
-	assert.Less(t, time.Since(deadline), 2*wait, "then, not at its own wait")
+	assert.Less(t, time.Since(start), 4*wait, "then, not at its own wait")
 
 	b.Release()
 

@@ -14,8 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       fuzztime:
-        description: "How long each target runs, as go test -fuzztime takes it."
-        type: string
+        description: "How long each target runs. A shard has about 18 targets and 60 minutes, so 2m is the longest."
+        type: choice
+        options: [10s, 30s, 60s, 120s]
         default: 60s
 
 permissions:
@@ -44,17 +45,18 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Fuzz every target
+        id: fuzz
         shell: bash
         run: make fuzz FUZZTIME="$FUZZTIME" FUZZ_SHARDS=4 FUZZ_SHARD=${{ matrix.shard }} 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
       - name: Collect the failing inputs
-        if: ${{ failure() || cancelled() }}
+        if: ${{ always() && steps.fuzz.outcome != 'success' }}
         run: |
           mkdir -p "$RUNNER_TEMP/fuzz-crashes"
           git ls-files --others --exclude-standard -- '*/testdata/fuzz/*' |
             xargs -r -I{} cp --parents {} "$RUNNER_TEMP/fuzz-crashes"
           find "$RUNNER_TEMP/fuzz-crashes" -type f
       - uses: actions/upload-artifact@v4
-        if: ${{ failure() || cancelled() }}
+        if: ${{ always() && steps.fuzz.outcome != 'success' }}
         with:
           name: fuzz-crashes-${{ matrix.shard }}
           path: |

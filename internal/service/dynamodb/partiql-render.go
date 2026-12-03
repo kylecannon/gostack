@@ -543,7 +543,8 @@ func (r *render) updateValue(n *partiql.Node) (string, error) {
 }
 
 // conditionOperator is the operator word the image names when a SET value is a
-// condition: the comparison's own symbol, or the lower-case keyword.
+// condition: the comparison's own symbol, or the lower-case keyword. Only
+// "and" has image evidence; the other words are the same convention, unprobed.
 func conditionOperator(n *partiql.Node) string {
 	switch n.Kind {
 	case partiql.KindAnd:

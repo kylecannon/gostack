@@ -287,9 +287,12 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   next to gostack, and a comparison of numbers taken on two hosts measures the
   hosts. The p50 and p99 reductions are shown in `docs/benchmarks.md`, from a run that
   measured both images on one host; no job fails on them.
-- **Fuzz** (`fuzz.yml`, nightly and by hand) runs `make fuzz FUZZTIME=60s`, which
-  runs every `Fuzz*` function for 60s. A crash uploads the new
-  `testdata/fuzz` entries and the log as the `fuzz-crashes` artifact.
+- **Fuzz** (`fuzz.yml`, nightly and by hand) runs `make fuzz FUZZTIME=60s` in
+  four shards (`FUZZ_SHARDS=4`, `FUZZ_SHARD=0..3`), which together run every
+  `Fuzz*` function for 60s; a manual run offers 10s to 120s. A shard whose fuzz
+  step fails or is cancelled uploads the new `testdata/fuzz` entries and its log
+  as the `fuzz-crashes-<shard>` artifact. `FUZZ_SHARD` at or above `FUZZ_SHARDS`
+  is refused.
 - **Linters and formatters** are configured in `.golangci.yml` (v2 format).
   Linting runs in strict mode (`default: all`), and each disabled linter is
   documented there. `govet` runs with every analyzer enabled except
