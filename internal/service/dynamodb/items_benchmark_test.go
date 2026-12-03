@@ -234,8 +234,9 @@ const indexedBenchTable = `{"TableName":"bench","BillingMode":"PAY_PER_REQUEST",
 // putBodies are the request shapes a put reads other than compact json of a
 // plain item: boto3's separators, an item the packer refuses at once and so
 // decodes (a number not written canonically, first), CJK text escaped as
-// \uXXXX as boto3 writes non-ASCII, which the packer reads to the end before
-// it refuses it, and a table with an index the item is in.
+// \uXXXX as boto3 writes non-ASCII, which the packer refuses at its first
+// escape after the request's reader has read the whole item, and a table with
+// an index the item is in.
 var putBodies = []struct {
 	name  string
 	table string
@@ -256,8 +257,10 @@ var putBodies = []struct {
 	}},
 }
 
-// asciiEscaped is s as json with ensure_ascii writes it, without the quotes:
-// every rune above 0x7f as \uXXXX, a surrogate pair above 0xFFFF.
+// asciiEscaped writes each rune of s above 0x7f as json's ensure_ascii does,
+// as \uXXXX or a surrogate pair above 0xFFFF, and every other byte as it is.
+// It is for text with no quote, backslash or control byte, which ensure_ascii
+// would escape too.
 func asciiEscaped(s string) string {
 	var out strings.Builder
 
