@@ -9,14 +9,14 @@ verified-at: 44009a11fdc4ade8e2c59316afabe05686588df6
 LocalStack's pytest suite against a gostack container, into a per-test ledger; a Go harness compares both servers' answers to one set of SDK calls.
 - Entry points: `parity/run.sh`; `parity/pytest_gostack.py` (config bridge); `parity/ledger.py`; `parity/features.py`; `parity/localstack_operations.py`; `parity/diff/main.go`, `service.go`, `corpus.go`, `normalize.go`, `known.go`.
 - How it works:
-  - `run.sh` runs the runner image (`parity/runner/Dockerfile`) in `--network container:<target>`, so `localhost:4566` reaches the target.
+  - `run.sh` runs the runner image (`parity/runner/Dockerfile`) with `--network container:<target>`, so `localhost:4566` reaches the target.
   - `GOSTACK_PARITY_BRIDGE=1`: the plugin posts each patched config change to the target's `/_localstack/config`.
   - Data: `parity/ledger/<svc>.json`, `parity/exclusions/<svc>.yaml`, reviewed demotions `parity/demotions.yaml`.
-  - `make parity-check` runs the Python unit tests, then `ledger.py check`: fails when a base pass now fails, unless a reviewed demotion.
+  - `make parity-check`: Python tests, then `ledger.py check` fails when a base pass now fails, unless a reviewed demotion.
   - `features.py` writes `docs/features.md` from the ledger, `features-services.json`, `Test_featureFacts` facts and `features-localstack.json` (`make features-localstack`).
-  - `make parity-diff` runs `go run ./parity/diff` on every registered service (`SERVICES` narrows it) against the gostack and LocalStack images.
-    - `<svc>.go` registers corpus, rules, client, its options type (a call's service) and warm-up; cases in `<svc>-cases*.go`, generated in `dynamodb-gen*.go`, `sns-gen-filter.go`. Today `dynamodb`, `sns`, `kms`; `sqs` has no corpus (SNS cases read deliveries through it).
-    - Tests serve an in-process gostack from `<svc>_internal_test.go`; the binary imports no gostack package.
+  - `make parity-diff` runs `./parity/diff` on every registered service (`SERVICES` narrows) against both images.
+    - `<svc>.go` registers corpus, rules, client, options type (a call's service), warm-up and `needs` (services its cases call, also warmed and served); cases in `<svc>-cases*.go`, generated in `dynamodb-gen*.go`, `sns-gen-filter.go`. Corpora: dynamodb, sns, kms, secretsmanager, ssm; `sqs` has none (SNS needs it).
+    - Each `<svc>_internal_test.go` registers its service's in-process gostack; the binary imports no gostack package.
     - Rules engine `normalize.go`, XML bodies `xml.go`. Known differences: `known/<svc>.yaml`. One without an allowed reason is a gostack bug to fix.
 - Touches: Docker; `../localstack` at 8b9a79f; `docs/parity.md`, `docs/features.md`; server card.
 - Watch out:

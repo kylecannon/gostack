@@ -6,6 +6,7 @@ import (
 
 	api "github.com/kylecannon/gostack/internal/api/secretsmanager"
 	"github.com/kylecannon/gostack/internal/awserr"
+	"github.com/kylecannon/gostack/internal/protocol/constraint"
 )
 
 // Every error Secrets Manager answers is a 400, ResourceNotFoundException
@@ -61,6 +62,47 @@ func errValidation(msg string) *awserr.Error {
 	}
 }
 
+// member is one required member of a request: its name as AWS prints it, with
+// a lower-case first letter, and whether the request sets it.
+type member struct {
+	name string
+	set  bool
+}
+
+// checkRequired is AWS's check of a request's required members, which runs
+// before anything else looks at the request: a ValidationException with one
+// "Value null" failure for each member the request leaves out, in the model's
+// order. LocalStack makes no such check, and crashes on most of these.
+func checkRequired(members ...member) *awserr.Error {
+	var r constraint.Report
+
+	for _, m := range members {
+		if !m.set {
+			r.Null(nil, m.name)
+		}
+	}
+
+	if !r.Failed() {
+		return nil
+	}
+
+	return errValidation(r.Message())
+}
+
+// secretIDMember is the required SecretId member of a request.
+func secretIDMember(id *string) member {
+	return member{"secretId", id != nil}
+}
+
+// checkSecretIDOf is checkSecretID for a SecretId the model requires.
+func checkSecretIDOf(id *string) *awserr.Error {
+	if id == nil {
+		return checkRequired(secretIDMember(id))
+	}
+
+	return checkSecretID(*id)
+}
+
 // checkSecretID is LocalStack's _raise_if_invalid_secret_id: a SecretId that
 // does not start with "arn:" must be a valid name.
 func checkSecretID(id string) *awserr.Error {
@@ -108,7 +150,7 @@ func checkTokenPresent(token *string) *awserr.Error {
 // checkWrite is the first checks of PutSecretValue and UpdateSecret: the
 // SecretId, then the token's presence.
 func checkWrite(secretID, token *string) *awserr.Error {
-	err := checkSecretID(deref(secretID))
+	err := checkSecretIDOf(secretID)
 	if err != nil {
 		return err
 	}
