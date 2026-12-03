@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// benchPolicyDocuments are a one-statement policy and one of 6 KiB, the
+// benchPolicyDocuments are a one-statement policy and one that fills the 6 KiB
 // quota of a managed policy, whose statements each name two actions and a
 // resource, so the document check walks every statement.
 var benchPolicyDocuments = []struct {
@@ -22,22 +22,35 @@ var benchPolicyDocuments = []struct {
 	size int
 }{{"small", 0}, {"6KiB", 6 << 10}}
 
-// benchPermissions is a permissions policy of at least size bytes, built of
-// statements with distinct Sids.
+// benchPermissions is a permissions policy of one statement, or of as many
+// statements with distinct Sids as fit in size bytes.
 func benchPermissions(size int) string {
+	const head, tail = `{"Version":"2012-10-17","Statement":[`, `]}`
+
 	var statements []string
 
-	for i := 0; i == 0 || len(statements)*100 < size; i++ {
-		statements = append(statements, `{"Sid":"s`+strconv.Itoa(i)+
-			`","Effect":"Allow","Action":["s3:GetObject","s3:PutObject"],"Resource":"arn:aws:s3:::bucket-`+
-			strconv.Itoa(i)+`/*"}`)
+	length := len(head) + len(tail)
+
+	for i := 0; ; i++ {
+		statement := `{"Sid":"s` + strconv.Itoa(i) +
+			`","Effect":"Allow","Action":["s3:GetObject","s3:PutObject"],"Resource":"arn:aws:s3:::bucket-` +
+			strconv.Itoa(i) + `/*"}`
+		if i > 0 && length+1+len(statement) > size {
+			break
+		}
+
+		statements = append(statements, statement)
+		length += len(statement) + 1
 	}
 
-	return `{"Version":"2012-10-17","Statement":[` + strings.Join(statements, ",") + `]}`
+	return head + strings.Join(statements, ",") + tail
 }
 
-// BenchmarkPolicyDocument runs the two calls that check a permissions policy
-// document, across its size, with persistence off and then on. CreatePolicy
+// BenchmarkPolicyDocument runs two of the three calls that check a permissions
+// policy document, across its size, with persistence off and then on.
+// CreatePolicyVersion, the third, runs the same check as CreatePolicy and
+// keeps at most five versions, so a cell of it would time a delete on every
+// call too. CreatePolicy
 // makes a new managed policy on every call; PutRolePolicy replaces the one
 // inline policy of the worker's own role, so the role count stays fixed.
 func BenchmarkPolicyDocument(b *testing.B) {
@@ -46,8 +59,9 @@ func BenchmarkPolicyDocument(b *testing.B) {
 			for _, document := range benchPolicyDocuments {
 				for _, workers := range benchConcurrency {
 					// Left out: PutRolePolicy of the 6 KiB document at
-					// concurrency 64, 12.8 ms and 13.8 ms persisted on a 4 CPU
-					// container (4.7 ms at 16), over the 8 ms a cell may take.
+					// concurrency 64, 12.9 ms and 12.2 ms persisted on a 4 CPU
+					// container (3.9 and 4.1 ms at 16), over the 8 ms a cell
+					// may take.
 					if action == opPutRolePolicy && document.size > 0 && workers > 16 {
 						continue
 					}
