@@ -148,8 +148,8 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
 - **Case.** A named sequence of calls for one service, with setup, body and
   teardown. A hand-written case creates its own resource (a table, a topic),
   named from the case, so cases run concurrently; a case that reads what a
-  whole SNS or KMS region holds (ListTopics, ListKeys, ListAliases) runs in a
-  region of its own. Each case runs on both
+  whole region holds (ListTopics, ListKeys, ListAliases, ListSecrets,
+  DescribeParameters, DescribeMaintenanceWindows) runs in a region of its own. Each case runs on both
   sides at once, and the calls are compared in order. A case with a `Cross`
   step (`parity/diff/cross.go`) runs both bodies, then the step on each side
   with the other side's session as its peer, then both teardowns; the step
@@ -199,16 +199,35 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   warmed nor run.
 - **Registration.** Each service registers one descriptor from its own
   `parity/diff/<service>.go` (`parity/diff/service.go`): its name, corpus,
-  rules, warm-up and SDK client. The in-process gostack the harness's own
-  tests serve is registered from `parity/diff/<service>_internal_test.go`
-  (`serveGostack`), so the harness binary imports no gostack package. The
+  rules, warm-up call, SDK client and that client's Options type, and the
+  services its cases call besides its own (`needs`: SNS needs SQS, SSM needs
+  Secrets Manager for its secret references). Before a
+  corpus runs, its service and each it needs are warmed once per run: the
+  warm-up call is repeated on each side until it answers. The in-process
+  gostack the harness's own tests serve is registered from
+  `parity/diff/<service>_internal_test.go` (`serveGostack`), one service each,
+  and the tests serve every service with a corpus and every service those
+  need, each built once from its own registration, so the harness binary
+  imports no gostack package. The
   run, the report, the known files and the tests all read those lists, so a
   new service adds its files and its client module and edits nothing shared.
   A self-diff of two in-process servers of one build fails when no call of a
-  corpus succeeded; a `fact` is counted apart from the calls.
+  corpus succeeded; a `fact` is counted apart from the calls. A call's
+  service, and so its rules, is the one registered with the Options type of
+  the client it goes through, so a case of one service can call another. SQS registers with no corpus of its
+  own: the SNS delivery cases create queues through it, subscribe them, and
+  read what SNS delivered (`parity/diff/sqs.go`). That read is not recorded
+  call by call, since how many messages one ReceiveMessage answers depends
+  on timing; the messages read are normalized by the SQS rules and recorded
+  as one `fact`, sorted for a standard queue and in order within each group
+  for a FIFO one. A read that never finds what its case waits for (a count
+  of messages, or a closing one) on both sides is a failed setup, so two
+  servers that deliver the same part of the messages, or none, never compare
+  equal.
 - **Normalization.** The machinery is in `parity/diff/normalize.go`; each
   service's rules sit in its own file, anchored to member paths, each with
-  its reason; the report lists the ones a run applied. An SNS rule names its operations and is anchored at the root
+  its reason; the report lists the rules of each service whose rules
+  normalized a call or fact of the run. An SNS rule names its operations and is anchored at the root
   of the request or decoded answer and at `<Op>Response.<Op>Result` in the
   XML body, so a user's attribute that happens to be named `NextToken` or
   `EndpointArn` is compared. One rule is not member-anchored: KMS's key id
@@ -232,7 +251,10 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   the scheme the algorithm names (RSASSA-PSS with a salt as long as the hash,
   PKCS #1 v1.5, ECDSA in DER), and each shared secret against ECDH of the
   harness's peer key, as facts: a side whose Sign and Verify agree on another
-  scheme differs there. A
+  scheme differs there. An SNS `MessageId` that a
+  Publish or PublishBatch answered is labelled the same way (`<msg@#N>`), in
+  the answer and in the JSON envelope a queue is sent, so a message must
+  reach the queue with the id its publish answered. A
   DynamoDB `LatestStreamArn` has only the stream label after `/stream/`
   replaced, so the table part is compared. An SNS subscription or platform
   endpoint ARN, in a member or in an error message, has only the random id
@@ -253,7 +275,13 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   its seed and deletes it). A generated input is valid as built and then broken
   a quarter of the time; a write's key is never broken. A seed reproduces a
   case exactly: the report prints it, and `-case gen/<language> -seed <n>`
-  replays it.
+  replays it. SNS has one generator, of filter policies
+  (`parity/diff/sns-gen-filter.go`): each case subscribes a FIFO queue to a
+  FIFO topic through one generated policy, on message attributes or the
+  body, publishes eight generated messages, clears the policy, publishes a
+  sentinel and records which messages reached the queue before it. A full
+  run takes the first 200 seeds, since each case reads a queue; `-seed`
+  replays any one.
 - **Known differences.** `parity/diff/known/<service>.yaml` holds four forms
   of entry, each with a reason: `aws-documented` (with the document),
   `localstack-crash`, `localstack-defect` (with a note naming the defect, such

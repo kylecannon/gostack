@@ -2,7 +2,7 @@
 paths:
   - "internal/service/sqs/**"
   - "internal/service/sns/**"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: 14f5140842e11ecb500339d3b62d575066b8184f
 ---
 # SQS and SNS
 SQS queues, messages and move tasks; SNS topics, subscriptions, publishing and delivery.

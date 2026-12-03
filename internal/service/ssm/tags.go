@@ -102,6 +102,11 @@ func checkTagKeys(keys []string) error {
 	return validationOf(&report)
 }
 
+// resourceID is the ResourceId every tag operation requires. A missing
+// ResourceType, which the model requires too, stays InvalidResourceType, as
+// LocalStack answers it (differential case ssm/param/required).
+func resourceID(id *string) member { return member{"resourceId", id != nil} }
+
 // minLengthOne is the rule of a text the model bounds at one character.
 const minLengthOne = "Member must have length greater than or equal to 1"
 
@@ -121,6 +126,11 @@ func (p *Provider) AddTagsToResource(
 	ctx context.Context, in *ssmapi.AddTagsToResourceInput,
 ) (*ssmapi.AddTagsToResourceOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = required(resourceID(in.ResourceId), member{"tags", in.Tags != nil})
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +164,11 @@ func (p *Provider) RemoveTagsFromResource(
 		return nil, err
 	}
 
+	err = required(resourceID(in.ResourceId), member{"tagKeys", in.TagKeys != nil})
+	if err != nil {
+		return nil, err
+	}
+
 	err = checkTagKeys(in.TagKeys)
 	if err != nil {
 		return nil, err
@@ -181,6 +196,11 @@ func (p *Provider) ListTagsForResource(
 	ctx context.Context, in *ssmapi.ListTagsForResourceInput,
 ) (*ssmapi.ListTagsForResourceOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = required(resourceID(in.ResourceId))
 	if err != nil {
 		return nil, err
 	}

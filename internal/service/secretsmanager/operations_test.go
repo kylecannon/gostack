@@ -17,6 +17,9 @@ const (
 	token3 = "33333333-3333-3333-3333-333333333333"
 
 	describeSecret = "DescribeSecret"
+	createSecret   = "CreateSecret"
+	listVersions   = "ListSecretVersionIds"
+	tagResource    = "TagResource"
 )
 
 func asMap(t *testing.T, v any) map[string]any {
@@ -111,8 +114,8 @@ func Test_empty_requests_never_answer_500(t *testing.T) {
 	h := newHandler(t)
 
 	for _, operation := range []string{
-		"CreateSecret", "GetSecretValue", "PutSecretValue", "UpdateSecret", describeSecret, "ListSecrets",
-		"ListSecretVersionIds", "UpdateSecretVersionStage", "DeleteSecret", "RestoreSecret", "TagResource",
+		createSecret, "GetSecretValue", "PutSecretValue", "UpdateSecret", describeSecret, "ListSecrets",
+		listVersions, "UpdateSecretVersionStage", "DeleteSecret", "RestoreSecret", tagResource,
 		"UntagResource", "GetRandomPassword", "BatchGetSecretValue", "ValidateResourcePolicy",
 	} {
 		status, out := call(t, h, operation, `{}`)
@@ -240,7 +243,7 @@ func Test_snapshot_round_trip(t *testing.T) {
 	for _, read := range []struct{ operation, body string }{
 		{describeSecret, `{"SecretId":"keep"}`},
 		{describeSecret, `{"SecretId":"doomed"}`},
-		{"ListSecretVersionIds", `{"SecretId":"keep","IncludeDeprecated":true}`},
+		{listVersions, `{"SecretId":"keep","IncludeDeprecated":true}`},
 		{"ListSecrets", `{"IncludePlannedDeletion":true}`},
 		{"GetSecretValue", `{"SecretId":"keep","VersionStage":"AWSPREVIOUS"}`},
 	} {
@@ -250,4 +253,52 @@ func Test_snapshot_round_trip(t *testing.T) {
 
 	requireError(t, g, "GetSecretValue", `{"SecretId":"doomed"}`, "InvalidRequestException")
 	require.Error(t, q.Restore(bytes.NewReader([]byte(`{"v":99,"data":{"states":[]}}`))))
+}
+
+// Test_requiredMembers checks that a request without a member the model
+// requires answers AWS's ValidationException naming each missing member, before
+// the secret is looked up, and changes nothing. UntagResource without TagKeys,
+// RemoveRegionsFromReplication without RemoveReplicaRegions and
+// UpdateSecretVersionStage without VersionStage answer as LocalStack does
+// instead (docs/compat.md).
+func Test_requiredMembers(t *testing.T) {
+	h := newHandler(t)
+
+	mustCall(t, h, "CreateSecret", `{"Name":"req","SecretString":"one","ClientRequestToken":"`+token1+`"}`)
+
+	const null = "' failed to satisfy constraint: Member must not be null"
+
+	one := func(m string) string { return "1 validation error detected: Value null at '" + m + null }
+	noID := one("secretId")
+
+	for _, c := range []struct{ operation, body, message string }{
+		{createSecret, `{"SecretString":"v","ClientRequestToken":"` + token2 + `"}`, one("name")},
+		{describeSecret, `{}`, noID},
+		{"GetResourcePolicy", `{"SecretId":null}`, noID},
+		{"PutSecretValue", `{"SecretString":"v","ClientRequestToken":"` + token2 + `"}`, noID},
+		{"UpdateSecret", `{"Description":"d","ClientRequestToken":"` + token2 + `"}`, noID},
+		{"DeleteSecret", `{"RecoveryWindowInDays":7}`, noID},
+		{"RestoreSecret", `{}`, noID},
+		{"RotateSecret", `{"ClientRequestToken":"` + token2 + `"}`, noID},
+		{"CancelRotateSecret", `{}`, noID},
+		{listVersions, `{}`, noID},
+		{"GetResourcePolicy", `{}`, noID},
+		{"DeleteResourcePolicy", `{}`, noID},
+		{tagResource, `{"SecretId":"req"}`, one("tags")},
+		{"UntagResource", `{"TagKeys":["k"]}`, noID},
+		{"PutResourcePolicy", `{"SecretId":"no-such"}`, one("resourcePolicy")},
+		{"ReplicateSecretToRegions", `{"SecretId":"req"}`, one("addReplicaRegions")},
+		{"RemoveRegionsFromReplication", `{"RemoveReplicaRegions":["eu-west-2"]}`, noID},
+		{"UpdateSecretVersionStage", `{"VersionStage":"s"}`, noID},
+		{tagResource, `{}`, "2 validation errors detected: Value null at 'secretId" + null +
+			"; Value null at 'tags" + null},
+	} {
+		out := requireError(t, h, c.operation, c.body, "ValidationException")
+		require.Equal(t, c.message, out["message"], "%s %s", c.operation, c.body)
+	}
+
+	described := mustCall(t, h, describeSecret, `{"SecretId":"req"}`)
+	require.NotContains(t, described, "Tags")
+	require.NotContains(t, described, "ReplicationStatus")
+	require.Equal(t, map[string]any{token1: []any{"AWSCURRENT"}}, described["VersionIdsToStages"])
 }

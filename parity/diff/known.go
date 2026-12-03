@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -403,7 +404,9 @@ func (l *knownList) member(d *Difference, p string, trees *[2]any) *Known {
 			continue
 		}
 
-		for _, view := range memberViews(rulesOf(k.service), k.Op, k.Member) {
+		// The views follow the rules of the service the call went to, which
+		// in an SNS case may be SQS.
+		for _, view := range memberViews(rulesOf(cmp.Or(d.Service, k.service)), k.Op, k.Member) {
 			if !underPath(base, view) {
 				continue
 			}

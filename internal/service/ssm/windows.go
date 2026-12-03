@@ -60,6 +60,10 @@ func (p *Provider) GetMaintenanceWindow(
 		return nil, err
 	}
 
+	if in.WindowId == nil {
+		return nil, missing(memberWindowID)
+	}
+
 	s := c.state
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -129,7 +133,11 @@ func (p *Provider) DeleteMaintenanceWindow(
 		return nil, err
 	}
 
-	id := deref(in.WindowId)
+	if in.WindowId == nil {
+		return nil, missing(memberWindowID)
+	}
+
+	id := *in.WindowId
 
 	s := c.state
 	s.lock()
@@ -144,6 +152,9 @@ func (p *Provider) DeleteMaintenanceWindow(
 
 	return &ssmapi.DeleteMaintenanceWindowOutput{WindowId: new(id)}, nil
 }
+
+// memberWindowID is the WindowId member, as a constraint text names it.
+const memberWindowID = "windowId"
 
 // windowNotFound is moto's DoesNotExistException for a window id.
 func windowNotFound(id string) error {

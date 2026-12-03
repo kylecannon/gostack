@@ -62,7 +62,12 @@ func (p *Provider) CreateSecret(ctx context.Context, in *api.CreateSecretInput) 
 		return nil, err
 	}
 
-	name := deref(in.Name)
+	cerr := checkRequired(member{"name", in.Name != nil})
+	if cerr != nil {
+		return nil, cerr
+	}
+
+	name := *in.Name
 
 	err = checkCreate(name, in)
 	if err != nil {
@@ -304,15 +309,13 @@ func (p *Provider) DeleteSecret(ctx context.Context, in *api.DeleteSecretInput) 
 		return nil, err
 	}
 
-	id := deref(in.SecretId)
-	window := in.RecoveryWindowInDays
-	force := in.ForceDeleteWithoutRecovery != nil && *in.ForceDeleteWithoutRecovery
-
-	err = checkDelete(id, in)
+	err = checkDelete(in)
 	if err != nil {
 		return nil, err
 	}
 
+	id, window := *in.SecretId, in.RecoveryWindowInDays
+	force := in.ForceDeleteWithoutRecovery != nil && *in.ForceDeleteWithoutRecovery
 	state := p.stateFor(rc, id)
 	now := p.now().Truncate(time.Microsecond)
 
@@ -362,11 +365,11 @@ func (p *Provider) DeleteSecret(ctx context.Context, in *api.DeleteSecretInput) 
 }
 
 // checkDelete is DeleteSecret's checks before the lookup.
-func checkDelete(id string, in *api.DeleteSecretInput) *awserr.Error {
+func checkDelete(in *api.DeleteSecretInput) *awserr.Error {
 	window := in.RecoveryWindowInDays
 	force := in.ForceDeleteWithoutRecovery != nil && *in.ForceDeleteWithoutRecovery
 
-	err := checkSecretID(id)
+	err := checkSecretIDOf(in.SecretId)
 	if err != nil {
 		return err
 	}
@@ -404,6 +407,11 @@ func (p *Provider) RestoreSecret(ctx context.Context, in *api.RestoreSecretInput
 // TagResource adds tags; a key the secret has keeps its place and takes the
 // new value.
 func (p *Provider) TagResource(ctx context.Context, in *api.TagResourceInput) (*api.TagResourceOutput, error) {
+	cerr := checkRequired(secretIDMember(in.SecretId), member{"tags", in.Tags != nil})
+	if cerr != nil {
+		return nil, cerr
+	}
+
 	err := p.withSecret(ctx, in.SecretId, func(_ *request.Context, secret *Secret) error {
 		if secret.deleted() {
 			return api.NewInvalidRequestException(msgMarkedDelete)

@@ -62,6 +62,11 @@ func (p *Provider) GetParameters(
 		return nil, err
 	}
 
+	err = required(member{"names", in.Names != nil})
+	if err != nil {
+		return nil, err
+	}
+
 	if hasSecretReference(in.Names) {
 		err = namesLimit(in.Names)
 		if err != nil {

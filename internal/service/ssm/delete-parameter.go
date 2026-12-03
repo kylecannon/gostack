@@ -41,6 +41,11 @@ func (p *Provider) DeleteParameters(
 		return nil, err
 	}
 
+	err = required(member{"names", in.Names != nil})
+	if err != nil {
+		return nil, err
+	}
+
 	out := &ssmapi.DeleteParametersOutput{DeletedParameters: []string{}, InvalidParameters: []string{}}
 	deleted := map[string]bool{}
 

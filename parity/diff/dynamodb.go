@@ -2,11 +2,10 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"maps"
+	"reflect"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -21,9 +20,6 @@ const (
 	// scratchTable is where the generated update and PartiQL cases write, each
 	// to an item keyed by its own seed.
 	scratchTable = "gen-scratch"
-	// warmTimeout bounds the first call on a side: LocalStack starts DynamoDB
-	// Local on it.
-	warmTimeout = 2 * time.Minute
 )
 
 // item is a DynamoDB item.
@@ -46,11 +42,12 @@ func list(v ...types.AttributeValue) types.AttributeValue {
 func doc(v item) types.AttributeValue { return &types.AttributeValueMemberM{Value: v} }
 
 var _ = register(&harnessService{
-	name:   serviceDynamoDB,
-	corpus: dynamodbCorpus,
-	rules:  dynamodbRules,
-	warm:   warmDynamoDB,
-	client: func(cfg aws.Config) any { return dynamodb.NewFromConfig(cfg) },
+	name:    serviceDynamoDB,
+	corpus:  dynamodbCorpus,
+	rules:   dynamodbRules,
+	warm:    warmDynamoDB,
+	client:  func(cfg aws.Config) any { return dynamodb.NewFromConfig(cfg) },
+	options: reflect.TypeFor[dynamodb.Options](),
 })
 
 // ddb is the side's DynamoDB client.
@@ -80,29 +77,11 @@ func dynamodbCorpus(opts corpusOptions) *corpus {
 	return c
 }
 
-// warmDynamoDB waits until both sides answer ListTables. Nothing is recorded.
-func warmDynamoDB(ctx context.Context, a, b *side) error {
-	for _, sd := range []*side{a, b} {
-		deadline := time.Now().Add(warmTimeout)
+// warmDynamoDB is DynamoDB's warm-up call, ListTables.
+func warmDynamoDB(ctx context.Context, sd *side) error {
+	_, err := sd.ddb().ListTables(ctx, &dynamodb.ListTablesInput{})
 
-		for {
-			_, err := sd.ddb().ListTables(ctx, &dynamodb.ListTablesInput{})
-			if err == nil {
-				break
-			}
-
-			if time.Now().After(deadline) || ctx.Err() != nil {
-				return fmt.Errorf("side %s never answered ListTables: %w", sd.label, err)
-			}
-
-			select {
-			case <-ctx.Done():
-			case <-time.After(pollInterval):
-			}
-		}
-	}
-
-	return nil
+	return err //nolint:wrapcheck // warmUntil names the service and side
 }
 
 // tableName derives a case's table name from the case name, so each

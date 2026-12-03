@@ -1,11 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
-	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -38,11 +38,12 @@ const (
 const noKey = "00000000-0000-0000-0000-000000000000"
 
 var _ = register(&harnessService{
-	name:   serviceKMS,
-	corpus: kmsCorpus,
-	rules:  kmsRules,
-	warm:   warmKMS,
-	client: func(cfg aws.Config) any { return kms.NewFromConfig(cfg) },
+	name:    serviceKMS,
+	corpus:  kmsCorpus,
+	rules:   kmsRules,
+	warm:    warmKMS,
+	client:  func(cfg aws.Config) any { return kms.NewFromConfig(cfg) },
+	options: reflect.TypeFor[kms.Options](),
 })
 
 // kms is the side's KMS client.
@@ -71,29 +72,11 @@ func kmsCorpus(corpusOptions) *corpus {
 	return c
 }
 
-// warmKMS waits until both sides answer ListKeys. Nothing is recorded.
-func warmKMS(ctx context.Context, a, b *side) error {
-	for _, sd := range []*side{a, b} {
-		deadline := time.Now().Add(warmTimeout)
+// warmKMS is KMS's warm-up call, ListKeys.
+func warmKMS(ctx context.Context, sd *side) error {
+	_, err := sd.kms().ListKeys(ctx, &kms.ListKeysInput{})
 
-		for {
-			_, err := sd.kms().ListKeys(ctx, &kms.ListKeysInput{})
-			if err == nil {
-				break
-			}
-
-			if time.Now().After(deadline) || ctx.Err() != nil {
-				return fmt.Errorf("side %s never answered ListKeys: %w", sd.label, err)
-			}
-
-			select {
-			case <-ctx.Done():
-			case <-time.After(pollInterval):
-			}
-		}
-	}
-
-	return nil
+	return err //nolint:wrapcheck // warmUntil names the service and side
 }
 
 // kmsFn is the shape of a KMS client method.
@@ -127,15 +110,22 @@ func aliasARN(r, name string) string { return "arn:aws:kms:" + r + ":" + account
 // the call answered none: a CreateKey the later calls need runs as setup, so a
 // refusal on both sides stops the run.
 func createKey(ctx context.Context, s *Session, in *kms.CreateKeyInput) string {
-	var out *kms.CreateKeyOutput
+	id := s.setup(func() string {
+		out, _ := call(ctx, s, opCreateKey, in, s.side.kms().CreateKey)
 
-	s.setup(func() { out, _ = call(ctx, s, opCreateKey, in, s.side.kms().CreateKey) })
+		return keyIDOf(out)
+	})
 
-	if out == nil || out.KeyMetadata == nil || out.KeyMetadata.KeyId == nil {
-		return noKey
+	return cmp.Or(id, noKey)
+}
+
+// keyIDOf is the key id a CreateKey answered, "" for none.
+func keyIDOf(out *kms.CreateKeyOutput) string {
+	if out == nil || out.KeyMetadata == nil {
+		return ""
 	}
 
-	return *out.KeyMetadata.KeyId
+	return aws.ToString(out.KeyMetadata.KeyId)
 }
 
 // keyCase is a case with a key of its own, created with in (a symmetric
@@ -247,13 +237,13 @@ func kmsMessage(l labels, msg string) string {
 const mrkPrefix = "mrk-"
 
 // kmsCreated names the key a CreateKey answered, labelled "key".
-func kmsCreated(op string, out any) (id, noun string) {
+func kmsCreated(op string, out any) []createdID {
 	created, ok := out.(*kms.CreateKeyOutput)
-	if op != opCreateKey || !ok || created == nil || created.KeyMetadata == nil {
-		return "", ""
+	if op != opCreateKey || !ok {
+		return nil
 	}
 
-	return aws.ToString(created.KeyMetadata.KeyId), "key"
+	return []createdID{{id: keyIDOf(created), noun: "key"}}
 }
 
 // kmsRules is KMS's normalization (normalize.go). Every body is JSON, so a

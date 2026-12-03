@@ -1,0 +1,302 @@
+# Known differences between gostack (a) and the LocalStack image (b) for
+# SSM Parameter Store. The fields and reasons: docs/architecture.md, "Differential parity".
+- header: Content-Type
+  a: application/x-amz-json-1.1
+  b: application/json
+  reason: aws-documented
+  document: >-
+    specs/botocore/ssm/2014-11-06/service-2.json (protocol json, jsonVersion 1.1) and the
+    AWS JSON 1.1 protocol (https://smithy.io/2.0/aws/protocols/aws-json-1_1-protocol.html),
+    whose responses carry Content-Type application/x-amz-json-1.1
+  note: LocalStack answers an error with application/json
+- member: Output.WindowId
+  op: DeleteMaintenanceWindow
+  a: present
+  b: absent
+  reason: aws-documented
+  document: >-
+    specs/botocore/ssm/2014-11-06/service-2.json, DeleteMaintenanceWindowResult.WindowId: "The ID of
+    the deleted maintenance window."; docs/compat.md, the DeleteMaintenanceWindow row
+  note: LocalStack answers {}
+- id: ssm/list/describe#4
+  op: DescribeParameters
+  a: ok ca416edd4524
+  b: ok b71de94cdd52
+  reason: aws-documented
+  document: &describe-arn >-
+    specs/botocore/ssm/2014-11-06/service-2.json, ParameterMetadata.ARN: "The Amazon Resource Name
+    (ARN) of the parameter."; docs/compat.md, "Entries of DescribeParameters"
+  note: &no-arn LocalStack's DescribeParameters entries have no ARN; the rest of each entry is equal
+- id: ssm/list/describe#5
+  op: DescribeParameters
+  a: ok ca416edd4524
+  b: ok b71de94cdd52
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#6
+  op: DescribeParameters
+  a: ok 79ae3e33fcb7
+  b: ok 41501d19dda8
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#7
+  op: DescribeParameters
+  a: ok dad42a7b9c93
+  b: ok dab7d93e9918
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#8
+  op: DescribeParameters
+  a: ok 79ae3e33fcb7
+  b: ok 41501d19dda8
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#9
+  op: DescribeParameters
+  a: ok 79ae3e33fcb7
+  b: ok 41501d19dda8
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#10
+  op: DescribeParameters
+  a: ok ca416edd4524
+  b: ok b71de94cdd52
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#11
+  op: DescribeParameters
+  a: ok ca416edd4524
+  b: ok b71de94cdd52
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#13
+  op: DescribeParameters
+  a: ok ca416edd4524
+  b: ok 89553bdf799e
+  reason: aws-documented
+  document: >-
+    DescribeParameters API reference, ParameterStringFilter: the Tier key with the values Standard,
+    Advanced and Intelligent-Tiering; docs/compat.md, "A Tier filter in DescribeParameters"
+  note: >-
+    A Tier filter of Standard; LocalStack matches nothing (moto compares the parameter's tier, which
+    it never sets, with the value), gostack lists the three Standard parameters
+- id: ssm/list/describe#16
+  op: DescribeParameters
+  a: ok 7b997eae1c2e
+  b: ok 2244efed0de2
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#17
+  op: DescribeParameters
+  a: ok 7b997eae1c2e
+  b: ok 2244efed0de2
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#18
+  op: DescribeParameters
+  a: ok dad42a7b9c93
+  b: ok dab7d93e9918
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#19
+  op: DescribeParameters
+  a: ok ca416edd4524
+  b: ok b71de94cdd52
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/list/describe#20
+  op: DescribeParameters
+  a: ok ca416edd4524
+  b: ok b71de94cdd52
+  reason: aws-documented
+  document: *describe-arn
+  note: *no-arn
+- id: ssm/param/required#2
+  op: PutParameter
+  a: ValidationException 4ea197d4fa35
+  b: InternalError 63ea257dbcf9
+  reason: localstack-crash
+  note: PutParameter with no Name; LocalStack answers 500 InternalError ('NoneType' object has no attribute 'split')
+- id: ssm/param/required#4
+  op: GetParameter
+  a: ValidationException 4ea197d4fa35
+  b: InternalError a96180f10795
+  reason: localstack-crash
+  note: GetParameter with no Name; LocalStack answers 500 InternalError ('NoneType' object has no attribute 'split')
+- id: ssm/param/required#5
+  op: GetParameters
+  a: ValidationException 5d1f6ebaa4e3
+  b: InternalError e6fdbca7216d
+  reason: localstack-crash
+  note: GetParameters with no Names; LocalStack answers 500 InternalError ('NoneType' object is not iterable)
+- id: ssm/param/required#6
+  op: DeleteParameter
+  a: ValidationException 4ea197d4fa35
+  b: ParameterNotFound 7de04d221032
+  reason: aws-documented
+  document: &required-doc >-
+    specs/botocore/ssm/2014-11-06/service-2.json, the operation's input shape lists the member as
+    required; a missing required member is a ValidationException (SSM API reference, Common Errors)
+  note: >-
+    DeleteParameter with no Name; LocalStack looks up the name None and answers "Parameter None not
+    found."
+- id: ssm/param/required#7
+  op: DeleteParameters
+  a: ValidationException 5d1f6ebaa4e3
+  b: InternalError 82ffb563eadf
+  reason: localstack-crash
+  note: DeleteParameters with no Names; LocalStack answers 500 InternalError ('NoneType' object is not iterable)
+- id: ssm/param/required#8
+  op: GetParametersByPath
+  a: ValidationException d764c787b490
+  b: InternalError 89bd2c5f56d2
+  reason: localstack-crash
+  note: GetParametersByPath with no Path; LocalStack answers 500 InternalError ('NoneType' object has no attribute 'rstrip')
+- id: ssm/param/required#9
+  op: GetParameterHistory
+  a: ValidationException 4ea197d4fa35
+  b: ParameterNotFound 7de04d221032
+  reason: aws-documented
+  document: *required-doc
+  note: >-
+    GetParameterHistory with no Name; LocalStack looks up the name None and answers "Parameter None
+    not found."
+- id: ssm/param/required#10
+  op: LabelParameterVersion
+  a: ValidationException b9f382ef943f
+  b: InternalError 414eb577c9d4
+  reason: localstack-crash
+  note: LabelParameterVersion with no Labels; LocalStack answers 500 InternalError ('NoneType' object is not iterable)
+- id: ssm/param/required#12
+  op: AddTagsToResource
+  a: ValidationException 641900ea9b4f
+  b: InternalError 27ca677a1c80
+  reason: localstack-crash
+  note: &no-tags AddTagsToResource with no Tags; LocalStack answers 500 InternalError ('NoneType' object is not iterable)
+- id: ssm/param/required#13
+  op: RemoveTagsFromResource
+  a: ValidationException d299af070696
+  b: InternalError b828b6e70ec1
+  reason: localstack-crash
+  note: RemoveTagsFromResource with no TagKeys; LocalStack answers 500 InternalError ('NoneType' object is not iterable)
+- id: ssm/param/required#14
+  op: ListTagsForResource
+  a: ValidationException 31589925abd8
+  b: InternalError 762effde99ea
+  reason: localstack-crash
+  note: >-
+    ListTagsForResource with no ResourceId; LocalStack answers 500 InternalError ('NoneType' object
+    has no attribute 'startswith')
+- id: ssm/param/required#15
+  op: GetMaintenanceWindow
+  a: ValidationException 47ff96aa2df1
+  b: DoesNotExistException d4550ebf69cf
+  reason: aws-documented
+  document: *required-doc
+  note: &no-window >-
+    No WindowId; LocalStack looks up the window None and answers "Maintenance window None does not
+    exist"
+- id: ssm/param/required#16
+  op: DeleteMaintenanceWindow
+  a: ValidationException 47ff96aa2df1
+  b: DoesNotExistException d4550ebf69cf
+  reason: aws-documented
+  document: *required-doc
+  note: *no-window
+- id: ssm/param/required#19
+  op: AddTagsToResource
+  a: ValidationException 31589925abd8
+  b: InternalError 26606a2fb946
+  reason: localstack-crash
+  note: >-
+    AddTagsToResource with no ResourceId; LocalStack answers 500 InternalError ('NoneType' object has
+    no attribute 'startswith')
+- id: ssm/param/required#20
+  op: RemoveTagsFromResource
+  a: ValidationException 31589925abd8
+  b: InternalError 5dcf5f61b44d
+  reason: localstack-crash
+  note: >-
+    RemoveTagsFromResource with no ResourceId; LocalStack answers 500 InternalError ('NoneType' object
+    has no attribute 'startswith')
+- id: ssm/secret-reference#2
+  op: GetParameter
+  a: ok 53489f929f7a
+  b: ok 1f840228b132
+  reason: aws-documented
+  document: &reference-doc >-
+    AWS Systems Manager User Guide, "Referencing AWS Secrets Manager secrets from Parameter Store
+    parameters": the get-parameter example answers Version 0 and the secret's ARN;
+    docs/compat.md, "The Parameter of a secret reference"
+  note: &reference-note LocalStack's Parameter of a secret reference has no ARN and no Version
+- id: ssm/secret-reference#3
+  op: GetParameter
+  a: ok 53489f929f7a
+  b: ok 1f840228b132
+  reason: aws-documented
+  document: *reference-doc
+  note: *reference-note
+- id: ssm/secret-reference#5
+  op: GetParameter
+  a: ok 75e41f8078b4
+  b: InternalError b97d9667f66b
+  reason: localstack-crash
+  note: >-
+    A reference with the selector :AWSCURRENT; LocalStack sends the whole id to GetSecretValue, which
+    refuses the colon, and the ValidationException becomes a 500 (docs/compat.md, "A secret reference
+    with a selector")
+- id: ssm/secret-reference#6
+  op: GetParameters
+  a: ok e50d815ebda5
+  b: ok c0a7a67b590a
+  reason: aws-documented
+  document: *reference-doc
+  note: >-
+    GetParameters of a secret reference: LocalStack's entry has no ARN, and no Version on the wire,
+    which the SDK decodes as 0
+- id: ssm/tags#15
+  op: AddTagsToResource
+  a: ValidationException 641900ea9b4f
+  b: InternalError 27ca677a1c80
+  reason: localstack-crash
+  note: *no-tags
+- id: ssm/version/history#17
+  op: LabelParameterVersion
+  a: ParameterVersionLabelLimitExceeded b9b3795bb450
+  b: ParameterVersionLabelLimitExceeded 29791bc994d8
+  reason: localstack-defect
+  note: >-
+    The eleventh label on a version: the same code and inner text; LocalStack's message is moto's error
+    wrapped in "An error occurred (ParameterVersionLabelLimitExceeded) when calling the
+    LabelParameterVersion operation: ...", with no space after "labels." (docs/compat.md, "The
+    eleventh label on a version")
+- id: ssm/version/history#22
+  op: GetParameterHistory
+  a: ParameterNotFound f3652fd9e65c
+  b: ok 89553bdf799e
+  reason: aws-documented
+  document: >-
+    specs/botocore/ssm/2014-11-06/service-2.json, GetParameterHistory errors: ParameterNotFound, "The
+    parameter couldn't be found. Verify the name and try again."; docs/compat.md, "GetParameterHistory
+    of a name no parameter has"
+  note: The history of a name no parameter has; LocalStack answers 200 with an empty Parameters list
+- id: ssm/window#5
+  op: GetMaintenanceWindow
+  a: ok 01cb186a5004
+  b: ok 628bbcd71942
+  reason: aws-documented
+  document: >-
+    specs/botocore/ssm/2014-11-06/service-2.json, GetMaintenanceWindowResult: CreatedDate,
+    ModifiedDate and AllowUnassociatedTargets; docs/compat.md, the GetMaintenanceWindow row
+  note: LocalStack leaves out CreatedDate, ModifiedDate and AllowUnassociatedTargets

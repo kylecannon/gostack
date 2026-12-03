@@ -23,15 +23,9 @@ func subSQSCase() *Case {
 	return topicCase("sns/sub/sqs", nil, func(ctx context.Context, s *Session, arn string) {
 		q := queueARN("q-sub-sqs")
 
-		var out *sns.SubscribeOutput
-
-		s.setup(func() {
-			out = subscribe(ctx, s, &sns.SubscribeInput{
-				TopicArn: aws.String(arn), Protocol: aws.String(protoSQS), Endpoint: aws.String(q),
-			})
+		sub := subscribeSetup(ctx, s, &sns.SubscribeInput{
+			TopicArn: aws.String(arn), Protocol: aws.String(protoSQS), Endpoint: aws.String(q),
 		})
-
-		sub := subscriptionARN(out, arn)
 
 		subscriptionAttributes(ctx, s, aws.String(sub))
 
@@ -39,7 +33,7 @@ func subSQSCase() *Case {
 			{attrRawDelivery, valTrue},
 			{attrRawDelivery, "yes"},
 			{attrFilterPolicy, `{"color":["red"]}`},
-			{attrFilterScope, "MessageBody"},
+			{attrFilterScope, scopeBody},
 			{attrFilterScope, "Nowhere"},
 			{attrFilterPolicy, `{"color":"red"}`},
 			{attrFilterPolicy, `not json`},
@@ -74,7 +68,7 @@ func subAttributesCase() *Case {
 	return topicCase("sns/sub/attributes", nil, func(ctx context.Context, s *Session, arn string) {
 		for _, attrs := range []map[string]string{
 			{attrRawDelivery: valTrue, attrFilterPolicy: `{"a":["b"]}`, attrFilterScope: "MessageAttributes"},
-			{attrFilterPolicy: `{"a":{"b":["c"]}}`, attrFilterScope: "MessageBody"},
+			{attrFilterPolicy: `{"a":{"b":["c"]}}`, attrFilterScope: scopeBody},
 			{attrFilterPolicy: `{"a":{"b":["c"]}}`},
 			{attrFilterPolicy: `{"a":[{"numeric":[">",1,"<"]}]}`},
 			{attrFilterPolicy: `{"a":[{"prefix":"x"}],"b":[{"anything-but":["y"]}],"c":[{"exists":true}]}`},
@@ -149,8 +143,10 @@ func subListCase() *Case {
 			arn := topicARN(regionListSubs, "t-sub-list")
 
 			_, _ = call(ctx, s, "ListSubscriptions", &sns.ListSubscriptionsInput{}, list)
-			s.setup(func() {
-				_, _ = call(ctx, s, "CreateTopic", &sns.CreateTopicInput{Name: aws.String("t-sub-list")}, create)
+			s.setup(func() string {
+				out, _ := call(ctx, s, "CreateTopic", &sns.CreateTopicInput{Name: aws.String("t-sub-list")}, create)
+
+				return topicARNOf(out)
 			})
 
 			for _, q := range []string{"q2", "q1", "q3"} {
