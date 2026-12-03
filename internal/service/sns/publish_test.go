@@ -313,50 +313,25 @@ func noMessage(n int, id string, members ...string) []string {
 }
 
 // Test_Provider_PublishBatch_missing_message: an entry with no Message member
-// is answered as Failed with InvalidParameter and published to no one; the
-// model marks Message required, and LocalStack's answer is a 500 for the whole
-// call. The entries beside it are published.
+// fails the whole call with AWS's ValidationError for a missing required
+// member, naming the first such entry, before the topic is looked up, and
+// nothing is published: the model marks Message required, and LocalStack
+// answers the call 500.
 func Test_Provider_PublishBatch_missing_message(t *testing.T) {
 	s := newStack(t, nil)
 	topic := s.createTopic(paramName, "t")
 	q := s.createQueue(account, region, "q", nil)
 	s.subscribeQueue(topic, q.arn, attrRaw, textTrue)
 
-	out := s.publishBatch(batch(topic,
+	const nullAt = "1 validation error detected: Value null at 'publishBatchRequestEntries.2.member.message' " +
+		"failed to satisfy constraint: Member must not be null"
+
+	s.fails(http.StatusBadRequest, "ValidationError", nullAt, opPublishBatch, batch(topic,
 		entry(1, "a", "alpha"), noMessage(2, "b"), noMessage(3, "c"), entry(4, "d", "delta"))...)
+	s.fails(http.StatusBadRequest, "ValidationError", nullAt, opPublishBatch, batch(topic+"-none",
+		entry(1, "a", "alpha"), noMessage(2, "b"))...)
 
-	require.Len(t, out.Successful, 2)
-	assert.Equal(t, "a", out.Successful[0].ID)
-	assert.Equal(t, "d", out.Successful[1].ID)
-	require.NotNil(t, out.Failed)
-	assert.Equal(t, []batchFailure{
-		{ID: "b", Code: invalidParameter, Message: emptyMessage, SenderFault: true},
-		{ID: "c", Code: invalidParameter, Message: emptyMessage, SenderFault: true},
-	}, out.Failed.Entries)
-
-	msgs := q.await(2)
-	assert.ElementsMatch(t, []string{"alpha", "delta"}, []string{msgs[0].Body, msgs[1].Body})
-	assert.Empty(t, q.receive(0), "the entries with no Message were not sent")
-}
-
-// Test_Provider_PublishBatch_only_missing_messages: a batch whose every entry
-// fails answers 200 with an empty Successful and publishes nothing, on a FIFO
-// topic too.
-func Test_Provider_PublishBatch_only_missing_messages(t *testing.T) {
-	s := newStack(t, nil)
-	topic := s.createTopic(paramName, "t.fifo", attrKey1, "FifoTopic", attrValue1, textTrue)
-	q := s.createQueue(account, region, "q.fifo", map[string]string{attrFifoQueue: textTrue})
-	s.subscribeQueue(topic, q.arn, attrRaw, textTrue)
-
-	out := s.publishBatch(batch(topic,
-		noMessage(1, "a", paramGroup, "g", paramDedup, "1"),
-		noMessage(2, "b", paramGroup, "g", paramDedup, "2"),
-	)...)
-
-	assert.Empty(t, out.Successful)
-	require.NotNil(t, out.Failed)
-	assert.Len(t, out.Failed.Entries, 2)
-	assert.Empty(t, q.receive(0))
+	assert.Empty(t, q.receive(0), "no entry was sent")
 }
 
 // Test_Provider_PublishBatch_empty_message: an empty Message is taken as

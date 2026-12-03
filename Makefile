@@ -157,7 +157,7 @@ BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check smoke bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -324,6 +324,16 @@ image-slim:
 licenses-check:
 	DOCKER='$(DOCKER)' scripts/check-licenses.sh $(IMAGE)
 	DOCKER='$(DOCKER)' scripts/check-licenses.sh $(IMAGE_SLIM)
+
+# Runs IMAGE the way the README does and checks every built service, then a
+# kill and restart on a volume. SMOKE_VERSION, when set, must match the
+# version the image reports. Needs Docker; scripts/smoke.sh lists the knobs.
+# IMAGE reaches the script through the environment, never through the shell
+# command line, and the script refuses anything but a plain image reference.
+smoke: export SMOKE_IMAGE = $(IMAGE)
+smoke:
+	@test -n "$$SMOKE_IMAGE" || { echo "usage: make smoke IMAGE=<ref>" >&2; exit 2; }
+	@scripts/smoke.sh "$$SMOKE_IMAGE"
 
 # -run '^$' skips the tests. -vet=off because go test starts the first
 # package's benchmarks once every test binary is linked, while vet of the later

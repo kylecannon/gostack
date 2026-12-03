@@ -42,11 +42,18 @@ var applicationName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // nullAttributes is the ValidationError for a call without attributes, as
 // LocalStack's _check_empty_attributes.
-func nullAttributes() *awserr.Error {
+func nullAttributes() *awserr.Error { return nullMember("attributes") }
+
+// nullMember is AWS's ValidationError for a required member the request does
+// not have, named by its path in the request: 'attributes', or
+// 'publishBatchRequestEntries.1.member.message' for a member of a list's
+// first element. The aws.validated snapshots of LocalStack's test_sns.py hold
+// this text.
+func nullMember(at string) *awserr.Error {
 	return &awserr.Error{
 		Code: "ValidationError",
-		Message: "1 validation error detected: Value null at 'attributes' failed to satisfy " +
-			"constraint: Member must not be null",
+		Message: "1 validation error detected: Value null at '" + at +
+			"' failed to satisfy constraint: Member must not be null",
 		StatusCode: http.StatusBadRequest,
 		Fault:      awserr.FaultSender,
 	}

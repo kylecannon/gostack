@@ -54,6 +54,16 @@ func serveGostack(name string, build func() gostackServices) bool {
 func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	t.Helper()
 
+	return serve(t, wrap, func(gw *gateway.Gateway) http.Handler { return inproc.NewHub(gw.InternalHandler()) })
+}
+
+// serve is newServer with the handler each service is bound to and calls the
+// others through: an in-process hub on the gateway's internal handler, as
+// start binds them, or another, to prove a case sees a server wired
+// otherwise.
+func serve(t *testing.T, wrap func(http.Handler) http.Handler, bind func(*gateway.Gateway) http.Handler) string {
+	t.Helper()
+
 	var (
 		regs     []service.Registration
 		internal []func(chi.Router)
@@ -91,10 +101,10 @@ func newServer(t *testing.T, wrap func(http.Handler) http.Handler) string {
 	)
 	require.NoError(t, err)
 
-	hub := inproc.NewHub(gw.InternalHandler())
+	bound := bind(gw)
 	for _, r := range regs {
 		if r.Bind != nil {
-			r.Bind(hub)
+			r.Bind(bound)
 		}
 	}
 

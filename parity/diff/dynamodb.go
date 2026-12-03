@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -46,11 +47,12 @@ func list(v ...types.AttributeValue) types.AttributeValue {
 func doc(v item) types.AttributeValue { return &types.AttributeValueMemberM{Value: v} }
 
 var _ = register(&harnessService{
-	name:   serviceDynamoDB,
-	corpus: dynamodbCorpus,
-	rules:  dynamodbRules,
-	warm:   warmDynamoDB,
-	client: func(cfg aws.Config) any { return dynamodb.NewFromConfig(cfg) },
+	name:    serviceDynamoDB,
+	corpus:  dynamodbCorpus,
+	rules:   dynamodbRules,
+	warm:    warmDynamoDB,
+	client:  func(cfg aws.Config) any { return dynamodb.NewFromConfig(cfg) },
+	options: reflect.TypeFor[dynamodb.Options](),
 })
 
 // ddb is the side's DynamoDB client.

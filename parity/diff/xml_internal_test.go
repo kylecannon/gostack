@@ -74,7 +74,19 @@ func Test_xmlTree(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"a": ""}, trailed)
 
-	for _, bad := range []string{"", "<a>", "<a></b>", "just text", "<a/>x", "<a/><b/>"} {
+	nested, err := xmlTree([]byte(`<R><One><member><member>a</member></member></One>` +
+		`<Two><member><member>a</member><member>b</member></member></Two>` +
+		`<Map><entry><key>k</key><value><member>v</member></value></entry></Map></R>`))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"R": map[string]any{
+		"One": []any{[]any{"a"}},
+		"Two": []any{[]any{"a", "b"}},
+		"Map": map[string]any{"k": []any{"v"}},
+	}}, nested, "a one-element list of lists keeps both levels")
+
+	for _, bad := range []string{
+		"", "<a>", "<a></b>", "just text", "<a/>x", "<a/><b/>", "x<a/>", `<?xml version="1.0"?>x<a/>`,
+	} {
 		_, err := xmlTree([]byte(bad))
 		assert.ErrorIs(t, err, errXMLBody, bad)
 	}
@@ -178,7 +190,7 @@ func snsAnswer(t *testing.T, op string, status int, header http.Header, body str
 	t.Helper()
 
 	s := newSession(&side{label: "a"}, serviceSNS)
-	w := s.wire(op, &capture{status: status, header: header, body: []byte(body)}, nil)
+	w := s.wire(serviceSNS, op, &capture{status: status, header: header, body: []byte(body)}, nil)
 
 	return toTree(Answer{Wire: w})
 }

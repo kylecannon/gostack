@@ -2,6 +2,7 @@ package sns
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,21 +14,16 @@ const (
 	maxBatchEntries = 10
 	// maxBatchIDSize is the longest batch entry Id.
 	maxBatchIDSize = 80
-	// batchEntryInvalid is the Code of a Failed entry that is refused as
-	// InvalidParameter is.
-	batchEntryInvalid = "InvalidParameter"
-	// msgEmptyMessage is why a Publish with no message text is refused, and
-	// the text of a batch entry that has no Message member.
+	// msgEmptyMessage is why a Publish with no message text is refused.
 	msgEmptyMessage = "Invalid parameter: Empty message"
 )
 
 // PublishBatch publishes up to ten messages to a topic, as LocalStack's
 // publish_batch, in its order of checks: the entry count, the topic, the
-// entry ids, then each entry in turn and the total size. A failed check fails
-// the whole call, as LocalStack and, by the aws.validated
-// test_publish_batch_exceptions, AWS answer. The one check that fails an
-// entry alone is a missing Message member: the entry is answered in Failed and
-// the others are published (docs/compat.md).
+// entry ids, then each entry in turn and the total size, after AWS's check
+// that every entry has a Message. A failed check fails the whole call, as
+// LocalStack and, by the aws.validated test_publish_batch_exceptions, AWS
+// answer, so Failed is always empty.
 //
 // Every delivery is sent as the queue's account, as a single Publish is:
 // LocalStack sends a batch so and a single publish as its default account,
@@ -53,6 +49,16 @@ func (p *Provider) PublishBatch(ctx context.Context, in *api.PublishBatchInput) 
 		return nil, api.NewEmptyBatchRequestException("The batch request doesn't contain any entries.")
 	}
 
+	// The model marks an entry's Message required, and AWS refuses the call
+	// for a missing required member inside an entry, as the aws.validated
+	// batch-fully_missing_data_type snapshot shows for a message attribute.
+	// LocalStack answers 500 InternalError: it takes len() of the missing text.
+	for i := range entries {
+		if entries[i].Message == nil {
+			return nil, nullMember("publishBatchRequestEntries." + strconv.Itoa(i+1) + ".member.message")
+		}
+	}
+
 	_, t, err := p.topicIn(ctx, in.TopicArn)
 	if err != nil {
 		return nil, err
@@ -70,30 +76,18 @@ func (p *Provider) PublishBatch(ctx context.Context, in *api.PublishBatchInput) 
 		return nil, err
 	}
 
-	accepted := make([]*message, 0, len(msgs))
-
-	for _, m := range msgs {
-		if m != nil {
-			accepted = append(accepted, m)
-		}
-	}
-
-	if len(accepted) > 0 {
-		if fifo {
-			p.lanes.dispatch(p.publishFIFO(rc, t, accepted))
-		} else {
-			p.lanes.dispatch(p.fanOut(rc, t, accepted))
-		}
+	if fifo {
+		p.lanes.dispatch(p.publishFIFO(rc, t, msgs))
+	} else {
+		p.lanes.dispatch(p.fanOut(rc, t, msgs))
 	}
 
 	return batchOutput(entries, msgs), nil
 }
 
-// batchOutput answers each entry: Successful with its message's id and, on a
-// FIFO topic, where publishFIFO gave the message a sequence number, that
-// number; or Failed, when the entry had no Message member and so no message to
-// publish. msgs holds a message for each entry in the same order, nil for one
-// that failed.
+// batchOutput answers each entry as Successful, with its message's id and, on
+// a FIFO topic, where publishFIFO gave the message a sequence number, that
+// number. msgs holds a message for each entry in the same order.
 func batchOutput(entries []api.PublishBatchRequestEntry, msgs []*message) *api.PublishBatchOutput {
 	out := &api.PublishBatchOutput{
 		Successful: make([]api.PublishBatchResultEntry, 0, len(msgs)),
@@ -101,14 +95,6 @@ func batchOutput(entries []api.PublishBatchRequestEntry, msgs []*message) *api.P
 	}
 
 	for i, m := range msgs {
-		if m == nil {
-			out.Failed = append(out.Failed, api.BatchResultErrorEntry{
-				Id: entries[i].Id, Code: new(batchEntryInvalid), Message: new(msgEmptyMessage), SenderFault: new(true),
-			})
-
-			continue
-		}
-
 		r := api.PublishBatchResultEntry{Id: entries[i].Id, MessageId: new(m.id)}
 
 		if m.sequence != "" {
@@ -186,22 +172,19 @@ func batchMessages(t *Topic, entries []api.PublishBatchRequestEntry) ([]*message
 			return nil, err
 		}
 
-		// An entry with no Message member has no message and fails alone:
-		// the model marks Message required and LocalStack answers the whole
-		// call 500. An empty Message is not that. LocalStack takes it as it
-		// does one space, so it counts its attributes in the total, reads it
-		// as a body that does not parse under MessageStructure json, and
-		// sends the envelope "Message": "" to a subscriber without raw
-		// delivery (only SQS refuses an empty body, for raw delivery).
-		if e.Message != nil {
-			msgs[i], err = batchMessage(e)
-			if err != nil {
-				return nil, err
-			}
-
-			msgs[i].topicARN, msgs[i].time = t.ARN, now
-			total += publishSize(msgs[i].text, e.MessageAttributes)
+		// PublishBatch has refused an entry with no Message member. An empty
+		// Message is not that. LocalStack takes it as it does one space, so
+		// it counts its attributes in the total, reads it as a body that does
+		// not parse under MessageStructure json, and sends the envelope
+		// "Message": "" to a subscriber without raw delivery (only SQS
+		// refuses an empty body, for raw delivery).
+		msgs[i], err = batchMessage(e)
+		if err != nil {
+			return nil, err
 		}
+
+		msgs[i].topicARN, msgs[i].time = t.ARN, now
+		total += publishSize(msgs[i].text, e.MessageAttributes)
 
 		// LocalStack checks every entry's FIFO members while reading each
 		// one, so the first entry's turn decides.
