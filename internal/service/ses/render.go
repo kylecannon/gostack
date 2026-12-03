@@ -35,6 +35,12 @@ const (
 	// maxRenderDepth bounds how deep #each and #if blocks nest. SES documents
 	// no limit; no real template nests a hundred blocks.
 	maxRenderDepth = 100
+	// maxRenderScan bounds how much template text one render reads, a skipped
+	// branch and a repeat of an #each body included, so a render that writes
+	// little still ends in time: an #each over the largest TemplateData
+	// (262,144 bytes) can repeat its body some 87,000 times. SES documents no
+	// such limit; 100 MiB is ten times the largest message that may come out.
+	maxRenderScan = 100 << 20
 )
 
 // renderer walks one template.
@@ -45,6 +51,8 @@ type renderer struct {
 	// left is what the render may still write, shared by the parts of one
 	// message.
 	left *int
+	// read is how much template text the render has read.
+	read int
 }
 
 // errRenderTooLarge is the answer to a render past maxRenderedBytes.
@@ -57,6 +65,12 @@ func errRenderTooLarge() error {
 func errRenderTooDeep() error {
 	return api.NewInvalidRenderingParameterException("Template blocks nest deeper than " +
 		strconv.Itoa(maxRenderDepth) + " levels")
+}
+
+// errRenderTooLong is the answer to a render that reads past maxRenderScan.
+func errRenderTooLong() error {
+	return api.NewInvalidRenderingParameterException("Rendering reads more than " +
+		strconv.Itoa(maxRenderScan) + " bytes of template text")
 }
 
 // renderTemplate renders s with data, writing at most what left holds and
@@ -111,26 +125,50 @@ func (r *renderer) block(b *strings.Builder, data map[string]any) (string, error
 	for r.i < len(r.s) {
 		open := strings.Index(r.s[r.i:], tagOpen)
 		if open < 0 {
-			err := r.write(b, r.s[r.i:])
-			r.i = len(r.s)
-
-			return "", err
+			open = len(r.s) - r.i
 		}
 
-		err := r.write(b, r.s[r.i:r.i+open])
+		err := r.advance(open)
 		if err != nil {
 			return "", err
 		}
 
-		r.i += open + len(tagOpen)
+		err = r.write(b, r.s[r.i:r.i+open])
+		if err != nil {
+			return "", err
+		}
 
-		closer, err := r.element(b, data, r.tag())
+		r.i += open
+		if r.i == len(r.s) {
+			return "", nil
+		}
+
+		r.i += len(tagOpen)
+		start := r.i
+		tag := r.tag()
+
+		err = r.advance(len(tagOpen) + r.i - start)
+		if err != nil {
+			return "", err
+		}
+
+		closer, err := r.element(b, data, tag)
 		if err != nil || closer != "" {
 			return closer, err
 		}
 	}
 
 	return "", nil
+}
+
+// advance counts n more bytes of template read, refused past maxRenderScan.
+func (r *renderer) advance(n int) error {
+	r.read += n
+	if r.read > maxRenderScan {
+		return errRenderTooLong()
+	}
+
+	return nil
 }
 
 // element renders the tag just read: a closing tag is returned for block to

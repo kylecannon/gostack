@@ -533,10 +533,9 @@ here.
   and GenerateDataKey of 32 B, SNS publish, Secrets Manager GetSecretValue, SSM
   GetParameter, SES SendEmail and SendRawEmail of 256 B (the system cell sends
   and then removes the message from the mailbox), STS GetCallerIdentity and the
-  gateway's routing, each at
-  concurrency 1 and 16 where the matrix has both. The file lists the cells the
-  matrix lacks as not found. It has a `benchstat` list (package and row name)
-  and a `system` list (cell ids).
+  gateway's routing, each at concurrency 1 and 16 where the matrix has both.
+  The file lists the cells the matrix lacks as not found. It has a `benchstat`
+  list (package and row name) and a `system` list (cell ids).
   - It is its own file and not a section of `accepted.yaml`: that file holds
     exceptions that expire with a commit, and a headline cell is standing
     policy with no commit or pull request.

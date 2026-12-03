@@ -92,6 +92,8 @@ benchstat:
   - package: internal/service/ses
     benchmark: SendEmail/payload=256B/concurrency=16
   - package: internal/service/ses
+    benchmark: SendRawEmail/payload=256B/concurrency=1
+  - package: internal/service/ses
     benchmark: SendRawEmail/payload=256B/concurrency=16
 
   # STS GetCallerIdentity, query protocol with the XML answer.

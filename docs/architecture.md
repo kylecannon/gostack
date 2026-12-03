@@ -3618,7 +3618,9 @@ destination's topic, through the in-process client as the topic's owner
 an email subscription calls back into SES.
 
 **Templates.** `TestRenderTemplate` renders moto's Handlebars subset
-(`render.go`), bounded to 10 MB of output and 100 levels of nested blocks.
+(`render.go`), bounded to 10 MB of output, 100 levels of nested blocks and
+100 MiB of template text read, skipped branches and repeated `#each` bodies
+included.
 
 ### Secrets Manager (`internal/service/secretsmanager`)
 

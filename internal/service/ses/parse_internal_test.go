@@ -174,6 +174,35 @@ func Test_renderTemplate_depth(t *testing.T) {
 	}
 }
 
+// A render that writes nothing still reads at most maxRenderScan bytes of
+// template: an #each of 1,000 items around a skipped branch of 200 KiB reads
+// 200 MiB and is refused, and the same template over 10 items renders.
+func Test_renderTemplate_scan(t *testing.T) {
+	t.Parallel()
+
+	tmpl := "{{#each l}}{{#if no}}" + strings.Repeat("t", 200<<10) + "{{/if}}{{/each}}"
+	items := func(n int) map[string]any {
+		l := make([]any, n)
+		for i := range l {
+			l[i] = map[string]any{}
+		}
+
+		return map[string]any{"l": l}
+	}
+
+	left := maxRenderedBytes
+	got, err := renderTemplate(tmpl, items(10), &left)
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	_, err = renderTemplate(tmpl, items(1000), &left)
+
+	var aerr *awserr.Error
+	require.ErrorAs(t, err, &aerr)
+	assert.Equal(t, "InvalidRenderingParameter", aerr.Code)
+	assert.Contains(t, aerr.Message, "104857600")
+}
+
 // A message renders at most maxRenderedBytes across its subject, text and
 // HTML; past it the render answers InvalidRenderingParameter.
 func Test_renderMessage_size(t *testing.T) {
