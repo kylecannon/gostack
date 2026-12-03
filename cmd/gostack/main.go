@@ -4,9 +4,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/kylecannon/gostack/internal/config"
@@ -33,7 +36,24 @@ func main() {
 		return
 	}
 
+	// Any other command, such as LocalStack's "localstack wait" run with docker
+	// exec, is refused before the configuration loads, so it never starts a
+	// second gostack against the running one's port and data.
+	if flag.NArg() > 0 {
+		os.Exit(refuseCommand(os.Stderr, filepath.Base(os.Args[0]), flag.Args()))
+	}
+
 	os.Exit(run())
+}
+
+// refuseCommand prints that name does not know the command args and the usage
+// line, and returns the usage exit code.
+func refuseCommand(stderr io.Writer, name string, args []string) int {
+	_, _ = fmt.Fprintf(stderr, "%s: unknown command %q\n", name, strings.Join(args, " "))
+	_, _ = fmt.Fprintf(stderr, "usage: %s [--version] | %s status [services] [--format=json|plain|table]\n",
+		name, name)
+
+	return exitUsage
 }
 
 // run starts gostack and returns the exit code. As PID 1 it only supervises: it

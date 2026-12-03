@@ -47,6 +47,24 @@ func NotImplemented(service, operation string) *Error {
 	}
 }
 
+// ServiceNotImplementedPhrase is in the message of every [ServiceNotImplemented]
+// error, so an in-process caller can tell that answer from any other 501. It
+// holds no character that XML or JSON escapes.
+const ServiceNotImplementedPhrase = "is not enabled: gostack does not implement it"
+
+// ServiceNotImplemented returns the 501 error for a call to a service gostack
+// does not build. It keeps the code, status and opening words of LocalStack's
+// answer for a service that is not enabled (aws/handlers/service_plugin.py),
+// and says that gostack, not the SERVICES variable, is why.
+func ServiceNotImplemented(service string) *Error {
+	return &Error{
+		Code:       "InternalFailure",
+		Message:    fmt.Sprintf("Service '%s' %s", service, ServiceNotImplementedPhrase),
+		StatusCode: http.StatusNotImplemented,
+		Fault:      FaultReceiver,
+	}
+}
+
 // Internal returns the 500 error for a failure inside the service.
 func Internal(msg string) *Error {
 	return &Error{
