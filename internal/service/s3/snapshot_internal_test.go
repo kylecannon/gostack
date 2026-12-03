@@ -204,7 +204,7 @@ func Test_Restore_RebuildsTheKeyIndexes(t *testing.T) {
 	b := newBucket("indexed", "111111111111", regionUSEast1, "", nil)
 
 	for _, key := range []string{"m", "a", "z", "b/c"} {
-		b.putObject(key, &Object{Versions: []*Version{{ID: versionNull, Size: 1}}})
+		b.putObject(key, &Object{Versions: []*Version{{ID: versionNull, BlobID: "x", Size: 1}}})
 	}
 
 	started := time.Now().UTC()

@@ -116,6 +116,11 @@ type Engine struct {
 	// moved it 56 bytes, and MarkDirty read 17% slower on an x86 runner.
 	slow       slowWatch
 	watchAfter time.Duration
+
+	// lock is the base dir's lock file while Lock holds it, guarded by mu. The
+	// flock is taken before any of the engine's own locks are, and nothing waits
+	// for it: it orders before sem, openMu and mu.
+	lock *os.File
 }
 
 // outcome is what one flush did to one service's run of failed saves.
@@ -226,6 +231,23 @@ func (e *Engine) Enabled(service string) bool {
 	t, registered := e.services[service]
 
 	return !registered || t.unsafe == nil
+}
+
+// Saving reports whether the state of the service named by name is persisted,
+// as Enabled does, and its last save did not fail: a full disk or a read-only
+// state dir turns it false from the first save that fails until one succeeds.
+// A save that gave way to a deadline or to another flush is no failure.
+func (e *Engine) Saving(service string) bool {
+	if !e.Enabled(service) {
+		return false
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	t, registered := e.services[service]
+
+	return !registered || t.failures == 0
 }
 
 // Register adds a service to the Engine. A service whose persistence is off is
@@ -432,7 +454,9 @@ func (e *Engine) Flush(ctx context.Context) error {
 // service's formats in the order they are configured, then any other format,
 // and the first file that restores wins. A file that exists but cannot be read
 // or restored is moved aside to <name>.unloadable-<UTC time> and logged, and the
-// next format is tried; a service with no good file starts empty. If the file
+// next format is tried; a service with no good file starts empty. A file a newer
+// gostack wrote (see [Versioned]) is left where it is, and the service is
+// neither loaded nor saved, with an [ErrUnsafe] error. If the file
 // cannot be moved aside, or any of the service's state files is a link that
 // leaves the base dir, the service is neither loaded nor saved, and Load
 // returns an [ErrUnsafe] error naming it; so is every service when the base
@@ -483,7 +507,7 @@ func (e *Engine) Load(ctx context.Context) error {
 	// Only the startup Load, the first to open the base dir, tells of a state
 	// dir where saved state does not last: a later Load finds loaded set.
 	if startup {
-		e.warnUnmounted()
+		e.warnStartup()
 	}
 
 	names := afterLeaders(slices.Sorted(maps.Keys(safe)), func(name string) (string, string) {
@@ -568,7 +592,7 @@ func (e *Engine) openFailed(err error) error {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if startup {
-			e.warnUnmounted()
+			e.warnStartup()
 		}
 
 		return e.unsafeErr()
@@ -2346,7 +2370,8 @@ func (e *Engine) removeStateTemps(root *os.Root, name string) {
 // restore restores s from the first of the service's state files that loads.
 // A file that fails and cannot be moved aside turns the service off, and no
 // later format is tried: the service starts empty, as an unsafe service does,
-// rather than run a state the engine will not save.
+// rather than run a state the engine will not save. So does a file a newer
+// gostack wrote, which is left where it is.
 func (e *Engine) restore(root *os.Root, name string, s Snapshotter) loaded {
 	var result loaded
 
@@ -2371,6 +2396,13 @@ func (e *Engine) restore(root *os.Root, name string, s Snapshotter) loaded {
 			return result
 		}
 
+		if newer, ok := errors.AsType[*newerError](err); ok {
+			e.refuseNewer(name, newer)
+			result.unsafe = true
+
+			return result
+		}
+
 		result.setAside = true
 
 		if !e.setAside(root, name, file, err) {
@@ -2386,7 +2418,8 @@ func (e *Engine) restore(root *os.Root, name string, s Snapshotter) loaded {
 // restoreFile restores s from file. It reports false when the file does not
 // exist, which is no failure. A panic in Restore is a failure like any other,
 // with the stack in the error, so the file is moved aside and gostack still
-// starts.
+// starts. A file localstack-persist wrote, or a newer gostack (see
+// [Versioned]), never reaches Restore: the error says which.
 func restoreFile(root *os.Root, file string, s Snapshotter) (found bool, err error) {
 	r, err := root.Open(file)
 	if err != nil {
@@ -2394,6 +2427,11 @@ func restoreFile(root *os.Root, file string, s Snapshotter) (found bool, err err
 	}
 
 	defer func() { _ = r.Close() }()
+
+	err = checkHead(r, file, s)
+	if err != nil {
+		return true, err
+	}
 
 	defer func() {
 		p := recover()
@@ -2550,8 +2588,13 @@ func (e *Engine) setAside(root *os.Root, service, file string, cause error) bool
 
 	moved, err := moveAside(root, file, time.Now())
 	if err == nil {
-		e.log.Error("persist: state file failed to load and was moved aside; the service starts without it",
-			"service", service, "file", path, "moved_to", filepath.Join(e.dir, moved), "error", cause)
+		msg := "persist: state file failed to load and was moved aside; the service starts without it"
+		if errors.Is(cause, errLocalstackPersist) {
+			msg = "persist: state file looks like localstack-persist data, which gostack cannot read; " +
+				"it was moved aside and the service starts without it"
+		}
+
+		e.log.Error(msg, "service", service, "file", path, "moved_to", filepath.Join(e.dir, moved), "error", cause)
 
 		return true
 	}
@@ -2562,6 +2605,18 @@ func (e *Engine) setAside(root *os.Root, service, file string, cause error) bool
 		"service", service, "file", path, "move_error", err, "error", cause)
 
 	return false
+}
+
+// refuseNewer turns a service off whose state file a newer gostack wrote. The
+// file is left as it is: no promise holds across versions, so this build
+// neither reads it nor replaces it.
+func (e *Engine) refuseNewer(service string, cause *newerError) {
+	path := filepath.Join(e.dir, cause.file)
+
+	e.markUnsafe(service, cause)
+	e.log.Error("persist: a state file was written by a newer gostack, so it is left untouched "+
+		"and the service runs without saving until restart; run that version, or move the file away",
+		"service", service, "file", path, "version", cause.version, "reads", cause.reads)
 }
 
 // refuseAll turns loading and saving off for every registered service, whose

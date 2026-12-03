@@ -92,32 +92,29 @@ type Config struct {
 	// mountinfo is the file MountDetector nil reads, for tests. Empty means
 	// /proc/self/mountinfo.
 	mountinfo string
+	// stateDir is the base dir of PERSISTENCE=1 alone, for tests. Empty means
+	// StateDir.
+	stateDir string
 }
 
 // baseDir returns the directory state is written to, or "" when persistence is
-// off.
+// off. A mount at /persisted-data or under it, such as a volume for one
+// service at /persisted-data/s3, turns persistence on there.
 func (c Config) baseDir() string {
 	switch {
-	case c.PersistVarSet || c.mounted(DefaultBaseDir):
+	case c.PersistVarSet || c.mountedAtOrUnder(DefaultBaseDir):
 		return cmp.Or(c.BaseDir, DefaultBaseDir)
 	case c.Persistence:
-		return StateDir
+		return c.persistenceDir()
 	default:
 		return ""
 	}
 }
 
-// mounted reports whether path is a mount point. It is false where the mounts
-// cannot be read.
-func (c Config) mounted(path string) bool {
-	find := c.mountLookup()
-	if find == nil {
-		return false
-	}
-
-	_, ok := find(path)
-
-	return ok
+// persistenceDir returns the base dir PERSISTENCE=1 alone gives, StateDir
+// unless a test moved it.
+func (c Config) persistenceDir() string {
+	return cmp.Or(c.stateDir, StateDir)
 }
 
 // serviceEnabled reports whether the service named by name persists.

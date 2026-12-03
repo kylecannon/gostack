@@ -42,23 +42,19 @@ func start(ctx context.Context, cfg *config.Config, stdout io.Writer) error {
 
 	setRequestLimits(cfg.Settings())
 
-	// The services report changes to the engine, and the engine is configured
-	// from the services' names. Nothing reports a change before the engine is
-	// set: constructors do not, and the state loads further down.
-	var eng *persist.Engine
+	services, eng, err := newServices(cfg) //nolint:contextcheck // the flush timer has no caller context
+	if err != nil {
+		return err
+	}
 
-	services := newProviders(cfg, func(name string) { //nolint:contextcheck // the flush timer has no caller context
-		eng.MarkDirty(name)
-	})
-	regs := services.regs
-	eng = persist.New(cfg.PersistConfig(serviceNames(regs)...))
+	defer eng.Unlock()
 
 	// serve saves the state within the shutdown's deadline. The deferred call
 	// covers a start that fails before serve runs, and does nothing after serve.
 	saver := &saver{eng: eng, services: services}
 	defer saver.saveUnlimited(ctx)
 
-	err := loadState(ctx, services, eng)
+	err = loadState(ctx, services, eng)
 	if err != nil {
 		return err
 	}
@@ -78,10 +74,10 @@ func start(ctx context.Context, cfg *config.Config, stdout io.Writer) error {
 		Version:       version,
 		IsDocker:      cfg.Settings().InDocker,
 		Ready:         proc.IsReady,
-		Services:      &serviceTable{regs: regs, eng: eng},
+		Services:      &serviceTable{regs: services.regs, eng: eng},
 		Init:          hooks,
 		Config:        cfg,
-		State:         &stateController{regs: regs, eng: eng},
+		State:         &stateController{regs: services.regs, eng: eng},
 		Restart:       restart,
 		Kill:          cancel,
 		ConfigUpdates: cfg.Settings().EnableConfigUpdates,
@@ -91,7 +87,7 @@ func start(ctx context.Context, cfg *config.Config, stdout io.Writer) error {
 		OpenAPI:       openapi.Spec,
 	}
 
-	gw, err := gateway.New(settingsFunc(cfg), regs, func(r chi.Router) { internalapi.Mount(r, deps) }, dirtier)
+	gw, err := gateway.New(settingsFunc(cfg), services.regs, func(r chi.Router) { internalapi.Mount(r, deps) }, dirtier)
 	if err != nil {
 		return fmt.Errorf("build gateway: %w", err)
 	}
@@ -108,6 +104,27 @@ func start(ctx context.Context, cfg *config.Config, stdout io.Writer) error {
 
 	return serve(ctx, gw, listeners, proc, cfg.Settings().ShutdownTimeout, hub,
 		shutdownSave{first: saver.saveFirst, rest: saver.save})
+}
+
+// newServices builds the providers and the persistence engine, and takes the
+// engine's lock on the base dir: one gostack per base dir, so the lock comes
+// before anything opens, loads, sweeps or saves there, and start releases it
+// after the last save, when the process ends anyway. The services report
+// changes to the engine, and the engine is configured from the services'
+// names. Nothing reports a change before the engine is set: constructors do
+// not, and the state loads later.
+func newServices(cfg *config.Config) (*providers, *persist.Engine, error) {
+	var eng *persist.Engine
+
+	services := newProviders(cfg, func(name string) { eng.MarkDirty(name) })
+	eng = persist.New(cfg.PersistConfig(serviceNames(services.regs)...))
+
+	err := eng.Lock()
+	if err != nil {
+		return nil, nil, fmt.Errorf("persisted state: %w", err)
+	}
+
+	return services, eng, nil
 }
 
 // setRequestLimits sets the request body bounds once, before anything serves:

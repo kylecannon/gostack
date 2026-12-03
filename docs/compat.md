@@ -82,7 +82,7 @@ start, as LocalStack's `config.py` does. DynamoDB Local's own JVM settings
 
 | Variable | Effect |
 |---|---|
-| `PERSISTENCE` | `1` persists every service under `/var/lib/localstack/state`, unless a `PERSIST_*` variable is set. |
+| `PERSISTENCE` | `1` persists every service under `/var/lib/localstack/state`, unless a `PERSIST_*` variable is set or a volume is mounted at or under `/persisted-data`; then the log names both directories when the first still holds state. |
 | `PERSIST_DEFAULT` | The setting for a service with no `PERSIST_<SERVICE>` of its own. |
 | `PERSIST_<SERVICE>` | `1`, `0`, `true` or `false`, for one service (`PERSIST_SQS`). Case-insensitive name. |
 | `PERSIST_FORMAT` | `json` and/or `binary`, comma separated, in the order a load tries them. |
@@ -90,6 +90,8 @@ start, as LocalStack's `config.py` does. DynamoDB Local's own JVM settings
 | `PERSIST_BASE_DIR` | Where the state lives. Defaults to `/persisted-data`. |
 
 gostack logs a warning at startup for each group of persisting services whose own directory under the base directory is not on a volume that lasts: on no mounted volume, so the state is lost with the container, on a memory filesystem (`--tmpfs`, `/dev/shm`), or on an anonymous volume, which survives a restart but not `docker rm` or `docker compose down` (`architecture.md`, Persistence). A volume per service, `-v s3:/persisted-data/s3`, covers that service. It logs nothing when no service persists or where `/proc/self/mountinfo` cannot be read. The `PERSISTENCE=1` state directory relies on the runtime mounting the image's `VOLUME /var/lib/localstack`: Docker and Podman do, and CRI-O's default only makes the directory. localstack-persist logs none of this: its `config.py` never checks `PERSIST_BASE_DIR` against a mount.
+
+A data directory belongs to one gostack version and one process (`architecture.md`, Persistence). A state file a newer gostack wrote is left byte for byte: that service runs without saving, `/_gostack/health` reports it `persisted: false`, and the log names the file and the version. localstack-persist's `store.json` is moved aside with a log line saying gostack cannot read localstack-persist data. A second gostack on the same base directory, another container on the same volume or the new one of a rolling update, exits with status 1 at start, before it loads or removes anything, while the first holds `<base>/.gostack.lock`. `/_gostack/health` reports a service `persisted: false` from its first failed save, such as on a full disk or a read-only mount, until a save succeeds. localstack-persist does none of this.
 
 S3 persists its buckets, objects, versions and uploads in progress, bodies included. Its on-disk layout differs from localstack-persist's, so a data directory does not move between the two. The bodies live in `<base>/s3/assets/.gostack/`, and gostack never touches anything else in `<base>/s3/assets/`, where localstack-persist keeps its buckets: a volume swapped from localstack-persist keeps those files, buckets named `tmp` or `blobs` included. When the assets directory cannot be made, as on a read-only base directory, gostack still starts, keeps S3 in memory, saves nothing for it, and `/_gostack/health` reports S3 as `persisted: false`. The same happens, until restart, once a sync of the bodies to disk fails, such as on an I/O error or a full thin-provisioned volume: S3 keeps serving from memory, the last saved state stays on disk, and a restart loads it, so what changed since that save is lost (`architecture.md`, persistence assets).
 
