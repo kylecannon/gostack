@@ -1,0 +1,357 @@
+package logs_test
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/kylecannon/gostack/internal/service/logs"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	groupA   = "/aws/lambda/fn"
+	streamA  = "2024/01/01/[$LATEST]abc"
+	streamB  = "2024/01/01/[$LATEST]def"
+	errParam = "InvalidParameterException"
+	errFound = "ResourceNotFoundException"
+	errExist = "ResourceAlreadyExistsException"
+)
+
+// TestEventsComeBackInOrder writes events to two streams, the second batch of
+// one stream older than its first, and reads them back with GetLogEvents and
+// FilterLogEvents: each in timestamp order with its timestamp, the filter
+// interleaving the streams.
+func TestEventsComeBackInOrder(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.group(groupA, streamA)
+	c.ok("CreateLogStream", obj{kLogGroupName: groupA, kLogStreamName: streamB})
+
+	base := now() - 60_000
+	c.put(groupA, streamA, base+10, nameA10, base+30, "a-30")
+	c.put(groupA, streamA, base, "a-0", base+20, nameA20, base+30, "a-30b")
+	c.put(groupA, streamB, base+5, "b-5", base+25, "b-25")
+
+	want := []any{"a-0", nameA10, nameA20, "a-30", "a-30b"}
+
+	for _, head := range []bool{true, false} {
+		out := c.ok("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA, kStartFromHead: head})
+		events := list(t, out, "events")
+		require.Equal(t, want, field(events, kMessage))
+		require.Equal(t, []any{base, base + 10, base + 20, base + 30, base + 30}, field(events, kTimestamp))
+
+		for _, e := range events {
+			require.NotNil(t, e["ingestionTime"])
+		}
+	}
+
+	out := c.ok("FilterLogEvents", obj{kLogGroupName: groupA})
+	events := list(t, out, "events")
+	require.Equal(t, []any{"a-0", "b-5", nameA10, nameA20, "b-25", "a-30", "a-30b"}, field(events, kMessage))
+	require.Equal(t, []any{streamA, streamB, streamA, streamA, streamB, streamA, streamA}, field(events, kLogStreamName))
+	require.NotContains(t, out, kNextToken)
+
+	ids := map[any]bool{}
+	for _, e := range events {
+		ids[e["eventId"]] = true
+	}
+
+	require.Len(t, ids, len(events), "every event has its own eventId")
+
+	out = c.ok("FilterLogEvents", obj{
+		kLogGroupName: groupA, kLogStreamNames: []string{streamB}, kStartTime: base + 5, "endTime": base + 25,
+	})
+	require.Equal(t, []any{"b-5", "b-25"}, field(list(t, out, "events"), kMessage), "both bounds are included")
+
+	out = c.ok("GetLogEvents", obj{
+		kLogGroupName: groupA, kLogStreamName: streamA, kStartTime: base + 10, "endTime": base + 30,
+	})
+	require.Equal(t, []any{nameA10, nameA20}, field(list(t, out, "events"), kMessage), "endTime is excluded")
+}
+
+// TestGetLogEventsPages reads a stream a page at a time, forward from the head
+// and backward from the end, and checks the token of the last page repeats.
+func TestGetLogEventsPages(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.group(groupA, streamA)
+
+	base := now() - 60_000
+
+	batch := make([]any, 0, 10)
+	for i := range 5 {
+		batch = append(batch, base+float64(i), fmt.Sprintf("m%d", i))
+	}
+
+	c.put(groupA, streamA, batch...)
+
+	read := func(body obj) ([]any, string, string) {
+		t.Helper()
+
+		out := c.ok("GetLogEvents", body)
+
+		forward, okF := out["nextForwardToken"].(string)
+		backward, okB := out["nextBackwardToken"].(string)
+		require.True(t, okF && okB, "%v", out)
+
+		return field(list(t, out, "events"), kMessage), forward, backward
+	}
+
+	req := obj{kLogGroupName: groupA, kLogStreamName: streamA, kLimit: 2, kStartFromHead: true}
+	got, forward, _ := read(req)
+	require.Equal(t, []any{"m0", "m1"}, got)
+
+	req[kNextToken] = forward
+	got, forward, _ = read(req)
+	require.Equal(t, []any{"m2", "m3"}, got)
+
+	req[kNextToken] = forward
+	got, forward, _ = read(req)
+	require.Equal(t, []any{"m4"}, got)
+
+	req[kNextToken] = forward
+	got, again, _ := read(req)
+	require.Empty(t, got)
+	require.Equal(t, forward, again, "the end answers the token it was given")
+
+	req = obj{kLogGroupName: groupA, kLogStreamName: streamA, kLimit: 2}
+	got, _, backward := read(req)
+	require.Equal(t, []any{"m3", "m4"}, got)
+
+	req[kNextToken] = backward
+	got, _, backward = read(req)
+	require.Equal(t, []any{"m1", "m2"}, got)
+
+	req[kNextToken] = backward
+	got, _, _ = read(req)
+	require.Equal(t, []any{"m0"}, got)
+}
+
+// TestFilterLogEventsPages reads 25 events 20 at a time, as LocalStack's
+// test_filter_log_events_pagination does, and filters them by a pattern.
+func TestFilterLogEventsPages(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.group(groupA, streamA)
+
+	base := now() - 60_000
+
+	batch := make([]any, 0, 50)
+	for i := range 25 {
+		batch = append(batch, base+float64(i*100), fmt.Sprintf("Message number %d", i))
+	}
+
+	c.put(groupA, streamA, batch...)
+
+	out := c.ok("FilterLogEvents", obj{kLogGroupName: groupA, kLogStreamNames: []string{streamA}, kLimit: 20})
+	first := list(t, out, "events")
+	require.Len(t, first, 20)
+	require.Contains(t, out, kNextToken)
+
+	out = c.ok("FilterLogEvents", obj{
+		kLogGroupName: groupA, kLogStreamNames: []string{streamA}, kLimit: 20, kNextToken: out[kNextToken],
+	})
+	second := list(t, out, "events")
+	require.Len(t, second, 5)
+	require.Equal(t, "Message number 20", second[0][kMessage])
+	require.NotContains(t, out, kNextToken)
+
+	out = c.ok("FilterLogEvents", obj{"logGroupName": groupA, "filterPattern": `"number 2" -21`})
+	require.Equal(t, []any{
+		"Message number 2", "Message number 20", "Message number 22", "Message number 23",
+		"Message number 24",
+	}, field(list(t, out, "events"), kMessage))
+}
+
+// TestPutLogEventsRejects checks what a put refuses whole and what it leaves
+// out of the stream and reports.
+func TestPutLogEventsRejects(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.group(groupA, streamA)
+
+	at := now()
+
+	c.fail("PutLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA, kLogEvents: []obj{
+		{kTimestamp: at, kMessage: "b"}, {kTimestamp: at - 1, kMessage: "a"},
+	}}, errParam, "Log events in a single PutLogEvents request must be in chronological order.")
+
+	c.fail("PutLogEvents", obj{kLogGroupName: groupA, kLogStreamName: nameMiss, kLogEvents: []obj{
+		{kTimestamp: at, kMessage: "a"},
+	}}, errFound, "The specified log stream does not exist.")
+
+	c.fail("PutLogEvents", obj{kLogGroupName: nameMiss, kLogStreamName: streamA, kLogEvents: []obj{
+		{kTimestamp: at, kMessage: "a"},
+	}}, errFound, "The specified log group does not exist.")
+
+	day := float64(24 * 60 * 60 * 1000)
+	c.fail("PutLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA, kLogEvents: []obj{
+		{kTimestamp: at - day - 1, kMessage: "a"}, {kTimestamp: at, kMessage: "b"},
+	}}, errParam,
+		"The batch of log events in a single PutLogEvents request cannot span more than 24 hours.")
+
+	out := c.put(groupA, streamA, at-15*day, "old", at-15*day+1, "old2")
+	require.Equal(t, map[string]any{"tooOldLogEventEndIndex": float64(1)}, out["rejectedLogEventsInfo"])
+	require.Len(t, out["nextSequenceToken"], 56)
+
+	hour := float64(60 * 60 * 1000)
+	out = c.put(groupA, streamA, at, "kept", at+3*hour, "new", at+3*hour+1, "new2")
+	require.Equal(t, map[string]any{"tooNewLogEventStartIndex": float64(1)}, out["rejectedLogEventsInfo"])
+
+	got := c.ok("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA})
+	require.Equal(t, []any{"kept"}, field(list(t, got, "events"), kMessage))
+}
+
+// TestGroupsAndStreams checks the describe answers and the errors of the group
+// and stream operations.
+func TestGroupsAndStreams(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.group(groupA, streamA)
+	c.ok("CreateLogGroup", obj{kLogGroupName: sfnGroup})
+
+	c.fail("CreateLogGroup", obj{kLogGroupName: groupA}, errExist,
+		"The specified log group already exists")
+	c.fail("CreateLogStream", obj{kLogGroupName: groupA, kLogStreamName: streamA}, errExist,
+		"The specified log stream already exists")
+	c.fail("CreateLogGroup", obj{kLogGroupName: strings.Repeat("g", 513)}, errParam,
+		"Invalid LogGroup or LogStream, both must have length less than or equal to 512.")
+	c.fail("CreateLogStream", obj{kLogGroupName: nameMiss, kLogStreamName: "s"}, errFound,
+		"The specified log group does not exist.")
+	c.fail("DescribeLogGroups", obj{kLogGroupNamePrefix: "/aws", kLogGroupNamePattern: "fn"},
+		errParam, "LogGroup name prefix and LogGroup name pattern are mutually exclusive parameters.")
+	c.fail("DescribeLogStreams", obj{kLogGroupName: groupA, "logGroupIdentifier": groupA},
+		"ValidationException", "LogGroup name and LogGroup ARN are mutually exclusive parameters.")
+	c.fail("DescribeLogStreams", obj{kLogGroupName: groupA, "orderBy": "LastEventTime", "logStreamNamePrefix": "x"},
+		errParam, "Cannot order by LastEventTime with a logStreamNamePrefix.")
+	c.fail("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA, kLimit: 10001},
+		errParam, "1 validation error detected: Value '10001' at 'limit' failed to satisfy "+
+			"constraint: Member must have value less than or equal to 10000")
+	c.fail("FilterLogEvents", obj{kLogGroupName: groupA, kLimit: 10001}, errParam, "")
+	c.fail("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA, kNextToken: "bogus"},
+		errParam, "The specified nextToken is invalid.")
+	c.fail("FilterLogEvents", obj{kLogGroupName: groupA, kNextToken: "bogus"},
+		errParam, "The specified nextToken is invalid.")
+
+	out := c.ok("DescribeLogGroups", obj{kLogGroupNamePrefix: "/aws/lambda"})
+	groups := list(t, out, "logGroups")
+	require.Len(t, groups, 1)
+
+	arn := "arn:aws:logs:us-east-1:000000000000:log-group:" + groupA
+	require.Equal(t, groupA, groups[0][kLogGroupName])
+	require.Equal(t, arn+":*", groups[0]["arn"])
+	require.Equal(t, arn, groups[0]["logGroupArn"])
+	require.Equal(t, "STANDARD", groups[0]["logGroupClass"])
+	require.InDelta(t, 0, groups[0]["storedBytes"], 0)
+	require.InDelta(t, 0, groups[0]["metricFilterCount"], 0)
+	require.NotContains(t, groups[0], kRetentionInDays)
+
+	out = c.ok("DescribeLogGroups", obj{kLogGroupNamePattern: "STATES"})
+	require.Equal(t, []any{sfnGroup}, field(list(t, out, "logGroups"), kLogGroupName),
+		"a pattern is a case-insensitive substring")
+
+	c.ok("PutRetentionPolicy", obj{kLogGroupName: groupA, kRetentionInDays: 7})
+	c.fail("PutRetentionPolicy", obj{kLogGroupName: groupA, kRetentionInDays: 2}, errParam, "")
+
+	out = c.ok("DescribeLogGroups", obj{kLogGroupNamePrefix: groupA})
+	require.InDelta(t, 7, list(t, out, "logGroups")[0][kRetentionInDays], 0)
+
+	c.ok("DeleteRetentionPolicy", obj{kLogGroupName: groupA})
+	out = c.ok("DescribeLogGroups", obj{kLogGroupNamePrefix: groupA})
+	require.NotContains(t, list(t, out, "logGroups")[0], kRetentionInDays)
+
+	out = c.ok("DescribeLogStreams", obj{"logGroupIdentifier": arn + ":*"})
+	streams := list(t, out, "logStreams")
+	require.Len(t, streams, 1)
+	require.Equal(t, arn+":log-stream:"+streamA, streams[0]["arn"])
+	require.NotContains(t, streams[0], "lastEventTimestamp", "a stream with no events has no event times")
+
+	at := now()
+	c.put(groupA, streamA, at, "hello")
+
+	out = c.ok("DescribeLogStreams", obj{kLogGroupName: groupA})
+	streams = list(t, out, "logStreams")
+	require.InDelta(t, at, streams[0]["firstEventTimestamp"], 0)
+	require.InDelta(t, at, streams[0]["lastEventTimestamp"], 0)
+	require.InDelta(t, 5, streams[0]["storedBytes"], 0)
+
+	out = c.ok("DescribeLogGroups", obj{kLogGroupNamePrefix: groupA})
+	require.InDelta(t, 5, list(t, out, "logGroups")[0]["storedBytes"], 0)
+
+	c.ok("DeleteLogStream", obj{kLogGroupName: groupA, kLogStreamName: streamA})
+	c.fail("DeleteLogStream", obj{kLogGroupName: groupA, kLogStreamName: streamA}, errFound,
+		"The specified log stream does not exist.")
+	c.ok("DeleteLogGroup", obj{kLogGroupName: groupA})
+	c.fail("DeleteLogGroup", obj{kLogGroupName: groupA}, errFound,
+		"The specified log group does not exist.")
+	c.fail("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA}, errFound,
+		"The specified log group does not exist.")
+}
+
+// TestDescribePages pages groups and streams two at a time.
+func TestDescribePages(t *testing.T) {
+	c := newClient(t, logs.New())
+
+	for _, name := range []string{"g3", "g1", "g2"} {
+		c.ok("CreateLogGroup", obj{kLogGroupName: name})
+	}
+
+	for _, name := range []string{"s3", "s1", "s2"} {
+		c.ok("CreateLogStream", obj{kLogGroupName: "g1", kLogStreamName: name})
+	}
+
+	out := c.ok("DescribeLogGroups", obj{kLimit: 2})
+	require.Equal(t, []any{"g1", "g2"}, field(list(t, out, "logGroups"), kLogGroupName))
+
+	out = c.ok("DescribeLogGroups", obj{kLimit: 2, kNextToken: out[kNextToken]})
+	require.Equal(t, []any{"g3"}, field(list(t, out, "logGroups"), kLogGroupName))
+	require.NotContains(t, out, kNextToken)
+
+	out = c.ok("DescribeLogStreams", obj{kLogGroupName: "g1", kLimit: 2, "descending": true})
+	require.Equal(t, []any{"s3", "s2"}, field(list(t, out, "logStreams"), kLogStreamName))
+
+	out = c.ok("DescribeLogStreams", obj{kLogGroupName: "g1", kLimit: 2, "descending": true, kNextToken: out[kNextToken]})
+	require.Equal(t, []any{"s1"}, field(list(t, out, "logStreams"), kLogStreamName))
+
+	out = c.ok("ListLogGroups", obj{kLogGroupNamePattern: "g"})
+	require.Equal(t, []any{"g1", "g2", "g3"}, field(list(t, out, "logGroups"), kLogGroupName))
+}
+
+// TestTags tags a group by name and by ARN.
+func TestTags(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.ok("CreateLogGroup", obj{kLogGroupName: groupA, kTags: obj{"a": "1"}})
+
+	arn := "arn:aws:logs:us-east-1:000000000000:log-group:" + groupA
+
+	c.ok("TagResource", obj{kResourceArn: arn + ":*", kTags: obj{"b": "2"}})
+	c.ok("TagLogGroup", obj{kLogGroupName: groupA, kTags: obj{"c": "3"}})
+	require.Equal(t, obj{"a": "1", "b": "2", "c": "3"}, c.ok("ListTagsForResource", obj{kResourceArn: arn})[kTags])
+
+	c.ok("UntagResource", obj{kResourceArn: arn, "tagKeys": []string{"a", "b"}})
+	c.ok("UntagLogGroup", obj{kLogGroupName: groupA, kTags: []string{"c"}})
+	require.Equal(t, obj{}, c.ok("ListTagsLogGroup", obj{kLogGroupName: groupA})[kTags])
+	require.Equal(t, obj{}, c.ok("ListTagsForResource", obj{kResourceArn: arn})[kTags])
+
+	c.fail("ListTagsForResource", obj{kResourceArn: arn + "-missing"}, errFound, "")
+	c.fail("TagResource", obj{kResourceArn: "arn:aws:sqs:us-east-1:000000000000:q", kTags: obj{"a": "1"}},
+		errFound, "")
+}
+
+// TestRegionsAreApart keeps a group in the region it was made in.
+func TestRegionsAreApart(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.ok("CreateLogGroup", obj{kLogGroupName: groupA})
+
+	c.region = euWest1
+	require.Empty(t, list(t, c.ok("DescribeLogGroups", obj{}), "logGroups"))
+	c.ok("CreateLogGroup", obj{kLogGroupName: groupA})
+
+	out := c.ok("DescribeLogGroups", obj{})
+	require.Equal(t, "arn:aws:logs:eu-west-1:000000000000:log-group:"+groupA, list(t, out, "logGroups")[0]["logGroupArn"])
+}
+
+// TestUnimplementedAnswers501 checks an operation outside the subset.
+func TestUnimplementedAnswers501(t *testing.T) {
+	c := newClient(t, logs.New())
+
+	status, _ := c.call("PutMetricFilter", obj{kLogGroupName: groupA})
+	require.Equal(t, http.StatusNotImplemented, status)
+}

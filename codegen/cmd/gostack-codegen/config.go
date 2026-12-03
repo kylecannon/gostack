@@ -206,6 +206,18 @@ var serviceTable = map[string]serviceOptions{
 	}}},
 	"secretsmanager": {},
 	"ssm":            {Unions: true},
+	// CloudWatch Logs reports a broken constraint as InvalidParameterException,
+	// not ValidationException.
+	"logs": {Validation: &validation{Code: "InvalidParameterException", Checks: map[string]check{
+		// test_logs_events.py::TestLogsEvents::test_get_log_events_limit_validation.
+		"GetLogEventsRequest.limit": checkMin | checkMax,
+		// test_logs_filter_events.py::TestFilterLogEvents::test_filter_log_events_limit_validation.
+		"FilterLogEventsRequest.limit": checkMin | checkMax,
+		// moto's describe_log_groups and describe_log_streams raise the same
+		// InvalidParameterException over 50.
+		"DescribeLogGroupsRequest.limit":  checkMin | checkMax,
+		"DescribeLogStreamsRequest.limit": checkMin | checkMax,
+	}}},
 	"s3": {
 		// LocalStack's S3 serializer writes <Error><Code/><Message/><RequestId/>
 		// with the error's own members after them, as AWS does.

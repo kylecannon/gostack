@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"v\":1,\"data\":{\"states\":[{\"account\":\"000000000000\",\"region\":\"us-east-1\",\"groups\":[{\"name\":\"/aws/lambda/fn\",\"created\":1,\"retention\":7,\"kmsKeyId\":\"k\",\"class\":\"STANDARD\",\"tags\":{\"a\":\"b\"},\"nextSeq\":4,\"streams\":[{\"name\":\"s1\",\"created\":1,\"uploads\":2,\"lastIngestion\":5,\"events\":[{\"t\":1,\"i\":5,\"s\":0,\"m\":\"x\"},{\"t\":1,\"i\":5,\"s\":2,\"m\":\"\xff\"}]},{\"name\":\"s2\",\"created\":2,\"uploads\":1,\"lastIngestion\":6,\"events\":[{\"t\":0,\"i\":6,\"s\":3,\"m\":\"y\"}]}]}]}]}}")

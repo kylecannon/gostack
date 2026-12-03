@@ -5,7 +5,7 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: 8d70e41abb08abd41e7c64539b4292cc89fff5c5
 ---
 # Wire layer and codegen
 The AWS wire codecs, plus a generator that reads vendored botocore specs and writes each service's types, dispatcher and codecs.
@@ -13,13 +13,13 @@ The AWS wire codecs, plus a generator that reads vendored botocore specs and wri
 - How it works:
   - Codecs live under `internal/protocol/`:
     - `query`: SQS, SNS and STS forms;
-    - `awsjson`: json 1.0 and 1.1, used by DynamoDB, KMS, SSM and Secrets Manager;
+    - `awsjson`: json 1.0 and 1.1, used by DynamoDB, KMS, SSM, Secrets Manager and Logs;
     - `rest` and `restxml`: S3 is rest-xml (`restjson/` holds only generated fixtures);
     - `awschunked`.
   - The top-level files (`reserve-heap.go`, `dense-queue.go`, `max-body.go`, `decode-budget.go`) do the shared body-size and decode-memory accounting. No cbor, ec2 or event-stream codec exists.
   - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` and applies the RFC 6902 patches in `specs/localstack/spec-patches.json`. SQS query uses `specs/localstack/sqs-query`.
   - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go`, `errors.go`, validation and REST routes. `operations.go` holds the interface and an `Unimplemented` struct that answers NotImplemented.
-  - `make gen` generates `GEN_SERVICES` (`Makefile`: sts, sqs, s3, dynamodb, dynamodbstreams, sns, kms, secretsmanager, ssm). It also writes conformance tests from `testdata/botocore`. `make gen-check` fails on any diff or untracked file under the generated dirs.
+  - `make gen` generates `GEN_SERVICES` (`Makefile`: every registered service). It also writes conformance tests from `testdata/botocore`. `make gen-check` fails on any diff or untracked file under the generated dirs.
 - Touches:
   - Service providers in `internal/service/<svc>` implement the generated interfaces and are served through `<svc>.Serve(impl, w, ctx)`.
   - The dispatchers use the codecs here and `internal/awserr`.
