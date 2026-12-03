@@ -252,7 +252,10 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   GenerateDataKeyWithoutPlaintext key and a ReEncrypt result decrypt to the
   plaintext or length they should, and records each outcome as a compared
   `fact`; another checks that a seven-day ScheduleKeyDeletion puts its
-  normalized DeletionDate about seven days out. A KMS public key and shared
+  normalized DeletionDate about seven days out. An SNS `MessageId` that a
+  Publish or PublishBatch answered is labelled the same way (`<msg@#N>`), in
+  the answer and in the JSON envelope a queue is sent, so a message must
+  reach the queue with the id its publish answered. A KMS public key and shared
   secret are compared by length. The matrix and cross cases check each side's
   signatures in the harness against that side's own GetPublicKey answer, by
   the scheme the algorithm names (RSASSA-PSS with a salt as long as the hash,
@@ -357,7 +360,7 @@ internal/
   store/                     Bundle[State] (account x region), cross-region and cross-account attributes
   persist/                   dirty tracking, on-demand flush timer, atomic write, load, formats, assets
   blob/                      body store contract and the ephemeral store (memory, then unlinked temp files)
-  lifecycle/                 lifecycle, init hooks (boot/start/ready/shutdown .d, .sh/.py as subprocesses), startup warnings, "Ready." marker, signals
+  lifecycle/                 lifecycle, init hooks (boot/start/ready/shutdown .d, .sh/.py as subprocesses), the startup line, "Ready." marker, signals
   internalapi/               /_gostack/* canonical handlers, /_localstack/* and /_aws/* developer aliases, always-on protocol paths
   dns/                       DNS server for *.localhost.localstack.cloud (DNS_ADDRESS=0 disables it)
   container/                 Lambda container lifecycle on the moby client
@@ -2200,10 +2203,10 @@ Tests split along the same line:
     - It honors `SHUTDOWN_TIMEOUT` (default 5 seconds): a child still running
       after that is sent SIGKILL.
     - Under any other PID, gostack runs directly with no supervisor.
-  - `internal/lifecycle` also prints LocalStack's two entrypoint warnings: the
-    community-image notice when `LOCALSTACK_AUTH_TOKEN` is unset, and the
-    wrong-image notice when `LOCALSTACK_API_KEY` or `LOCALSTACK_AUTH_TOKEN` is
-    set.
+  - `cmd/gostack` prints one line at startup, `gostack <version>`
+    (`lifecycle.WriteStartupLine`), once per container: the supervisor prints
+    it and its child does not. LocalStack's community-image and wrong-image
+    notices are not printed, with or without `LOCALSTACK_AUTH_TOKEN`.
 - **Shutdown.** SIGTERM, SIGINT, a `restart` and a `kill` action all take one
   path, and it ends before the supervisor's SIGKILL. LocalStack runs one
   `on_infra_shutdown` hook list (`runtime/runtime.py`, `runtime/shutdown.py`):

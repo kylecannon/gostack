@@ -83,7 +83,6 @@ func importedKey(
 
 	s.setup(func() string {
 		pub, token := importParams(ctx, s, id, alg)
-
 		out, _ := call(ctx, s, opImportMaterial, &kms.ImportKeyMaterialInput{
 			KeyId: aws.String(id), ImportToken: token, EncryptedKeyMaterial: wrapMaterial(pub, alg, material),
 			ExpirationModel: types.ExpirationModelTypeKeyMaterialDoesNotExpire,
@@ -92,7 +91,7 @@ func importedKey(
 			return ""
 		}
 
-		return string(token)
+		return id
 	})
 }
 

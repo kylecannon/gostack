@@ -104,11 +104,11 @@ type Session struct {
 	unmet []int
 	// fatal is the first call that got no answer.
 	fatal error
-	// kept holds what the body kept for the peer's Cross (cross.go).
-	kept map[string][]byte
 	// applied holds each service whose rules normalized something the
 	// session recorded, which the report lists the rules of.
 	applied map[string]bool
+	// kept holds what the body kept for the peer's Cross (cross.go).
+	kept map[string][]byte
 }
 
 // label records each resource a successful call to svc created, when the
