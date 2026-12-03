@@ -1,0 +1,2 @@
+go test fuzz v1
+string("($f := function($n, $acc){ $n = 0 ? $acc : $f($n - 1, $acc * $n) }; $f(5, 1))")
