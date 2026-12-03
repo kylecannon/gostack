@@ -1,10 +1,13 @@
 package jsonata
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"math"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // The evaluator is a port of jsonata.js's evaluate and its helpers. Each
@@ -79,13 +82,13 @@ func evaluate(expr *node, input any, env *frame) (any, error) {
 	case "unary":
 		result, err = evaluateUnary(expr, input, env)
 	case tokName:
-		result = lookup(input, expr.name())
+		result = lookup(st, input, expr.name())
 	case tokString, tokNumber, tokValue:
 		result = expr.value
 	case "wildcard":
-		result = evaluateWildcard(input)
+		result, err = evaluateWildcard(st, input)
 	case "descendant":
-		result = evaluateDescendants(input)
+		result, err = evaluateDescendants(st, input)
 	case "parent":
 		result = env.lookup(expr.slot.label)
 	case "condition":
@@ -221,6 +224,15 @@ func evaluatePath(expr *node, input any, env *frame) (any, error) {
 			resultSequence = newSequence(a)
 		}
 		if a, ok := resultSequence.(*Array); ok {
+			if !a.sequence {
+				// Not a sequence, so not built by this evaluation: it can be
+				// the input's own array, which other evaluations read. Flag
+				// a copy of the header; the clipped items reallocate on append.
+				c := *a
+				c.Items = slices.Clip(a.Items)
+				a = &c
+				resultSequence = a
+			}
 			a.keepSingleton = true
 		}
 	}
@@ -299,6 +311,10 @@ func evaluateStep(expr *node, input any, env *frame, lastStep bool) (any, error)
 	seq := &Array{sequence: true, Items: make([]any, 0, len(result))}
 	for _, res := range result {
 		if a, ok := res.(*Array); ok && !a.cons {
+			err := env.state.checkArray(len(seq.Items) + len(a.Items))
+			if err != nil {
+				return nil, err
+			}
 			seq.Items = append(seq.Items, a.Items...)
 		} else {
 			seq.push(res)
@@ -569,13 +585,13 @@ func evaluateBinary(expr *node, input any, env *frame) (any, error) {
 	case "+", "-", "*", "/", "%":
 		result, err = evaluateNumericExpression(lhs, rhs, op)
 	case "=", "!=":
-		result = evaluateEqualityExpression(lhs, rhs, op)
+		result = evaluateEqualityExpression(env.state, lhs, rhs, op)
 	case "<", "<=", ">", ">=":
 		result, err = evaluateComparisonExpression(lhs, rhs, op)
 	case "&":
-		result, err = evaluateStringConcat(lhs, rhs)
+		result, err = evaluateStringConcat(env.state, lhs, rhs)
 	case "..":
-		result, err = evaluateRangeExpression(lhs, rhs)
+		result, err = evaluateRangeExpression(env.state, lhs, rhs)
 	case "in":
 		result = evaluateIncludesExpression(lhs, rhs)
 	default:
@@ -625,7 +641,11 @@ func evaluateUnary(expr *node, input any, env *frame) (any, error) {
 			if item.value == "[" {
 				result.push(value)
 			} else {
-				result = appendArray(result, value)
+				appendInto(result, value)
+			}
+			err = env.state.checkArray(len(result.Items))
+			if err != nil {
+				return nil, err
 			}
 		}
 		if expr.consarray {
@@ -638,8 +658,11 @@ func evaluateUnary(expr *node, input any, env *frame) (any, error) {
 	return nil, nil
 }
 
-func evaluateWildcard(input any) any {
-	results := newSequence()
+// evaluateWildcard is evaluateWildcard. The result starts as a sequence; as
+// with fn.append in jsonata.js, the first array value flattened into it
+// makes it a plain array.
+func evaluateWildcard(st *evalState, input any) (any, error) {
+	out := newSequence()
 	if a, ok := input.(*Array); ok && a.outerWrapper && len(a.Items) > 0 {
 		input = a.Items[0]
 	}
@@ -653,60 +676,93 @@ func evaluateWildcard(input any) any {
 	case *Array:
 		values = t.Items
 	default:
-		return results
+		return out, nil
 	}
-	out := results
 	for _, v := range values {
 		if a, ok := v.(*Array); ok {
-			out = appendArray(out, flatten(a, nil))
+			out.sequence = false
+			err := flatten(st, a, out, 0)
+			if err != nil {
+				return nil, err
+			}
 		} else {
 			out.push(v)
 		}
 	}
-	return out
+	return out, nil
 }
 
-func flatten(arg any, flattened *Array) *Array {
-	if flattened == nil {
-		flattened = &Array{}
-	}
-	if a, ok := arg.(*Array); ok {
-		for _, it := range a.Items {
-			flatten(it, flattened)
-		}
-	} else {
+// flatten appends arg's members, and their members in turn, onto flattened.
+func flatten(st *evalState, arg any, flattened *Array, depth int) error {
+	a, ok := arg.(*Array)
+	if !ok {
 		flattened.push(arg)
+		return st.checkArray(len(flattened.Items))
 	}
-	return flattened
+	if depth > maxValueDepth {
+		return depthError()
+	}
+	err := st.tick()
+	if err != nil {
+		return err
+	}
+	for _, it := range a.Items {
+		err := flatten(st, it, flattened, depth+1)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func evaluateDescendants(input any) any {
+func evaluateDescendants(st *evalState, input any) (any, error) {
 	if input == nil {
-		return nil
+		return nil, nil
 	}
 	seq := newSequence()
-	recurseDescendants(input, seq)
-	if len(seq.Items) == 1 {
-		return seq.Items[0]
+	err := recurseDescendants(st, input, seq, 0)
+	if err != nil {
+		return nil, err
 	}
-	return seq
+	if len(seq.Items) == 1 {
+		return seq.Items[0], nil
+	}
+	return seq, nil
 }
 
-func recurseDescendants(input any, results *Array) {
+func recurseDescendants(st *evalState, input any, results *Array, depth int) error {
+	switch input.(type) {
+	case *Array, *Object:
+		if depth > maxValueDepth {
+			return depthError()
+		}
+		err := st.tick()
+		if err != nil {
+			return err
+		}
+	default:
+	}
 	switch t := input.(type) {
 	case *Array:
 		for _, m := range t.Items {
-			recurseDescendants(m, results)
+			err := recurseDescendants(st, m, results, depth+1)
+			if err != nil {
+				return err
+			}
 		}
 	case *Object:
 		results.push(input)
 		for _, k := range t.keys {
-			recurseDescendants(t.vals[k], results)
+			err := recurseDescendants(st, t.vals[k], results, depth+1)
+			if err != nil {
+				return err
+			}
 		}
 	case *lambda, *native, *goFunc:
 	default:
 		results.push(input)
 	}
+	return st.checkArray(len(results.Items))
 }
 
 func evaluateNumericExpression(lhs, rhs any, op string) (any, error) {
@@ -748,11 +804,11 @@ func evaluateNumericExpression(lhs, rhs any, op string) (any, error) {
 	return nil, nil
 }
 
-func evaluateEqualityExpression(lhs, rhs any, op string) any {
+func evaluateEqualityExpression(st *evalState, lhs, rhs any, op string) any {
 	if lhs == nil || rhs == nil {
 		return false
 	}
-	eq := isDeepEqual(lhs, rhs)
+	eq := isDeepEqual(st, lhs, rhs)
 	if op == "!=" {
 		return !eq
 	}
@@ -786,7 +842,7 @@ func evaluateComparisonExpression(lhs, rhs any, op string) (any, error) {
 		if !ok {
 			return nil, &Error{Code: "T2009", Value: lhs, Value2: rhs}
 		}
-		return compareResult(strings.Compare(l, r), op), nil
+		return compareResult(compareUTF16(l, r), op), nil
 	case float64:
 		r, ok := rhs.(float64)
 		if !ok {
@@ -871,23 +927,27 @@ func boolize(v any) (bool, error) {
 	return t, nil
 }
 
-func evaluateStringConcat(lhs, rhs any) (any, error) {
-	l, err := castString(lhs)
+func evaluateStringConcat(st *evalState, lhs, rhs any) (any, error) {
+	l, err := castString(st, lhs)
 	if err != nil {
 		return nil, err
 	}
-	r, err := castString(rhs)
+	r, err := castString(st, rhs)
+	if err != nil {
+		return nil, err
+	}
+	err = st.checkString(len(l) + len(r))
 	if err != nil {
 		return nil, err
 	}
 	return l + r, nil
 }
 
-func castString(v any) (string, error) {
+func castString(st *evalState, v any) (string, error) {
 	if v == nil {
 		return "", nil
 	}
-	s, err := stringValue(v, false)
+	s, err := stringValue(st, v, false)
 	if err != nil {
 		return "", err
 	}
@@ -905,13 +965,17 @@ func evaluateTemplate(expr *node, input any, env *frame) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		s, err := castString(v)
+		s, err := castString(env.state, v)
 		if err != nil {
 			e := asError(err)
 			if e != nil {
 				e.setPosition(part.position)
 				e.Token = "{"
 			}
+			return nil, err
+		}
+		err = env.state.checkString(b.Len() + len(s))
+		if err != nil {
 			return nil, err
 		}
 		b.WriteString(s)
@@ -922,6 +986,9 @@ func evaluateTemplate(expr *node, input any, env *frame) (any, error) {
 type groupEntry struct {
 	data      any
 	exprIndex int
+	// owned is data once a second item made it an array this evaluation
+	// built, which later items are appended to in place.
+	owned *Array
 }
 
 func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *frame) (any, error) {
@@ -970,7 +1037,21 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 				if g.exprIndex != pairIndex {
 					return nil, posErr("D1009", k)
 				}
-				g.data = appendValues(g.data, item)
+				switch {
+				case g.owned != nil:
+					appendInto(g.owned, item)
+				case g.data != nil && item != nil:
+					g.owned, _ = appendValues(g.data, item).(*Array)
+					g.data = g.owned
+				default:
+					g.data = appendValues(g.data, item)
+				}
+				if g.owned != nil {
+					err = env.state.checkArray(len(g.owned.Items))
+					if err != nil {
+						return nil, err
+					}
+				}
 			} else {
 				groups[k] = &groupEntry{data: item, exprIndex: pairIndex}
 				groupKeys = append(groupKeys, k)
@@ -1012,16 +1093,27 @@ func reduceTupleStream(stream any) tuple {
 		return tuple{}
 	}
 	result := tupleCopy(a.Items[0])
+	// owned holds the arrays this loop built, which it appends to in place
+	// rather than copying once per tuple.
+	owned := map[string]*Array{}
 	for _, it := range a.Items[1:] {
 		t, _ := it.(tuple)
 		for k, v := range t {
-			result[k] = appendValues(result[k], v)
+			if o := owned[k]; o != nil {
+				appendInto(o, v)
+				continue
+			}
+			merged := appendValues(result[k], v)
+			if result[k] != nil && v != nil {
+				owned[k], _ = merged.(*Array)
+			}
+			result[k] = merged
 		}
 	}
 	return result
 }
 
-func evaluateRangeExpression(lhs, rhs any) (any, error) {
+func evaluateRangeExpression(st *evalState, lhs, rhs any) (any, error) {
 	if lhs != nil {
 		if f, ok := lhs.(float64); !ok || !isInteger(f) {
 			return nil, &Error{Code: "T2003", Value: lhs}
@@ -1044,9 +1136,16 @@ func evaluateRangeExpression(lhs, rhs any) (any, error) {
 	if size > 1e7 {
 		return nil, &Error{Code: "D2014", Value: size}
 	}
-	result := &Array{sequence: true, Items: make([]any, 0, int(size))}
-	for v := l; v <= r; v++ {
-		result.Items = append(result.Items, v)
+	n := int(size)
+	err := st.checkArray(n)
+	if err != nil {
+		return nil, err
+	}
+	// Counted, not stepped with v++: past 2^53 an increment is lost to
+	// rounding and a stepped loop would never reach r.
+	result := &Array{sequence: true, Items: make([]any, n)}
+	for i := range n {
+		result.Items[i] = l + float64(i)
 	}
 	return result, nil
 }
@@ -1179,12 +1278,48 @@ func lessThan(a, b any) bool {
 	switch l := a.(type) {
 	case string:
 		r, _ := b.(string)
-		return l < r
+		return compareUTF16(l, r) < 0
 	case float64:
 		r, _ := b.(float64)
 		return l < r
 	}
 	return false
+}
+
+// compareUTF16 orders two strings by UTF-16 code units, as JavaScript's <
+// does. That is code point order except that a character from U+E000 to
+// U+FFFF sorts after one past U+FFFF, whose first unit is a surrogate.
+func compareUTF16(a, b string) int {
+	i := 0
+	for i < len(a) && i < len(b) && a[i] == b[i] {
+		i++
+	}
+	if i == len(a) || i == len(b) {
+		return cmp.Compare(len(a), len(b))
+	}
+	for i > 0 && !utf8.RuneStart(a[i]) {
+		i--
+	}
+	ua, ra := firstUTF16Unit(a[i:])
+	ub, rb := firstUTF16Unit(b[i:])
+	if ua != ub {
+		return cmp.Compare(ua, ub)
+	}
+	return cmp.Compare(ra, rb)
+}
+
+// firstUTF16Unit is the first UTF-16 code unit of s and the code point it
+// starts. A WTF-8 lone surrogate is its own unit.
+func firstUTF16Unit(s string) (rune, rune) {
+	if isSurrogateAt(s, 0) {
+		u := rune(s[0]&0x0F)<<12 | rune(s[1]&0x3F)<<6 | rune(s[2]&0x3F)
+		return u, u
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	if r >= 0x10000 {
+		return 0xD800 + (r-0x10000)>>10, r
+	}
+	return r, r
 }
 
 // mergeSort is the stable merge sort of functions.js's $sort: swap means
@@ -1317,7 +1452,18 @@ func evaluateTransformExpression(expr *node, env *frame) any {
 				}
 				if target, ok := m.(*Object); ok {
 					for _, k := range u.keys {
-						target.Set(k, u.vals[k])
+						v := u.vals[k]
+						switch v.(type) {
+						case *Object, *Array:
+							// Storing a value that reaches target would make
+							// target contain itself, which no JSON can hold
+							// and every value walker would follow forever.
+							if objectsWithin(v)[target] {
+								return nil, posError("D1015", expr.update, nil)
+							}
+						default:
+						}
+						target.Set(k, v)
 					}
 				}
 			}
@@ -1556,11 +1702,27 @@ func applyCall(proc any, args []any, input any, env *frame) (any, error) {
 				return nil, err
 			}
 		}
-		return p.fn(&callCtx{env: env, input: input}, validated)
+		return callNative(p, &callCtx{env: env, input: input}, validated)
 	case *goFunc:
 		return p.fn(args)
 	}
 	return nil, &Error{Code: "T1006"}
+}
+
+// callNative runs a builtin or registered function and holds what it
+// returns to MaxLength, so that repeating a builtin that grows its input
+// ($append, $encodeUrl, a registered function) fails instead of doubling
+// past memory.
+func callNative(p *native, c *callCtx, args []any) (any, error) {
+	result, err := p.fn(c, args)
+	if err != nil {
+		return nil, err
+	}
+	err = c.env.state.checkValue(result)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func applyProcedure(proc *lambda, args []any) (any, error) {
@@ -1592,7 +1754,7 @@ func applyNativeFunction(fn any, env *frame) (any, error) {
 	}
 	switch f := fn.(type) {
 	case *native:
-		return f.fn(&callCtx{env: env}, args)
+		return callNative(f, &callCtx{env: env}, args)
 	case *goFunc:
 		return f.fn(args)
 	}

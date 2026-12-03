@@ -9,6 +9,9 @@ import (
 // catalogued JSONata error, and never panic.
 func FuzzParse(f *testing.F) {
 	f.Add("a.b[0]")
+	f.Add("/**//**//**/1 + 1 + 1")
+	f.Add("((((x ?: y) ?: y) ?? y) ?: y)")
+	f.Add("$match(s, /[\\s\\S]+/)")
 	f.Fuzz(func(t *testing.T, src string) {
 		ast, err := parse(src)
 		if err == nil {

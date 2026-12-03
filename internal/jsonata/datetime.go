@@ -288,6 +288,11 @@ func formatIntegerValue(value float64, format *integerFormat) (string, error) {
 	var out string
 	negative := value < 0
 	value = math.Abs(value)
+	// datetime.js turns an infinite value into words, letters or roman
+	// numerals by a loop or recursion that never ends; here it fails.
+	if math.IsInf(value, 0) && format.primary != fmtDecimal {
+		return "", &Error{Code: "D1001", Value: value}
+	}
 	switch format.primary {
 	case fmtLetters:
 		a := 'a'
@@ -1024,7 +1029,9 @@ func formatComponent(date jsDate, part *datePart, offsetHours, offsetMinutes flo
 			default:
 			}
 			if part.width != nil && part.width.max.set && float64(len([]rune(name))) > part.width.max.v {
-				name = string([]rune(name)[:int(part.width.max.v)])
+				// substring(0, max) in datetime.js: a negative width,
+				// which "[MNn,1--3]" parses to, keeps nothing.
+				name = string([]rune(name)[:max(int(part.width.max.v), 0)])
 			}
 			return name, nil
 		}

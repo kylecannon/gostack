@@ -50,8 +50,12 @@ func isInteger(f float64) bool {
 	return !math.IsInf(f, 0) && !math.IsNaN(f) && f == math.Trunc(f)
 }
 
-// formatRadix is Number.prototype.toString(radix) for an integer value.
+// formatRadix is Number.prototype.toString(radix) for an integer value. NaN
+// and the infinities are written as JavaScript writes them in any radix.
 func formatRadix(f float64, radix int) string {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return formatJSNumber(f)
+	}
 	if math.Abs(f) < 1<<62 {
 		return strconv.FormatInt(int64(f), radix)
 	}

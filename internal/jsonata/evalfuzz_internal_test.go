@@ -9,7 +9,8 @@ import (
 
 // FuzzEvaluate runs arbitrary expressions against a fixed document under
 // tight guardrails. Evaluation must end in a result or a catalogued error,
-// and never panic.
+// and never panic: a recovered panic comes back as an error that is not an
+// *Error, which fails the target.
 func FuzzEvaluate(f *testing.F) {
 	for _, s := range []string{
 		"Account.Order.Product{Name: $sum(Price * Quantity)}",
@@ -20,6 +21,13 @@ func FuzzEvaluate(f *testing.F) {
 		"$formatNumber(n, '#,##0.00;(#)') & $fromMillis(0, '[Y] [MNn] [D1o]')",
 		"$eval('$string(a)') & $toMillis('2020-01-02', '[Y]-[M]-[D]')",
 		"**.Price[$ > 30] ~> $sort() ~> $reverse()",
+		`{} ~> |$|{"self": $}|`,
+		"$formatInteger(1/0, 'w') & $formatBase(0/0) & $pad('a', 0/0)",
+		"$fromMillis(0, '[MNn,1--3]') & $match('a b', /[\\s\\S]/).match",
+		"($e := '$eval($e)'; $eval($e))",
+		"$reduce([1..64], function($a, $v){ $a & $a }, 'x')",
+		`$reduce([1..48], function($a, $v){ {"a": $a, "b": $a} }, 1)`,
+		"$count($distinct([1..100000].{'a': $}))",
 	} {
 		f.Add(s)
 	}
@@ -31,7 +39,7 @@ func FuzzEvaluate(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Fuzz(func(t *testing.T, src string) {
-		e, err := Compile(src, Options{Timeout: 100 * time.Millisecond, MaxDepth: 300})
+		e, err := Compile(src, Options{Timeout: 100 * time.Millisecond, MaxDepth: 300, MaxLength: 1 << 16})
 		if err != nil {
 			return
 		}

@@ -1,7 +1,10 @@
 package jsonata
 
 import (
+	"cmp"
+	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -22,6 +25,11 @@ type jsRegex struct {
 
 // jsSpace is JavaScript's \s.
 const jsSpace = `\t\n\x{0B}\f\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}`
+
+// jsNonSpace is JavaScript's \S as ranges, the complement of jsSpace, for
+// use inside a character class, where RE2 cannot nest a negated class.
+const jsNonSpace = `\x00-\x08\x0E-\x1F\x21-\x9F\x{A1}-\x{167F}\x{1681}-\x{1FFF}\x{200B}-\x{2027}` +
+	`\x{202A}-\x{202E}\x{2030}-\x{205E}\x{2060}-\x{2FFF}\x{3001}-\x{FEFE}\x{FF00}-\x{10FFFF}`
 
 func compileJSRegex(pattern, flags string) (*jsRegex, *Error) {
 	translated, contextual, ok := translateRegex(pattern)
@@ -74,9 +82,10 @@ func translateRegex(p string) (string, bool, bool) {
 				}
 			case 'S':
 				if inClass {
-					return "", false, false
+					b.WriteString(jsNonSpace)
+				} else {
+					b.WriteString("[^" + jsSpace + "]")
 				}
-				b.WriteString("[^" + jsSpace + "]")
 			case 'b':
 				if inClass {
 					b.WriteString(`\x08`)
@@ -259,14 +268,28 @@ func (u *u16) substring(from, to int) string {
 	return u.s[u.byteAt(from):u.byteAt(to)]
 }
 
+// regexSearch is one string searched by one regex literal. The match a
+// matcher returns and every next() after it share it, so that walking all
+// the matches indexes the string once rather than once per match.
+type regexSearch struct {
+	re   *jsRegex
+	expr *node
+	str  string
+	u    *u16
+	// all is every match of a contextual pattern, found on the first
+	// search past the start and kept for the ones after it.
+	all     [][]int
+	allDone bool
+}
+
 // exec finds the first match at or after byte offset from, as RegExp.exec
 // with lastIndex does. It returns the submatch byte offsets.
-func (r *jsRegex) exec(s string, from int) []int {
+func (rs *regexSearch) exec(from int) []int {
 	if from == 0 {
-		return r.re.FindStringSubmatchIndex(s)
+		return rs.re.re.FindStringSubmatchIndex(rs.str)
 	}
-	if !r.contextual {
-		loc := r.re.FindStringSubmatchIndex(s[from:])
+	if !rs.re.contextual {
+		loc := rs.re.re.FindStringSubmatchIndex(rs.str[from:])
 		for i := range loc {
 			if loc[i] >= 0 {
 				loc[i] += from
@@ -274,12 +297,60 @@ func (r *jsRegex) exec(s string, from int) []int {
 		}
 		return loc
 	}
-	for _, loc := range r.re.FindAllStringSubmatchIndex(s, -1) {
-		if loc[0] >= from {
-			return loc
-		}
+	if !rs.allDone {
+		rs.all = rs.re.re.FindAllStringSubmatchIndex(rs.str, -1)
+		rs.allDone = true
+	}
+	i, _ := slices.BinarySearchFunc(rs.all, from, func(loc []int, from int) int {
+		return cmp.Compare(loc[0], from)
+	})
+	if i < len(rs.all) {
+		return rs.all[i]
 	}
 	return nil
+}
+
+// match is the matcher's result for a search from code unit fromIndex:
+// {match, start, end, groups, next}, or nil when nothing matches.
+func (rs *regexSearch) match(fromIndex int) any {
+	if fromIndex > rs.u.length() {
+		return nil
+	}
+	loc := rs.exec(rs.u.byteAt(fromIndex))
+	if loc == nil {
+		return nil
+	}
+	str := rs.str
+	start, end := rs.u.unitAt(loc[0]), rs.u.unitAt(loc[1])
+	groups := &Array{Items: []any{}}
+	for g := 1; g < len(loc)/2; g++ {
+		if loc[2*g] < 0 {
+			groups.push(nil)
+		} else {
+			groups.push(str[loc[2*g]:loc[2*g+1]])
+		}
+	}
+	result := newObjectCap(5)
+	result.Set("match", str[loc[0]:loc[1]])
+	result.Set("start", float64(start))
+	result.Set("end", float64(end))
+	result.Set("groups", groups)
+	lastIndex := end
+	result.Set("next", &goFunc{fn: func([]any) (any, error) {
+		if lastIndex >= rs.u.length() {
+			return nil, nil
+		}
+		next := rs.match(lastIndex)
+		if o, ok := next.(*Object); ok {
+			if m, _ := o.Get("match"); m == "" {
+				e := &Error{Code: "D1004", Value: rs.re.source}
+				e.setPosition(rs.expr.position)
+				return nil, e
+			}
+		}
+		return next, nil
+	}})
+	return result
 }
 
 // evaluateRegex is the matcher function a regex literal evaluates to:
@@ -287,47 +358,6 @@ func (r *jsRegex) exec(s string, from int) []int {
 // groups, next}.
 func evaluateRegex(expr *node) any {
 	re, _ := expr.value.(*jsRegex)
-	var closure func(str string, fromIndex int) any
-	closure = func(str string, fromIndex int) any {
-		u := newU16(str)
-		if fromIndex > u.length() {
-			return nil
-		}
-		loc := re.exec(str, u.byteAt(fromIndex))
-		if loc == nil {
-			return nil
-		}
-		start, end := u.unitAt(loc[0]), u.unitAt(loc[1])
-		groups := &Array{Items: []any{}}
-		for g := 1; g < len(loc)/2; g++ {
-			if loc[2*g] < 0 {
-				groups.push(nil)
-			} else {
-				groups.push(str[loc[2*g]:loc[2*g+1]])
-			}
-		}
-		result := newObjectCap(5)
-		result.Set("match", str[loc[0]:loc[1]])
-		result.Set("start", float64(start))
-		result.Set("end", float64(end))
-		result.Set("groups", groups)
-		lastIndex := end
-		result.Set("next", &goFunc{fn: func([]any) (any, error) {
-			if lastIndex >= u.length() {
-				return nil, nil
-			}
-			next := closure(str, lastIndex)
-			if o, ok := next.(*Object); ok {
-				if m, _ := o.Get("match"); m == "" {
-					e := &Error{Code: "D1004", Value: re.source}
-					e.setPosition(expr.position)
-					return nil, e
-				}
-			}
-			return next, nil
-		}})
-		return result
-	}
 	return &goFunc{
 		arity:  2,
 		params: []string{"str", "fromIndex"},
@@ -335,9 +365,12 @@ func evaluateRegex(expr *node) any {
 			str := rawString(argAt(args, 0))
 			from := 0
 			if f, ok := argAt(args, 1).(float64); ok && f > 0 {
-				from = int(f)
+				// Past any string's length, so the search finds nothing
+				// rather than converting an out-of-range float.
+				from = int(min(f, math.MaxInt32))
 			}
-			return closure(str, from), nil
+			rs := &regexSearch{re: re, expr: expr, str: str, u: newU16(str)}
+			return rs.match(from), nil
 		},
 	}
 }

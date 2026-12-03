@@ -10,6 +10,15 @@ import "strings"
 // expression fails cleanly instead of exhausting the goroutine stack.
 const maxNesting = 1000
 
+// maxTreeDepth bounds processAST's recursion. A left-deep chain such as
+// 1+1+…+1 parses in a loop, so its tree can be far deeper than maxNesting;
+// it gets the evaluator's default depth instead.
+const maxTreeDepth = DefaultMaxDepth
+
+// maxClonedNodes is how many parse tree nodes one parse may copy for ?: and
+// ??, whose left side is copied once per operator.
+const maxClonedNodes = 100000
+
 // bindingPower is each symbol's left binding power, as symbol() and infix()
 // leave it in parser.js's symbol table.
 var bindingPower = map[string]int{
@@ -110,54 +119,60 @@ func (n *node) name() string {
 }
 
 // clone copies a parse tree deeply, as JSON.parse(JSON.stringify(left)) does
-// for the ?: and ?? operators.
-func (n *node) clone() *node {
+// for the ?: and ?? operators. Each nested ?: doubles its left side, so
+// clone spends from budget, the nodes one parse may still copy, and fails
+// D1011 when it runs out.
+func (n *node) clone(budget *int) *node {
 	if n == nil {
 		return nil
 	}
+	*budget--
+	if *budget < 0 {
+		panic(syntaxError("D1011", n.position, nil))
+	}
 	c := *n
-	c.lhs = n.lhs.clone()
-	c.rhs = n.rhs.clone()
-	c.expression = n.expression.clone()
-	c.expressions = cloneNodes(n.expressions)
-	c.arguments = cloneNodes(n.arguments)
-	c.procedure = n.procedure.clone()
-	c.body = n.body.clone()
-	c.condition = n.condition.clone()
-	c.then = n.then.clone()
-	c.els = n.els.clone()
-	c.pattern = n.pattern.clone()
-	c.update = n.update.clone()
-	c.del = n.del.clone()
+	c.lhs = n.lhs.clone(budget)
+	c.rhs = n.rhs.clone(budget)
+	c.expression = n.expression.clone(budget)
+	c.expressions = cloneNodes(n.expressions, budget)
+	c.arguments = cloneNodes(n.arguments, budget)
+	c.procedure = n.procedure.clone(budget)
+	c.body = n.body.clone(budget)
+	c.condition = n.condition.clone(budget)
+	c.then = n.then.clone(budget)
+	c.els = n.els.clone(budget)
+	c.pattern = n.pattern.clone(budget)
+	c.update = n.update.clone(budget)
+	c.del = n.del.clone(budget)
 	if n.pairs != nil {
 		c.pairs = make([][2]*node, len(n.pairs))
 		for i, p := range n.pairs {
-			c.pairs[i] = [2]*node{p[0].clone(), p[1].clone()}
+			c.pairs[i] = [2]*node{p[0].clone(budget), p[1].clone(budget)}
 		}
 	}
 	if n.terms != nil {
 		c.terms = make([]sortTerm, len(n.terms))
 		for i, t := range n.terms {
-			c.terms[i] = sortTerm{descending: t.descending, expression: t.expression.clone()}
+			c.terms[i] = sortTerm{descending: t.descending, expression: t.expression.clone(budget)}
 		}
 	}
 	if n.parts != nil {
 		c.parts = make([]templatePart, len(n.parts))
 		for i, p := range n.parts {
-			c.parts[i] = templatePart{text: p.text, expr: p.expr.clone(), position: p.position}
+			c.parts[i] = templatePart{text: p.text, expr: p.expr.clone(budget), position: p.position}
 		}
 	}
 	c.id = ""
 	return &c
 }
 
-func cloneNodes(ns []*node) []*node {
+func cloneNodes(ns []*node, budget *int) []*node {
 	if ns == nil {
 		return nil
 	}
 	out := make([]*node, len(ns))
 	for i, n := range ns {
-		out[i] = n.clone()
+		out[i] = n.clone(budget)
 	}
 	return out
 }
@@ -168,6 +183,10 @@ type parser struct {
 	lex     *lexer
 	node    *node
 	nesting int
+	// treeDepth is processAST's own recursion depth.
+	treeDepth int
+	// cloneBudget is how many more nodes ?: and ?? may copy.
+	cloneBudget int
 
 	ancestorLabel int
 	ancestorIndex int
@@ -186,7 +205,7 @@ func parse(source string) (ast *node, err error) {
 			ast, err = nil, e
 		}
 	}()
-	p := &parser{src: source, lex: newLexer(source)}
+	p := &parser{src: source, lex: newLexer(source), cloneBudget: maxClonedNodes}
 	p.length = len(p.lex.src)
 	p.advance("", false)
 	expr := p.expression(0)
@@ -468,7 +487,7 @@ func (p *parser) led(t, left *node) *node {
 		return t
 	case "?:":
 		t.typ = "condition"
-		t.condition = left.clone()
+		t.condition = left.clone(&p.cloneBudget)
 		t.then = left
 		t.els = p.expression(0)
 		return t
@@ -479,7 +498,7 @@ func (p *parser) led(t, left *node) *node {
 			typ:       "function",
 			value:     "(",
 			procedure: &node{noPos: true, typ: tokVariable, value: "exists"},
-			arguments: []*node{left.clone()},
+			arguments: []*node{left.clone(&p.cloneBudget)},
 		}
 		t.then = left
 		t.els = p.expression(0)

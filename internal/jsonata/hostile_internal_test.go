@@ -1,0 +1,176 @@
+package jsonata
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"runtime/metrics"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+// hostileEnv names the case a child process of Test_hostileExpressions
+// runs. Each expression that once hung, panicked, overflowed the stack or
+// allocated without bound runs in its own child, so that a regression
+// fails one case instead of taking the test binary down with it.
+const hostileEnv = "JSONATA_HOSTILE_CASE"
+
+// hostileHeapLimit is the live heap past which a child gives up: well
+// above what any bounded case needs, well below what the machine has.
+const hostileHeapLimit = 1 << 30
+
+type hostileCase struct {
+	name string
+	expr string
+	// want is the error code the case must fail with, or "=" and the JSON
+	// of the result it must return.
+	want string
+	// timeout is Options.Timeout; zero is 2s. Cases that must finish with a
+	// result get longer, since the race detector slows them several times.
+	timeout   time.Duration
+	maxLength int
+	// compile marks a case whose error comes from Compile.
+	compile bool
+}
+
+// dag nests 48 objects that each hold the one before twice, so the value
+// takes 48 allocations and 2^48 values written out.
+const dag = `$reduce([1..48], function($acc, $v){ {"a": $acc, "b": $acc} }, 1)`
+
+// slow is a case that must finish with a result, given 30s since the race
+// detector slows it several times.
+func slow(name, expr, want string) hostileCase {
+	return hostileCase{name: name, expr: expr, want: want, timeout: 30 * time.Second}
+}
+
+func hostileCases() []hostileCase {
+	elvis := "x"
+	for range 40 {
+		elvis = "(" + elvis + " ?: y)"
+	}
+	return []hostileCase{
+		{name: "transform cycle", expr: `{} ~> |$|{"self": $}|`, want: "D1015"},
+		{name: "transform cycle through array", expr: `{"a": {}} ~> |a|{"l": [$]}|`, want: "D1015"},
+		{name: "formatInteger infinite words", expr: `$formatInteger(1/0, 'w')`, want: "D1001"},
+		{name: "formatInteger infinite letters", expr: `$formatInteger(1/0, 'a')`, want: "D1001"},
+		{name: "formatInteger infinite decimal", expr: `$formatInteger(-1/0, '0')`, want: `="-Infinity"`},
+		{name: "nested eval error", expr: `($e := '$eval($e)'; $eval($e))`, want: "D3121"},
+		{name: "range at 2^53", expr: `[$power(2, 53)..$power(2, 53)]`, want: "=[9007199254740992]"},
+		slow("distinct of many numbers", `$count($distinct([1..2000000]))`, "=2000000"),
+		{name: "distinct of many objects", expr: `$count($distinct([1..200000].{"a": $}))`, want: "D1012"},
+		{name: "formatBase NaN", expr: `$formatBase(0/0)`, want: `="NaN"`},
+		{name: "formatBase NaN radix", expr: `$formatBase(5, 0/0)`, want: "D3100"},
+		{name: "fromMillis negative name width", expr: `$fromMillis(0, '[MNn,1--3]')`, want: `=""`},
+		{name: "pad NaN width", expr: `$pad("a", 0/0)`, want: `="a"`},
+		slow("pad with a long pad string", `$length($pad("a", 10000000, $pad("", 1000, "x")))`, "=10000000"),
+		{
+			name: "reduce doubling a string",
+			expr: `$reduce([1..64], function($acc, $v){ $acc & $acc }, "x")`, want: "D2017",
+		},
+		{
+			name: "reduce doubling with join",
+			expr: `$reduce([1..64], function($acc, $v){ $join([$acc, $acc]) }, "x")`, want: "D2017",
+		},
+		{
+			name: "reduce doubling with append",
+			expr: `$count($reduce([1..64], function($acc, $v){ $append($acc, $acc) }, [1]))`, want: "D2015",
+		},
+		{name: "string of a shared value", expr: "$string(" + dag + ")", want: "D2017"},
+		{name: "result of a shared value", expr: dag, want: "D2015"},
+		{name: "equality of shared values", expr: "(" + dag + " = " + dag + ")", want: "D1012"},
+		{name: "distinct of shared values", expr: "$count($distinct([" + dag + ", " + dag + "]))", want: "D1012"},
+		slow("deep result", `$reduce([1..200000], function($acc, $v){ {"a": $acc} }, 1)`, "D1011"),
+		slow("string of a deep value", `$string($reduce([1..200000], function($acc, $v){ {"a": $acc} }, 1))`, "D1011"),
+		slow("contextual regex walked to the end", `$count($match($pad("", 400000, "a "), /\ba/))`, "=200000"),
+		slow("regex over non-ASCII walked to the end", `$count($match($pad("", 400000, "é "), /é/))`, "=200000"),
+		slow("replace over non-ASCII to the end", `$length($replace($pad("", 400000, "é "), /é/, "e"))`, "=400000"),
+		slow("many comments", strings.Repeat("/**/", 2000000)+"1", "=1"),
+		{name: "nested elvis", expr: elvis, want: "D1011", compile: true},
+	}
+}
+
+func Test_hostileExpressions(t *testing.T) {
+	if os.Getenv(hostileEnv) != "" {
+		t.Skip("the child of this test runs Test_hostileChild only")
+	}
+	for i, tc := range hostileCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^Test_hostileChild$", "-test.count=1", "-test.v")
+			cmd.Env = append(os.Environ(), hostileEnv+"="+strconv.Itoa(i))
+			out, err := cmd.CombinedOutput()
+			text := string(out)
+			if len(text) > 4000 {
+				text = text[:4000] + "..."
+			}
+			require.NoError(t, err, "child failed:\n%s", text)
+			_, got, ok := strings.Cut(text, "HOSTILE-RESULT ")
+			require.True(t, ok, "child printed no result:\n%s", text)
+			got, _, _ = strings.Cut(got, "\n")
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// Test_hostileChild runs one hostile case under a 128 MiB stack and a
+// 1 GiB heap watchdog, and logs what it returned.
+func Test_hostileChild(t *testing.T) {
+	v := os.Getenv(hostileEnv)
+	if v == "" {
+		t.Skip("runs only as a child of Test_hostileExpressions")
+	}
+	i, err := strconv.Atoi(v)
+	require.NoError(t, err)
+	tc := hostileCases()[i]
+	debug.SetMaxStack(128 << 20)
+	go watchHeap()
+
+	timeout := tc.timeout
+	if timeout == 0 {
+		timeout = 2 * time.Second
+	}
+	e, err := Compile(tc.expr, Options{Timeout: timeout, MaxLength: tc.maxLength})
+	if tc.compile {
+		t.Log("HOSTILE-RESULT " + errorCode(t, err))
+		return
+	}
+	require.NoError(t, err)
+	result, err := e.Evaluate(context.Background(), nil, nil)
+	if err != nil {
+		var je *Error
+		require.ErrorAs(t, err, &je, "not a JSONata error: %v", err)
+		require.LessOrEqual(t, len(je.Message), 3*maxMessageValue, "message is not bounded")
+		t.Log("HOSTILE-RESULT " + je.Code)
+		return
+	}
+	b, err := json.Marshal(ToGo(result))
+	require.NoError(t, err)
+	t.Log("HOSTILE-RESULT =" + string(b))
+}
+
+func errorCode(t *testing.T, err error) string {
+	t.Helper()
+	var je *Error
+	require.ErrorAs(t, err, &je, "not a JSONata error: %v", err)
+	return je.Code
+}
+
+// watchHeap crashes the process once the live heap passes
+// hostileHeapLimit, which the parent reports as the case failing.
+func watchHeap() {
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	for {
+		metrics.Read(sample)
+		if sample[0].Value.Uint64() > hostileHeapLimit {
+			panic("live heap over 1 GiB")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

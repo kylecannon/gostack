@@ -128,7 +128,7 @@ func Test_loneSurrogate(t *testing.T) {
 	require.InDelta(t, 3.0, got, 0)
 
 	v := mustDecode(t, `"\ud800x"`)
-	s, err := stringify(v, false)
+	s, err := stringify(v, false, DefaultMaxLength)
 	require.NoError(t, err)
 	require.Equal(t, `"\ud800x"`, s)
 }

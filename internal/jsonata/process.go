@@ -6,11 +6,11 @@ import "strconv"
 // of steps, attaches predicates and stages, and resolves the parent
 // operator's slots.
 func (p *parser) processAST(expr *node) *node {
-	p.nesting++
-	if p.nesting > maxNesting {
+	p.treeDepth++
+	if p.treeDepth > maxTreeDepth {
 		panic(syntaxError("D1011", expr.position, nil))
 	}
-	defer func() { p.nesting-- }()
+	defer func() { p.treeDepth-- }()
 
 	var result *node
 	switch expr.typ {

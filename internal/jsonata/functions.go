@@ -2,6 +2,7 @@ package jsonata
 
 import (
 	"encoding/base64"
+	"errors"
 	"math"
 	"math/rand/v2"
 	"regexp"
@@ -191,8 +192,9 @@ func fnAverage(_ *callCtx, args []any) (any, error) {
 	return total / float64(len(a.Items)), nil
 }
 
-// stringValue is $string without the undefined case.
-func stringValue(v any, pretty bool) (string, error) {
+// stringValue is $string without the undefined case. The JSON it writes is
+// held to the evaluation's MaxLength.
+func stringValue(st *evalState, v any, pretty bool) (string, error) {
 	switch t := v.(type) {
 	case string:
 		return t, nil
@@ -208,16 +210,16 @@ func stringValue(v any, pretty bool) (string, error) {
 		}
 	default:
 	}
-	return stringify(v, pretty)
+	return stringify(v, pretty, st.stringLimit())
 }
 
-func fnString(_ *callCtx, args []any) (any, error) {
+func fnString(c *callCtx, args []any) (any, error) {
 	v := arg(args, 0)
 	if v == nil {
 		return nil, nil
 	}
 	pretty, _ := arg(args, 1).(bool)
-	return stringValue(v, pretty)
+	return stringValue(c.env.state, v, pretty)
 }
 
 // jsSliceIndex is the index String.prototype.slice and Array.prototype.slice
@@ -365,15 +367,20 @@ func fnPad(_ *callCtx, args []any) (any, error) {
 	}
 	width = math.Trunc(width)
 	padLength := math.Abs(width) - float64(codePointCount(s))
-	if padLength <= 0 {
+	// A NaN width pads nothing, as padLength > 0 is false for it in
+	// functions.js.
+	if !(padLength > 0) {
 		return s, nil
 	}
 	if padLength > 1e7 {
 		return nil, &Error{Code: "D2016", Value: padLength}
 	}
 	n := int(padLength)
-	padding := strings.Repeat(char, n)
-	if utf16Len(char) > 1 {
+	// Repeat the pad characters only until they cover n code points; a
+	// long pad string repeated n times would be n times its length.
+	charLen := codePointCount(char)
+	padding := strings.Repeat(char, (n+charLen-1)/charLen)
+	if charLen > 1 {
 		padding = substringRunes(padding, 0, padLength)
 	}
 	if width > 0 {
@@ -433,6 +440,10 @@ func fnMatch(c *callCtx, args []any) (any, error) {
 		return nil, err
 	}
 	for count := 0.0; matches != nil && (!hasLimit || count < limit); count++ {
+		err = c.env.state.tick()
+		if err != nil {
+			return nil, err
+		}
 		item := newObjectCap(3)
 		item.Set("match", propertyOf(matches, "match"))
 		item.Set("index", propertyOf(matches, "start"))
@@ -549,6 +560,13 @@ func fnReplace(c *callCtx, args []any) (any, error) {
 			repl = ""
 		}
 		for index := strings.Index(s, p); index != -1 && (!hasLimit || count < limit); {
+			err := c.env.state.checkString(b.Len() + index - position + len(repl))
+			if err == nil {
+				err = c.env.state.tick()
+			}
+			if err != nil {
+				return nil, err
+			}
 			b.WriteString(s[position:index])
 			b.WriteString(repl)
 			position = index + len(p)
@@ -575,7 +593,11 @@ func fnReplace(c *callCtx, args []any) (any, error) {
 	var b strings.Builder
 	position := 0
 	for count := 0.0; matches != nil && (!hasLimit || count < limit); count++ {
-		start := int(numberOr(propertyOf(matches, "start"), 0))
+		err = c.env.state.tick()
+		if err != nil {
+			return nil, err
+		}
+		start := unitIndex(propertyOf(matches, "start"))
 		b.WriteString(u.substring(position, start))
 		var replaced any
 		if r, ok := replacement.(string); ok {
@@ -589,6 +611,10 @@ func fnReplace(c *callCtx, args []any) (any, error) {
 		rs, ok := replaced.(string)
 		if !ok {
 			return nil, &Error{Code: "D3012", Value: replaced}
+		}
+		err = c.env.state.checkString(b.Len() + len(rs))
+		if err != nil {
+			return nil, err
 		}
 		b.WriteString(rs)
 		position = start + utf16Len(rawString(propertyOf(matches, "match")))
@@ -608,6 +634,26 @@ func numberOr(v any, def float64) float64 {
 	return def
 }
 
+// toUint32 is JavaScript's ToUint32 for a non-negative number: NaN and
+// Infinity are 0, and the rest is truncated modulo 2^32.
+func toUint32(f float64) int {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
+	return int(math.Mod(math.Trunc(f), 1<<32))
+}
+
+// unitIndex is a match's start or end as a UTF-16 index. A matcher written
+// in JSONata can return any number there; one that is not a finite index
+// becomes 0, which u16.substring then clamps like any other.
+func unitIndex(v any) int {
+	f := numberOr(v, 0)
+	if !(f >= 0 && f <= math.MaxInt32) {
+		return 0
+	}
+	return int(f)
+}
+
 func fnSplit(c *callCtx, args []any) (any, error) {
 	s, ok := strArg(args, 0)
 	sep := arg(args, 1)
@@ -625,7 +671,7 @@ func fnSplit(c *callCtx, args []any) (any, error) {
 	if sp, ok := sep.(string); ok {
 		lim := math.MaxInt
 		if hasLimit {
-			lim = int(int64(limit) & math.MaxUint32) // ToUint32, as String.prototype.split takes it
+			lim = toUint32(limit) // as String.prototype.split takes it
 		}
 		var parts []string
 		switch {
@@ -657,9 +703,13 @@ func fnSplit(c *callCtx, args []any) (any, error) {
 	start := 0
 	count := 0.0
 	for matches != nil && (!hasLimit || count < limit) {
-		mstart := int(numberOr(propertyOf(matches, "start"), 0))
+		err = c.env.state.tick()
+		if err != nil {
+			return nil, err
+		}
+		mstart := unitIndex(propertyOf(matches, "start"))
 		result.push(u.substring(start, mstart))
-		start = int(numberOr(propertyOf(matches, "end"), 0))
+		start = unitIndex(propertyOf(matches, "end"))
 		matches, err = evaluateMatcher(c, propertyOf(matches, "next"), nil)
 		if err != nil {
 			return nil, err
@@ -672,15 +722,22 @@ func fnSplit(c *callCtx, args []any) (any, error) {
 	return result, nil
 }
 
-func fnJoin(_ *callCtx, args []any) (any, error) {
+func fnJoin(c *callCtx, args []any) (any, error) {
 	a := arrayArg(args)
 	if a == nil {
 		return nil, nil
 	}
 	sep, _ := strArg(args, 1)
 	parts := make([]string, len(a.Items))
+	total := 0
 	for i, v := range a.Items {
 		parts[i] = rawString(v)
+		total += len(parts[i]) + len(sep)
+		// Checked before joining: the members can share one long string.
+		err := c.env.state.checkString(total - len(sep))
+		if err != nil {
+			return nil, err
+		}
 	}
 	return strings.Join(parts, sep), nil
 }
@@ -695,7 +752,8 @@ func fnFormatBase(_ *callCtx, args []any) (any, error) {
 	if r, ok := numArg(args, 1); ok {
 		radix = roundHalfEven(r, 0)
 	}
-	if radix < 2 || radix > 36 {
+	// !(in range) rather than out of range, so that a NaN radix fails too.
+	if !(radix >= 2 && radix <= 36) {
 		return nil, &Error{Code: "D3100", Value: radix}
 	}
 	return formatRadix(v, int(radix)), nil
@@ -794,7 +852,7 @@ func shiftExponent(v, by float64) float64 {
 		e = x + by
 	}
 	f, err := strconv.ParseFloat(mant+"e"+formatJSNumber(e), 64)
-	if err != nil && !strings.Contains(err.Error(), "range") {
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
 		return math.NaN()
 	}
 	return f
@@ -1104,12 +1162,17 @@ func keysOf(v any) *Array {
 func fnKeys(_ *callCtx, args []any) (any, error) { return keysOf(arg(args, 0)), nil }
 
 // lookup is $lookup, which the evaluator also uses for every name step.
-func lookup(input any, key string) any {
+func lookup(st *evalState, input any, key string) any {
+	return lookupAt(st, input, key, 0)
+}
+
+func lookupAt(st *evalState, input any, key string, depth int) any {
 	switch t := input.(type) {
 	case *Array:
+		enterValue(st, depth)
 		result := newSequence()
 		for _, it := range t.Items {
-			res := lookup(it, key)
+			res := lookupAt(st, it, key, depth+1)
 			if res == nil {
 				continue
 			}
@@ -1126,20 +1189,26 @@ func lookup(input any, key string) any {
 	return nil
 }
 
-func fnLookup(_ *callCtx, args []any) (any, error) {
-	return lookup(arg(args, 0), rawString(arg(args, 1))), nil
+func fnLookup(c *callCtx, args []any) (any, error) {
+	return lookup(c.env.state, arg(args, 0), rawString(arg(args, 1))), nil
+}
+
+// appendInto is appendValues onto an array the caller built and owns: it
+// adds v, or v's items when v is an array, in place, instead of copying a
+// for every value appended. a must not be shared with anything else.
+func appendInto(a *Array, v any) {
+	if v == nil {
+		return
+	}
+	if va, ok := v.(*Array); ok {
+		a.Items = append(a.Items, va.Items...)
+		return
+	}
+	a.Items = append(a.Items, v)
 }
 
 // appendValues is $append: undefined gives the other value, and the result
 // is a new plain array.
-// appendArray is appendValues onto an array, which always gives an array.
-func appendArray(a *Array, v any) *Array {
-	if r, ok := appendValues(a, v).(*Array); ok {
-		return r
-	}
-	return a
-}
-
 func appendValues(a1, a2 any) any {
 	if a1 == nil {
 		return a2
@@ -1164,18 +1233,46 @@ func appendValues(a1, a2 any) any {
 	return &Array{Items: out}
 }
 
-func fnAppend(_ *callCtx, args []any) (any, error) {
+func fnAppend(c *callCtx, args []any) (any, error) {
+	// Checked before appending, so a $append that doubles its input stops
+	// before it allocates the array that would pass MaxLength.
+	err := c.env.state.checkArray(valueCount(arg(args, 0)) + valueCount(arg(args, 1)))
+	if err != nil {
+		return nil, err
+	}
 	return appendValues(arg(args, 0), arg(args, 1)), nil
+}
+
+// valueCount is how many items appending v adds: an array's length, or one.
+func valueCount(v any) int {
+	if a, ok := v.(*Array); ok {
+		return len(a.Items)
+	}
+	return 1
 }
 
 func fnExists(_ *callCtx, args []any) (any, error) { return arg(args, 0) != nil, nil }
 
-func spread(v any) any {
+// spread is $spread. For an array it appends each member's spread in turn;
+// as in functions.js, the first defined one makes the result a plain array,
+// and an array with none stays an empty sequence.
+func spread(st *evalState, v any, depth int) any {
 	switch t := v.(type) {
 	case *Array:
-		var result any = newSequence()
+		enterValue(st, depth)
+		var result *Array
 		for _, it := range t.Items {
-			result = appendValues(result, spread(it))
+			s := spread(st, it, depth+1)
+			if s == nil {
+				continue
+			}
+			if result == nil {
+				result = &Array{}
+			}
+			appendInto(result, s)
+		}
+		if result == nil {
+			return newSequence()
 		}
 		return result
 	case *Object:
@@ -1190,7 +1287,7 @@ func spread(v any) any {
 	return v
 }
 
-func fnSpread(_ *callCtx, args []any) (any, error) { return spread(arg(args, 0)), nil }
+func fnSpread(c *callCtx, args []any) (any, error) { return spread(c.env.state, arg(args, 0), 0), nil }
 
 func fnMerge(_ *callCtx, args []any) (any, error) {
 	a := arrayArg(args)
@@ -1312,10 +1409,15 @@ func fnSort(c *callCtx, args []any) (any, error) {
 		if !numbers && !isArrayOfStrings(a) {
 			return nil, &Error{Code: "D3070", Index: 1.0}
 		}
+		st := c.env.state
 		swap = func(x, y any) (bool, error) {
+			err := st.tick()
+			if err != nil {
+				return false, err
+			}
 			if xs, ok := x.(string); ok {
 				ys, _ := y.(string)
-				return xs > ys, nil
+				return compareUTF16(xs, ys) > 0, nil
 			}
 			xn, _ := x.(float64)
 			yn, _ := y.(float64)
@@ -1356,24 +1458,46 @@ func fnShuffle(_ *callCtx, args []any) (any, error) {
 	return &Array{Items: out}, nil
 }
 
-func fnDistinct(_ *callCtx, args []any) (any, error) {
+// fnDistinct keeps the first of each run of deep-equal members. Strings,
+// numbers, booleans and null are found in a set; only objects, arrays and
+// functions are compared with each other one by one, with a tick per
+// comparison so that many distinct objects still time out.
+func fnDistinct(c *callCtx, args []any) (any, error) {
 	v := arg(args, 0)
 	a, ok := v.(*Array)
 	if !ok || len(a.Items) <= 1 {
 		return v, nil
 	}
+	st := c.env.state
 	results := &Array{sequence: a.sequence}
+	scalars := map[any]struct{}{}
+	var others []any
 	for _, it := range a.Items {
-		dup := false
-		for _, r := range results.Items {
-			if isDeepEqual(it, r) {
-				dup = true
-				break
+		switch it.(type) {
+		case string, float64, bool, Null:
+			// NaN is never found again, as NaN === NaN is false.
+			if _, dup := scalars[it]; dup {
+				continue
 			}
+			scalars[it] = struct{}{}
+		default:
+			dup := false
+			for _, r := range others {
+				err := st.tick()
+				if err != nil {
+					return nil, err
+				}
+				if isDeepEqual(st, it, r) {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+			others = append(others, it)
 		}
-		if !dup {
-			results.push(it)
-		}
+		results.push(it)
 	}
 	return results, nil
 }
@@ -1542,7 +1666,7 @@ func fnEval(c *callCtx, args []any) (any, error) {
 	ast, err := parse(expr)
 	if err != nil {
 		inner := asError(err)
-		return nil, &Error{Code: "D3120", Value: inner.Message, Err: inner}
+		return nil, &Error{Code: "D3120", Value: inner.Message, Err: evalCause(inner)}
 	}
 	result, err := evaluate(ast, input, c.env)
 	if err != nil {
@@ -1551,17 +1675,27 @@ func fnEval(c *callCtx, args []any) (any, error) {
 			return nil, err
 		}
 		inner.populate()
-		return nil, &Error{Code: "D3121", Value: inner.Message, Err: inner}
+		return nil, &Error{Code: "D3121", Value: inner.Message, Err: evalCause(inner)}
 	}
 	return result, nil
 }
 
-func fnClone(_ *callCtx, args []any) (any, error) {
+// evalCause is the error to keep as Err of a $eval error: for an error that
+// is itself from a nested $eval, the one at the bottom, so that recursion
+// through $eval keeps two errors alive rather than one per level.
+func evalCause(inner *Error) *Error {
+	if (inner.Code == "D3120" || inner.Code == "D3121") && inner.Err != nil {
+		return inner.Err
+	}
+	return inner
+}
+
+func fnClone(c *callCtx, args []any) (any, error) {
 	v := arg(args, 0)
 	if v == nil {
 		return nil, nil
 	}
-	s, err := stringValue(v, false)
+	s, err := stringValue(c.env.state, v, false)
 	if err != nil {
 		return nil, err
 	}

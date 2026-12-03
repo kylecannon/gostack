@@ -8,6 +8,8 @@ package jsonata
 
 import (
 	"context"
+	"fmt"
+	"runtime/debug"
 	"time"
 )
 
@@ -23,7 +25,18 @@ type Options struct {
 	// MaxDepth fails the evaluation with D1011 once expressions nest this
 	// deep. Zero means DefaultMaxDepth.
 	MaxDepth int
+	// MaxLength bounds the size of what an evaluation builds: a string
+	// longer than four bytes per allowed character (4×MaxLength bytes, the
+	// most MaxLength characters can take in UTF-8) fails D2017, and an array
+	// with more items, or a result that would hold more values once written
+	// out, fails D2015. Zero means DefaultMaxLength.
+	MaxLength int
 }
+
+// DefaultMaxLength is MaxLength when Options leaves it unset: 16Mi
+// characters of string, or 16Mi array items. jsonata-js has no such bound below the
+// JavaScript engine's own string limit.
+const DefaultMaxLength = 1 << 24
 
 // Expression is a compiled JSONata expression. It is safe for concurrent
 // evaluation once Assign and RegisterFunction calls are done.
@@ -78,14 +91,59 @@ func (e *Expression) RegisterFunction(name, sig string, fn func(args []any) (any
 }
 
 // Evaluate runs the expression against input, with bindings as extra
-// variables. A JSONata error is an *Error with its message filled in.
+// variables. Input and bindings must already be in the package's value
+// model (DecodeJSON or FromGo); Evaluate never writes to them. A JSONata
+// error is an *Error with its message filled in. A Go panic inside the
+// evaluator, such as one from a registered function, comes back as an error
+// that is not an *Error.
 func (e *Expression) Evaluate(ctx context.Context, input any, bindings map[string]any) (any, error) {
+	result, err := e.run(ctx, input, bindings)
+	if err != nil {
+		je := asError(err)
+		if je != nil {
+			je.populate()
+		}
+		return nil, err
+	}
+	return result, nil
+}
+
+// internalError is a Go panic that Evaluate recovered. Stack is where it
+// happened, kept for a debugger rather than the message.
+type internalError struct {
+	value any
+	stack []byte
+}
+
+func (e *internalError) Error() string {
+	return fmt.Sprintf("jsonata: internal error: %v", e.value)
+}
+
+func (e *Expression) run(ctx context.Context, input any, bindings map[string]any) (result any, err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if a, ok := r.(abort); ok {
+			result, err = nil, a.err
+			return
+		}
+		result, err = nil, &internalError{value: r, stack: debug.Stack()}
+	}()
 	maxDepth := e.options.MaxDepth
 	if maxDepth <= 0 {
 		maxDepth = DefaultMaxDepth
 	}
+	maxLength := e.options.MaxLength
+	if maxLength <= 0 {
+		maxLength = DefaultMaxLength
+	}
 	now := time.Now()
-	state := &evalState{ctx: ctx, maxDepth: maxDepth, start: now, timeout: e.options.Timeout, timestamp: now}
+	state := &evalState{
+		ctx: ctx, maxDepth: maxDepth, maxLength: maxLength,
+		start: now, timeout: e.options.Timeout, timestamp: now,
+	}
 	root := &frame{state: state, global: builtins}
 	env := newFrame(root)
 	for k, v := range e.bindings {
@@ -99,12 +157,12 @@ func (e *Expression) Evaluate(ctx context.Context, input any, bindings map[strin
 	if a, ok := input.(*Array); ok && !a.sequence {
 		input = &Array{Items: []any{a}, sequence: true, outerWrapper: true}
 	}
-	result, err := evaluate(e.ast, input, exec)
+	result, err = evaluate(e.ast, input, exec)
 	if err != nil {
-		je := asError(err)
-		if je != nil {
-			je.populate()
-		}
+		return nil, err
+	}
+	err = settle(result, state)
+	if err != nil {
 		return nil, err
 	}
 	return result, nil

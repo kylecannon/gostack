@@ -4,6 +4,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // Error is a JSONata error: a code from the JSONata error catalogue, the
@@ -19,7 +20,7 @@ type Error struct {
 	Type     string // T0412: the type the array must hold
 	Exp      any    // D3061: the exponent
 	Function string // D3140: the function name
-	Err      *Error // D3120, D3121: the error raised inside $eval
+	Err      *Error // D3120, D3121: the error raised inside $eval, the innermost one when $eval nests
 
 	hasPosition bool
 	text        string // D3137, D3141: the message argument
@@ -105,11 +106,17 @@ func rawString(v any) string {
 	case Null:
 		return "null"
 	}
-	s, _ := stringify(v, false)
+	s, _ := stringify(v, false, bytesFor(DefaultMaxLength))
 	return s
 }
 
-// quotedString is JSON.stringify(x), with "undefined" for undefined.
+// maxMessageValue bounds the text an error message quotes from a value.
+// Past it the text is cut and ends in "...", so that an error about a huge
+// value, or a $eval error quoting the error inside it, stays small.
+const maxMessageValue = 4096
+
+// quotedString is JSON.stringify(x), with "undefined" for undefined, cut
+// to maxMessageValue bytes.
 func quotedString(v any) string {
 	switch t := v.(type) {
 	case nil:
@@ -121,13 +128,35 @@ func quotedString(v any) string {
 		return formatJSNumber(t)
 	case *lambda, *native, *goFunc:
 		return "{}"
+	case string:
+		if len(t) > maxMessageValue {
+			var b strings.Builder
+			writeJSONString(&b, truncateUTF8(t, maxMessageValue))
+			return b.String() + "..."
+		}
+	default:
 	}
 	var b strings.Builder
-	err := writeJSON(&b, v, false, 0)
-	if err != nil {
+	err := writeJSON(&b, v, false, 0, maxMessageValue)
+	if err == nil && b.Len() <= maxMessageValue {
+		return b.String()
+	}
+	e := asError(err)
+	if e != nil && e.Code == "D1001" {
 		return "null"
 	}
-	return b.String()
+	return truncateUTF8(b.String(), maxMessageValue) + "..."
+}
+
+// truncateUTF8 cuts s to at most n bytes without splitting a character.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // errorCodes is jsonata-js's error catalogue.
@@ -184,6 +213,9 @@ var errorCodes = map[string]string{
 	"D1012": "Evaluation timeout after {{value}} milliseconds. Check for infinite loop",
 	"D1013": "Object property names starting with _jsonata_ are reserved for internal use: {{value}}",
 	"D1014": "The location in a transform expression can only match objects in the copy that is being transformed",
+	// D1015 is not in jsonata-js, which builds the cyclic object and fails
+	// later with a JavaScript TypeError when anything serializes it.
+	"D1015": "The update clause of the transform expression would make an object contain itself",
 	"T2001": "The left side of the {{token}} operator must evaluate to a number",
 	"T2002": "The right side of the {{token}} operator must evaluate to a number",
 	"T2003": "The left side of the range operator (..) must evaluate to an integer",
@@ -203,6 +235,9 @@ var errorCodes = map[string]string{
 	"D2015": "The maximum sequence length of {{value}} was exceeded.",
 	"D2016": "The size of the string requested by the $pad function must not exceed 1e7.  Attempted to " +
 		"allocate {{value}}.",
+	// D2017 is not in jsonata-js, where a string past the engine's limit
+	// raises a JavaScript RangeError.
+	"D2017": "The maximum string length of {{value}} bytes was exceeded.",
 	"D3001": "Attempting to invoke string function on Infinity or NaN",
 	"D3010": "Second argument of replace function cannot be an empty string",
 	"D3011": "Fourth argument of replace function must evaluate to a positive number",

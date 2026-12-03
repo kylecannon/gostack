@@ -9,7 +9,9 @@ import (
 
 // benchExprs are the expression shapes a Step Functions state applies: a
 // field path, a predicate filter, a mapping with a lambda and a string
-// function, and an aggregation into a constructed object.
+// function, an aggregation into a constructed object, then a regex walked
+// match by match, a regex replace, $eval, date formatting and number
+// formatting over every item.
 var benchExprs = []struct {
 	name string
 	expr string
@@ -19,11 +21,17 @@ var benchExprs = []struct {
 	{"map", "$map(order.items, function($i){ $uppercase($i.sku) & '-' & $string($i.qty) })"},
 	{"aggregate", "{'total': $sum(order.items.(price * qty)), 'skus': $join(order.items.sku, ','), " +
 		"'count': $count(order.items)}"},
+	{"regex", "$count($match($join(order.items.sku, ' '), /sku-[0-9]+/))"},
+	{"replace", "$replace($join(order.items.sku, ','), /-([0-9])/, '_$1')"},
+	{"eval", "$eval('$sum(items.price)', order)"},
+	{"datetime", "order.items.$fromMillis(qty * 86400000, '[Y0001]-[M01]-[D01] [H01]:[m01]')"},
+	{"formatNumber", "order.items.$formatNumber(price, '#,##0.00')"},
 }
 
 // benchItems is the number of line items in the evaluated document: 10 is a
-// small state input (under 1 KiB), 1000 is about 64 KiB.
-var benchItems = []int{10, 1000}
+// small state input (under 1 KiB), 1000 is about 64 KiB and 4000 about
+// 256 KiB, the largest payload Step Functions passes between states.
+var benchItems = []int{10, 1000, 4000}
 
 func benchDocument(items int) []byte {
 	var b strings.Builder

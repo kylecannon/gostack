@@ -233,16 +233,28 @@ func (l *lexer) isTemplateClose(t *templateState) bool {
 
 // next returns the next token, or nil at the end. infix is the lexer's
 // prefix argument: true where an operand cannot start, which turns off
-// regex literals and the << template opener.
+// regex literals and the << template opener. A comment is skipped in a loop,
+// not by recursion, so a run of comments cannot exhaust the stack.
 func (l *lexer) next(infix bool) *token {
+	for {
+		tok, comment := l.nextOrComment(infix)
+		if !comment {
+			return tok
+		}
+	}
+}
+
+// nextOrComment is one step of next: a token, or true when it skipped a
+// comment and next has to look again.
+func (l *lexer) nextOrComment(infix bool) (*token, bool) {
 	if len(l.templates) > 0 {
 		t := l.templates[len(l.templates)-1]
 		if t.depth == 0 && l.at(l.pos) != '{' {
-			return l.nextTemplateToken(t)
+			return l.nextTemplateToken(t), false
 		}
 	}
 	if l.pos >= len(l.src) {
-		return nil
+		return nil, false
 	}
 	for l.pos < len(l.src) && isSpace(l.src[l.pos]) {
 		l.pos++
@@ -260,24 +272,24 @@ func (l *lexer) next(infix bool) *token {
 			}
 		}
 		l.pos += 2
-		return l.next(infix)
+		return nil, true
 	}
 	if !l.has(l.pos) {
-		return l.nameToken()
+		return l.nameToken(), false
 	}
 	if !infix && c == '/' {
 		l.pos++
-		return l.create(tokRegex, l.scanRegex())
+		return l.create(tokRegex, l.scanRegex()), false
 	}
 	if c == 0xAB {
 		l.pos++
 		l.templates = append(l.templates, &templateState{close: "»"})
-		return l.create(tokTemplate, "«")
+		return l.create(tokTemplate, "«"), false
 	}
 	if c == '<' && !infix && l.at(l.pos+1) == '<' {
 		l.pos += 2
 		l.templates = append(l.templates, &templateState{close: ">>"})
-		return l.create(tokTemplate, "<<")
+		return l.create(tokTemplate, "<<"), false
 	}
 	two := ""
 	if l.has(l.pos + 1) {
@@ -286,7 +298,7 @@ func (l *lexer) next(infix bool) *token {
 	switch two {
 	case "..", ":=", "!=", ">=", "<=", "**", "~>", "?:", "??":
 		l.pos += 2
-		return l.create(tokOperator, two)
+		return l.create(tokOperator, two), false
 	}
 	if isOperatorChar(c) {
 		l.pos++
@@ -300,7 +312,7 @@ func (l *lexer) next(infix bool) *token {
 			default:
 			}
 		}
-		return l.create(tokOperator, string(rune(c)))
+		return l.create(tokOperator, string(rune(c))), false
 	}
 	if c == '"' || c == '\'' {
 		quote := c
@@ -314,7 +326,7 @@ func (l *lexer) next(infix bool) *token {
 				s = l.scanEscape(s)
 			case quote:
 				l.pos++
-				return l.create(tokString, decodeUTF16(s))
+				return l.create(tokString, decodeUTF16(s)), false
 			default:
 				s = append(s, c)
 			}
@@ -329,7 +341,7 @@ func (l *lexer) next(infix bool) *token {
 			panic(syntaxError("S0102", l.pos, lit))
 		}
 		l.pos += n
-		return l.create(tokNumber, f)
+		return l.create(tokNumber, f), false
 	}
 	if c == '`' {
 		l.pos++
@@ -337,13 +349,13 @@ func (l *lexer) next(infix bool) *token {
 			if l.src[end] == '`' {
 				name := l.str(l.pos, end)
 				l.pos = end + 1
-				return l.create(tokName, name)
+				return l.create(tokName, name), false
 			}
 		}
 		l.pos = len(l.src)
 		panic(syntaxError("S0105", l.pos, nil))
 	}
-	return l.nameToken()
+	return l.nameToken(), false
 }
 
 // numberLength matches -?(0|[1-9][0-9]*)(\.[0-9]+)?([Ee][-+]?[0-9]+)? at l.pos.

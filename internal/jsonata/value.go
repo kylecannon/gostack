@@ -15,8 +15,8 @@ import (
 //   - *Object is a JSON object, *Array a JSON array;
 //   - anything else is a function value.
 //
-// Go integers handed in as input or bindings are converted to float64 by
-// FromGo.
+// Evaluate converts nothing: a Go integer has to go through FromGo, which
+// makes it a float64, before it is passed as input or a binding.
 
 // Null is JSON null. Undefined is Go nil.
 type Null struct{}
@@ -190,8 +190,14 @@ func isArrayOfNumbers(v any) (bool, error) {
 }
 
 // isDeepEqual is utils.isDeepEqual: values by value, objects and arrays by
-// structure with keys in any order, functions by identity.
-func isDeepEqual(lhs, rhs any) bool {
+// structure with keys in any order, functions by identity. Each object or
+// array it compares ticks st, so comparing two large values that share
+// structure can still time out; past maxValueDepth it aborts with D1011.
+func isDeepEqual(st *evalState, lhs, rhs any) bool {
+	return deepEqual(st, lhs, rhs, 0)
+}
+
+func deepEqual(st *evalState, lhs, rhs any, depth int) bool {
 	switch l := lhs.(type) {
 	case nil:
 		return rhs == nil
@@ -218,8 +224,9 @@ func isDeepEqual(lhs, rhs any) bool {
 		if len(l.Items) != len(r.Items) {
 			return false
 		}
+		enterValue(st, depth)
 		for i := range l.Items {
-			if !isDeepEqual(l.Items[i], r.Items[i]) {
+			if !deepEqual(st, l.Items[i], r.Items[i], depth+1) {
 				return false
 			}
 		}
@@ -235,15 +242,107 @@ func isDeepEqual(lhs, rhs any) bool {
 		if l.Len() != r.Len() {
 			return false
 		}
+		enterValue(st, depth)
 		for _, k := range l.keys {
 			rv, ok := r.vals[k]
-			if !ok || !isDeepEqual(l.vals[k], rv) {
+			if !ok || !deepEqual(st, l.vals[k], rv, depth+1) {
 				return false
 			}
 		}
 		return true
 	}
 	return lhs == rhs
+}
+
+// enterValue is the check a recursive value walker with no error result
+// makes on entering an object or array: it ticks st and aborts with D1011
+// past maxValueDepth.
+func enterValue(st *evalState, depth int) {
+	if depth > maxValueDepth {
+		panic(abort{depthError()})
+	}
+	st.mustTick()
+}
+
+// settle readies a result for the caller. It clears the evaluator's flags
+// on the arrays the evaluation built, so that a result reads the same as
+// the JSON it stands for when it is evaluated again, and it fails when the
+// result is nested deeper than maxValueDepth or would hold more than
+// MaxLength values once written out with its shared parts copied, which
+// ToGo and any JSON encoder do. Input arrays never carry a flag, so settle
+// writes only to arrays this evaluation made.
+func settle(v any, st *evalState) error {
+	switch v.(type) {
+	case *Array, *Object:
+	default:
+		return nil
+	}
+	type pending struct {
+		v    any
+		next int // the next child to visit
+		size int // the values in the children visited so far, plus this one
+	}
+	sizes := map[any]int{}
+	stack := []pending{{v: v, size: 1}}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		child, ok := childAt(top.v, top.next)
+		if ok {
+			top.next++
+			switch child.(type) {
+			case *Array, *Object:
+				n, seen := sizes[child]
+				if !seen {
+					if len(stack) >= maxValueDepth {
+						return depthError()
+					}
+					err := st.tick()
+					if err != nil {
+						return err
+					}
+					stack = append(stack, pending{v: child, size: 1})
+					continue
+				}
+				top.size += n
+			default:
+				top.size++
+			}
+			if top.size > st.maxLength {
+				return &Error{Code: "D2015", Value: float64(st.maxLength)}
+			}
+			continue
+		}
+		if a, ok := top.v.(*Array); ok && (a.sequence || a.keepSingleton || a.cons || a.tupleStream || a.outerWrapper) {
+			a.sequence, a.keepSingleton, a.cons, a.tupleStream, a.outerWrapper = false, false, false, false, false
+		}
+		n := top.size
+		sizes[top.v] = n
+		stack = stack[:len(stack)-1]
+		if len(stack) > 0 {
+			parent := &stack[len(stack)-1]
+			parent.size += n
+			if parent.size > st.maxLength {
+				return &Error{Code: "D2015", Value: float64(st.maxLength)}
+			}
+		}
+	}
+	return nil
+}
+
+// childAt is the i-th member of an array or value of an object, in order.
+func childAt(v any, i int) (any, bool) {
+	switch t := v.(type) {
+	case *Array:
+		if i < len(t.Items) {
+			return t.Items[i], true
+		}
+	case *Object:
+		if i < len(t.keys) {
+			return t.vals[t.keys[i]], true
+		}
+	default:
+	}
+	return nil, false
 }
 
 // strictEqual is JavaScript's ===: primitives by value, the rest by identity.
@@ -298,8 +397,6 @@ func typeSymbol(v any) byte {
 	}
 	return 'o'
 }
-
-// objectKeys is utils.keys: an object's keys, an array's indices, otherwise none.
 
 // propertyOf reads property key of v the way JavaScript would for the values
 // jsonata.js indexes: an object's own key, or an array's index.
