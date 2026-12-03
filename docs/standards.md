@@ -137,6 +137,11 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   `parity/localstack_operations.py` and runs `make features-localstack`, which
   needs the LocalStack checkout; `make features` refuses a registered service
   the JSON lacks.
+- **`make features-localstack-check`** (`parity.yml`, job
+  localstack-operations, on every pull request) re-derives
+  `parity/features-localstack.json` from LocalStack at the commit
+  `specs/SOURCES.lock` pins and moto's vendored coverage file, and fails when
+  the committed file differs.
 - **Parity ledger** (`parity.yml`, on every pull request, and by hand with a
   `services` input) builds an image from GitHub's merge ref, the pull request
   head merged into its base, and runs LocalStack's own tests for the services

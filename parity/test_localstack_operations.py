@@ -14,6 +14,7 @@ import ast
 import json
 import subprocess
 import unittest
+from unittest import mock
 
 import localstack_operations as lo
 
@@ -363,6 +364,26 @@ class DeriveFromTest(unittest.TestCase):
             lists = [set(entry[name]) for name in ("handled", "moto", "moto_lacks", "forwarded")]
             self.assertLessEqual(set().union(*lists), set(entry["operations"]), service)
             self.assertEqual(sum(map(len, lists)), len(set().union(*lists)), service)
+
+
+class DeriveTest(unittest.TestCase):
+    """derive()'s refusals, which come before any read of the checkout."""
+
+    def records(self, **change: str) -> dict[str, str]:
+        return {**lo.lock_records(), **change}
+
+    def derive_with(self, records: dict[str, str]) -> None:
+        with mock.patch.object(lo, "lock_records", return_value=records):
+            lo.derive(lo.ROOT / "no-such-checkout")
+
+    def test_a_lock_with_no_full_localstack_sha_is_refused(self) -> None:
+        for sha in ("", "8b9a79f", "g" * 40):
+            with self.assertRaisesRegex(lo.DeriveError, "no full localstack_sha"):
+                self.derive_with(self.records(localstack_sha=sha))
+
+    def test_a_moto_coverage_file_that_does_not_match_its_lock_hash_is_refused(self) -> None:
+        with self.assertRaisesRegex(lo.DeriveError, "does not match its SOURCES.lock hash"):
+            self.derive_with(self.records(moto_coverage_sha256="0" * 64))
 
 
 class CommittedFileTest(unittest.TestCase):
