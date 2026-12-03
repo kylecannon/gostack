@@ -15,6 +15,8 @@ The services are the 39 directories under `localstack-core/localstack/services` 
 
 Only tests LocalStack passes count toward Parity done and Complete. Excluded tests, and tests LocalStack does not pass, never make a service either. A service marked "engine deferred" has its control-plane API in scope and its engine not (`docs/architecture.md`, Scope); the mark stays once the service is built. An operation a service does not implement answers 501.
 
+The LocalStack columns, and the † after an operation in a service's lists, say which operations LocalStack Community implements at `8b9a79f`. `make features-localstack` reads them from its code into `parity/features-localstack.json`: an operation counts when the provider class of the service's default registration has a handler for it, or, where that registration falls back to moto (`MotoFallbackDispatcher`), when moto-ext 5.1.25's `IMPLEMENTATION_COVERAGE.md` (`specs/moto/`) ticks it. Two kinds of handler count as none: a stub, which past its docstring and any logging only raises `NotImplementedError` or `NotImplementedAvoidFallbackError`; and a pass to moto, which only returns `call_moto`'s answer after argument checks, when moto's coverage does not tick the operation, since LocalStack then answers 501. That is read from code, not from a run: a handler may still answer NotImplemented for some or all of its input, and a ticked moto row may cover part of the operation. Operations LocalStack forwards to another server (DynamoDB to DynamoDB Local) carry ‡ and are not counted, so a count marked ‡ is a floor.
+
 ## Contents
 
 - [Summary](#summary)
@@ -32,53 +34,69 @@ Only tests LocalStack passes count toward Parity done and Complete. Excluded tes
 
 ## Summary
 
-| Service | Status | Operations | Excluded tests | Parity | Note |
-|---|---|---:|---:|---|---|
-| [acm](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [apigateway](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [cdk](#services-with-no-code) | Not started | n/a | n/a | no ledger | CloudFormation resource providers only |
-| [certificatemanager](#services-with-no-code) | Not started | n/a | n/a | no ledger | CloudFormation resource providers only |
-| [cloudformation](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [cloudwatch](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [configservice](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [dynamodb](#dynamodb) | Parity done | 36 of 57 | [5](parity.md#dynamodb) | [row](parity.md#dynamodb) |  |
-| [dynamodbstreams](#dynamodbstreams) | Complete | 4 of 4 | [3](parity.md#dynamodbstreams) | [row](parity.md#dynamodbstreams) |  |
-| [ec2](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [ecr](#services-with-no-code) | Not started | n/a | n/a | no ledger | CloudFormation resource providers only |
-| [es](#services-with-no-code) | Not started | n/a | n/a | no ledger | engine deferred |
-| [events](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [firehose](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [iam](#iam) | In progress | 31 of 176 | [23](parity.md#iam) | [row](parity.md#iam) |  |
-| [kinesis](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | no ledger | CloudFormation resource providers only |
-| [kms](#kms) | Parity done | 45 of 53 | [0](parity.md#kms) | [row](parity.md#kms) |  |
-| [lambda_](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [logs](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [opensearch](#services-with-no-code) | Not started | n/a | n/a | no ledger | engine deferred |
-| [redshift](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [resource_groups](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [resourcegroupstaggingapi](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [route53](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [route53resolver](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [s3](#s3) | Parity done | 90 of 112 | [20](parity.md#s3) | [row](parity.md#s3) |  |
-| [s3control](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [scheduler](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
-| [ses](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [sns](#sns) | Parity done | 36 of 42 | [25](parity.md#sns) | [row](parity.md#sns) |  |
-| [sqs](#sqs) | Complete | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
-| [ssm](#ssm) | Parity done | 17 of 146 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
-| [stepfunctions](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [sts](#sts) | Parity done | 7 of 11 | [0](parity.md#sts) | [row](parity.md#sts) |  |
-| [support](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [swf](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [transcribe](#services-with-no-code) | Not started | n/a | n/a | no ledger | engine deferred |
+| Service | Status | Operations | LocalStack | Of LocalStack's | Excluded tests | Parity | Note |
+|---|---|---:|---:|---:|---:|---|---|
+| [acm](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [apigateway](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [cdk](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
+| [certificatemanager](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
+| [cloudformation](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [cloudwatch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [configservice](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [dynamodb](#dynamodb) | Parity done | 36 of 57 | 34‡ | 34 of 34‡ | [5](parity.md#dynamodb) | [row](parity.md#dynamodb) |  |
+| [dynamodbstreams](#dynamodbstreams) | Complete | 4 of 4 | 4 | 4 of 4 | [3](parity.md#dynamodbstreams) | [row](parity.md#dynamodbstreams) |  |
+| [ec2](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [ecr](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
+| [es](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
+| [events](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [firehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [iam](#iam) | In progress | 31 of 176 | 128 | 31 of 128 | [23](parity.md#iam) | [row](parity.md#iam) |  |
+| [kinesis](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
+| [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
+| [lambda_](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [logs](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [opensearch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
+| [redshift](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [resource_groups](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [resourcegroupstaggingapi](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [route53](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [route53resolver](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [s3](#s3) | Parity done | 90 of 112 | 90 | 90 of 90 | [20](parity.md#s3) | [row](parity.md#s3) |  |
+| [s3control](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [scheduler](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | 21 | 21 of 21 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
+| [ses](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [sns](#sns) | Parity done | 36 of 42 | 36 | 36 of 36 | [25](parity.md#sns) | [row](parity.md#sns) |  |
+| [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
+| [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
+| [stepfunctions](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [0](parity.md#sts) | [row](parity.md#sts) |  |
+| [support](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [swf](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [transcribe](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
+
+Operations LocalStack implements that gostack does not:
+
+- [dynamodb](#dynamodb) (0): none; the 23 LocalStack forwards to another server‡ are not counted.
+- [dynamodbstreams](#dynamodbstreams) (0): none.
+- [iam](#iam) (97): `AddRoleToInstanceProfile`, `AddUserToGroup`, `AttachGroupPolicy`, `AttachUserPolicy`, `CreateAccountAlias`, `CreateGroup`, `CreateInstanceProfile`, `CreateLoginProfile`, `CreateOpenIDConnectProvider`, `CreateSAMLProvider`, `CreateServiceLinkedRole`, `CreateServiceSpecificCredential`, `CreateVirtualMFADevice`, `DeactivateMFADevice`, `DeleteAccountAlias`, `DeleteAccountPasswordPolicy`, `DeleteGroup`, `DeleteGroupPolicy`, `DeleteInstanceProfile`, `DeleteLoginProfile`, `DeleteOpenIDConnectProvider`, `DeleteRolePermissionsBoundary`, `DeleteSAMLProvider`, `DeleteSSHPublicKey`, `DeleteServerCertificate`, `DeleteServiceLinkedRole`, `DeleteServiceSpecificCredential`, `DeleteSigningCertificate`, `DeleteUserPermissionsBoundary`, `DeleteUserPolicy`, `DeleteVirtualMFADevice`, `DetachGroupPolicy`, `DetachUserPolicy`, `EnableMFADevice`, `GetAccessKeyLastUsed`, `GetAccountAuthorizationDetails`, `GetAccountPasswordPolicy`, `GetAccountSummary`, `GetCredentialReport`, `GetGroup`, `GetGroupPolicy`, `GetInstanceProfile`, `GetLoginProfile`, `GetOpenIDConnectProvider`, `GetSAMLProvider`, `GetSSHPublicKey`, `GetServerCertificate`, `GetServiceLinkedRoleDeletionStatus`, `GetUser`, `GetUserPolicy`, `ListAccountAliases`, `ListAttachedGroupPolicies`, `ListAttachedUserPolicies`, `ListGroupPolicies`, `ListGroups`, `ListInstanceProfileTags`, `ListMFADevices`, `ListOpenIDConnectProviderTags`, `ListOpenIDConnectProviders`, `ListSAMLProviders`, `ListServerCertificates`, `ListServiceSpecificCredentials`, `ListSigningCertificates`, `ListUserPolicies`, `ListUserTags`, `ListUsers`, `ListVirtualMFADevices`, `PutGroupPolicy`, `PutRolePermissionsBoundary`, `PutUserPermissionsBoundary`, `PutUserPolicy`, `RemoveRoleFromInstanceProfile`, `RemoveUserFromGroup`, `ResetServiceSpecificCredential`, `SimulatePrincipalPolicy`, `TagInstanceProfile`, `TagOpenIDConnectProvider`, `TagUser`, `UntagInstanceProfile`, `UntagOpenIDConnectProvider`, `UntagUser`, `UpdateAccessKey`, `UpdateAccountPasswordPolicy`, `UpdateAssumeRolePolicy`, `UpdateGroup`, `UpdateLoginProfile`, `UpdateOpenIDConnectProviderThumbprint`, `UpdateRole`, `UpdateRoleDescription`, `UpdateSAMLProvider`, `UpdateSSHPublicKey`, `UpdateServiceSpecificCredential`, `UpdateSigningCertificate`, `UpdateUser`, `UploadSSHPublicKey`, `UploadServerCertificate`, `UploadSigningCertificate`.
+- [kms](#kms) (0): none.
+- [s3](#s3) (0): none.
+- [secretsmanager](#secretsmanager) (0): none.
+- [sns](#sns) (0): none.
+- [sqs](#sqs) (0): none.
+- [ssm](#ssm) (24): `CreateDocument`, `CreatePatchBaseline`, `DeleteDocument`, `DeletePatchBaseline`, `DeregisterPatchBaselineForPatchGroup`, `DeregisterTargetFromMaintenanceWindow`, `DeregisterTaskFromMaintenanceWindow`, `DescribeDocument`, `DescribeDocumentPermission`, `DescribeMaintenanceWindowTargets`, `DescribeMaintenanceWindowTasks`, `DescribePatchBaselines`, `GetCommandInvocation`, `GetDocument`, `GetPatchBaselineForPatchGroup`, `ListCommands`, `ListDocuments`, `ModifyDocumentPermission`, `RegisterPatchBaselineForPatchGroup`, `RegisterTargetWithMaintenanceWindow`, `RegisterTaskWithMaintenanceWindow`, `SendCommand`, `UpdateDocument`, `UpdateDocumentDefaultVersion`.
+- [sts](#sts) (0): none.
 
 ## Services with code
 
 ### dynamodb
 
 Status: Parity done. Operations implemented: 36 of 57.
+
+LocalStack's provider handles 34 of the 57 operations; gostack implements 34 of those.
+LocalStack forwards 23 more to a second server, which the count does not read; they carry ‡.
 
 Parity: [dynamodb in parity.md](parity.md#dynamodb), which counts its excluded tests.
 
@@ -90,39 +108,41 @@ Other headings of compat.md with a table row under them that names dynamodb: [Ga
 
 **Implemented (36)**
 
-- Batch (3): `BatchExecuteStatement`, `BatchGetItem`, `BatchWriteItem`
-- Create (2): `CreateGlobalTable`, `CreateTable`
-- Delete (2): `DeleteItem`, `DeleteTable`
-- Describe (8): `DescribeContinuousBackups`, `DescribeContributorInsights`, `DescribeEndpoints`, `DescribeGlobalTable`, `DescribeKinesisStreamingDestination`, `DescribeLimits`, `DescribeTable`, `DescribeTimeToLive`
-- Disable (1): `DisableKinesisStreamingDestination`
-- Enable (1): `EnableKinesisStreamingDestination`
-- Execute (2): `ExecuteStatement`, `ExecuteTransaction`
-- Get (1): `GetItem`
-- List (3): `ListGlobalTables`, `ListTables`, `ListTagsOfResource`
-- Put (1): `PutItem`
-- Query (1): `Query`
-- Scan (1): `Scan`
-- Tag (1): `TagResource`
-- Transact (2): `TransactGetItems`, `TransactWriteItems`
-- Untag (1): `UntagResource`
-- Update (6): `UpdateContinuousBackups`, `UpdateGlobalTable`, `UpdateItem`, `UpdateKinesisStreamingDestination`, `UpdateTable`, `UpdateTimeToLive`
+- Batch (3): `BatchExecuteStatement`†, `BatchGetItem`†, `BatchWriteItem`†
+- Create (2): `CreateGlobalTable`†, `CreateTable`†
+- Delete (2): `DeleteItem`†, `DeleteTable`†
+- Describe (8): `DescribeContinuousBackups`†, `DescribeContributorInsights`†, `DescribeEndpoints`‡, `DescribeGlobalTable`†, `DescribeKinesisStreamingDestination`†, `DescribeLimits`‡, `DescribeTable`†, `DescribeTimeToLive`†
+- Disable (1): `DisableKinesisStreamingDestination`†
+- Enable (1): `EnableKinesisStreamingDestination`†
+- Execute (2): `ExecuteStatement`†, `ExecuteTransaction`†
+- Get (1): `GetItem`†
+- List (3): `ListGlobalTables`†, `ListTables`†, `ListTagsOfResource`†
+- Put (1): `PutItem`†
+- Query (1): `Query`†
+- Scan (1): `Scan`†
+- Tag (1): `TagResource`†
+- Transact (2): `TransactGetItems`†, `TransactWriteItems`†
+- Untag (1): `UntagResource`†
+- Update (6): `UpdateContinuousBackups`†, `UpdateGlobalTable`†, `UpdateItem`†, `UpdateKinesisStreamingDestination`†, `UpdateTable`†, `UpdateTimeToLive`†
 
 **Not implemented, answered 501 (21)**
 
-- Create (1): `CreateBackup`
-- Delete (2): `DeleteBackup`, `DeleteResourcePolicy`
-- Describe (5): `DescribeBackup`, `DescribeExport`, `DescribeGlobalTableSettings`, `DescribeImport`, `DescribeTableReplicaAutoScaling`
-- Export (1): `ExportTableToPointInTime`
-- Get (1): `GetResourcePolicy`
-- Import (1): `ImportTable`
-- List (4): `ListBackups`, `ListContributorInsights`, `ListExports`, `ListImports`
-- Put (1): `PutResourcePolicy`
-- Restore (2): `RestoreTableFromBackup`, `RestoreTableToPointInTime`
-- Update (3): `UpdateContributorInsights`, `UpdateGlobalTableSettings`, `UpdateTableReplicaAutoScaling`
+- Create (1): `CreateBackup`‡
+- Delete (2): `DeleteBackup`‡, `DeleteResourcePolicy`‡
+- Describe (5): `DescribeBackup`‡, `DescribeExport`‡, `DescribeGlobalTableSettings`‡, `DescribeImport`‡, `DescribeTableReplicaAutoScaling`‡
+- Export (1): `ExportTableToPointInTime`‡
+- Get (1): `GetResourcePolicy`‡
+- Import (1): `ImportTable`‡
+- List (4): `ListBackups`‡, `ListContributorInsights`‡, `ListExports`‡, `ListImports`‡
+- Put (1): `PutResourcePolicy`‡
+- Restore (2): `RestoreTableFromBackup`‡, `RestoreTableToPointInTime`‡
+- Update (3): `UpdateContributorInsights`‡, `UpdateGlobalTableSettings`‡, `UpdateTableReplicaAutoScaling`‡
 
 ### dynamodbstreams
 
 Status: Complete. Operations implemented: 4 of 4.
+
+LocalStack implements 4 of the 4 operations; gostack implements 4 of those.
 
 Parity: [dynamodbstreams in parity.md](parity.md#dynamodbstreams), which counts its excluded tests.
 
@@ -134,9 +154,9 @@ Other headings of compat.md with a table row under them that names dynamodbstrea
 
 **Implemented (4)**
 
-- Describe (1): `DescribeStream`
-- Get (2): `GetRecords`, `GetShardIterator`
-- List (1): `ListStreams`
+- Describe (1): `DescribeStream`†
+- Get (2): `GetRecords`†, `GetShardIterator`†
+- List (1): `ListStreams`†
 
 **Not implemented, answered 501 (0)**
 
@@ -145,6 +165,8 @@ None.
 ### iam
 
 Status: In progress. Operations implemented: 31 of 176.
+
+LocalStack implements 128 of the 176 operations; gostack implements 31 of those.
 
 In progress because 170 of the 180 tests LocalStack passes do not pass on gostack.
 
@@ -158,49 +180,51 @@ Other headings of compat.md with a table row under them that names iam: [Gateway
 
 **Implemented (31)**
 
-- Attach (1): `AttachRolePolicy`
-- Create (5): `CreateAccessKey`, `CreatePolicy`, `CreatePolicyVersion`, `CreateRole`, `CreateUser`
-- Delete (6): `DeleteAccessKey`, `DeletePolicy`, `DeletePolicyVersion`, `DeleteRole`, `DeleteRolePolicy`, `DeleteUser`
-- Detach (1): `DetachRolePolicy`
-- Get (4): `GetPolicy`, `GetPolicyVersion`, `GetRole`, `GetRolePolicy`
-- List (8): `ListAccessKeys`, `ListAttachedRolePolicies`, `ListPolicies`, `ListPolicyTags`, `ListPolicyVersions`, `ListRolePolicies`, `ListRoleTags`, `ListRoles`
-- Put (1): `PutRolePolicy`
-- Set (1): `SetDefaultPolicyVersion`
-- Tag (2): `TagPolicy`, `TagRole`
-- Untag (2): `UntagPolicy`, `UntagRole`
+- Attach (1): `AttachRolePolicy`†
+- Create (5): `CreateAccessKey`†, `CreatePolicy`†, `CreatePolicyVersion`†, `CreateRole`†, `CreateUser`†
+- Delete (6): `DeleteAccessKey`†, `DeletePolicy`†, `DeletePolicyVersion`†, `DeleteRole`†, `DeleteRolePolicy`†, `DeleteUser`†
+- Detach (1): `DetachRolePolicy`†
+- Get (4): `GetPolicy`†, `GetPolicyVersion`†, `GetRole`†, `GetRolePolicy`†
+- List (8): `ListAccessKeys`†, `ListAttachedRolePolicies`†, `ListPolicies`†, `ListPolicyTags`†, `ListPolicyVersions`†, `ListRolePolicies`†, `ListRoleTags`†, `ListRoles`†
+- Put (1): `PutRolePolicy`†
+- Set (1): `SetDefaultPolicyVersion`†
+- Tag (2): `TagPolicy`†, `TagRole`†
+- Untag (2): `UntagPolicy`†, `UntagRole`†
 
 **Not implemented, answered 501 (145)**
 
 - Accept (1): `AcceptDelegationRequest`
-- Add (3): `AddClientIDToOpenIDConnectProvider`, `AddRoleToInstanceProfile`, `AddUserToGroup`
+- Add (3): `AddClientIDToOpenIDConnectProvider`, `AddRoleToInstanceProfile`†, `AddUserToGroup`†
 - Associate (1): `AssociateDelegationRequest`
-- Attach (2): `AttachGroupPolicy`, `AttachUserPolicy`
+- Attach (2): `AttachGroupPolicy`†, `AttachUserPolicy`†
 - Change (1): `ChangePassword`
-- Create (10): `CreateAccountAlias`, `CreateDelegationRequest`, `CreateGroup`, `CreateInstanceProfile`, `CreateLoginProfile`, `CreateOpenIDConnectProvider`, `CreateSAMLProvider`, `CreateServiceLinkedRole`, `CreateServiceSpecificCredential`, `CreateVirtualMFADevice`
-- Deactivate (1): `DeactivateMFADevice`
-- Delete (17): `DeleteAccountAlias`, `DeleteAccountPasswordPolicy`, `DeleteGroup`, `DeleteGroupPolicy`, `DeleteInstanceProfile`, `DeleteLoginProfile`, `DeleteOpenIDConnectProvider`, `DeleteRolePermissionsBoundary`, `DeleteSAMLProvider`, `DeleteSSHPublicKey`, `DeleteServerCertificate`, `DeleteServiceLinkedRole`, `DeleteServiceSpecificCredential`, `DeleteSigningCertificate`, `DeleteUserPermissionsBoundary`, `DeleteUserPolicy`, `DeleteVirtualMFADevice`
-- Detach (2): `DetachGroupPolicy`, `DetachUserPolicy`
+- Create (10): `CreateAccountAlias`†, `CreateDelegationRequest`, `CreateGroup`†, `CreateInstanceProfile`†, `CreateLoginProfile`†, `CreateOpenIDConnectProvider`†, `CreateSAMLProvider`†, `CreateServiceLinkedRole`†, `CreateServiceSpecificCredential`†, `CreateVirtualMFADevice`†
+- Deactivate (1): `DeactivateMFADevice`†
+- Delete (17): `DeleteAccountAlias`†, `DeleteAccountPasswordPolicy`†, `DeleteGroup`†, `DeleteGroupPolicy`†, `DeleteInstanceProfile`†, `DeleteLoginProfile`†, `DeleteOpenIDConnectProvider`†, `DeleteRolePermissionsBoundary`†, `DeleteSAMLProvider`†, `DeleteSSHPublicKey`†, `DeleteServerCertificate`†, `DeleteServiceLinkedRole`†, `DeleteServiceSpecificCredential`†, `DeleteSigningCertificate`†, `DeleteUserPermissionsBoundary`†, `DeleteUserPolicy`†, `DeleteVirtualMFADevice`†
+- Detach (2): `DetachGroupPolicy`†, `DetachUserPolicy`†
 - Disable (3): `DisableOrganizationsRootCredentialsManagement`, `DisableOrganizationsRootSessions`, `DisableOutboundWebIdentityFederation`
-- Enable (4): `EnableMFADevice`, `EnableOrganizationsRootCredentialsManagement`, `EnableOrganizationsRootSessions`, `EnableOutboundWebIdentityFederation`
+- Enable (4): `EnableMFADevice`†, `EnableOrganizationsRootCredentialsManagement`, `EnableOrganizationsRootSessions`, `EnableOutboundWebIdentityFederation`
 - Generate (3): `GenerateCredentialReport`, `GenerateOrganizationsAccessReport`, `GenerateServiceLastAccessedDetails`
-- Get (25): `GetAccessKeyLastUsed`, `GetAccountAuthorizationDetails`, `GetAccountPasswordPolicy`, `GetAccountSummary`, `GetContextKeysForCustomPolicy`, `GetContextKeysForPrincipalPolicy`, `GetCredentialReport`, `GetDelegationRequest`, `GetGroup`, `GetGroupPolicy`, `GetHumanReadableSummary`, `GetInstanceProfile`, `GetLoginProfile`, `GetMFADevice`, `GetOpenIDConnectProvider`, `GetOrganizationsAccessReport`, `GetOutboundWebIdentityFederationInfo`, `GetSAMLProvider`, `GetSSHPublicKey`, `GetServerCertificate`, `GetServiceLastAccessedDetails`, `GetServiceLastAccessedDetailsWithEntities`, `GetServiceLinkedRoleDeletionStatus`, `GetUser`, `GetUserPolicy`
-- List (28): `ListAccountAliases`, `ListAttachedGroupPolicies`, `ListAttachedUserPolicies`, `ListDelegationRequests`, `ListEntitiesForPolicy`, `ListGroupPolicies`, `ListGroups`, `ListGroupsForUser`, `ListInstanceProfileTags`, `ListInstanceProfiles`, `ListInstanceProfilesForRole`, `ListMFADeviceTags`, `ListMFADevices`, `ListOpenIDConnectProviderTags`, `ListOpenIDConnectProviders`, `ListOrganizationsFeatures`, `ListPoliciesGrantingServiceAccess`, `ListSAMLProviderTags`, `ListSAMLProviders`, `ListSSHPublicKeys`, `ListServerCertificateTags`, `ListServerCertificates`, `ListServiceSpecificCredentials`, `ListSigningCertificates`, `ListUserPolicies`, `ListUserTags`, `ListUsers`, `ListVirtualMFADevices`
-- Put (4): `PutGroupPolicy`, `PutRolePermissionsBoundary`, `PutUserPermissionsBoundary`, `PutUserPolicy`
+- Get (25): `GetAccessKeyLastUsed`†, `GetAccountAuthorizationDetails`†, `GetAccountPasswordPolicy`†, `GetAccountSummary`†, `GetContextKeysForCustomPolicy`, `GetContextKeysForPrincipalPolicy`, `GetCredentialReport`†, `GetDelegationRequest`, `GetGroup`†, `GetGroupPolicy`†, `GetHumanReadableSummary`, `GetInstanceProfile`†, `GetLoginProfile`†, `GetMFADevice`, `GetOpenIDConnectProvider`†, `GetOrganizationsAccessReport`, `GetOutboundWebIdentityFederationInfo`, `GetSAMLProvider`†, `GetSSHPublicKey`†, `GetServerCertificate`†, `GetServiceLastAccessedDetails`, `GetServiceLastAccessedDetailsWithEntities`, `GetServiceLinkedRoleDeletionStatus`†, `GetUser`†, `GetUserPolicy`†
+- List (28): `ListAccountAliases`†, `ListAttachedGroupPolicies`†, `ListAttachedUserPolicies`†, `ListDelegationRequests`, `ListEntitiesForPolicy`, `ListGroupPolicies`†, `ListGroups`†, `ListGroupsForUser`, `ListInstanceProfileTags`†, `ListInstanceProfiles`, `ListInstanceProfilesForRole`, `ListMFADeviceTags`, `ListMFADevices`†, `ListOpenIDConnectProviderTags`†, `ListOpenIDConnectProviders`†, `ListOrganizationsFeatures`, `ListPoliciesGrantingServiceAccess`, `ListSAMLProviderTags`, `ListSAMLProviders`†, `ListSSHPublicKeys`, `ListServerCertificateTags`, `ListServerCertificates`†, `ListServiceSpecificCredentials`†, `ListSigningCertificates`†, `ListUserPolicies`†, `ListUserTags`†, `ListUsers`†, `ListVirtualMFADevices`†
+- Put (4): `PutGroupPolicy`†, `PutRolePermissionsBoundary`†, `PutUserPermissionsBoundary`†, `PutUserPolicy`†
 - Reject (1): `RejectDelegationRequest`
-- Remove (3): `RemoveClientIDFromOpenIDConnectProvider`, `RemoveRoleFromInstanceProfile`, `RemoveUserFromGroup`
-- Reset (1): `ResetServiceSpecificCredential`
+- Remove (3): `RemoveClientIDFromOpenIDConnectProvider`, `RemoveRoleFromInstanceProfile`†, `RemoveUserFromGroup`†
+- Reset (1): `ResetServiceSpecificCredential`†
 - Resync (1): `ResyncMFADevice`
 - Send (1): `SendDelegationToken`
 - Set (1): `SetSecurityTokenServicePreferences`
-- Simulate (2): `SimulateCustomPolicy`, `SimulatePrincipalPolicy`
-- Tag (6): `TagInstanceProfile`, `TagMFADevice`, `TagOpenIDConnectProvider`, `TagSAMLProvider`, `TagServerCertificate`, `TagUser`
-- Untag (6): `UntagInstanceProfile`, `UntagMFADevice`, `UntagOpenIDConnectProvider`, `UntagSAMLProvider`, `UntagServerCertificate`, `UntagUser`
-- Update (15): `UpdateAccessKey`, `UpdateAccountPasswordPolicy`, `UpdateAssumeRolePolicy`, `UpdateDelegationRequest`, `UpdateGroup`, `UpdateLoginProfile`, `UpdateOpenIDConnectProviderThumbprint`, `UpdateRole`, `UpdateRoleDescription`, `UpdateSAMLProvider`, `UpdateSSHPublicKey`, `UpdateServerCertificate`, `UpdateServiceSpecificCredential`, `UpdateSigningCertificate`, `UpdateUser`
-- Upload (3): `UploadSSHPublicKey`, `UploadServerCertificate`, `UploadSigningCertificate`
+- Simulate (2): `SimulateCustomPolicy`, `SimulatePrincipalPolicy`†
+- Tag (6): `TagInstanceProfile`†, `TagMFADevice`, `TagOpenIDConnectProvider`†, `TagSAMLProvider`, `TagServerCertificate`, `TagUser`†
+- Untag (6): `UntagInstanceProfile`†, `UntagMFADevice`, `UntagOpenIDConnectProvider`†, `UntagSAMLProvider`, `UntagServerCertificate`, `UntagUser`†
+- Update (15): `UpdateAccessKey`†, `UpdateAccountPasswordPolicy`†, `UpdateAssumeRolePolicy`†, `UpdateDelegationRequest`, `UpdateGroup`†, `UpdateLoginProfile`†, `UpdateOpenIDConnectProviderThumbprint`†, `UpdateRole`†, `UpdateRoleDescription`†, `UpdateSAMLProvider`†, `UpdateSSHPublicKey`†, `UpdateServerCertificate`, `UpdateServiceSpecificCredential`†, `UpdateSigningCertificate`†, `UpdateUser`†
+- Upload (3): `UploadSSHPublicKey`†, `UploadServerCertificate`†, `UploadSigningCertificate`†
 
 ### kms
 
 Status: Parity done. Operations implemented: 45 of 53.
+
+LocalStack implements 45 of the 53 operations; gostack implements 45 of those.
 
 Parity: [kms in parity.md](parity.md#kms), which counts its excluded tests.
 
@@ -212,31 +236,31 @@ Other headings of compat.md with a table row under them that names kms: [Gateway
 
 **Implemented (45)**
 
-- Cancel (1): `CancelKeyDeletion`
-- Create (3): `CreateAlias`, `CreateGrant`, `CreateKey`
-- Decrypt (1): `Decrypt`
-- Delete (2): `DeleteAlias`, `DeleteImportedKeyMaterial`
-- Derive (1): `DeriveSharedSecret`
-- Describe (1): `DescribeKey`
-- Disable (2): `DisableKey`, `DisableKeyRotation`
-- Enable (2): `EnableKey`, `EnableKeyRotation`
-- Encrypt (1): `Encrypt`
-- Generate (6): `GenerateDataKey`, `GenerateDataKeyPair`, `GenerateDataKeyPairWithoutPlaintext`, `GenerateDataKeyWithoutPlaintext`, `GenerateMac`, `GenerateRandom`
-- Get (4): `GetKeyPolicy`, `GetKeyRotationStatus`, `GetParametersForImport`, `GetPublicKey`
-- Import (1): `ImportKeyMaterial`
-- List (6): `ListAliases`, `ListGrants`, `ListKeyPolicies`, `ListKeys`, `ListResourceTags`, `ListRetirableGrants`
-- Put (1): `PutKeyPolicy`
-- Re (1): `ReEncrypt`
-- Replicate (1): `ReplicateKey`
-- Retire (1): `RetireGrant`
-- Revoke (1): `RevokeGrant`
-- Rotate (1): `RotateKeyOnDemand`
-- Schedule (1): `ScheduleKeyDeletion`
-- Sign (1): `Sign`
-- Tag (1): `TagResource`
-- Untag (1): `UntagResource`
-- Update (2): `UpdateAlias`, `UpdateKeyDescription`
-- Verify (2): `Verify`, `VerifyMac`
+- Cancel (1): `CancelKeyDeletion`†
+- Create (3): `CreateAlias`†, `CreateGrant`†, `CreateKey`†
+- Decrypt (1): `Decrypt`†
+- Delete (2): `DeleteAlias`†, `DeleteImportedKeyMaterial`†
+- Derive (1): `DeriveSharedSecret`†
+- Describe (1): `DescribeKey`†
+- Disable (2): `DisableKey`†, `DisableKeyRotation`†
+- Enable (2): `EnableKey`†, `EnableKeyRotation`†
+- Encrypt (1): `Encrypt`†
+- Generate (6): `GenerateDataKey`†, `GenerateDataKeyPair`†, `GenerateDataKeyPairWithoutPlaintext`†, `GenerateDataKeyWithoutPlaintext`†, `GenerateMac`†, `GenerateRandom`†
+- Get (4): `GetKeyPolicy`†, `GetKeyRotationStatus`†, `GetParametersForImport`†, `GetPublicKey`†
+- Import (1): `ImportKeyMaterial`†
+- List (6): `ListAliases`†, `ListGrants`†, `ListKeyPolicies`†, `ListKeys`†, `ListResourceTags`†, `ListRetirableGrants`†
+- Put (1): `PutKeyPolicy`†
+- Re (1): `ReEncrypt`†
+- Replicate (1): `ReplicateKey`†
+- Retire (1): `RetireGrant`†
+- Revoke (1): `RevokeGrant`†
+- Rotate (1): `RotateKeyOnDemand`†
+- Schedule (1): `ScheduleKeyDeletion`†
+- Sign (1): `Sign`†
+- Tag (1): `TagResource`†
+- Untag (1): `UntagResource`†
+- Update (2): `UpdateAlias`†, `UpdateKeyDescription`†
+- Verify (2): `Verify`†, `VerifyMac`†
 
 **Not implemented, answered 501 (8)**
 
@@ -252,6 +276,8 @@ Other headings of compat.md with a table row under them that names kms: [Gateway
 
 Status: Parity done. Operations implemented: 90 of 112.
 
+LocalStack implements 90 of the 112 operations; gostack implements 90 of those.
+
 Parity: [s3 in parity.md](parity.md#s3), which counts its excluded tests.
 
 Persistence: state saved when `PERSIST_S3` is on.
@@ -262,18 +288,18 @@ Other headings of compat.md with a table row under them that names s3: [Gateway 
 
 **Implemented (90)**
 
-- Abort (1): `AbortMultipartUpload`
-- Complete (1): `CompleteMultipartUpload`
-- Copy (1): `CopyObject`
-- Create (2): `CreateBucket`, `CreateMultipartUpload`
-- Delete (17): `DeleteBucket`, `DeleteBucketAnalyticsConfiguration`, `DeleteBucketCors`, `DeleteBucketEncryption`, `DeleteBucketIntelligentTieringConfiguration`, `DeleteBucketInventoryConfiguration`, `DeleteBucketLifecycle`, `DeleteBucketMetricsConfiguration`, `DeleteBucketOwnershipControls`, `DeleteBucketPolicy`, `DeleteBucketReplication`, `DeleteBucketTagging`, `DeleteBucketWebsite`, `DeleteObject`, `DeleteObjectTagging`, `DeleteObjects`, `DeletePublicAccessBlock`
-- Get (27): `GetBucketAccelerateConfiguration`, `GetBucketAcl`, `GetBucketAnalyticsConfiguration`, `GetBucketCors`, `GetBucketEncryption`, `GetBucketIntelligentTieringConfiguration`, `GetBucketInventoryConfiguration`, `GetBucketLifecycleConfiguration`, `GetBucketLocation`, `GetBucketLogging`, `GetBucketMetricsConfiguration`, `GetBucketNotificationConfiguration`, `GetBucketOwnershipControls`, `GetBucketPolicy`, `GetBucketReplication`, `GetBucketRequestPayment`, `GetBucketTagging`, `GetBucketVersioning`, `GetBucketWebsite`, `GetObject`, `GetObjectAcl`, `GetObjectAttributes`, `GetObjectLegalHold`, `GetObjectLockConfiguration`, `GetObjectRetention`, `GetObjectTagging`, `GetPublicAccessBlock`
-- Head (2): `HeadBucket`, `HeadObject`
-- List (10): `ListBucketAnalyticsConfigurations`, `ListBucketIntelligentTieringConfigurations`, `ListBucketInventoryConfigurations`, `ListBucketMetricsConfigurations`, `ListBuckets`, `ListMultipartUploads`, `ListObjectVersions`, `ListObjects`, `ListObjectsV2`, `ListParts`
-- Post (1): `PostObject`
-- Put (25): `PutBucketAccelerateConfiguration`, `PutBucketAcl`, `PutBucketAnalyticsConfiguration`, `PutBucketCors`, `PutBucketEncryption`, `PutBucketIntelligentTieringConfiguration`, `PutBucketInventoryConfiguration`, `PutBucketLifecycleConfiguration`, `PutBucketLogging`, `PutBucketMetricsConfiguration`, `PutBucketNotificationConfiguration`, `PutBucketOwnershipControls`, `PutBucketPolicy`, `PutBucketReplication`, `PutBucketRequestPayment`, `PutBucketTagging`, `PutBucketVersioning`, `PutBucketWebsite`, `PutObject`, `PutObjectAcl`, `PutObjectLegalHold`, `PutObjectLockConfiguration`, `PutObjectRetention`, `PutObjectTagging`, `PutPublicAccessBlock`
-- Restore (1): `RestoreObject`
-- Upload (2): `UploadPart`, `UploadPartCopy`
+- Abort (1): `AbortMultipartUpload`†
+- Complete (1): `CompleteMultipartUpload`†
+- Copy (1): `CopyObject`†
+- Create (2): `CreateBucket`†, `CreateMultipartUpload`†
+- Delete (17): `DeleteBucket`†, `DeleteBucketAnalyticsConfiguration`†, `DeleteBucketCors`†, `DeleteBucketEncryption`†, `DeleteBucketIntelligentTieringConfiguration`†, `DeleteBucketInventoryConfiguration`†, `DeleteBucketLifecycle`†, `DeleteBucketMetricsConfiguration`†, `DeleteBucketOwnershipControls`†, `DeleteBucketPolicy`†, `DeleteBucketReplication`†, `DeleteBucketTagging`†, `DeleteBucketWebsite`†, `DeleteObject`†, `DeleteObjectTagging`†, `DeleteObjects`†, `DeletePublicAccessBlock`†
+- Get (27): `GetBucketAccelerateConfiguration`†, `GetBucketAcl`†, `GetBucketAnalyticsConfiguration`†, `GetBucketCors`†, `GetBucketEncryption`†, `GetBucketIntelligentTieringConfiguration`†, `GetBucketInventoryConfiguration`†, `GetBucketLifecycleConfiguration`†, `GetBucketLocation`†, `GetBucketLogging`†, `GetBucketMetricsConfiguration`†, `GetBucketNotificationConfiguration`†, `GetBucketOwnershipControls`†, `GetBucketPolicy`†, `GetBucketReplication`†, `GetBucketRequestPayment`†, `GetBucketTagging`†, `GetBucketVersioning`†, `GetBucketWebsite`†, `GetObject`†, `GetObjectAcl`†, `GetObjectAttributes`†, `GetObjectLegalHold`†, `GetObjectLockConfiguration`†, `GetObjectRetention`†, `GetObjectTagging`†, `GetPublicAccessBlock`†
+- Head (2): `HeadBucket`†, `HeadObject`†
+- List (10): `ListBucketAnalyticsConfigurations`†, `ListBucketIntelligentTieringConfigurations`†, `ListBucketInventoryConfigurations`†, `ListBucketMetricsConfigurations`†, `ListBuckets`†, `ListMultipartUploads`†, `ListObjectVersions`†, `ListObjects`†, `ListObjectsV2`†, `ListParts`†
+- Post (1): `PostObject`†
+- Put (25): `PutBucketAccelerateConfiguration`†, `PutBucketAcl`†, `PutBucketAnalyticsConfiguration`†, `PutBucketCors`†, `PutBucketEncryption`†, `PutBucketIntelligentTieringConfiguration`†, `PutBucketInventoryConfiguration`†, `PutBucketLifecycleConfiguration`†, `PutBucketLogging`†, `PutBucketMetricsConfiguration`†, `PutBucketNotificationConfiguration`†, `PutBucketOwnershipControls`†, `PutBucketPolicy`†, `PutBucketReplication`†, `PutBucketRequestPayment`†, `PutBucketTagging`†, `PutBucketVersioning`†, `PutBucketWebsite`†, `PutObject`†, `PutObjectAcl`†, `PutObjectLegalHold`†, `PutObjectLockConfiguration`†, `PutObjectRetention`†, `PutObjectTagging`†, `PutPublicAccessBlock`†
+- Restore (1): `RestoreObject`†
+- Upload (2): `UploadPart`†, `UploadPartCopy`†
 
 **Not implemented, answered 501 (22)**
 
@@ -291,6 +317,9 @@ Other headings of compat.md with a table row under them that names s3: [Gateway 
 
 Status: Parity done. Operations implemented: 21 of 23.
 
+LocalStack implements 21 of the 23 operations; gostack implements 21 of those.
+LocalStack's provider only passes `StopReplicationToReplica` and `ValidateResourcePolicy` to moto, whose coverage does not tick them, so LocalStack answers 501 for both too.
+
 Parity: [secretsmanager in parity.md](parity.md#secretsmanager), which counts its excluded tests.
 
 Persistence: state saved when `PERSIST_SECRETSMANAGER` is on.
@@ -301,21 +330,21 @@ Other headings of compat.md with a table row under them that names secretsmanage
 
 **Implemented (21)**
 
-- Batch (1): `BatchGetSecretValue`
-- Cancel (1): `CancelRotateSecret`
-- Create (1): `CreateSecret`
-- Delete (2): `DeleteResourcePolicy`, `DeleteSecret`
-- Describe (1): `DescribeSecret`
-- Get (3): `GetRandomPassword`, `GetResourcePolicy`, `GetSecretValue`
-- List (2): `ListSecretVersionIds`, `ListSecrets`
-- Put (2): `PutResourcePolicy`, `PutSecretValue`
-- Remove (1): `RemoveRegionsFromReplication`
-- Replicate (1): `ReplicateSecretToRegions`
-- Restore (1): `RestoreSecret`
-- Rotate (1): `RotateSecret`
-- Tag (1): `TagResource`
-- Untag (1): `UntagResource`
-- Update (2): `UpdateSecret`, `UpdateSecretVersionStage`
+- Batch (1): `BatchGetSecretValue`†
+- Cancel (1): `CancelRotateSecret`†
+- Create (1): `CreateSecret`†
+- Delete (2): `DeleteResourcePolicy`†, `DeleteSecret`†
+- Describe (1): `DescribeSecret`†
+- Get (3): `GetRandomPassword`†, `GetResourcePolicy`†, `GetSecretValue`†
+- List (2): `ListSecretVersionIds`†, `ListSecrets`†
+- Put (2): `PutResourcePolicy`†, `PutSecretValue`†
+- Remove (1): `RemoveRegionsFromReplication`†
+- Replicate (1): `ReplicateSecretToRegions`†
+- Restore (1): `RestoreSecret`†
+- Rotate (1): `RotateSecret`†
+- Tag (1): `TagResource`†
+- Untag (1): `UntagResource`†
+- Update (2): `UpdateSecret`†, `UpdateSecretVersionStage`†
 
 **Not implemented, answered 501 (2)**
 
@@ -325,6 +354,8 @@ Other headings of compat.md with a table row under them that names secretsmanage
 ### sns
 
 Status: Parity done. Operations implemented: 36 of 42.
+
+LocalStack implements 36 of the 42 operations; gostack implements 36 of those.
 
 Parity: [sns in parity.md](parity.md#sns), which counts its excluded tests.
 
@@ -336,22 +367,22 @@ Other headings of compat.md with a table row under them that names sns: [Gateway
 
 **Implemented (36)**
 
-- Add (1): `AddPermission`
-- Check (1): `CheckIfPhoneNumberIsOptedOut`
-- Confirm (1): `ConfirmSubscription`
-- Create (3): `CreatePlatformApplication`, `CreatePlatformEndpoint`, `CreateTopic`
-- Delete (3): `DeleteEndpoint`, `DeletePlatformApplication`, `DeleteTopic`
-- Get (6): `GetDataProtectionPolicy`, `GetEndpointAttributes`, `GetPlatformApplicationAttributes`, `GetSMSAttributes`, `GetSubscriptionAttributes`, `GetTopicAttributes`
-- List (7): `ListEndpointsByPlatformApplication`, `ListPhoneNumbersOptedOut`, `ListPlatformApplications`, `ListSubscriptions`, `ListSubscriptionsByTopic`, `ListTagsForResource`, `ListTopics`
-- Opt (1): `OptInPhoneNumber`
-- Publish (2): `Publish`, `PublishBatch`
-- Put (1): `PutDataProtectionPolicy`
-- Remove (1): `RemovePermission`
-- Set (5): `SetEndpointAttributes`, `SetPlatformApplicationAttributes`, `SetSMSAttributes`, `SetSubscriptionAttributes`, `SetTopicAttributes`
-- Subscribe (1): `Subscribe`
-- Tag (1): `TagResource`
-- Unsubscribe (1): `Unsubscribe`
-- Untag (1): `UntagResource`
+- Add (1): `AddPermission`†
+- Check (1): `CheckIfPhoneNumberIsOptedOut`†
+- Confirm (1): `ConfirmSubscription`†
+- Create (3): `CreatePlatformApplication`†, `CreatePlatformEndpoint`†, `CreateTopic`†
+- Delete (3): `DeleteEndpoint`†, `DeletePlatformApplication`†, `DeleteTopic`†
+- Get (6): `GetDataProtectionPolicy`†, `GetEndpointAttributes`†, `GetPlatformApplicationAttributes`†, `GetSMSAttributes`†, `GetSubscriptionAttributes`†, `GetTopicAttributes`†
+- List (7): `ListEndpointsByPlatformApplication`†, `ListPhoneNumbersOptedOut`†, `ListPlatformApplications`†, `ListSubscriptions`†, `ListSubscriptionsByTopic`†, `ListTagsForResource`†, `ListTopics`†
+- Opt (1): `OptInPhoneNumber`†
+- Publish (2): `Publish`†, `PublishBatch`†
+- Put (1): `PutDataProtectionPolicy`†
+- Remove (1): `RemovePermission`†
+- Set (5): `SetEndpointAttributes`†, `SetPlatformApplicationAttributes`†, `SetSMSAttributes`†, `SetSubscriptionAttributes`†, `SetTopicAttributes`†
+- Subscribe (1): `Subscribe`†
+- Tag (1): `TagResource`†
+- Unsubscribe (1): `Unsubscribe`†
+- Untag (1): `UntagResource`†
 
 **Not implemented, answered 501 (6)**
 
@@ -365,6 +396,8 @@ Other headings of compat.md with a table row under them that names sns: [Gateway
 
 Status: Complete. Operations implemented: 23 of 23.
 
+LocalStack implements 23 of the 23 operations; gostack implements 23 of those.
+
 Parity: [sqs in parity.md](parity.md#sqs), which counts its excluded tests.
 
 Persistence: state saved when `PERSIST_SQS` is on.
@@ -375,21 +408,21 @@ Other headings of compat.md with a table row under them that names sqs: [Gateway
 
 **Implemented (23)**
 
-- Add (1): `AddPermission`
-- Cancel (1): `CancelMessageMoveTask`
-- Change (2): `ChangeMessageVisibility`, `ChangeMessageVisibilityBatch`
-- Create (1): `CreateQueue`
-- Delete (3): `DeleteMessage`, `DeleteMessageBatch`, `DeleteQueue`
-- Get (2): `GetQueueAttributes`, `GetQueueUrl`
-- List (4): `ListDeadLetterSourceQueues`, `ListMessageMoveTasks`, `ListQueueTags`, `ListQueues`
-- Purge (1): `PurgeQueue`
-- Receive (1): `ReceiveMessage`
-- Remove (1): `RemovePermission`
-- Send (2): `SendMessage`, `SendMessageBatch`
-- Set (1): `SetQueueAttributes`
-- Start (1): `StartMessageMoveTask`
-- Tag (1): `TagQueue`
-- Untag (1): `UntagQueue`
+- Add (1): `AddPermission`†
+- Cancel (1): `CancelMessageMoveTask`†
+- Change (2): `ChangeMessageVisibility`†, `ChangeMessageVisibilityBatch`†
+- Create (1): `CreateQueue`†
+- Delete (3): `DeleteMessage`†, `DeleteMessageBatch`†, `DeleteQueue`†
+- Get (2): `GetQueueAttributes`†, `GetQueueUrl`†
+- List (4): `ListDeadLetterSourceQueues`†, `ListMessageMoveTasks`†, `ListQueueTags`†, `ListQueues`†
+- Purge (1): `PurgeQueue`†
+- Receive (1): `ReceiveMessage`†
+- Remove (1): `RemovePermission`†
+- Send (2): `SendMessage`†, `SendMessageBatch`†
+- Set (1): `SetQueueAttributes`†
+- Start (1): `StartMessageMoveTask`†
+- Tag (1): `TagQueue`†
+- Untag (1): `UntagQueue`†
 
 **Not implemented, answered 501 (0)**
 
@@ -398,6 +431,8 @@ None.
 ### ssm
 
 Status: Parity done. Operations implemented: 17 of 146.
+
+LocalStack implements 41 of the 146 operations; gostack implements 17 of those.
 
 Parity: [ssm in parity.md](parity.md#ssm), which counts its excluded tests.
 
@@ -409,42 +444,44 @@ Other headings of compat.md with a table row under them that names ssm: [Gateway
 
 **Implemented (17)**
 
-- Add (1): `AddTagsToResource`
-- Create (1): `CreateMaintenanceWindow`
-- Delete (3): `DeleteMaintenanceWindow`, `DeleteParameter`, `DeleteParameters`
-- Describe (2): `DescribeMaintenanceWindows`, `DescribeParameters`
-- Get (5): `GetMaintenanceWindow`, `GetParameter`, `GetParameterHistory`, `GetParameters`, `GetParametersByPath`
-- Label (1): `LabelParameterVersion`
-- List (1): `ListTagsForResource`
-- Put (1): `PutParameter`
-- Remove (1): `RemoveTagsFromResource`
-- Unlabel (1): `UnlabelParameterVersion`
+- Add (1): `AddTagsToResource`†
+- Create (1): `CreateMaintenanceWindow`†
+- Delete (3): `DeleteMaintenanceWindow`†, `DeleteParameter`†, `DeleteParameters`†
+- Describe (2): `DescribeMaintenanceWindows`†, `DescribeParameters`†
+- Get (5): `GetMaintenanceWindow`†, `GetParameter`†, `GetParameterHistory`†, `GetParameters`†, `GetParametersByPath`†
+- Label (1): `LabelParameterVersion`†
+- List (1): `ListTagsForResource`†
+- Put (1): `PutParameter`†
+- Remove (1): `RemoveTagsFromResource`†
+- Unlabel (1): `UnlabelParameterVersion`†
 
 **Not implemented, answered 501 (129)**
 
 - Associate (1): `AssociateOpsItemRelatedItem`
 - Cancel (2): `CancelCommand`, `CancelMaintenanceWindowExecution`
-- Create (8): `CreateActivation`, `CreateAssociation`, `CreateAssociationBatch`, `CreateDocument`, `CreateOpsItem`, `CreateOpsMetadata`, `CreatePatchBaseline`, `CreateResourceDataSync`
-- Delete (9): `DeleteActivation`, `DeleteAssociation`, `DeleteDocument`, `DeleteInventory`, `DeleteOpsItem`, `DeleteOpsMetadata`, `DeletePatchBaseline`, `DeleteResourceDataSync`, `DeleteResourcePolicy`
-- Deregister (4): `DeregisterManagedInstance`, `DeregisterPatchBaselineForPatchGroup`, `DeregisterTargetFromMaintenanceWindow`, `DeregisterTaskFromMaintenanceWindow`
-- Describe (31): `DescribeActivations`, `DescribeAssociation`, `DescribeAssociationExecutionTargets`, `DescribeAssociationExecutions`, `DescribeAutomationExecutions`, `DescribeAutomationStepExecutions`, `DescribeAvailablePatches`, `DescribeDocument`, `DescribeDocumentPermission`, `DescribeEffectiveInstanceAssociations`, `DescribeEffectivePatchesForPatchBaseline`, `DescribeInstanceAssociationsStatus`, `DescribeInstanceInformation`, `DescribeInstancePatchStates`, `DescribeInstancePatchStatesForPatchGroup`, `DescribeInstancePatches`, `DescribeInstanceProperties`, `DescribeInventoryDeletions`, `DescribeMaintenanceWindowExecutionTaskInvocations`, `DescribeMaintenanceWindowExecutionTasks`, `DescribeMaintenanceWindowExecutions`, `DescribeMaintenanceWindowSchedule`, `DescribeMaintenanceWindowTargets`, `DescribeMaintenanceWindowTasks`, `DescribeMaintenanceWindowsForTarget`, `DescribeOpsItems`, `DescribePatchBaselines`, `DescribePatchGroupState`, `DescribePatchGroups`, `DescribePatchProperties`, `DescribeSessions`
+- Create (8): `CreateActivation`, `CreateAssociation`, `CreateAssociationBatch`, `CreateDocument`†, `CreateOpsItem`, `CreateOpsMetadata`, `CreatePatchBaseline`†, `CreateResourceDataSync`
+- Delete (9): `DeleteActivation`, `DeleteAssociation`, `DeleteDocument`†, `DeleteInventory`, `DeleteOpsItem`, `DeleteOpsMetadata`, `DeletePatchBaseline`†, `DeleteResourceDataSync`, `DeleteResourcePolicy`
+- Deregister (4): `DeregisterManagedInstance`, `DeregisterPatchBaselineForPatchGroup`†, `DeregisterTargetFromMaintenanceWindow`†, `DeregisterTaskFromMaintenanceWindow`†
+- Describe (31): `DescribeActivations`, `DescribeAssociation`, `DescribeAssociationExecutionTargets`, `DescribeAssociationExecutions`, `DescribeAutomationExecutions`, `DescribeAutomationStepExecutions`, `DescribeAvailablePatches`, `DescribeDocument`†, `DescribeDocumentPermission`†, `DescribeEffectiveInstanceAssociations`, `DescribeEffectivePatchesForPatchBaseline`, `DescribeInstanceAssociationsStatus`, `DescribeInstanceInformation`, `DescribeInstancePatchStates`, `DescribeInstancePatchStatesForPatchGroup`, `DescribeInstancePatches`, `DescribeInstanceProperties`, `DescribeInventoryDeletions`, `DescribeMaintenanceWindowExecutionTaskInvocations`, `DescribeMaintenanceWindowExecutionTasks`, `DescribeMaintenanceWindowExecutions`, `DescribeMaintenanceWindowSchedule`, `DescribeMaintenanceWindowTargets`†, `DescribeMaintenanceWindowTasks`†, `DescribeMaintenanceWindowsForTarget`, `DescribeOpsItems`, `DescribePatchBaselines`†, `DescribePatchGroupState`, `DescribePatchGroups`, `DescribePatchProperties`, `DescribeSessions`
 - Disassociate (1): `DisassociateOpsItemRelatedItem`
-- Get (22): `GetAccessToken`, `GetAutomationExecution`, `GetCalendarState`, `GetCommandInvocation`, `GetConnectionStatus`, `GetDefaultPatchBaseline`, `GetDeployablePatchSnapshotForInstance`, `GetDocument`, `GetExecutionPreview`, `GetInventory`, `GetInventorySchema`, `GetMaintenanceWindowExecution`, `GetMaintenanceWindowExecutionTask`, `GetMaintenanceWindowExecutionTaskInvocation`, `GetMaintenanceWindowTask`, `GetOpsItem`, `GetOpsMetadata`, `GetOpsSummary`, `GetPatchBaseline`, `GetPatchBaselineForPatchGroup`, `GetResourcePolicies`, `GetServiceSetting`
-- List (17): `ListAssociationVersions`, `ListAssociations`, `ListCommandInvocations`, `ListCommands`, `ListComplianceItems`, `ListComplianceSummaries`, `ListDocumentMetadataHistory`, `ListDocumentVersions`, `ListDocuments`, `ListInventoryEntries`, `ListNodes`, `ListNodesSummary`, `ListOpsItemEvents`, `ListOpsItemRelatedItems`, `ListOpsMetadata`, `ListResourceComplianceSummaries`, `ListResourceDataSync`
-- Modify (1): `ModifyDocumentPermission`
+- Get (22): `GetAccessToken`, `GetAutomationExecution`, `GetCalendarState`, `GetCommandInvocation`†, `GetConnectionStatus`, `GetDefaultPatchBaseline`, `GetDeployablePatchSnapshotForInstance`, `GetDocument`†, `GetExecutionPreview`, `GetInventory`, `GetInventorySchema`, `GetMaintenanceWindowExecution`, `GetMaintenanceWindowExecutionTask`, `GetMaintenanceWindowExecutionTaskInvocation`, `GetMaintenanceWindowTask`, `GetOpsItem`, `GetOpsMetadata`, `GetOpsSummary`, `GetPatchBaseline`, `GetPatchBaselineForPatchGroup`†, `GetResourcePolicies`, `GetServiceSetting`
+- List (17): `ListAssociationVersions`, `ListAssociations`, `ListCommandInvocations`, `ListCommands`†, `ListComplianceItems`, `ListComplianceSummaries`, `ListDocumentMetadataHistory`, `ListDocumentVersions`, `ListDocuments`†, `ListInventoryEntries`, `ListNodes`, `ListNodesSummary`, `ListOpsItemEvents`, `ListOpsItemRelatedItems`, `ListOpsMetadata`, `ListResourceComplianceSummaries`, `ListResourceDataSync`
+- Modify (1): `ModifyDocumentPermission`†
 - Put (3): `PutComplianceItems`, `PutInventory`, `PutResourcePolicy`
-- Register (4): `RegisterDefaultPatchBaseline`, `RegisterPatchBaselineForPatchGroup`, `RegisterTargetWithMaintenanceWindow`, `RegisterTaskWithMaintenanceWindow`
+- Register (4): `RegisterDefaultPatchBaseline`, `RegisterPatchBaselineForPatchGroup`†, `RegisterTargetWithMaintenanceWindow`†, `RegisterTaskWithMaintenanceWindow`†
 - Reset (1): `ResetServiceSetting`
 - Resume (1): `ResumeSession`
-- Send (2): `SendAutomationSignal`, `SendCommand`
+- Send (2): `SendAutomationSignal`, `SendCommand`†
 - Start (6): `StartAccessRequest`, `StartAssociationsOnce`, `StartAutomationExecution`, `StartChangeRequestExecution`, `StartExecutionPreview`, `StartSession`
 - Stop (1): `StopAutomationExecution`
 - Terminate (1): `TerminateSession`
-- Update (14): `UpdateAssociation`, `UpdateAssociationStatus`, `UpdateDocument`, `UpdateDocumentDefaultVersion`, `UpdateDocumentMetadata`, `UpdateMaintenanceWindow`, `UpdateMaintenanceWindowTarget`, `UpdateMaintenanceWindowTask`, `UpdateManagedInstanceRole`, `UpdateOpsItem`, `UpdateOpsMetadata`, `UpdatePatchBaseline`, `UpdateResourceDataSync`, `UpdateServiceSetting`
+- Update (14): `UpdateAssociation`, `UpdateAssociationStatus`, `UpdateDocument`†, `UpdateDocumentDefaultVersion`†, `UpdateDocumentMetadata`, `UpdateMaintenanceWindow`, `UpdateMaintenanceWindowTarget`, `UpdateMaintenanceWindowTask`, `UpdateManagedInstanceRole`, `UpdateOpsItem`, `UpdateOpsMetadata`, `UpdatePatchBaseline`, `UpdateResourceDataSync`, `UpdateServiceSetting`
 
 ### sts
 
 Status: Parity done. Operations implemented: 7 of 11.
+
+LocalStack implements 6 of the 11 operations; gostack implements 6 of those.
 
 Parity: [sts in parity.md](parity.md#sts), which counts its excluded tests.
 
@@ -454,8 +491,8 @@ Other headings of compat.md with a table row under them that names sts: [Gateway
 
 **Implemented (7)**
 
-- Assume (3): `AssumeRole`, `AssumeRoleWithSAML`, `AssumeRoleWithWebIdentity`
-- Get (4): `GetAccessKeyInfo`, `GetCallerIdentity`, `GetFederationToken`, `GetSessionToken`
+- Assume (3): `AssumeRole`†, `AssumeRoleWithSAML`†, `AssumeRoleWithWebIdentity`†
+- Get (4): `GetAccessKeyInfo`, `GetCallerIdentity`†, `GetFederationToken`†, `GetSessionToken`†
 
 **Not implemented, answered 501 (4)**
 

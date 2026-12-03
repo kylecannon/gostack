@@ -132,10 +132,19 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
 - **`make gen-check`** (`ci.yml`) regenerates `internal/api` and fails on any
   modified file or untracked generated file.
 - **`make features-check`** (`ci.yml`) renders `docs/features.md` from the
-  registered services (`Test_featureFacts` in `cmd/gostack`), the parity ledger
-  and `parity/features-services.json`, and fails when the file differs. A change
-  that adds or removes an operation, or moves a ledger row, regenerates
-  `docs/features.md` with `make features` in the same commit.
+  registered services (`Test_featureFacts` in `cmd/gostack`), the parity ledger,
+  `parity/features-services.json` and `parity/features-localstack.json`, and
+  fails when the file differs. A change that adds or removes an operation, or
+  moves a ledger row, regenerates `docs/features.md` with `make features` in the
+  same commit. A change that registers a service adds it to
+  `parity/localstack_operations.py` and runs `make features-localstack`, which
+  needs the LocalStack checkout; `make features` refuses a registered service
+  the JSON lacks.
+- **`make features-localstack-check`** (`parity.yml`, job
+  localstack-operations, on every pull request) re-derives
+  `parity/features-localstack.json` from LocalStack at the commit
+  `specs/SOURCES.lock` pins and moto's vendored coverage file, and fails when
+  the committed file differs.
 - **Parity ledger** (`parity.yml`, on every pull request, and by hand with a
   `services` input) builds an image from GitHub's merge ref, the pull request
   head merged into its base, and runs LocalStack's own tests for the services
@@ -290,9 +299,12 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   next to gostack, and a comparison of numbers taken on two hosts measures the
   hosts. The p50 and p99 reductions are shown in `docs/benchmarks.md`, from a run that
   measured both images on one host; no job fails on them.
-- **Fuzz** (`fuzz.yml`, nightly and by hand) runs `make fuzz FUZZTIME=60s`, which
-  runs every `Fuzz*` function for 60s. A crash uploads the new
-  `testdata/fuzz` entries and the log as the `fuzz-crashes` artifact.
+- **Fuzz** (`fuzz.yml`, nightly and by hand) runs `make fuzz` with
+  `FUZZTIME=60s` in the environment, in four shards (`FUZZ_SHARDS=4`, `FUZZ_SHARD=0..3`), which together run every
+  `Fuzz*` function for 60s; a manual run offers 10s to 120s. A shard whose fuzz
+  step fails or is cancelled uploads the new `testdata/fuzz` entries and its log
+  as the `fuzz-crashes-<shard>` artifact. `FUZZ_SHARD` at or above `FUZZ_SHARDS`
+  is refused.
 - **Linters and formatters** are configured in `.golangci.yml` (v2 format).
   Linting runs in strict mode (`default: all`), and each disabled linter is
   documented there. `govet` runs with every analyzer enabled except
