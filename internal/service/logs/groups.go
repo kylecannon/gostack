@@ -44,6 +44,8 @@ func checkGroupName(name *string) error {
 	switch {
 	case name == nil:
 		return missing("logGroupName")
+	case *name == "":
+		return tooShort("logGroupName")
 	case len(*name) > maxNameLength:
 		return errNameTooLong
 	case !groupNameRE.MatchString(*name):
@@ -171,7 +173,7 @@ func page[T any](items []T, limit int, name func(T) string) ([]T, *string) {
 }
 
 // DescribeLogGroups lists the groups by name, filtered by a name prefix, a
-// substring of the name in any case, a class or a list of names and ARNs.
+// case-sensitive substring of the name, a class or a list of names and ARNs.
 func (p *Provider) DescribeLogGroups(
 	ctx context.Context, in *logsapi.DescribeLogGroupsInput,
 ) (*logsapi.DescribeLogGroupsOutput, error) {
@@ -185,7 +187,7 @@ func (p *Provider) DescribeLogGroups(
 		return nil, err
 	}
 
-	prefix, pattern := deref(in.LogGroupNamePrefix), strings.ToLower(deref(in.LogGroupNamePattern))
+	prefix, pattern := deref(in.LogGroupNamePrefix), deref(in.LogGroupNamePattern)
 	if prefix != "" && pattern != "" {
 		return nil, logsapi.NewInvalidParameterException(
 			"LogGroup name prefix and LogGroup name pattern are mutually exclusive parameters.")
@@ -214,7 +216,7 @@ func (p *Provider) DescribeLogGroups(
 	defer c.state.mu.RUnlock()
 
 	groups := c.state.sortedGroups(in.NextToken, func(g *group) bool {
-		return strings.HasPrefix(g.name, prefix) && strings.Contains(strings.ToLower(g.name), pattern) &&
+		return strings.HasPrefix(g.name, prefix) && strings.Contains(g.name, pattern) &&
 			(in.LogGroupClass == nil || g.class == *in.LogGroupClass) && (identified == nil || identified[g.name])
 	})
 
@@ -228,8 +230,8 @@ func (p *Provider) DescribeLogGroups(
 	return out, nil
 }
 
-// ListLogGroups lists the groups by name, filtered by a substring of the name
-// and a class.
+// ListLogGroups lists the groups by name, filtered by a case-sensitive
+// substring of the name and a class.
 func (p *Provider) ListLogGroups(
 	ctx context.Context, in *logsapi.ListLogGroupsInput,
 ) (*logsapi.ListLogGroupsOutput, error) {
@@ -238,7 +240,7 @@ func (p *Provider) ListLogGroups(
 		return nil, err
 	}
 
-	pattern := strings.ToLower(deref(in.LogGroupNamePattern))
+	pattern := deref(in.LogGroupNamePattern)
 
 	limit := listLimit
 	if in.Limit != nil {
@@ -249,7 +251,7 @@ func (p *Provider) ListLogGroups(
 	defer c.state.mu.RUnlock()
 
 	groups := c.state.sortedGroups(in.NextToken, func(g *group) bool {
-		return strings.Contains(strings.ToLower(g.name), pattern) && (in.LogGroupClass == nil || g.class == *in.LogGroupClass)
+		return strings.Contains(g.name, pattern) && (in.LogGroupClass == nil || g.class == *in.LogGroupClass)
 	})
 
 	groups, next := page(groups, max(limit, 1), func(g *group) string { return g.name })
@@ -266,8 +268,9 @@ func (p *Provider) ListLogGroups(
 	return out, nil
 }
 
-// PutRetentionPolicy sets how many days a group's events are kept. The value
-// is reported and never applied.
+// PutRetentionPolicy sets how many days a group's events are kept. PutLogEvents
+// leaves out an event older than that and reports it in
+// expiredLogEventEndIndex; an event already stored stays.
 func (p *Provider) PutRetentionPolicy(
 	ctx context.Context, in *logsapi.PutRetentionPolicyInput,
 ) (*logsapi.PutRetentionPolicyOutput, error) {

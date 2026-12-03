@@ -3,50 +3,98 @@ package logs
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"strconv"
+	"regexp"
 	"strings"
 )
 
 // matcher decides whether an event's message matches a filter pattern.
 type matcher func(message string) bool
 
-// matchAll is the matcher of an empty pattern and of one outside the subset.
+// matchAll is the matcher of an empty pattern and of one outside the syntax
+// compilePattern reads.
 func matchAll(string) bool { return true }
 
-// compilePattern returns the matcher of a FilterLogEvents filterPattern. The
-// subset it understands:
+// compilePattern returns the matcher of a FilterLogEvents filterPattern, as the
+// CloudWatch Logs user guide ("Filter pattern syntax") describes it:
 //
 //   - empty or blank: every event;
-//   - terms, bare or "quoted": events that contain every term, case-sensitive;
-//   - ?term: events that contain at least one of the ? terms;
+//   - %regex%: events the regular expression finds a match in;
+//   - terms, bare or "quoted": events that contain every term, case-sensitive.
+//     A quoted term is taken as it is, so "-1" is the text -1, and a quoted
+//     blank such as " " asks nothing. A term written %regex% is a regular
+//     expression;
 //   - -term: events that contain none of the - terms;
-//   - { $.a.b = "v" }, with = != < <= > >=, a quoted or bare string, a number
-//     or *, joined by && or ||: events whose message is a JSON object whose
-//     field compares so. && binds tighter than ||; parentheses are not read.
+//   - ?term: events that contain at least one of the ? terms. When the pattern
+//     has a term without ?, the ? terms are ignored;
+//   - { ... }: events whose message is JSON that satisfies the expression; see
+//     compileJSONPattern.
 //
-// A pattern outside the subset, such as a space-delimited [...] pattern,
-// matches every event, as LocalStack Community matches every event whatever
-// the pattern.
+// A space-delimited [...] pattern, and one that does not parse, match every
+// event, as LocalStack Community matches every event whatever the pattern.
 func compilePattern(pattern string) matcher {
 	pattern = strings.TrimSpace(pattern)
+
+	var (
+		match matcher
+		ok    bool
+	)
 
 	switch {
 	case pattern == "":
 		return matchAll
-	case strings.HasPrefix(pattern, "{") && strings.HasSuffix(pattern, "}"):
-		return compileJSONPattern(pattern[1 : len(pattern)-1])
-	case strings.HasPrefix(pattern, "["):
+	case pattern[0] == '{':
+		if !strings.HasSuffix(pattern, "}") {
+			return matchAll
+		}
+
+		match, ok = compileJSONPattern(pattern[1 : len(pattern)-1])
+	case pattern[0] == '[':
+		return matchAll
+	case len(pattern) > 1 && pattern[0] == '%' && pattern[len(pattern)-1] == '%' &&
+		!strings.Contains(pattern[1:len(pattern)-1], "%"):
+		match, ok = compileRegexTerm(pattern[1 : len(pattern)-1])
+	default:
+		match, ok = compileTerms(pattern)
+	}
+
+	if !ok {
 		return matchAll
 	}
 
-	return compileTerms(pattern)
+	return match
 }
 
-// splitTerms splits a term pattern at blanks outside double quotes, and drops
-// the quotes. ok is false for a quote left open.
-func splitTerms(pattern string) (terms []string, ok bool) {
+// compileRegexTerm is the matcher of a %regex% pattern.
+func compileRegexTerm(expr string) (matcher, bool) {
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, false
+	}
+
+	return re.MatchString, true
+}
+
+// blanks are the bytes that separate the terms of a pattern.
+const blanks = " \t\n\v\f\r"
+
+func isBlank(b byte) bool { return strings.IndexByte(blanks, b) >= 0 }
+
+// term is one word of a term pattern.
+type term struct {
+	text string
+	// op is '?', '-' or 0 for a plain term.
+	op byte
+	// quoted is set when any of the term was inside double quotes.
+	quoted bool
+}
+
+// splitTerms splits a term pattern at blanks outside double quotes, drops the
+// quotes, and reads a leading ? or - outside them as the term's op. ok is
+// false for a quote left open.
+func splitTerms(pattern string) (terms []term, ok bool) {
 	var (
-		term    strings.Builder
+		text    strings.Builder
+		current term
 		quoted  bool
 		started bool
 	)
@@ -56,14 +104,17 @@ func splitTerms(pattern string) (terms []string, ok bool) {
 	for i := range len(pattern) {
 		switch b := pattern[i]; {
 		case b == '"':
-			quoted, started = !quoted, true
-		case !quoted && (b == ' ' || b == '\t'):
+			quoted, started, current.quoted = !quoted, true, true
+		case !quoted && isBlank(b):
 			if started {
-				terms, started = append(terms, term.String()), false
-				term.Reset()
+				current.text = text.String()
+				terms, current, started = append(terms, current), term{}, false
+				text.Reset()
 			}
+		case !started && (b == '?' || b == '-') && i+1 < len(pattern) && !isBlank(pattern[i+1]):
+			current.op, started = b, true
 		default:
-			term.WriteByte(b)
+			text.WriteByte(b)
 
 			started = true
 		}
@@ -74,152 +125,123 @@ func splitTerms(pattern string) (terms []string, ok bool) {
 	}
 
 	if started {
-		terms = append(terms, term.String())
+		current.text = text.String()
+		terms = append(terms, current)
 	}
 
 	return terms, true
 }
 
-// compileTerms is the matcher of a pattern of terms.
-func compileTerms(pattern string) matcher {
-	terms, ok := splitTerms(pattern)
-	if !ok {
-		return matchAll
+// needle is one compiled term: text the message must contain, or a regular
+// expression it must match.
+type needle struct {
+	text string
+	re   *regexp.Regexp
+}
+
+func (n *needle) in(message string) bool {
+	if n.re != nil {
+		return n.re.MatchString(message)
 	}
 
-	var all, anyOf, none []string
+	return strings.Contains(message, n.text)
+}
 
-	for _, t := range terms {
-		switch {
-		case len(t) > 1 && t[0] == '?':
-			anyOf = append(anyOf, t[1:])
-		case len(t) > 1 && t[0] == '-':
-			none = append(none, t[1:])
-		case t == "":
-			// An empty term asks nothing of the message.
-		default:
-			all = append(all, t)
-		}
+// compile is the needle of one term: its text, or its regular expression when
+// it is written %regex%.
+func (t term) compile() (needle, bool) {
+	if t.quoted || len(t.text) < 2 || t.text[0] != '%' || t.text[len(t.text)-1] != '%' {
+		return needle{text: t.text}, true
 	}
 
-	return func(message string) bool {
-		for _, t := range all {
-			if !strings.Contains(message, t) {
-				return false
-			}
-		}
+	re, err := regexp.Compile(t.text[1 : len(t.text)-1])
 
-		for _, t := range none {
-			if strings.Contains(message, t) {
-				return false
-			}
-		}
+	return needle{re: re}, err == nil
+}
 
-		if len(anyOf) == 0 {
+// anyIn reports whether one of needles is in message.
+func anyIn(needles []needle, message string) bool {
+	for i := range needles {
+		if needles[i].in(message) {
 			return true
 		}
+	}
 
-		for _, t := range anyOf {
-			if strings.Contains(message, t) {
-				return true
-			}
+	return false
+}
+
+// compileTerms is the matcher of a pattern of terms.
+func compileTerms(pattern string) (matcher, bool) {
+	terms, ok := splitTerms(pattern)
+	if !ok {
+		return nil, false
+	}
+
+	var all, anyOf, none []needle
+
+	for _, t := range terms {
+		// A term of blanks or nothing asks nothing of the message: " " is
+		// the user guide's pattern for every event.
+		if strings.Trim(t.text, blanks) == "" {
+			continue
 		}
 
-		return false
-	}
-}
+		m, ok := t.compile()
+		if !ok {
+			return nil, false
+		}
 
-// comparison is one $.path op value of a JSON pattern.
-type comparison struct {
-	path []string
-	op   string
-	// text is the value, unquoted. wildcard is set for a bare *: any value
-	// of the field.
-	text     string
-	number   float64
-	isNumber bool
-	wildcard bool
-}
-
-// operators are the JSON pattern's comparisons, longest first so that <=
-// is not read as <.
-var operators = []string{"!=", "<=", ">=", "=", "<", ">"}
-
-// alternative is one ||-separated part of a JSON pattern: comparisons that
-// must all hold, and the text a message that satisfies them must contain.
-type alternative struct {
-	ands []comparison
-	// needles are the quoted string values the = comparisons ask for. A message
-	// that escapes nothing and lacks one of them cannot match, so it is not
-	// decoded.
-	needles []string
-}
-
-// plainValue reports whether every json encoder writes s inside quotes as it
-// is: letters, digits and a few punctuation marks, nothing that is escaped.
-func plainValue(s string) bool {
-	for i := range len(s) {
-		b := s[i]
-		if (b < 'a' || b > 'z') && (b < 'A' || b > 'Z') && (b < '0' || b > '9') && !strings.ContainsRune(" _.:-@", rune(b)) {
-			return false
+		switch t.op {
+		case '?':
+			anyOf = append(anyOf, m)
+		case '-':
+			none = append(none, m)
+		default:
+			all = append(all, m)
 		}
 	}
 
-	return true
-}
-
-// compileJSONPattern is the matcher of the body of a { ... } pattern.
-func compileJSONPattern(body string) matcher {
-	var ors []alternative
-
-	for part := range strings.SplitSeq(body, "||") {
-		var alt alternative
-
-		for text := range strings.SplitSeq(part, "&&") {
-			c, ok := parseComparison(strings.TrimSpace(text))
-			if !ok {
-				return matchAll
-			}
-
-			alt.ands = append(alt.ands, c)
-
-			if c.op == "=" && !c.isNumber && !c.wildcard && plainValue(c.text) {
-				alt.needles = append(alt.needles, `"`+c.text+`"`)
-			}
-		}
-
-		ors = append(ors, alt)
+	if len(all) > 0 || len(none) > 0 {
+		anyOf = nil
 	}
 
 	return func(message string) bool {
-		// A message with no backslash escapes nothing, so a string value in it
-		// is written as it is and the needles can rule an alternative out.
-		escapes := strings.IndexByte(message, '\\') >= 0
-		possible := make([]bool, len(ors))
-		anyPossible := false
-
-		for i := range ors {
-			possible[i] = escapes || containsEvery(message, ors[i].needles)
-			anyPossible = anyPossible || possible[i]
+		for i := range all {
+			if !all[i].in(message) {
+				return false
+			}
 		}
 
-		if !anyPossible {
+		return !anyIn(none, message) && (len(anyOf) == 0 || anyIn(anyOf, message))
+	}, true
+}
+
+// compileJSONPattern is the matcher of the body of a { ... } pattern. ok is
+// false for a body outside the syntax json-pattern.go describes.
+func compileJSONPattern(body string) (matcher, bool) {
+	p := &jsonParser{text: body}
+
+	root, ok := p.expr()
+	if !ok || !p.done() {
+		return nil, false
+	}
+
+	// A message with no backslash escapes nothing, so a string value in it is
+	// written as it is and lacking one the root must find, it cannot match.
+	needles := root.needles()
+
+	return func(message string) bool {
+		if strings.IndexByte(message, '\\') < 0 && !containsEvery(message, needles) {
 			return false
 		}
 
-		var doc map[string]any
+		var doc any
 		if json.Unmarshal([]byte(message), &doc, jsontext.AllowInvalidUTF8(true)) != nil {
 			return false
 		}
 
-		for i := range ors {
-			if possible[i] && allMatch(doc, ors[i].ands) {
-				return true
-			}
-		}
-
-		return false
-	}
+		return root.match(doc)
+	}, true
 }
 
 // containsEvery reports whether message contains every needle.
@@ -231,122 +253,4 @@ func containsEvery(message string, needles []string) bool {
 	}
 
 	return true
-}
-
-// allMatch reports whether doc satisfies every comparison.
-func allMatch(doc map[string]any, ands []comparison) bool {
-	for i := range ands {
-		if !ands[i].match(doc) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// parseComparison reads "$.a.b op value".
-func parseComparison(text string) (comparison, bool) {
-	rest, found := strings.CutPrefix(text, "$.")
-	if !found {
-		return comparison{}, false
-	}
-
-	var c comparison
-
-	at := strings.IndexAny(rest, "!=<> ")
-	if at <= 0 {
-		return comparison{}, false
-	}
-
-	c.path = strings.Split(rest[:at], ".")
-	rest = strings.TrimSpace(rest[at:])
-
-	for _, op := range operators {
-		if value, ok := strings.CutPrefix(rest, op); ok {
-			c.op = op
-			rest = strings.TrimSpace(value)
-
-			break
-		}
-	}
-
-	if c.op == "" || rest == "" {
-		return comparison{}, false
-	}
-
-	switch {
-	case rest == "*":
-		c.wildcard = true
-	case len(rest) >= 2 && rest[0] == '"' && rest[len(rest)-1] == '"':
-		c.text = rest[1 : len(rest)-1]
-	default:
-		c.text = rest
-		n, err := strconv.ParseFloat(rest, 64)
-		if err == nil {
-			c.number, c.isNumber = n, true
-		}
-	}
-
-	if !c.isNumber && c.op != "=" && c.op != "!=" {
-		return comparison{}, false
-	}
-
-	return c, true
-}
-
-// match reports whether the field of doc at c's path compares as c says.
-func (c *comparison) match(doc map[string]any) bool {
-	var value any = doc
-
-	for _, key := range c.path {
-		object, ok := value.(map[string]any)
-		if !ok {
-			return false
-		}
-
-		value, ok = object[key]
-		if !ok {
-			return false
-		}
-	}
-
-	if c.wildcard {
-		return c.op == "="
-	}
-
-	if c.isNumber {
-		n, ok := value.(float64)
-		if !ok {
-			return c.op == "!="
-		}
-
-		return compareNumbers(n, c.op, c.number)
-	}
-
-	s, ok := value.(string)
-	equal := ok && s == c.text
-
-	if c.op == "=" {
-		return equal
-	}
-
-	return !equal
-}
-
-// compareNumbers applies op to a and b.
-func compareNumbers(a float64, op string, b float64) bool {
-	switch op {
-	case "=":
-		return a == b
-	case "!=":
-		return a != b
-	case "<":
-		return a < b
-	case "<=":
-		return a <= b
-	case ">":
-		return a > b
-	}
-
-	return a >= b
 }

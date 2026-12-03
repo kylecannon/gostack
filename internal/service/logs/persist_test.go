@@ -2,8 +2,10 @@ package logs_test
 
 import (
 	"bytes"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,7 +31,7 @@ func fillEveryKind(c *client) {
 	c.ok("DeleteLogStream", obj{kLogGroupName: groupA, kLogStreamName: "gone"})
 	c.put(groupA, streamA, base+10, nameA10, base+30, "a-30")
 	c.put(groupA, streamA, base, "a-0", base+20, nameA20)
-	c.put(groupA, streamB, base+5, "b-5 \xff not utf-8")
+	c.put(groupA, streamB, base+5, "b-5 \u00e9 \u2603 \u2028 \"q\" \\ \U0001F600")
 	c.ok("PutRetentionPolicy", obj{kLogGroupName: groupA, kRetentionInDays: 30})
 	c.ok("TagLogGroup", obj{kLogGroupName: groupA, kTags: obj{"b": "2"}})
 	c.ok("TagResource", obj{kResourceArn: arn, kTags: obj{"c": "3", "d": "4"}})
@@ -110,6 +112,83 @@ func TestPersistedLogsSurviveARestart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestEdgeNamesSurviveASnapshot builds groups and streams through the gateway
+// with the names at the edges of what CreateLogGroup and CreateLogStream take,
+// and checks that a snapshot of them restores, reads the same, and snapshots
+// to the same bytes again.
+func TestEdgeNamesSurviveASnapshot(t *testing.T) {
+	p := logs.New()
+	c := newClient(t, p)
+
+	longGroup := strings.Repeat("g", 512)
+	groups := []string{longGroup, "._-/#AZaz09"}
+	streams := []string{
+		strings.Repeat("\u00e9", 512), "\u30b9\u30c8\u30ea\u30fc\u30e0", "with space", `quote"back\slash`,
+		"line\u2028sep", "2024/01/01/[$LATEST]abc", " ", "#",
+	}
+
+	c.fail("CreateLogGroup", obj{kLogGroupName: ""}, errParam, "1 validation error detected: Value '' at "+
+		"'logGroupName' failed to satisfy constraint: Member must have length greater than or equal to 1")
+	c.fail("CreateLogStream", obj{kLogGroupName: longGroup, kLogStreamName: "s"}, errFound, "")
+
+	at := now()
+
+	for _, group := range groups {
+		c.ok("CreateLogGroup", obj{kLogGroupName: group})
+		c.fail("CreateLogStream", obj{kLogGroupName: group, kLogStreamName: ""}, errParam,
+			"1 validation error detected: Value '' at 'logStreamName' failed to satisfy constraint: "+
+				"Member must have length greater than or equal to 1")
+		c.fail("CreateLogStream", obj{kLogGroupName: group, kLogStreamName: strings.Repeat("\u00e9", 513)},
+			errParam, "Invalid LogGroup or LogStream, both must have length less than or equal to 512.")
+
+		for i, stream := range streams {
+			c.ok("CreateLogStream", obj{kLogGroupName: group, kLogStreamName: stream})
+			c.put(group, stream, at+float64(i), stream)
+		}
+	}
+
+	var saved bytes.Buffer
+	require.NoError(t, p.Snapshot(&saved))
+
+	restored := logs.New()
+	require.NoError(t, restored.Restore(bytes.NewReader(saved.Bytes())))
+
+	var again bytes.Buffer
+	require.NoError(t, restored.Snapshot(&again))
+	require.Equal(t, saved.String(), again.String())
+
+	read := func(c *client) []map[string]any {
+		out := make([]map[string]any, 0, 1+2*len(groups))
+
+		out = append(out, c.ok("DescribeLogGroups", obj{}))
+		for _, group := range groups {
+			out = append(out, c.ok("DescribeLogStreams", obj{kLogGroupName: group}),
+				c.ok("FilterLogEvents", obj{kLogGroupName: group}))
+		}
+
+		return out
+	}
+
+	want := read(c)
+	require.Len(t, list(t, want[1], "logStreams"), len(streams))
+	require.Equal(t, want, read(newClient(t, restored)))
+}
+
+// TestInvalidUTF8IsRefused sends a message that is not valid UTF-8, which
+// encoding/json would have rewritten, and checks nothing of it is stored.
+func TestInvalidUTF8IsRefused(t *testing.T) {
+	c := newClient(t, logs.New())
+	c.group(groupA, streamA)
+
+	status, out := c.raw("PutLogEvents", []byte(`{"logGroupName":"`+groupA+`","logStreamName":"`+streamA+
+		`","logEvents":[{"timestamp":`+strconv.FormatInt(int64(now()), 10)+`,"message":"bad `+"\xff"+` byte"}]}`))
+	require.Equal(t, http.StatusBadRequest, status, "%v", out)
+	require.Equal(t, "SerializationException", out["__type"])
+
+	got := c.ok("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA})
+	require.Empty(t, list(t, got, "events"))
 }
 
 // TestEveryMutatingOperationMarksDirty checks the persistence rule covers the

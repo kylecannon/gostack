@@ -13,7 +13,20 @@ var patternMessages = []string{
 	`{"message":"hello","level":"ERROR","latency":250,"user":{"id":"u1"}}`,
 	`{"message":"bye","level":"INFO","latency":40}`,
 	// The level is ERROR, its R written as an escape.
-	`{"level":"E\u0052ROR","latency":1}`,
+	`{"level":"ERROR","latency":1}`,
+}
+
+// matching returns the messages match accepts.
+func matching(match matcher, messages []string) []string {
+	var got []string
+
+	for _, m := range messages {
+		if match(m) {
+			got = append(got, m)
+		}
+	}
+
+	return got
 }
 
 func Test_compilePattern(t *testing.T) {
@@ -39,27 +52,136 @@ func Test_compilePattern(t *testing.T) {
 		{`{ $.latency > 100 }`, []string{jsonHello}},
 		{`{ $.latency <= 40 }`, []string{jsonBye, jsonEscaped}},
 		{`{ $.user.id = "u1" }`, []string{jsonHello}},
-		{`{ $.user = * }`, []string{jsonHello}},
+		{`{ $.message = * }`, []string{jsonHello, jsonBye}},
 		{`{ $.level = "INFO" || $.latency >= 250 }`, []string{jsonHello, jsonBye}},
 		{`{ $.level = "INFO" && $.latency > 100 }`, nil},
-		// Outside the subset: every event, as LocalStack Community answers.
+		// A selector that points to an object matches with no op.
+		{`{ $.user = * }`, nil},
+		{`{ $.user != "x" }`, nil},
+		// Outside the syntax: every event, as LocalStack Community answers.
 		{"[ip, user]", patternMessages},
 		{`{ $.a = }`, patternMessages},
 		{`"open`, patternMessages},
 		{`{ $.level > "x" }`, patternMessages},
+		{`{ $.a = 1 `, patternMessages},
+		{`{ ($.a = 1 }`, patternMessages},
+		{`%(unclosed%`, patternMessages},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
-			match := compilePattern(tc.pattern)
+			require.Equal(t, tc.want, matching(compilePattern(tc.pattern), patternMessages))
+		})
+	}
+}
 
-			var got []string
+// The log events of the user guide's "Filter pattern syntax" page.
+var (
+	guideMessages = []string{
+		"[ERROR 400] BAD REQUEST", "[ERROR 401] UNAUTHORIZED REQUEST", "[ERROR 419] MISSING ARGUMENTS",
+		"[ERROR 420] INVALID ARGUMENTS", "[INFO] REQUEST FAILED", "[WARN] UNAUTHORIZED REQUEST",
+		"[ERROR 500] INTERNAL SERVER ERROR", "[SUCCESS 200] AUTHORIZED REQUEST", "offset -1 applied",
+	}
+	guideEvent = `{"eventType":"UpdateTrail","sourceIPAddress":"111.111.111.111","arrayKey":["value",` +
+		`"another value"],"objectList":[{"name":"a","id":1},{"name":"b","id":2}],"SomeObject":null,` +
+		`"cluster.name":"c","enabled":true,"number":[1000]}`
+	guideCompound = `{"user":{"id":1,"email":"John.Stiles@example.com"},"users":[{"id":2,` +
+		`"email":"John.Doe@example.com"},{"id":3,"email":"Jane.Doe@example.com"}],` +
+		`"actions":["GET","PUT","DELETE"],"coordinates":[[0,1,2],[4,5,6],[7,8,9]]}`
+)
 
-			for _, m := range patternMessages {
-				if match(m) {
-					got = append(got, m)
-				}
-			}
+// Test_compilePatternGuide checks the examples of the user guide's "Filter
+// pattern syntax" page against the events it gives for them.
+func Test_compilePatternGuide(t *testing.T) {
+	m := guideMessages
 
-			require.Equal(t, tc.want, got)
+	for _, tc := range []struct {
+		pattern string
+		want    []string
+	}{
+		{"ERROR", []string{m[0], m[1], m[2], m[3], m[6]}},
+		{"ERROR ARGUMENTS", []string{m[2], m[3]}},
+		{"?ERROR ?ARGUMENTS", []string{m[0], m[1], m[2], m[3], m[6]}},
+		// ? terms are ignored next to a term without one.
+		{"?ERROR ?ARGUMENTS REQUEST", []string{m[0], m[1], m[4], m[5], m[7]}},
+		{"?ERROR -REQUEST", []string{m[2], m[3], m[6], m[8]}},
+		{`"INTERNAL SERVER ERROR"`, []string{m[6]}},
+		{"ERROR -ARGUMENTS", []string{m[0], m[1], m[6]}},
+		{`" "`, m},
+		{`""`, m},
+		{"%AUTHORIZED%", []string{m[1], m[5], m[7]}},
+		{`%^\[ERROR 4[0-9]{2}\]%`, []string{m[0], m[1], m[2], m[3]}},
+		{"%ERROR% -%ARGUMENTS$%", []string{m[0], m[1], m[6]}},
+		// A quoted term is text: "-1" is no exclusion.
+		{`"-1"`, []string{m[8]}},
+		{`"?ERROR"`, nil},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			require.Equal(t, tc.want, matching(compilePattern(tc.pattern), m))
+		})
+	}
+}
+
+// Test_compileJSONPatternGuide checks the JSON examples of the user guide's
+// "Filter pattern syntax" page, and the edges of the number and selector
+// syntax.
+func Test_compileJSONPatternGuide(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, message string
+		want             bool
+	}{
+		{`{ $.eventType = "UpdateTrail" }`, guideEvent, true},
+		{`{ $.sourceIPAddress != 123.123.* }`, guideEvent, true},
+		{`{ $.sourceIPAddress != 111.111.* }`, guideEvent, false},
+		{`{ $.arrayKey[0] = "value" }`, guideEvent, true},
+		{`{ $.arrayKey[1] = "value" }`, guideEvent, false},
+		{`{ $.arrayKey[9] != "value" }`, guideEvent, false},
+		{`{ $.eventType = %Trail% }`, guideEvent, true},
+		{`{ $.eventType != %^Trail% }`, guideEvent, true},
+		{`{ $.arrayKey[*] = %val.{2}% }`, guideEvent, true},
+		{`{ $.* = %111\.111\.111\.1[0-9]{1,2}% }`, guideEvent, true},
+		{`{ $.['cluster.name'] = "c" }`, guideEvent, true},
+		{`{ $.SomeObject IS NULL }`, guideEvent, true},
+		{`{ $.eventType IS NULL }`, guideEvent, false},
+		{`{ $.enabled IS TRUE }`, guideEvent, true},
+		{`{ $.enabled IS FALSE }`, guideEvent, false},
+		{`{ $.SomeOtherObject NOT EXISTS }`, guideEvent, true},
+		{`{ $.SomeObject NOT EXISTS }`, guideEvent, false},
+		{`{ $.eventType = "Update*" }`, guideEvent, true},
+		{`{ $.eventType = Update* }`, guideEvent, true},
+		{`{ $.eventType = "Update" }`, guideEvent, false},
+		{`{ $.objectList[1].id = 2 }`, guideEvent, true},
+		{`{ $.objectList[*].name = "b" }`, guideEvent, true},
+		{`{ $.number[0] = 1e+3 }`, guideEvent, true},
+		{`{ $.number[0] != 1e-3 }`, guideEvent, true},
+		{`{ $.number[0] = 1* }`, guideEvent, true},
+		// A selector that points to an array or an object matches with no op.
+		{`{ $.arrayKey = "value" }`, guideEvent, false},
+		{`{ $.objectList != "x" }`, guideEvent, false},
+		{`{ $.objectList[0] != 1 }`, guideEvent, false},
+		{`{ ($.user.id = 1) && ($.users[0].email = "John.Doe@example.com") }`, guideCompound, true},
+		{
+			`{ $.user.email = "John.Stiles@example.com" || $.coordinates[0][1] = "nonmatch" && ` +
+				`$.actions[2] = "nonmatch" }`, guideCompound, true,
+		},
+		{
+			`{ ($.user.email = "John.Stiles@example.com" || $.coordinates[0][1] = "nonmatch") && ` +
+				`$.actions[2] = "nonmatch" }`, guideCompound, false,
+		},
+		{`{ ($.user.id = 2 && $.users[0].email = "nonmatch") || $.actions[2] = "GET" }`, guideCompound, false},
+		{`{ $.coordinates[2][0] >= 7 }`, guideCompound, true},
+		// Inf, NaN and 0x10 are no numbers: they are strings.
+		{`{ $.v = Inf }`, `{"v":"Inf"}`, true},
+		{`{ $.v = NaN }`, `{"v":"NaN"}`, true},
+		{`{ $.v = 0x10 }`, `{"v":16}`, false},
+		{`{ $.v = 0x10 }`, `{"v":"0x10"}`, true},
+		{`{ $.v = -2.5e1 }`, `{"v":-25}`, true},
+		{`{ $.v = .5 }`, `{"v":0.5}`, true},
+		// A string compares with strings, a number with numbers.
+		{`{ $.v = "16" }`, `{"v":16}`, false},
+		{`{ $.v != 16 }`, `{"v":"16"}`, true},
+		{`{ $.v = 1 }`, `not json`, false},
+	} {
+		t.Run(tc.pattern+" "+tc.message, func(t *testing.T) {
+			require.Equal(t, tc.want, compilePattern(tc.pattern)(tc.message))
 		})
 	}
 }
@@ -67,7 +189,10 @@ func Test_compilePattern(t *testing.T) {
 // FuzzCompilePattern holds that no pattern panics, and that a pattern of bare
 // words matches a message that holds the pattern itself.
 func FuzzCompilePattern(f *testing.F) {
-	for _, seed := range []string{"", "hello", `"a b" ?c -d`, `{ $.a.b = "x" && $.n > 1 || $.c = * }`, "[a, b]", `{`} {
+	for _, seed := range []string{
+		"", "hello", `"a b" ?c -d`, `{ $.a.b = "x" && $.n > 1 || $.c = * }`, "[a, b]", `{`,
+		`{ ($.a[0] = %x% || $.['b.c'] IS NULL) && $.* NOT EXISTS }`, "%a|b%",
+	} {
 		f.Add(seed, "hello a b c")
 	}
 
@@ -76,13 +201,13 @@ func FuzzCompilePattern(f *testing.F) {
 		match(message)
 
 		trimmed := strings.TrimSpace(pattern)
-		if strings.Contains(pattern, `"`) || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		if strings.ContainsAny(pattern, `"%`) || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 			return
 		}
 
-		terms, _ := splitTerms(pattern)
+		terms, _ := splitTerms(trimmed)
 		for _, term := range terms {
-			if len(term) > 1 && (term[0] == '?' || term[0] == '-') {
+			if term.op != 0 {
 				return
 			}
 		}

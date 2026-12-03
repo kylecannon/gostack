@@ -17,8 +17,10 @@ import (
 const snapshotVersion = 1
 
 // snapshotOptions are the json settings of a snapshot, on both sides of it. A
-// map is written in key order, so the same state gives the same bytes, and a
-// string that is not valid UTF-8 goes through as it is.
+// map is written in key order, so the same state gives the same bytes. No
+// string in the state is invalid UTF-8, since the json codec refuses a request
+// that holds one; were one there, it would be written with each bad byte as
+// U+FFFD rather than fail the snapshot.
 var snapshotOptions = json.JoinOptions(
 	json.Deterministic(true),
 	jsontext.AllowInvalidUTF8(true),
@@ -107,14 +109,7 @@ func (s *State) save(account, region string) stateData {
 		}
 
 		for _, streamName := range slices.Sorted(maps.Keys(g.streams)) {
-			st := g.streams[streamName]
-
-			st.mu.RLock()
-			one.Streams = append(one.Streams, streamData{
-				Name: st.name, Created: st.created, Uploads: st.uploads, LastIngestion: st.lastIngestion,
-				Events: slices.Clip(st.events),
-			})
-			st.mu.RUnlock()
+			one.Streams = append(one.Streams, g.streams[streamName].save())
 		}
 
 		// Read after the streams: a put that ran meanwhile took its Seq before
@@ -124,6 +119,17 @@ func (s *State) save(account, region string) stateData {
 	}
 
 	return saved
+}
+
+// save copies one stream under its lock.
+func (s *stream) save() streamData {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	return streamData{
+		Name: s.name, Created: s.created, Uploads: s.uploads, LastIngestion: s.lastIngestion,
+		Events: slices.Clip(s.events),
+	}
 }
 
 // Restore replaces the state of every account and region with what r holds. It

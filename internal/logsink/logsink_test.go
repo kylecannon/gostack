@@ -25,6 +25,9 @@ const (
 	account  = "000000000000"
 	region   = "us-east-1"
 	group    = "/aws/lambda/fn"
+
+	keyGroup  = "logGroupName"
+	keyStream = "logStreamName"
 )
 
 func TestMain(m *testing.M) {
@@ -118,11 +121,34 @@ func TestPutCreatesGroupAndStream(t *testing.T) {
 	require.NoError(t, sink.Put(t.Context(), account, region, group, "second", nil))
 
 	out := read(t, server.URL, "GetLogEvents",
-		map[string]any{"logGroupName": group, "logStreamName": "first", "startFromHead": true})
+		map[string]any{keyGroup: group, keyStream: "first", "startFromHead": true})
 	require.Equal(t, []any{msgInit, msgStart, msgEnd}, messages(t, out), "the sink sends a batch in timestamp order")
 
-	out = read(t, server.URL, "FilterLogEvents", map[string]any{"logGroupName": group})
+	out = read(t, server.URL, "FilterLogEvents", map[string]any{keyGroup: group})
 	require.Equal(t, []any{msgInit, msgStart, msgEnd, "other"}, messages(t, out))
+}
+
+// TestPutKeepsInvalidUTF8 writes a batch with a line that is not valid UTF-8
+// next to good ones: the bad bytes arrive as U+FFFD and the batch is kept.
+func TestPutKeepsInvalidUTF8(t *testing.T) {
+	h := gatewayOf(t)
+	server := httptest.NewServer(h)
+	t.Cleanup(server.Close)
+
+	sink := logsink.New()
+	sink.Bind(h)
+
+	at := time.Now().Add(-time.Minute)
+
+	require.NoError(t, sink.Put(t.Context(), account, region, group, "s", []logsink.Event{
+		{Timestamp: at, Message: msgStart},
+		{Timestamp: at.Add(time.Millisecond), Message: "bad \xff\xfe byte \xe2\x82"},
+		{Timestamp: at.Add(2 * time.Millisecond), Message: msgEnd},
+	}))
+
+	out := read(t, server.URL, "GetLogEvents",
+		map[string]any{keyGroup: group, keyStream: "s", "startFromHead": true})
+	require.Equal(t, []any{msgStart, "bad \uFFFD byte \uFFFD", msgEnd}, messages(t, out))
 }
 
 // TestPutFailures checks a sink that is not bound and a write CloudWatch Logs

@@ -89,6 +89,18 @@ func (s *stream) insert(batch []event) {
 	s.events = merged
 }
 
+// between returns the events with startTime <= t < endTime, read under the
+// stream's lock. The slice stays valid after it: a put never writes an element
+// a reader can see.
+func (s *stream) between(startTime, endTime *int64) []event {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	lo, hi := s.window(startTime, endTime)
+
+	return s.events[lo:hi]
+}
+
 // window returns the indexes [lo, hi) of the events with startTime <= t <
 // endTime. A nil bound is open.
 func (s *stream) window(startTime, endTime *int64) (int, int) {

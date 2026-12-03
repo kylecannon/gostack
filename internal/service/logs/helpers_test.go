@@ -90,6 +90,14 @@ func (c *client) call(op string, body any) (int, map[string]any) {
 	payload, err := json.Marshal(body)
 	require.NoError(c.t, err)
 
+	return c.raw(op, payload)
+}
+
+// raw is call with the body sent as it is, so it may hold what encoding/json
+// would rewrite, such as a byte that is not valid UTF-8.
+func (c *client) raw(op string, payload []byte) (int, map[string]any) {
+	c.t.Helper()
+
 	req, err := http.NewRequestWithContext(c.t.Context(), http.MethodPost, c.url+"/", bytes.NewReader(payload))
 	require.NoError(c.t, err)
 

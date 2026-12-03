@@ -312,19 +312,51 @@ func BenchmarkFilterLogEvents(b *testing.B) {
 				}
 
 				b.Run(fmt.Sprintf("events=%d/pattern=%s/concurrency=%d", n, pattern.name, workers), func(b *testing.B) {
-					benchFilter(b, n, pattern.pattern, workers)
+					benchFilter(b, filterCell{events: n, streams: filterStreams, pattern: pattern.pattern, workers: workers})
 				})
 			}
 		}
 	}
 }
 
-func benchFilter(b *testing.B, n int, pattern string, workers int) {
+// filterStreams is how many streams the group of a BenchmarkFilterLogEvents
+// cell holds.
+const filterStreams = 4
+
+// filterStreamCounts are the streams of BenchmarkFilterLogEventsStreams. The
+// 4 streams of the ladder are BenchmarkFilterLogEvents'
+// events=10000/pattern=none/concurrency=1.
+var filterStreamCounts = []int{100, 1_000}
+
+// BenchmarkFilterLogEventsStreams reads a page of 1,000 of 10,000 events
+// spread over many streams in turn, so that each event of the page comes from
+// another stream than the one before it: the merge across streams is the cost.
+// Before the merge kept its streams in a heap, a page over 1,000 streams took
+// 1.73 to 1.75 ms on a 10-core Mac and 2.61 to 2.99 ms in a 4 CPU container;
+// with the heap, 0.58 to 0.61 ms and 1.37 to 1.60 ms. Concurrency 16 is left
+// out (docs/standards.md, "Benchmarks"): in the container it took 12.2 to 13.6
+// ms at 100 streams and 18.8 to 26.5 ms at 1,000; BenchmarkFilterLogEvents
+// covers the concurrency axis.
+func BenchmarkFilterLogEventsStreams(b *testing.B) {
+	for _, streams := range filterStreamCounts {
+		b.Run(fmt.Sprintf("streams=%d/concurrency=1", streams), func(b *testing.B) {
+			benchFilter(b, filterCell{events: 10_000, streams: streams, workers: 1})
+		})
+	}
+}
+
+// filterCell is one cell of a FilterLogEvents benchmark: a group holding
+// events spread over streams in turn, read by workers callers with pattern.
+type filterCell struct {
+	events, streams, workers int
+	pattern                  string
+}
+
+func benchFilter(b *testing.B, cell filterCell) {
 	h := handlerFor(b, logs.New(), nil)
 	mustSend(b, h, "CreateLogGroup", obj{kLogGroupName: benchGroup})
 
-	const streams = 4
-
+	n, streams, pattern, workers := cell.events, cell.streams, cell.pattern, cell.workers
 	baseMilli := time.Now().UnixMilli() - int64(n)
 
 	for s := range streams {
@@ -368,6 +400,69 @@ func benchFilter(b *testing.B, n int, pattern string, workers int) {
 	for b.Loop() {
 		err := fanOut(workers, func(worker int) error {
 			return send(h, sinks[worker], "FilterLogEvents", raw)
+		})
+		require.NoError(b, err)
+	}
+}
+
+// getSizes are the events of the stream a BenchmarkGetLogEvents cell reads.
+var getSizes = []int{100, 10_000}
+
+// getBudget is the most events one iteration of a BenchmarkGetLogEvents cell
+// returns, as filterBudget weighs a page with no pattern. It leaves out pages
+// of 1,000 at 64 callers: at 16 callers they took 4.9 to 5.5 ms in a 4 CPU
+// container. The largest cell it keeps at 100 events, 64 callers, took 2.2 to
+// 3.2 ms.
+const getBudget = filterBudget
+
+// BenchmarkGetLogEvents reads the first page of up to 1,000 events of a stream
+// from its head, as a client that pages does.
+func BenchmarkGetLogEvents(b *testing.B) {
+	for _, n := range getSizes {
+		for _, workers := range benchConcurrency {
+			if min(filterLimit, n)*workers > getBudget {
+				continue
+			}
+
+			b.Run(fmt.Sprintf("events=%d/concurrency=%d", n, workers), func(b *testing.B) {
+				benchGet(b, n, workers)
+			})
+		}
+	}
+}
+
+func benchGet(b *testing.B, n, workers int) {
+	h := handlerFor(b, logs.New(), nil)
+	mustSend(b, h, "CreateLogGroup", obj{kLogGroupName: benchGroup})
+	mustSend(b, h, "CreateLogStream", obj{kLogGroupName: benchGroup, kLogStreamName: nameShared})
+
+	baseMilli := time.Now().UnixMilli() - int64(n)
+	events := make([]obj, 0, 1_000)
+
+	for i := range n {
+		events = append(events, obj{kTimestamp: baseMilli + int64(i), kMessage: fmt.Sprintf("request %08d handled", i)})
+
+		if len(events) == cap(events) || i == n-1 {
+			mustSend(b, h, "PutLogEvents", obj{kLogGroupName: benchGroup, kLogStreamName: nameShared, kLogEvents: events})
+			events = events[:0]
+		}
+	}
+
+	raw, err := json.Marshal(obj{
+		kLogGroupName: benchGroup, kLogStreamName: nameShared, kLimit: filterLimit, kStartFromHead: true,
+	})
+	require.NoError(b, err)
+
+	sinks := make([]*sink, workers)
+	for worker := range workers {
+		sinks[worker] = newSink()
+	}
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		err := fanOut(workers, func(worker int) error {
+			return send(h, sinks[worker], "GetLogEvents", raw)
 		})
 		require.NoError(b, err)
 	}

@@ -85,7 +85,11 @@ func (s *Sink) Put(ctx context.Context, account, region, group, stream string, e
 
 	batch := make([]inputEvent, len(sorted))
 	for i := range sorted {
-		batch[i] = inputEvent{Timestamp: sorted[i].Timestamp.UnixMilli(), Message: sorted[i].Message}
+		// CloudWatch Logs refuses a request that is not valid UTF-8, which
+		// would lose the whole batch for one bad line, so each bad byte is
+		// written as U+FFFD.
+		message := strings.ToValidUTF8(sorted[i].Message, "\uFFFD")
+		batch[i] = inputEvent{Timestamp: sorted[i].Timestamp.UnixMilli(), Message: message}
 	}
 
 	put := map[string]any{keyGroup: group, keyStream: stream, "logEvents": batch}

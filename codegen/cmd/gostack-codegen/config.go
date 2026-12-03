@@ -213,8 +213,9 @@ var serviceTable = map[string]serviceOptions{
 		"GetLogEventsRequest.limit": checkMin | checkMax,
 		// test_logs_filter_events.py::TestFilterLogEvents::test_filter_log_events_limit_validation.
 		"FilterLogEventsRequest.limit": checkMin | checkMax,
-		// moto's describe_log_groups and describe_log_streams raise the same
-		// InvalidParameterException over 50.
+		// botocore bounds both limits to 1..50. moto's describe_log_streams
+		// raises the same InvalidParameterException over 50; LocalStack's own
+		// describe_log_groups reads no limit (docs/compat.md).
 		"DescribeLogGroupsRequest.limit":  checkMin | checkMax,
 		"DescribeLogStreamsRequest.limit": checkMin | checkMax,
 	}}},

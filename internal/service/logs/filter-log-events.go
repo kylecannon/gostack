@@ -100,29 +100,38 @@ func (p *Provider) FilterLogEvents(
 }
 
 // mergeSources returns the first limit events of the sources that match, in
-// (timestamp, Seq) order, with the token of the next page when more match.
+// (timestamp, Seq) order, with the token of the next page when more match. It
+// keeps the sources in a binary heap by their next event, so an event costs a
+// log of the streams, not a pass over them.
 func mergeSources(sources []source, match matcher, limit int) *logsapi.FilterLogEventsOutput {
-	out := &logsapi.FilterLogEventsOutput{Events: []logsapi.FilteredLogEvent{}}
+	// searchedLogStreams is the empty list the API reference has documented
+	// since 2020.
+	out := &logsapi.FilterLogEventsOutput{
+		Events: []logsapi.FilteredLogEvent{}, SearchedLogStreams: []logsapi.SearchedLogStream{},
+	}
 
-	for {
-		at := -1
+	heads := make([]*source, 0, len(sources))
+	for i := range sources {
+		if len(sources[i].events) > 0 {
+			heads = append(heads, &sources[i])
+		}
+	}
 
-		for i := range sources {
-			if len(sources[i].events) == 0 {
-				continue
-			}
+	// Heapify from the bottom up; sifting a leaf returns at once.
+	for i := range slices.Backward(heads) {
+		siftDown(heads, i)
+	}
 
-			if at < 0 || sources[i].events[0].before(sources[at].events[0].Timestamp, sources[at].events[0].Seq) {
-				at = i
-			}
+	for len(heads) > 0 {
+		top := heads[0]
+		e := &top.events[0]
+
+		if top.events = top.events[1:]; len(top.events) == 0 {
+			last := len(heads) - 1
+			heads[0], heads = heads[last], heads[:last]
 		}
 
-		if at < 0 {
-			return out
-		}
-
-		e := &sources[at].events[0]
-		sources[at].events = sources[at].events[1:]
+		siftDown(heads, 0)
 
 		if !match(e.Message) {
 			continue
@@ -137,13 +146,43 @@ func mergeSources(sources []source, match matcher, limit int) *logsapi.FilterLog
 		}
 
 		out.Events = append(out.Events, logsapi.FilteredLogEvent{
-			LogStreamName: new(sources[at].name),
+			LogStreamName: new(top.name),
 			Timestamp:     new(e.Timestamp),
 			Message:       new(e.Message),
 			IngestionTime: new(e.Ingestion),
 			EventId:       new(strconv.FormatUint(e.Seq, 10)),
 		})
 	}
+
+	return out
+}
+
+// siftDown restores the heap order of heads below i: each source's next
+// event comes before those of its two children.
+func siftDown(heads []*source, i int) {
+	for {
+		least := i
+
+		for _, child := range [2]int{2*i + 1, 2*i + 2} {
+			if child < len(heads) && heads[child].precedes(heads[least]) {
+				least = child
+			}
+		}
+
+		if least == i {
+			return
+		}
+
+		heads[i], heads[least] = heads[least], heads[i]
+		i = least
+	}
+}
+
+// precedes reports whether s's next event comes before o's.
+func (s *source) precedes(o *source) bool {
+	next := &o.events[0]
+
+	return s.events[0].before(next.Timestamp, next.Seq)
 }
 
 // sources returns, for each stream of the group that the call names, its
@@ -159,7 +198,8 @@ func (s *State) sources(groupName string, in *logsapi.FilterLogEventsInput, afte
 		return nil, err
 	}
 
-	names := in.LogStreamNames
+	// A name given twice is read once.
+	names := slices.Compact(slices.Sorted(slices.Values(in.LogStreamNames)))
 	if len(names) == 0 {
 		prefix := deref(in.LogStreamNamePrefix)
 		for _, name := range slices.Sorted(maps.Keys(g.streams)) {
@@ -182,10 +222,7 @@ func (s *State) sources(groupName string, in *logsapi.FilterLogEventsInput, afte
 			continue
 		}
 
-		st.mu.RLock()
-		lo, hi := st.window(in.StartTime, end)
-		events := st.events[lo:hi]
-		st.mu.RUnlock()
+		events := st.between(in.StartTime, end)
 
 		if after != nil {
 			skip, _ := slices.BinarySearchFunc(events, *after, func(e event, c filterCursor) int {

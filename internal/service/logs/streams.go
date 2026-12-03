@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	logsapi "github.com/kylecannon/gostack/internal/api/logs"
 )
@@ -24,7 +25,9 @@ func checkStreamName(name *string) error {
 	switch {
 	case name == nil:
 		return missing("logStreamName")
-	case len(*name) > maxNameLength:
+	case *name == "":
+		return tooShort("logStreamName")
+	case utf8.RuneCountInString(*name) > maxNameLength:
 		return errNameTooLong
 	case !streamNameRE.MatchString(*name):
 		return invalid("logStreamName", *name, "Member must satisfy regular expression pattern: "+streamNamePattern)

@@ -155,6 +155,12 @@ func TestFilterLogEventsPages(t *testing.T) {
 	require.Equal(t, "Message number 20", second[0][kMessage])
 	require.NotContains(t, out, kNextToken)
 
+	// A stream named twice is read once, and searchedLogStreams is the empty
+	// list the API reference has returned since 2020.
+	out = c.ok("FilterLogEvents", obj{kLogGroupName: groupA, kLogStreamNames: []string{streamA, streamA}})
+	require.Len(t, list(t, out, "events"), 25)
+	require.Equal(t, []any{}, out["searchedLogStreams"])
+
 	out = c.ok("FilterLogEvents", obj{"logGroupName": groupA, "filterPattern": `"number 2" -21`})
 	require.Equal(t, []any{
 		"Message number 2", "Message number 20", "Message number 22", "Message number 23",
@@ -188,16 +194,31 @@ func TestPutLogEventsRejects(t *testing.T) {
 	}}, errParam,
 		"The batch of log events in a single PutLogEvents request cannot span more than 24 hours.")
 
+	// tooOldLogEventEndIndex is exclusive, as the API reference defines it.
 	out := c.put(groupA, streamA, at-15*day, "old", at-15*day+1, "old2")
-	require.Equal(t, map[string]any{"tooOldLogEventEndIndex": float64(1)}, out["rejectedLogEventsInfo"])
+	require.Equal(t, map[string]any{"tooOldLogEventEndIndex": float64(2)}, out["rejectedLogEventsInfo"])
 	require.Len(t, out["nextSequenceToken"], 56)
+
+	// Only the events neither too old nor too new count toward the 24 hours.
+	out = c.put(groupA, streamA, at-30*day, "older", at-1, "first")
+	require.Equal(t, map[string]any{"tooOldLogEventEndIndex": float64(1)}, out["rejectedLogEventsInfo"])
 
 	hour := float64(60 * 60 * 1000)
 	out = c.put(groupA, streamA, at, "kept", at+3*hour, "new", at+3*hour+1, "new2")
 	require.Equal(t, map[string]any{"tooNewLogEventStartIndex": float64(1)}, out["rejectedLogEventsInfo"])
 
 	got := c.ok("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA})
-	require.Equal(t, []any{"kept"}, field(list(t, got, "events"), kMessage))
+	require.Equal(t, []any{"first", "kept"}, field(list(t, got, "events"), kMessage))
+
+	// Events before the retention period are left out, as the PutLogEvents
+	// reference says, and expiredLogEventEndIndex is exclusive like
+	// tooOldLogEventEndIndex.
+	c.ok("PutRetentionPolicy", obj{kLogGroupName: groupA, kRetentionInDays: 1})
+	out = c.put(groupA, streamA, at-2*day, "expired", at-2*day+1, "expired2")
+	require.Equal(t, map[string]any{"expiredLogEventEndIndex": float64(2)}, out["rejectedLogEventsInfo"])
+
+	got = c.ok("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA})
+	require.Equal(t, []any{"first", "kept"}, field(list(t, got, "events"), kMessage))
 }
 
 // TestGroupsAndStreams checks the describe answers and the errors of the group
@@ -243,9 +264,13 @@ func TestGroupsAndStreams(t *testing.T) {
 	require.InDelta(t, 0, groups[0]["metricFilterCount"], 0)
 	require.NotContains(t, groups[0], kRetentionInDays)
 
-	out = c.ok("DescribeLogGroups", obj{kLogGroupNamePattern: "STATES"})
+	out = c.ok("DescribeLogGroups", obj{kLogGroupNamePattern: "states"})
 	require.Equal(t, []any{sfnGroup}, field(list(t, out, "logGroups"), kLogGroupName),
-		"a pattern is a case-insensitive substring")
+		"a pattern is a substring")
+	out = c.ok("DescribeLogGroups", obj{kLogGroupNamePattern: "STATES"})
+	require.Empty(t, list(t, out, "logGroups"), "a pattern is case-sensitive")
+	out = c.ok("ListLogGroups", obj{kLogGroupNamePattern: "STATES"})
+	require.Empty(t, list(t, out, "logGroups"), "a pattern is case-sensitive")
 
 	c.ok("PutRetentionPolicy", obj{kLogGroupName: groupA, kRetentionInDays: 7})
 	c.fail("PutRetentionPolicy", obj{kLogGroupName: groupA, kRetentionInDays: 2}, errParam, "")
