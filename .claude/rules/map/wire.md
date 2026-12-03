@@ -5,10 +5,10 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: 29cad40f0e122549ed76d4612c32275ff509f991
+verified-at: 24e32bdbc0310036ad9f433d0aaaca8cd286320f
 ---
 # Wire layer and codegen
-The AWS wire codecs, plus a generator that reads vendored botocore specs and writes each service's types, dispatcher and codecs.
+AWS wire codecs, and a generator that writes each service's types, dispatcher and codecs from vendored botocore specs.
 - Entry points: `codegen/cmd/gostack-codegen/main.go` (flags `-services`, `-fixtures`, `-out`), `config.go` and `model.go`; `codegen/spec/load.go` and `patch.go`; `internal/protocol/doc.go`.
 - How it works:
   - Codecs live under `internal/protocol/`:
@@ -27,5 +27,5 @@ The AWS wire codecs, plus a generator that reads vendored botocore specs and wri
   - The gateway (server card) calls the dispatchers.
 - Watch out:
   - Files under `internal/api/**` with the DO NOT EDIT header are generated, as are the `fixturegen_test` dirs; the unmarked `*_test.go` there are hand-written. Change the codegen or the spec patches, then run `make gen`.
-  - `specs/**` and `internal/protocol/testdata/botocore/**` change only by re-running `scripts/vendor-specs.sh`, which pins botocore 1.42.59 and LocalStack 8b9a79f, needs the network and a LocalStack checkout, and writes `specs/SOURCES.lock`.
+  - `specs/**` and `internal/protocol/testdata/botocore/**` change only by re-running `scripts/vendor-specs.sh`, which pins botocore 1.42.59, LocalStack 8b9a79f and moto's `IMPLEMENTATION_COVERAGE.md` (`specs/moto/`, at the moto-ext tag), needs the network and a LocalStack checkout, and writes `specs/SOURCES.lock`.
   - `awsjson` has strict and lenient modes and its own writer; read `awsjson/doc.go` first.
