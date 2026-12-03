@@ -235,7 +235,8 @@ func budgetFor(maxLength int) int {
 
 // charge counts n bytes against the evaluation's memory budget, failing
 // with code once the evaluation has built more than the budget in all, and
-// counts the copy as work for the timeout: one tick per 4 KiB. Callers
+// counts the copy as work for the timeout: one tick, and one more per
+// 4 KiB, so that a loop whose only check is a charge still ticks. Callers
 // charge before they allocate, so that a loop that would build past the
 // budget stops first. A nil state, outside an evaluation, never stops.
 func (s *evalState) charge(n int, code string) error {
@@ -247,7 +248,16 @@ func (s *evalState) charge(n int, code string) error {
 		return &Error{Code: code, Value: float64(s.budget), budget: s.budget}
 	}
 	s.spent += n
-	return s.work(n >> 12)
+	return s.work(1 + n>>12)
+}
+
+// left is the budget not yet charged, or -1 for a nil state, which has no
+// budget.
+func (s *evalState) left() int {
+	if s == nil {
+		return -1
+	}
+	return s.budget - s.spent
 }
 
 // chargeString charges a string of n bytes; past the budget it fails D2017.

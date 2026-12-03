@@ -190,6 +190,12 @@ func hostileCases() []hostileCase {
 			`$length($fromMillis(0, "[f" & $pad("", 1000000, "x") & "0]"))`, "D2017"),
 		slow("fromMillis with many components",
 			`($p := $pad("", 9999999, "[Y]"); $length($fromMillis(0, $p & $p)))`, "D2017"),
+		{
+			name:      "split on a contextual regex into many parts",
+			expr:      `($s := $pad("", 1000000, "a "); $count($split($s, /\ba/)))`,
+			want:      "D2015",
+			maxLength: 1 << 20, timeout: 30 * time.Second,
+		},
 		slow("formatNumber with a long decimal separator",
 			`$length($formatNumber(1e300, "#,##0", {"decimal-separator": $pad("", 10000000, ".")}))`, "D2017"),
 		{
@@ -332,6 +338,7 @@ func Test_tupleStreamBudget(t *testing.T) {
 	require.InDelta(t, float64(n), got, 0)
 	allocated := int(after.TotalAlloc - before.TotalAlloc)
 	counted := n * steps * tupleWeight * itemBytes
+	t.Logf("allocated %d bytes, %.1f times what the fixed weight counts", allocated, float64(allocated)/float64(counted))
 	require.Greater(t, allocated, 4*counted, "the fixed weight counts a tuple of many bindings for under a quarter of it")
 
 	// The fixed weight admits the stream under maxLength, and the stream

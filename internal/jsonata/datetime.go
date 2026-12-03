@@ -1817,6 +1817,14 @@ func fnParseInteger(c *callCtx, args []any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Parsing makes a few linear passes over value, converting it to runes
+	// or lower case on the way. Words cost the most: split at every other
+	// byte, each part takes a string header, a match's offsets and a place
+	// in the sum, under 48 bytes for each byte of value.
+	err = st.chargeString(48 * len(value))
+	if err != nil {
+		return nil, err
+	}
 	return m.parse(value), nil
 }
 

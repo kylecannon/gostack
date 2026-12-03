@@ -686,7 +686,10 @@ func evaluateBinary(expr *node, input any, env *frame) (any, error) {
 	case "=", "!=":
 		result = evaluateEqualityExpression(env.state, lhs, rhs, op)
 	case "<", "<=", ">", ">=":
-		result, err = evaluateComparisonExpression(lhs, rhs, op)
+		err = env.state.work(stringWork(lhs, rhs))
+		if err == nil {
+			result, err = evaluateComparisonExpression(lhs, rhs, op)
+		}
 	case "&":
 		result, err = evaluateStringConcat(env.state, lhs, rhs)
 	case "..":
@@ -1422,6 +1425,10 @@ func evaluateSortExpression(expr *node, input any, env *frame) (any, error) {
 				e.setPosition(expr.position)
 				return false, e
 			}
+			err = env.state.work(stringWork(aa, bb))
+			if err != nil {
+				return false, err
+			}
 			switch {
 			case aa == bb:
 				continue
@@ -1459,6 +1466,17 @@ func lessThan(a, b any) bool {
 		return l < r
 	}
 	return false
+}
+
+// stringWork is the ticks comparing a and b counts for when both are
+// strings: one for each 4 KiB of the shorter.
+func stringWork(a, b any) int {
+	l, lok := a.(string)
+	r, rok := b.(string)
+	if !lok || !rok {
+		return 0
+	}
+	return min(len(l), len(r)) >> 12
 }
 
 // compareUTF16 orders two strings by UTF-16 code units, as JavaScript's <
@@ -1741,6 +1759,11 @@ func evaluateTransformExpression(expr *node, env *frame) any {
 				}
 				if target, ok := m.(*Object); ok {
 					for _, d := range dl.Items {
+						// A delete searches and shifts the key order.
+						err = env.state.work(1 + target.Len())
+						if err != nil {
+							return nil, err
+						}
 						if key, ok := d.(string); ok {
 							target.Delete(key)
 						}

@@ -804,6 +804,9 @@ func fnReplace(c *callCtx, args []any) (any, error) {
 		b.WriteString(rs)
 		var matched string
 		matched, err = textOf(st, propertyOf(matches, "match"))
+		if err == nil {
+			err = st.work(len(matched) >> 12)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1001,7 +1004,7 @@ var (
 	prefixedNumber = regexp.MustCompile(`^(0[xX][0-9A-Fa-f]+)|(0[oO][0-7]+)|(0[bB][0-1]+)$`)
 )
 
-func fnNumber(_ *callCtx, args []any) (any, error) {
+func fnNumber(c *callCtx, args []any) (any, error) {
 	switch v := arg(args, 0).(type) {
 	case nil:
 		return nil, nil
@@ -1013,6 +1016,11 @@ func fnNumber(_ *callCtx, args []any) (any, error) {
 		}
 		return 0.0, nil
 	case string:
+		// The two patterns below each scan v.
+		err := c.env.state.work(1 + len(v)>>11)
+		if err != nil {
+			return nil, err
+		}
 		if decimalNumber.MatchString(v) {
 			f, err := strconv.ParseFloat(v, 64)
 			if err == nil && !math.IsInf(f, 0) {
@@ -1821,7 +1829,7 @@ func fnSort(c *callCtx, args []any) (any, error) {
 			return nil, &Error{Code: "D3070", Index: 1.0}
 		}
 		swap = func(x, y any) (bool, error) {
-			err := st.tick()
+			err := st.work(1 + stringWork(x, y))
 			if err != nil {
 				return false, err
 			}

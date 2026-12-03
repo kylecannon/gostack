@@ -314,12 +314,20 @@ func (rs *regexSearch) exec(from int) ([]int, error) {
 		return loc, nil
 	}
 	if !rs.allDone {
-		rs.all = rs.re.re.FindAllStringSubmatchIndex(rs.str, -1)
+		// Finding all matches allocates, for each, its offsets, two for the
+		// whole match and each group, and the search's own copies of them:
+		// measured at 143 bytes with no group and 16 more for each group.
+		// The search stops one match past what the budget left holds, so
+		// that the charge below fails before the list outgrows it.
+		perMatch := 160 + 16*(rs.re.re.NumSubexp()+1)
+		limit := -1
+		if left := rs.st.left(); left >= 0 {
+			limit = left/perMatch + 1
+		}
+		rs.all = rs.re.re.FindAllStringSubmatchIndex(rs.str, limit)
 		rs.allDone = true
-		// Every match's offsets, charged once they are found: a slice
-		// header and two offsets for each group and the whole match.
-		groups := rs.re.re.NumSubexp() + 1
-		err = rs.st.chargeItems(len(rs.all) * (1 + groups))
+		n := min(len(rs.all), math.MaxInt/perMatch)
+		err = rs.st.charge(n*perMatch, "D2015")
 		if err != nil {
 			return nil, err
 		}
@@ -344,9 +352,11 @@ func (rs *regexSearch) match(fromIndex int) (any, error) {
 	if err != nil || loc == nil {
 		return nil, err
 	}
+	// The match object, an item for the whole match and each group, and
+	// the next function with its closure, about ten items' worth.
 	err = rs.st.chargeObject(5)
 	if err == nil {
-		err = rs.st.chargeItems(len(loc) / 2)
+		err = rs.st.chargeItems(len(loc)/2 + 10)
 	}
 	if err != nil {
 		return nil, err
