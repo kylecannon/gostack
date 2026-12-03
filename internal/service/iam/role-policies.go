@@ -24,6 +24,12 @@ func (p *Provider) PutRolePolicy(ctx context.Context, in *api.PutRolePolicyInput
 		return nil, err
 	}
 
+	// The document is checked before the lock, so a large one does not hold
+	// the account's other calls up; a missing role still answers first, as
+	// moto looks the role up before it reads the document.
+	document := deref(in.PolicyDocument)
+	malformed := checkPolicy(document)
+
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
 
@@ -32,10 +38,8 @@ func (p *Provider) PutRolePolicy(ctx context.Context, in *api.PutRolePolicyInput
 		return nil, err
 	}
 
-	document := deref(in.PolicyDocument)
-	err = checkPolicy(document)
-	if err != nil {
-		return nil, err
+	if malformed != nil {
+		return nil, malformed
 	}
 
 	name := deref(in.PolicyName)

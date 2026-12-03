@@ -3486,9 +3486,10 @@ enforced: a policy is stored and returned, never evaluated.
 **State.** IAM is global, so each account has one `State`, kept under the region
 `global` for every partition, as STS keeps its sessions. It holds roles and
 users by name, policies by ARN, and an index from access key ID to its user.
-Every name, path and bounded member a served operation takes is checked against
-the botocore shape before the call touches state (`constraints.go`), so nothing
-the API stores fails the checks Restore makes. Policy documents of
+Names, paths and bounded members are checked against the botocore shape before
+the call touches state (`constraints.go`); `docs/compat.md` lists the members
+held to LocalStack's checks instead. Nothing the API stores fails the checks
+Restore makes. Policy documents of
 `CreatePolicy`, `CreatePolicyVersion` and `PutRolePolicy` go through a port of
 moto's `IAMPolicyDocumentValidator` (`policy-document.go`).
 

@@ -261,7 +261,7 @@ func TestConcurrentChangesAndSnapshots(t *testing.T) {
 				params url.Values
 			}{
 				{"CreateRole", url.Values{trustParam: {trustPolicy}}},
-				{"PutRolePolicy", url.Values{policyParam: {inlineName}, docParam: {permissions}}},
+				{opPutRolePolicy, url.Values{policyParam: {inlineName}, docParam: {permissions}}},
 				{"AttachRolePolicy", url.Values{arnParam: {pol.Arn}}},
 				{"TagRole", url.Values{"Tags.member.1.Key": {"k"}, "Tags.member.1.Value": {"v"}}},
 				{opListRoles, url.Values{}},

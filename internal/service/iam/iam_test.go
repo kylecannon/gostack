@@ -35,7 +35,7 @@ func Test_implemented(t *testing.T) {
 		"DetachRolePolicy", "GetPolicy", "ListAccessKeys",
 		"GetPolicyVersion", "GetRole", "GetRolePolicy", "ListAttachedRolePolicies", "ListPolicies",
 		"ListPolicyTags", "ListPolicyVersions", "ListRolePolicies", "ListRoleTags", "ListRoles",
-		"PutRolePolicy", "SetDefaultPolicyVersion", "TagPolicy", "TagRole", "UntagPolicy", "UntagRole",
+		opPutRolePolicy, "SetDefaultPolicyVersion", "TagPolicy", "TagRole", "UntagPolicy", "UntagRole",
 	}, implemented)
 }
 
@@ -146,6 +146,11 @@ func TestInvalidDocumentsAreRefused(t *testing.T) {
 	c.createRole("r")
 	assert.Equal(t, "Syntax errors in policy.", c.fails(http.StatusBadRequest, "MalformedPolicyDocument",
 		"PutRolePolicy", roleParam, "r", policyParam, "p", docParam, `"a string"`))
+
+	// A missing role answers before a malformed document, as in moto, though
+	// the document is checked before the role is looked up.
+	c.fails(http.StatusNotFound, "NoSuchEntity",
+		"PutRolePolicy", roleParam, "missing", policyParam, "p", docParam, `"a string"`)
 }
 
 // TestRequiredParameters checks a call missing a required member is refused
