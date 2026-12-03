@@ -109,7 +109,13 @@ carries a nodeid and a reason: `requires_in_process`, `engine-deferred`,
 - `docs/parity.md` is generated from the ledger and shows percentages per
   service. `docs/features.md` is generated from the registered services and
   the ledger (`make features`, `parity/features.py`) and gives each service a
-  status, the operations it implements and the ones that answer 501.
+  status, the operations it implements and the ones that answer 501, and
+  against them the operations LocalStack implements. Those are read statically
+  by `make features-localstack` (`parity/localstack_operations.py`) into the
+  committed `parity/features-localstack.json`: a handler on the provider class
+  of the service's default registration at 8b9a79f, or, where that
+  registration falls back to moto, a ticked row of moto's vendored
+  `IMPLEMENTATION_COVERAGE.md`.
 - CI runs one job for the selected services; sharding with `pytest-split` and LocalStack's `.test_durations` comes with the service count that needs it.
 
 ### Spec sources (vendored into `specs/`, with a `specs/SOURCES.lock`)
@@ -119,6 +125,9 @@ carries a nodeid and a reason: `requires_in_process`, `engine-deferred`,
 - LocalStack's `aws/spec-patches.json` (S3, apigateway, apigatewayv2).
 - `aws/data/sqs-query/2012-11-05/service-2.json`.
 - `openapi.yaml` for the internal endpoints.
+- moto's `IMPLEMENTATION_COVERAGE.md` from `localstack/moto` at the tag of the
+  pinned moto-ext version (5.1.25), recorded by commit as `moto_commit`. The
+  moto-ext sdist does not ship it.
 
 This departs on purpose from rustack and aws-emulator, which use Smithy.
 LocalStack's snapshots were recorded against patched botocore, so those specs

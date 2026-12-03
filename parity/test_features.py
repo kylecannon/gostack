@@ -8,6 +8,8 @@ facts; these tests hold the generator's rules and the committed page's links.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -18,6 +20,7 @@ from pathlib import Path
 
 import features
 import ledger
+import localstack_operations
 
 PARITY = '# Parity\n\n| Service |\n|---|\n| <a id="sqs"></a>sqs |\n| <a id="sts"></a>sts |\n\n## Notes\n'
 COMPAT = (
@@ -50,7 +53,29 @@ def row(localstack: str | None, gostack: str | None, reason: str = "") -> dict:
     return {"localstack": localstack, "gostack": gostack, "reason": reason}
 
 
-def render(facts: list[dict], rows: dict[str, dict] | None = None, parity: str = PARITY, services: list[dict] | None = None) -> str:
+def localstack_of(facts: list[dict], handled: dict[str, list[str]] | None = None, moto: dict[str, list[str]] | None = None) -> dict:
+    """A parity/features-localstack.json for the facts: LocalStack's provider
+    handles every operation unless `handled` names its own list."""
+    handled, moto = handled or {}, moto or {}
+    services = {
+        f["name"]: {
+            "fallback": "moto" if f["name"] in moto else "none",
+            "operations": f["operations"],
+            "handled": handled.get(f["name"], f["operations"]),
+            "moto": moto.get(f["name"], []),
+        }
+        for f in facts
+    }
+    return {"localstack_sha": "8b9a79f" + "0" * 33, "moto_ext_version": "5.1.25", "services": services}
+
+
+def render(
+    facts: list[dict],
+    rows: dict[str, dict] | None = None,
+    parity: str = PARITY,
+    services: list[dict] | None = None,
+    localstack: dict | None = None,
+) -> str:
     return features.render(
         "8b9a79f",
         services or SERVICES,
@@ -58,6 +83,7 @@ def render(facts: list[dict], rows: dict[str, dict] | None = None, parity: str =
         rows or {},
         parity,
         COMPAT,
+        localstack or localstack_of(facts),
     )
 
 
@@ -98,7 +124,7 @@ class StatusTest(unittest.TestCase):
     def test_code_without_a_ledger_is_in_progress(self) -> None:
         page = render([SQS_ALL])
         self.assertEqual(status_of([SQS_ALL]), "In progress")
-        self.assertEqual(summary_row(page, "sqs")[3:5], ["n/a", "no ledger"])
+        self.assertEqual(summary_row(page, "sqs")[5:7], ["n/a", "no ledger"])
         self.assertIn("In progress because the service has no parity ledger.", page)
 
     def test_a_test_localstack_passes_that_gostack_fails_is_in_progress(self) -> None:
@@ -166,14 +192,14 @@ class StatusTest(unittest.TestCase):
     def test_the_excluded_tests_are_counted_and_linked_to_their_row(self) -> None:
         rows = sqs_rows(("pass", "pass", ""), ("excluded", "excluded", "x"), ("excluded", "excluded", "y"))
         cells = summary_row(render([SQS_ALL], rows), "sqs")
-        self.assertEqual(cells[3:5], ["[2](parity.md#sqs)", "[row](parity.md#sqs)"])
+        self.assertEqual(cells[5:7], ["[2](parity.md#sqs)", "[row](parity.md#sqs)"])
 
     def test_engine_deferred_is_a_note_that_survives_the_service_being_built(self) -> None:
         opensearch = fact("opensearch", ["CreateDomain"], ["CreateDomain"])
-        self.assertEqual(summary_row(render([SQS_FACT]), "opensearch")[1::4], ["Not started", "engine deferred"])
+        self.assertEqual(summary_row(render([SQS_FACT]), "opensearch")[1::6], ["Not started", "engine deferred"])
         built = render([opensearch])
         self.assertEqual(summary_row(built, "opensearch")[1], "In progress")
-        self.assertEqual(summary_row(built, "opensearch")[5], "engine deferred")
+        self.assertEqual(summary_row(built, "opensearch")[7], "engine deferred")
         self.assertIn("The engine is deferred.", section(built, "opensearch"))
 
     def test_there_is_no_deferred_status(self) -> None:
@@ -221,16 +247,85 @@ class OperationsTest(unittest.TestCase):
             render([fact("kms", ["Encrypt"], ["Encrypt"])])
 
 
+class LocalStackTest(unittest.TestCase):
+    SQS = fact("sqs", ["CreateQueue", "DeleteQueue", "ListQueues", "TagQueue"], ["CreateQueue", "TagQueue"])
+
+    def page(self, **kwargs) -> str:
+        return render([self.SQS], localstack=localstack_of([self.SQS], **kwargs))
+
+    def test_the_summary_counts_localstack_and_gostack_of_those(self) -> None:
+        page = self.page(handled={"sqs": ["CreateQueue", "DeleteQueue", "ListQueues"]})
+        self.assertEqual(summary_row(page, "sqs")[2:5], ["2 of 4", "3", "1 of 3"])
+        self.assertEqual(summary_row(page, "acm")[3:5], ["n/a", "n/a"])
+
+    def test_the_summary_names_what_localstack_has_and_gostack_lacks(self) -> None:
+        page = self.page(handled={"sqs": ["CreateQueue", "DeleteQueue", "ListQueues"]})
+        summary = page.split("## Summary")[1].split("## Services with code")[0]
+        self.assertIn("- [sqs](#sqs) (2): `DeleteQueue`, `ListQueues`", summary)
+
+    def test_a_service_lacking_nothing_of_localstack_says_none(self) -> None:
+        page = self.page(handled={"sqs": ["CreateQueue"]})
+        self.assertIn("- [sqs](#sqs) (0): none.", page)
+
+    def test_moto_operations_count_for_a_provider_that_falls_back_to_moto(self) -> None:
+        page = self.page(handled={"sqs": ["CreateQueue"]}, moto={"sqs": ["DeleteQueue"]})
+        self.assertEqual(summary_row(page, "sqs")[3:5], ["2", "1 of 2"])
+
+    def test_the_section_states_the_counts_and_marks_each_operation_localstack_has(self) -> None:
+        body = section(self.page(handled={"sqs": ["CreateQueue", "ListQueues"]}), "sqs")
+        self.assertIn("LocalStack implements 2 of the 4 operations; gostack implements 1 of those.", body)
+        implemented, missing = body.split("**Not implemented, answered 501")
+        self.assertIn("`CreateQueue`†", implemented)
+        self.assertIn("- Tag (1): `TagQueue`\n", implemented)
+        self.assertIn("`ListQueues`†", missing)
+        self.assertNotIn("`DeleteQueue`†", missing)
+
+    def test_operations_forwarded_to_another_server_are_said_to_be_uncounted(self) -> None:
+        document = localstack_of([self.SQS], handled={"sqs": ["CreateQueue"]})
+        document["services"]["sqs"]["fallback"] = "forwarded"
+        body = section(render([self.SQS], localstack=document), "sqs")
+        self.assertIn("LocalStack forwards the other 3 to a second server, which the count does not read.", body)
+
+    def test_the_legend_says_how_the_column_is_decided_and_its_limit(self) -> None:
+        page = self.page()
+        self.assertIn("provider class of the service's default registration has a handler", page)
+        self.assertIn("moto-ext 5.1.25's `IMPLEMENTATION_COVERAGE.md`", page)
+        self.assertIn("a handler may still answer NotImplemented", page)
+        self.assertIn("DynamoDB's count is a floor", page)
+
+    def test_unknown_implemented_operations_leave_the_lacking_list_unknown(self) -> None:
+        unknown = fact("sqs", ["CreateQueue"], None)
+        page = render([unknown])
+        self.assertEqual(summary_row(page, "sqs")[4], "unknown of 1")
+        self.assertIn("- [sqs](#sqs): unknown, since its implemented operations are unknown.", page)
+        self.assertIn("gostack implements an unknown number of those.", page)
+
+    def test_a_registered_service_missing_from_the_localstack_file_is_refused(self) -> None:
+        with self.assertRaisesRegex(features.FeaturesError, "sqs is registered but not in features-localstack.json"):
+            render([self.SQS], localstack=localstack_of([]))
+
+    def test_an_api_that_differs_from_gostacks_is_refused(self) -> None:
+        document = localstack_of([fact("sqs", ["CreateQueue", "PurgeQueue"], [])])
+        with self.assertRaisesRegex(features.FeaturesError, "differ in .*PurgeQueue"):
+            render([self.SQS], localstack=document)
+
+    def test_a_file_read_from_another_localstack_commit_is_refused(self) -> None:
+        document = localstack_of([self.SQS])
+        document["localstack_sha"] = "a" * 40
+        with self.assertRaisesRegex(features.FeaturesError, "make features-localstack"):
+            render([self.SQS], localstack=document)
+
+
 class NamingTest(unittest.TestCase):
     def test_a_directory_named_otherwise_takes_the_facts_and_rows_of_its_service(self) -> None:
         config = fact("config", ["PutConfigRule"], ["PutConfigRule"])
         rows = {"tests/aws/services/config/test_config.py::T::a": row("pass", "pass")}
-        page = features.render("8b9a79f", [{"name": "configservice", "ledger": "config"}], {"config": config}, rows, '<a id="config"></a>', COMPAT)
-        self.assertEqual(summary_row(page, "configservice")[1:5], ["Complete", "1 of 1", "[0](parity.md#config)", "[row](parity.md#config)"])
+        page = features.render("8b9a79f", [{"name": "configservice", "ledger": "config"}], {"config": config}, rows, '<a id="config"></a>', COMPAT, localstack_of([config]))
+        self.assertEqual(summary_row(page, "configservice")[1:7], ["Complete", "1 of 1", "1", "1 of 1", "[0](parity.md#config)", "[row](parity.md#config)"])
 
     def test_a_directory_of_resource_providers_only_takes_no_facts_and_says_so(self) -> None:
         page = render([SQS_FACT])
-        self.assertEqual(summary_row(page, "ecr")[1:6:4], ["Not started", "CloudFormation resource providers only"])
+        self.assertEqual(summary_row(page, "ecr")[1:8:6], ["Not started", "CloudFormation resource providers only"])
         self.assertIn("- ecr: CloudFormation resource providers only.", page)
         self.assertNotIn("- ecr: No code yet", page)
         with self.assertRaisesRegex(features.FeaturesError, "ecr"):
@@ -240,8 +335,8 @@ class NamingTest(unittest.TestCase):
         services = [{"name": "lambda_", "ledger": "lambda"}]
         lambda_fact = fact("lambda", ["Invoke"], ["Invoke"])
         rows = {"tests/aws/services/lambda_/test_l.py::T::a": row("pass", "pass")}
-        page = features.render("8b9a79f", services, {"lambda": lambda_fact}, rows, '<a id="lambda"></a>', COMPAT)
-        self.assertEqual(summary_row(page, "lambda_")[1:5], ["Complete", "1 of 1", "[0](parity.md#lambda)", "[row](parity.md#lambda)"])
+        page = features.render("8b9a79f", services, {"lambda": lambda_fact}, rows, '<a id="lambda"></a>', COMPAT, localstack_of([lambda_fact]))
+        self.assertEqual(summary_row(page, "lambda_")[1:7], ["Complete", "1 of 1", "1", "1 of 1", "[0](parity.md#lambda)", "[row](parity.md#lambda)"])
         self.assertEqual(page.count("### lambda_\n"), 1)
 
 
@@ -327,6 +422,19 @@ class CommittedFilesTest(unittest.TestCase):
     def test_every_service_of_the_ledger_is_listed(self) -> None:
         listed = {features.lookup_name(service) for service in self.services}
         self.assertLessEqual(set(ledger.split_by_service(ledger.load_ledger(ledger.LEDGER))), listed)
+
+    def test_the_localstack_operations_cover_every_built_service_at_the_pinned_sources(self) -> None:
+        document = json.loads(features.LOCALSTACK_FILE.read_text(encoding="utf-8"))
+        lock = localstack_operations.lock_records()
+        self.assertEqual(document["localstack_sha"], lock["localstack_sha"])
+        self.assertEqual(document["moto_ext_version"], lock["moto_ext_version"])
+        self.assertEqual(document["moto_commit"], lock["moto_commit"])
+        self.assertEqual(sorted(document["services"]), sorted(localstack_operations.SERVICES))
+        self.assertEqual(len(localstack_operations.SERVICES), 9)
+
+    def test_the_vendored_moto_coverage_matches_its_lock_hash(self) -> None:
+        digest = hashlib.sha256(localstack_operations.MOTO_COVERAGE.read_bytes()).hexdigest()
+        self.assertEqual(digest, localstack_operations.lock_records()["moto_coverage_sha256"])
 
     def test_the_committed_page_links_only_to_anchors_that_exist(self) -> None:
         page = features.PAGE.read_text(encoding="utf-8")

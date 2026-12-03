@@ -9,7 +9,9 @@ in gostack, what is partial and what is not started.
 test Test_featureFacts (cmd/gostack) writes: for every registered service, its
 operations, the ones it implements and whether it has state PERSIST_<SERVICE>
 saves. The rest is read from the repository: parity/features-services.json (the
-service directories of the pinned LocalStack checkout), parity/ledger/ (through
+service directories of the pinned LocalStack checkout),
+parity/features-localstack.json (the operations LocalStack implements, which
+`make features-localstack` derives), parity/ledger/ (through
 ledger.py) and docs/parity.md and docs/compat.md, which the page links to and
 never copies. Standard library only.
 
@@ -32,6 +34,7 @@ import ledger
 
 ROOT = ledger.ROOT
 SERVICES_FILE = ROOT / "parity" / "features-services.json"
+LOCALSTACK_FILE = ROOT / "parity" / "features-localstack.json"
 PAGE = ROOT / "docs" / "features.md"
 PARITY_DOC = ledger.DOCS
 COMPAT_DOC = ROOT / "docs" / "compat.md"
@@ -44,6 +47,9 @@ COMPLETE = "Complete"
 # The marks a row of the summary carries beside its status.
 ENGINE_DEFERRED = "engine deferred"
 PROVIDERS_ONLY = "CloudFormation resource providers only"
+
+# The mark an operation LocalStack implements carries in a service's lists.
+LOCALSTACK_MARK = "†"
 
 NOT_STARTED_REASON = "No code yet."
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
@@ -200,13 +206,48 @@ def groups(operations: list[str]) -> list[tuple[str, list[str]]]:
     return sorted(by_verb.items())
 
 
-def operation_lines(label: str, operations: list[str], empty: str) -> list[str]:
+def operation_lines(label: str, operations: list[str], empty: str, marked: frozenset[str] = frozenset()) -> list[str]:
     lines = [f"**{label} ({len(operations)})**", ""]
     if not operations:
         return [*lines, empty, ""]
     for verb, names in groups(operations):
-        lines.append(f"- {verb} ({len(names)}): " + ", ".join(f"`{name}`" for name in names))
+        lines.append(
+            f"- {verb} ({len(names)}): "
+            + ", ".join(f"`{name}`{LOCALSTACK_MARK if name in marked else ''}" for name in names)
+        )
     return [*lines, ""]
+
+
+def localstack_operations(key: str, fact: dict, localstack: dict) -> dict:
+    """The service's entry of parity/features-localstack.json with
+    `implemented`, the operations LocalStack implements: its provider's and
+    moto's. Refused when the service is missing or its API is not the one
+    gostack serves, since a count over another operation list would mislead."""
+    entry = localstack["services"].get(key)
+    if entry is None:
+        raise FeaturesError(
+            f"{key} is registered but not in {LOCALSTACK_FILE.name}: add it to parity/localstack_operations.py "
+            "and run `make features-localstack`"
+        )
+    if set(entry["operations"]) != set(fact["operations"]):
+        drift = sorted(set(entry["operations"]) ^ set(fact["operations"]))
+        raise FeaturesError(f"{key}: LocalStack's API and gostack's differ in {', '.join(drift)}")
+    return {**entry, "implemented": sorted(set(entry["handled"]) | set(entry["moto"]))}
+
+
+def missing_from_localstack(fact: dict, ls: dict) -> list[str] | None:
+    """The operations LocalStack implements and gostack does not; None when
+    gostack's implemented operations are not known."""
+    if fact["implemented"] is None:
+        return None
+    have = set(fact["implemented"])
+    return [operation for operation in ls["implemented"] if operation not in have]
+
+
+def of_localstack_cell(fact: dict, ls: dict) -> str:
+    missing = missing_from_localstack(fact, ls)
+    total = len(ls["implemented"])
+    return f"unknown of {total}" if missing is None else f"{total - len(missing)} of {total}"
 
 
 def operations_cell(fact: dict | None) -> str:
@@ -257,9 +298,23 @@ def mark_sentences(entry: dict) -> list[str]:
     return found
 
 
-def render(commit: str, services: list[dict], facts: dict[str, dict], rows: dict[str, dict], parity: str, compat: str) -> str:
+def render(
+    commit: str,
+    services: list[dict],
+    facts: dict[str, dict],
+    rows: dict[str, dict],
+    parity: str,
+    compat: str,
+    localstack: dict,
+) -> str:
     """The text of docs/features.md. It raises FeaturesError when a registered
-    service is missing from the list, or a parity link would not resolve."""
+    service is missing from the list or from the LocalStack operations, or a
+    parity link would not resolve."""
+    if not localstack["localstack_sha"].startswith(commit):
+        raise FeaturesError(
+            f"{LOCALSTACK_FILE.name} reads LocalStack {localstack['localstack_sha']}, not {commit}: "
+            "run `make features-localstack`"
+        )
     served = {lookup_name(entry) for entry in services if not entry.get("providers_only")}
     unlisted = sorted(set(facts) - served)
     if unlisted:
@@ -279,7 +334,10 @@ def render(commit: str, services: list[dict], facts: dict[str, dict], rows: dict
         if service_rows is not None and key not in parity_anchors:
             raise FeaturesError(f"{PARITY_DOC.name} has no anchor {key!r} for the parity link")
         status, reasons = assess(fact, service_rows, registered)
-        entries.append({"service": service, "key": key, "fact": fact, "rows": service_rows, "status": status, "reasons": reasons})
+        ls = None if fact is None else localstack_operations(key, fact, localstack)
+        entries.append(
+            {"service": service, "key": key, "fact": fact, "ls": ls, "rows": service_rows, "status": status, "reasons": reasons}
+        )
 
     coded = [entry for entry in entries if entry["fact"] is not None]
     uncoded = [entry for entry in entries if entry["fact"] is None]
@@ -315,13 +373,25 @@ def render(commit: str, services: list[dict], facts: dict[str, dict], rows: dict
         "(`docs/architecture.md`, Scope); the mark stays once the service is built. "
         "An operation a service does not implement answers 501.",
         "",
+        f"The LocalStack columns, and the {LOCALSTACK_MARK} after an operation in a service's lists, say which "
+        f"operations LocalStack Community implements at `{commit}`. `make features-localstack` reads them from its "
+        f"code into `parity/features-localstack.json`: an operation counts when the provider class of the service's "
+        f"default registration has a handler for it (a method that only raises `NotImplementedError` is none), or, where that registration falls back to moto "
+        f"(`MotoFallbackDispatcher`), when moto-ext {localstack['moto_ext_version']}'s `IMPLEMENTATION_COVERAGE.md` "
+        "(`specs/moto/`) ticks it. That is read from code, not from a run: a handler may still answer NotImplemented "
+        "for some or all of its input, and a ticked moto row may cover part of the operation. Operations LocalStack "
+        "forwards to another server (DynamoDB to DynamoDB Local) are not counted, so DynamoDB's count is a floor.",
+        "",
         "## Contents",
         "",
         "- [Summary](#summary)",
     ]
     out += [f"- [{entry['service']['name']}](#{entry['service']['name']})" for entry in coded]
     out += ["- [Services with no code](#services-with-no-code)", "", "## Summary", ""]
-    out += ["| Service | Status | Operations | Excluded tests | Parity | Note |", "|---|---|---:|---:|---|---|"]
+    out += [
+        "| Service | Status | Operations | LocalStack | Of LocalStack's | Excluded tests | Parity | Note |",
+        "|---|---|---:|---:|---:|---:|---|---|",
+    ]
     for entry in entries:
         name, key = entry["service"]["name"], entry["key"]
         target = f"#{name}" if entry["fact"] is not None else "#services-with-no-code"
@@ -329,10 +399,24 @@ def render(commit: str, services: list[dict], facts: dict[str, dict], rows: dict
         excluded = sum(1 for row in entry["rows"] or [] if row["localstack"] == "excluded")
         excluded_cell = f"[{excluded}](parity.md#{key})" if has_ledger else "n/a"
         parity_cell = f"[row](parity.md#{key})" if has_ledger else "no ledger"
+        ls = entry["ls"]
+        localstack_cell = "n/a" if ls is None else str(len(ls["implemented"]))
+        of_cell = "n/a" if ls is None else of_localstack_cell(entry["fact"], ls)
         out.append(
-            f"| [{name}]({target}) | {entry['status']} | {operations_cell(entry['fact'])} | {excluded_cell} "
-            f"| {parity_cell} | {'; '.join(marks(entry['service']))} |"
+            f"| [{name}]({target}) | {entry['status']} | {operations_cell(entry['fact'])} | {localstack_cell} "
+            f"| {of_cell} | {excluded_cell} | {parity_cell} | {'; '.join(marks(entry['service']))} |"
         )
+    out.append("")
+    out += ["Operations LocalStack implements that gostack does not:", ""]
+    for entry in coded:
+        name = entry["service"]["name"]
+        missing = missing_from_localstack(entry["fact"], entry["ls"])
+        if missing is None:
+            out.append(f"- [{name}](#{name}): unknown, since its implemented operations are unknown.")
+        else:
+            out.append(f"- [{name}](#{name}) ({len(missing)}): " + (", ".join(f"`{op}`" for op in missing) or "none."))
+    if not coded:
+        out.append("None.")
     out.append("")
 
     out += ["## Services with code", ""]
@@ -341,6 +425,17 @@ def render(commit: str, services: list[dict], facts: dict[str, dict], rows: dict
         name = service["name"]
         out += [f"### {name}", ""]
         out.append(f"Status: {entry['status']}. Operations implemented: {operations_cell(fact)}.")
+        out.append("")
+        ls = entry["ls"]
+        lacking = missing_from_localstack(fact, ls)
+        have = "an unknown number" if lacking is None else str(len(ls["implemented"]) - len(lacking))
+        out.append(
+            f"LocalStack implements {len(ls['implemented'])} of the {len(fact['operations'])} operations; "
+            f"gostack implements {have} of those."
+        )
+        if ls["fallback"] == "forwarded":
+            unhandled = len(ls["operations"]) - len(ls["handled"])
+            out.append(f"LocalStack forwards the other {unhandled} to a second server, which the count does not read.")
         out.append("")
         if entry["reasons"]:
             out += ["In progress because " + "; ".join(entry["reasons"]) + ".", ""]
@@ -357,8 +452,9 @@ def render(commit: str, services: list[dict], facts: dict[str, dict], rows: dict
         if missing is None:
             out += [f"The operations this service implements are unknown; its API has {len(fact['operations'])}.", ""]
             continue
-        out += operation_lines("Implemented", fact["implemented"], "None.")
-        out += operation_lines("Not implemented, answered 501", missing, "None.")
+        marked = frozenset(ls["implemented"])
+        out += operation_lines("Implemented", fact["implemented"], "None.", marked)
+        out += operation_lines("Not implemented, answered 501", missing, "None.", marked)
 
     out += ["## Services with no code", ""]
     for entry in uncoded:
@@ -380,6 +476,7 @@ def build(facts_path: Path) -> str:
         ledger.load_ledger(ledger.LEDGER),
         PARITY_DOC.read_text(encoding="utf-8"),
         COMPAT_DOC.read_text(encoding="utf-8"),
+        json.loads(LOCALSTACK_FILE.read_text(encoding="utf-8")),
     )
 
 

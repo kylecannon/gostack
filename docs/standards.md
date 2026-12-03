@@ -129,10 +129,14 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
 - **`make gen-check`** (`ci.yml`) regenerates `internal/api` and fails on any
   modified file or untracked generated file.
 - **`make features-check`** (`ci.yml`) renders `docs/features.md` from the
-  registered services (`Test_featureFacts` in `cmd/gostack`), the parity ledger
-  and `parity/features-services.json`, and fails when the file differs. A change
-  that adds or removes an operation, or moves a ledger row, regenerates
-  `docs/features.md` with `make features` in the same commit.
+  registered services (`Test_featureFacts` in `cmd/gostack`), the parity ledger,
+  `parity/features-services.json` and `parity/features-localstack.json`, and
+  fails when the file differs. A change that adds or removes an operation, or
+  moves a ledger row, regenerates `docs/features.md` with `make features` in the
+  same commit. A change that registers a service adds it to
+  `parity/localstack_operations.py` and runs `make features-localstack`, which
+  needs the LocalStack checkout; `make features` refuses a registered service
+  the JSON lacks.
 - **Parity ledger** (`parity.yml`, on every pull request, and by hand with a
   `services` input) builds an image from GitHub's merge ref, the pull request
   head merged into its base, and runs LocalStack's own tests for the services

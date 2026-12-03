@@ -26,6 +26,7 @@ make gen                 # regenerate internal/api from specs/
 make gen-check           # gen, then fail on any change under internal/api
 make features            # regenerate docs/features.md from the registered services and the parity ledger
 make features-check      # fail when docs/features.md differs from what features would write
+make features-localstack # re-derive parity/features-localstack.json from ../localstack and specs/moto
 make benchmarks          # regenerate docs/benchmarks.md from the committed bench/results
 make benchmarks-check    # fail when docs/benchmarks.md differs from what benchmarks would write
 make fuzz                # every Fuzz* function; FUZZTIME=5s sets the time each
