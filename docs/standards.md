@@ -705,12 +705,14 @@ like any other. Slow leaks are measured by `make bench-system-soak`
 (`bench run -profile soak`): the mixed cells, then the mixed cell at 16 for 30
 segments of 2 minutes on one container each of gostack and LocalStack, each
 segment's memory, CPU and latencies kept. The cell deletes what it made at the
-end of each segment, so RSS that keeps rising is the target's own; the report
-gives its least-squares growth in MiB an hour. `bench/doc.go`, "The soak
-profile", has the rest. The gate compares no soak figure, but a failed segment
-or an operation with errors in one fails it like any other problem, and a manual run of the
-`bench-system` workflow with the soak profile is where a committed soak result
-comes from.
+end of each segment, failed cycles' leftovers included, and fails the segment
+when it cannot, so RSS that keeps rising is the target's own; the report gives
+its least-squares growth in MiB an hour. `bench/doc.go`, "The soak profile",
+has the rest. The gate compares no soak figure. A soak that stopped where the
+base's did not, or after fewer segments than the base's, fails it, and so do soak operation
+errors by the rule for cell operations. A soak result is the base of a soak
+result only. A manual run of the `bench-system` workflow with the soak profile
+is where a committed soak result comes from.
 
 A run is a measurement only while its target works. After every run the
 orchestrator checks that the target container is still running; a run whose

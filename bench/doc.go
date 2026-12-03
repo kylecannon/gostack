@@ -353,18 +353,22 @@
 // gostack and LocalStack by default. Each segment is one `loadgen cell` run, a
 // fresh load generator whose timings start empty, against the container the
 // first segment started; the cell deletes what it made at the end of a segment,
+// what failed churn cycles made included, and the segment fails when it cannot,
 // so what the target holds after it is its own, save the KMS key, which can only
 // be scheduled for deletion and stays pending for 7 days: one key a segment.
 // The result keeps every segment
 // (targets[].soaks) with its operations, cycles, memory, CPU and the time from
-// the start of the soak to its end, and records the two flags in its settings.
-// The report and the page show, for each target, the first segment against the
-// last and the RSS growth: the least-squares slope of each segment's end RSS from
-// the end of the first segment on, in MiB an hour. A segment that fails ends the
-// soak and is a problem of the target; an operation with errors in a segment is
-// one too. bench compare holds no soak figure against the base, but a soak
-// problem fails it like any other problem of the target. The profile runs no startup,
-// idle, first-use or agentic measurement.
+// the start of the soak to its end, the segments asked for (planned_segments)
+// and the error that stopped the soak short (failed), and records the two flags
+// in its settings. The report and the page show, for each target, the first
+// segment against the last it completed and the RSS growth: the least-squares
+// slope of each segment's end RSS from the end of the first segment on, in MiB
+// an hour. A segment that fails ends the soak. bench compare holds no soak
+// figure against the base, but compares each soak's problems from the soak
+// itself: a head soak that stopped fails unless the base's stopped too, no
+// later, and its operation errors fail as a cell operation's do. A soak result
+// is the base of a soak result only. The profile runs no startup, idle,
+// first-use or agentic measurement.
 //
 // # What else is measured
 //

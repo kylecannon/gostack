@@ -1,9 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +32,14 @@ import (
 // this process, with SNS delivering to SQS through it as it does in the
 // container: the workload is checked against the services, not a fake of them.
 func mixedServer(t *testing.T) client {
+	t.Helper()
+
+	return faultyMixedServer(t, nil)
+}
+
+// faultyMixedServer is mixedServer with a fault in front of it: a request fault
+// takes is answered with a 400 and never reaches the services.
+func faultyMixedServer(t *testing.T, f *fault) client {
 	t.Helper()
 
 	topics := sns.New(nil, nil)
@@ -56,7 +70,18 @@ func mixedServer(t *testing.T) client {
 		}
 	}
 
-	srv := httptest.NewServer(g.Handler())
+	handler := g.Handler()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.takes(t, r) {
+			w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"__type":"InvalidParameterValue","message":"injected fault"}`))
+
+			return
+		}
+
+		handler.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { topics.Close(context.WithoutCancel(t.Context())) })
 
@@ -123,6 +148,148 @@ func assertNothingLeft(t *testing.T, c client) {
 
 	require.NoError(t, m.sm.call(ctx, "ListSecrets", map[string]any{}, &secrets))
 	assert.Empty(t, secrets.SecretList, "secrets")
+}
+
+// fault answers the requests match picks with an error, the next n of them.
+type fault struct {
+	match func(r *http.Request, action string) bool
+	n     atomic.Int64
+}
+
+func (f *fault) arm(n int64) { f.n.Store(n) }
+
+// takes reports whether f fails r, and counts it when it does.
+func (f *fault) takes(t *testing.T, r *http.Request) bool {
+	if f == nil || f.n.Load() <= 0 || !f.match(r, requestAction(t, r)) {
+		return false
+	}
+
+	return f.n.Add(-1) >= 0
+}
+
+// requestAction is the operation of a json or query request, or "" for S3.
+func requestAction(t *testing.T, r *http.Request) string {
+	if target := r.Header.Get("X-Amz-Target"); target != "" {
+		_, action, _ := strings.Cut(target, ".")
+
+		return action
+	}
+
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+		return ""
+	}
+
+	// This runs on the server's goroutine, where a test may not stop.
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		t.Errorf("read the request: %v", err)
+
+		return ""
+	}
+
+	r.Body = io.NopCloser(bytes.NewReader(body))
+
+	form, err := url.ParseQuery(string(body))
+	if err != nil {
+		t.Errorf("parse the form: %v", err)
+
+		return ""
+	}
+
+	return form.Get("Action")
+}
+
+func actionIs(name string) func(*http.Request, string) bool {
+	return func(_ *http.Request, action string) bool { return action == name }
+}
+
+// A churn cycle that fails at any step deletes what it made, and a delete the
+// target keeps refusing is left to tearDown, which deletes it once the target
+// takes it, or fails. A soak counts the memory of what the cell leaves as the
+// target's own.
+func Test_mixed_churn_deletes_what_a_failed_cycle_made(t *testing.T) {
+	deleteObject := func(r *http.Request, _ string) bool {
+		return r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/"+churnObject)
+	}
+
+	cases := []struct {
+		name  string
+		match func(*http.Request, string) bool
+		// fails is how many requests the fault fails: the measured delete and the
+		// untimed one after it, so 2 leaves the bucket to tearDown.
+		fails int64
+		op    string
+		left  int
+	}{
+		{name: "create", match: actionIs("CreateTable"), fails: 1, op: opMixedChurnCreate},
+		{name: "use", match: actionIs("GetParameter"), fails: 1, op: opMixedChurnUse},
+		{name: "first delete", match: deleteObject, fails: 1, op: opMixedChurnDelete},
+		{name: "every delete in the cycle", match: deleteObject, fails: 2, op: opMixedChurnDelete, left: 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fault{match: tc.match}
+			c := faultyMixedServer(t, f)
+			m := newMixed(c.endpoint, mixedChurnEvery)
+			worker := mixedChurnEvery - 1
+
+			require.NoError(t, m.setUp(t.Context()))
+
+			rec := newRecorder()
+
+			f.arm(tc.fails)
+			m.churn(t.Context(), worker, &rec)
+
+			assert.Equal(t, map[string]int{tc.op: 1}, rec.failed)
+			assert.Zero(t, rec.cycles)
+			assert.Len(t, m.left[worker], tc.left, "what the cycle could not delete")
+
+			require.NoError(t, m.tearDown(t.Context()))
+			assertNothingLeft(t, c)
+		})
+	}
+
+	t.Run("a delete tearDown cannot make fails it", func(t *testing.T) {
+		f := &fault{match: deleteObject}
+		c := faultyMixedServer(t, f)
+		m := newMixed(c.endpoint, mixedChurnEvery)
+
+		require.NoError(t, m.setUp(t.Context()))
+
+		rec := newRecorder()
+
+		f.arm(math.MaxInt64)
+		m.churn(t.Context(), mixedChurnEvery-1, &rec)
+		require.ErrorContains(t, m.tearDown(t.Context()), "injected fault")
+	})
+}
+
+// A steady cycle whose receive fails leaves its two messages on the queue. The
+// next cycle drains them first, untimed, so it takes its own two and leaves the
+// queue empty; without the drain it would take the old two and leave its own.
+func Test_mixed_steady_drains_what_a_failed_cycle_left(t *testing.T) {
+	f := &fault{match: actionIs("ReceiveMessage")}
+	c := faultyMixedServer(t, f)
+	m := newMixed(c.endpoint, mixedChurnEvery)
+
+	require.NoError(t, m.setUp(t.Context()))
+	t.Cleanup(func() { assert.NoError(t, m.tearDown(context.WithoutCancel(t.Context()))) })
+
+	rec := newRecorder()
+
+	f.arm(1)
+	m.steady(t.Context(), 0, &rec)
+	assert.Equal(t, map[string]int{opMixedReceive: 1}, rec.failed)
+	assert.Equal(t, mixedMessages, m.owed[0])
+
+	m.steady(t.Context(), 0, &rec)
+	assert.Equal(t, 1, rec.cycles)
+	assert.Zero(t, m.owed[0])
+
+	got, err := m.sqs.receive(t.Context(), m.queues[0], batchSize, 1)
+	require.NoError(t, err)
+	assert.Empty(t, got, "messages left on the queue")
 }
 
 // A churn worker is one in four, so a cell has room for both kinds only from 4

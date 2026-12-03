@@ -38,10 +38,32 @@ type soakWorkload interface {
 
 // soakRun is the soak of one cell on one target.
 type soakRun struct {
-	ID             string        `json:"id"`
-	Spec           cellSpec      `json:"spec"`
-	SegmentSeconds float64       `json:"segment_seconds"`
-	Segments       []soakSegment `json:"segments"`
+	ID             string   `json:"id"`
+	Spec           cellSpec `json:"spec"`
+	SegmentSeconds float64  `json:"segment_seconds"`
+	// Planned is the segments the soak was asked for, and Segments the ones that
+	// completed. Failed is the error that ended the soak before its last
+	// segment, when one did.
+	Planned  int           `json:"planned_segments"`
+	Segments []soakSegment `json:"segments"`
+	Failed   string        `json:"failed,omitempty"`
+}
+
+// soakProblemPrefix starts the Problems line of a soak. compare reads a soak
+// from the soak itself, with both sides' figures, and not from those lines.
+const soakProblemPrefix = "soak "
+
+// stopped reports whether the soak ended before its last segment.
+func (s soakRun) stopped() bool { return s.Failed != "" || len(s.Segments) < s.Planned }
+
+// segmentsText says how many segments of the soak completed, and whether it
+// stopped short.
+func (s soakRun) segmentsText() string {
+	if s.stopped() {
+		return fmt.Sprintf("%d of %d, stopped", len(s.Segments), max(s.Planned, len(s.Segments)))
+	}
+
+	return strconv.Itoa(len(s.Segments))
 }
 
 // soakSegment is one segment of a soak: what the load generator timed over it,
@@ -67,12 +89,13 @@ func (r *runner) soakAll(ctx context.Context, sides []target, res []targetResult
 
 		for _, s := range roundOrder(round, len(sides)) {
 			run, err := r.soak(ctx, sides[s], sw.soakCell())
-			res[s].problem("soak "+run.ID, err)
-			res[s].noteSoak(run)
-
-			if len(run.Segments) > 0 {
-				res[s].Soaks = append(res[s].Soaks, run)
+			if err != nil {
+				run.Failed = err.Error()
 			}
+
+			res[s].problem(soakProblemPrefix+run.ID, err)
+			res[s].noteSoak(run)
+			res[s].Soaks = append(res[s].Soaks, run)
 		}
 
 		round++
@@ -81,7 +104,9 @@ func (r *runner) soakAll(ctx context.Context, sides []target, res []targetResult
 
 // soak runs the cell's segments on one container of the target.
 func (r *runner) soak(ctx context.Context, t target, spec cellSpec) (soakRun, error) {
-	run := soakRun{ID: spec.id(), Spec: spec, SegmentSeconds: r.opts.soakSegment.Seconds()}
+	run := soakRun{
+		ID: spec.id(), Spec: spec, SegmentSeconds: r.opts.soakSegment.Seconds(), Planned: r.opts.soakSegments,
+	}
 
 	inst, _, err := r.start(ctx, t, spec.containerArgs()...)
 	if err != nil {
@@ -147,11 +172,21 @@ func (t *targetResult) noteSoak(run soakRun) {
 	for i, seg := range run.Segments {
 		for _, op := range slices.Sorted(maps.Keys(seg.Ops)) {
 			if stats := seg.Ops[op]; stats.Errors > 0 {
-				t.Problems = append(t.Problems, fmt.Sprintf("soak %s: segment %d: %s: %d errors in %d operations",
-					run.ID, i+1, op, stats.Errors, stats.Count+stats.Errors))
+				t.Problems = append(t.Problems, fmt.Sprintf("%s%s: segment %d: %s: %d errors in %d operations",
+					soakProblemPrefix, run.ID, i+1, op, stats.Errors, stats.Count+stats.Errors))
 			}
 		}
 	}
+}
+
+// soak is the target's soak of the cell id.
+func (t *targetResult) soak(id string) (soakRun, bool) {
+	i := slices.IndexFunc(t.Soaks, func(s soakRun) bool { return s.ID == id })
+	if i < 0 {
+		return soakRun{}, false
+	}
+
+	return t.Soaks[i], true
 }
 
 // rssGrowth is how fast the resident set rose over the soak, in bytes an hour:
@@ -219,6 +254,15 @@ func soakTables(b *strings.Builder, targets []targetResult) {
 	}
 
 	soakSummary(b, runs)
+
+	// A soak that stopped in its first segment has no latency and no segment.
+	runs = slices.DeleteFunc(runs, func(s soakSide) bool { return len(s.run.Segments) == 0 })
+	if len(runs) == 0 {
+		b.WriteString("\n")
+
+		return
+	}
+
 	soakLatency(b, runs)
 	soakSegments(b, runs)
 }
@@ -229,40 +273,61 @@ type soakSide struct {
 	run  soakRun
 }
 
-// soakSummary writes a row a target: the first segment against the last, and
-// the RSS growth.
+// soakSummary writes a row a target: the first segment against the last it
+// completed, and the RSS growth.
 func soakSummary(b *strings.Builder, runs []soakSide) {
 	first := runs[0].run
-	fmt.Fprintf(b, "`%s`, %d segments of %s back to back on one container of each target. The cell deletes what it "+
-		"made at the end of each segment, so memory that keeps rising across segments is the target's own. RSS "+
-		"growth is the least-squares slope of the RSS at the end of each segment from the end of the first on; the "+
-		"first holds the target warming up.\n\n", first.ID, len(first.Segments), minutes(first.SegmentSeconds))
+	fmt.Fprintf(b, "`%s`, %d segments of %s asked for, back to back on one container of each target; Segments "+
+		"counts those that completed, and last is the last of them. The cell deletes what it made at the end of "+
+		"each segment and fails the segment when it cannot, so memory that keeps rising across segments is the "+
+		"target's own. RSS growth is the least-squares slope of the RSS at the end of each segment from the end "+
+		"of the first on; the first holds the target warming up.\n\n",
+		first.ID, max(first.Planned, len(first.Segments)), minutes(first.SegmentSeconds))
 
 	b.WriteString("| Target | Segments | Cycles/s, first / last | RSS, end of first / end of last | RSS growth | " +
 		"CPU, first / last | Errors |\n|---|---:|---:|---:|---:|---:|---:|\n")
 
 	for _, s := range runs {
 		segs := s.run.Segments
+		if len(segs) == 0 {
+			fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s | %d |\n", s.name, s.run.segmentsText(), noValue, noValue,
+				noValue, noValue, s.run.errors())
+
+			continue
+		}
+
 		head, tail := segs[0], segs[len(segs)-1]
 		growth := noValue
 
 		if g, ok := s.run.rssGrowth(); ok {
-			growth = fmt.Sprintf("%+.1f MiB/h", g/bytesPerMiB)
+			growth = growthText(g)
 		}
 
-		fmt.Fprintf(b, "| %s | %d | %.1f / %.1f | %s / %s | %s | %.1f%% / %.1f%% | %d |\n", s.name, len(segs),
-			head.CyclesPerSec, tail.CyclesPerSec, mib(head.Usage.EndRSSBytes), mib(tail.Usage.EndRSSBytes), growth,
-			head.Usage.CPUPercent, tail.Usage.CPUPercent, s.run.errors())
+		fmt.Fprintf(b, "| %s | %s | %.1f / %.1f | %s / %s | %s | %.1f%% / %.1f%% | %d |\n", s.name,
+			s.run.segmentsText(), head.CyclesPerSec, tail.CyclesPerSec, mib(head.Usage.EndRSSBytes),
+			mib(tail.Usage.EndRSSBytes), growth, head.Usage.CPUPercent, tail.Usage.CPUPercent, s.run.errors())
 	}
 }
 
-// soakLatency writes each operation's latency in the first segment and the last.
+// growthText writes an RSS growth in bytes an hour as MiB an hour, signed, to a
+// tenth, with no sign on a growth that rounds to zero.
+func growthText(bytesPerHour float64) string {
+	text := fmt.Sprintf("%+.1f", bytesPerHour/bytesPerMiB)
+	if text == "-0.0" || text == "+0.0" {
+		text = "0.0"
+	}
+
+	return text + " MiB/h"
+}
+
+// soakLatency writes each operation's latency in the first segment and the last
+// each target completed, which the header names.
 func soakLatency(b *strings.Builder, runs []soakSide) {
 	b.WriteString("\nLatency of each operation in the first segment and the last, p50 / p99 in milliseconds.\n\n")
 	b.WriteString("| Operation |")
 
 	for _, s := range runs {
-		fmt.Fprintf(b, " %s first | %s last |", s.name, s.name)
+		fmt.Fprintf(b, " %s segment 1 | %s segment %d |", s.name, s.name, len(s.run.Segments))
 	}
 
 	b.WriteString("\n|---|" + strings.Repeat("---:|---:|", len(runs)) + "\n")

@@ -414,7 +414,7 @@ func compareTargets(base, head report) comparison {
 			cmp.addTarget(base, head, *bt, *ht, want)
 		case baseHas && want.same:
 			cmp.problems = append(cmp.problems, problem{
-				target: name, cell: "(target)", what: "missing from the head", base: "measured", head: "absent", fails: true,
+				target: name, cell: "(target)", what: whatMissing, base: "measured", head: headAbsent, fails: true,
 			})
 		default:
 		}
@@ -784,7 +784,10 @@ func compareFiles(ctx context.Context, basePath, baseDir, headPath string, accep
 // from the newest of those results that holds it, so a result of one service
 // does not hide the cells of another that an older result has. The date, commit
 // and the rest of the base are the newest result's. Newest is by the time
-// inside the file, not by file name or modification time.
+// inside the file, not by file name or modification time. A soak result is the
+// base of a soak result only, and of nothing else: it measures no startup, idle
+// memory, first use or slim image, which as the newest base would drop them
+// from the comparison, and only a soak result holds a soak to compare.
 func newestComparable(ctx context.Context, dir, headPath string, head report) (report, bool, error) {
 	paths, err := committedResults(ctx, dir)
 	if err != nil {
@@ -802,7 +805,8 @@ func newestComparable(ctx context.Context, dir, headPath string, head report) (r
 		}
 
 		rep, err := loadReport(path)
-		if err != nil || rep.Schema < reportSchema || rep.Host.Fingerprint != head.Host.Fingerprint {
+		if err != nil || rep.Schema < reportSchema || rep.Host.Fingerprint != head.Host.Fingerprint ||
+			(rep.Profile == profileSoak) != (head.Profile == profileSoak) {
 			continue
 		}
 

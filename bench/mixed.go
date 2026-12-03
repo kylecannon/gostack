@@ -35,9 +35,13 @@ import (
 // DynamoDB json 1.0, KMS, Secrets Manager and SSM json 1.1, SNS as a form post,
 // SQS through the SDK. Everything a steady worker reads, and the queue and topic
 // it sends to, is made before the clock starts, which also loads every provider
-// a target starts lazily. The run deletes all of it when the clock stops, so a
-// soak (soak.go), which runs the cell again and again on one container, holds no
-// more state at its end than at its start: what it gains is the target's.
+// a target starts lazily. The run deletes all of it when the clock stops, with
+// what a failed churn cycle made and could not delete, and fails when it cannot,
+// so a soak (soak.go), which runs the cell again and again on one container,
+// holds no more state at its end than at its start, save one KMS key pending
+// deletion a run: what it gains is the target's. A failed steady cycle's
+// messages are drained before that worker's next cycle, so no receive takes
+// messages an earlier cycle left.
 //
 // The cells run at concurrency 16 and 64, persistence off. A cell at 1 has no
 // room for both kinds of worker. Each service has its own PERSIST_* variable
@@ -82,6 +86,11 @@ const (
 	mixedSeedTime = 3 * time.Minute
 
 	counterTakeRounds = "receive_rounds"
+
+	// drainWait is WaitTimeSeconds of a drain's receive, the most SQS takes, and
+	// drainEmpty the empty receives in a row a drain takes before it gives up.
+	drainWait  = 20
+	drainEmpty = 2
 
 	// kmsShortestWindow is the fewest days ScheduleKeyDeletion takes.
 	kmsShortestWindow = 7
@@ -171,6 +180,12 @@ type mixed struct {
 	// entry is empty.
 	queues, topics []string
 	puts, gets     [][]byte
+	// owed is, by steady worker, the messages a failed cycle put on its queue
+	// and did not take off, which its next cycle drains before it starts.
+	owed []int
+	// left is, by churn worker, what its failed cycles made and could not
+	// delete, for tearDown.
+	left [][]churned
 
 	object, value, plaintext []byte
 	churns                   atomic.Int64
@@ -190,6 +205,8 @@ func newMixed(endpoint string, workers int) *mixed {
 		sqs:       sdkDriver{client: queues},
 		name:      fmt.Sprintf("bench-mixed-%x", time.Now().UnixNano()),
 		n:         workers,
+		owed:      make([]int, workers),
+		left:      make([][]churned, workers),
 		object:    []byte(payloadBody(mixedObjectBytes)),
 		value:     []byte(payloadBody(mixedValueBytes)),
 		plaintext: []byte(payloadBody(mixedKMSBytes)),
@@ -302,9 +319,16 @@ func (m *mixed) pipe(ctx context.Context, name string) (queueURL, topicARN strin
 	return queueURL, topicARN, nil
 }
 
-// tearDown deletes everything setUp made, trying every deletion.
+// tearDown deletes everything setUp made, and what failed churn cycles left,
+// trying every deletion.
 func (m *mixed) tearDown(ctx context.Context) error {
 	var errs []error
+
+	for _, left := range m.left {
+		for i := range left {
+			errs = append(errs, m.churnDelete(ctx, &left[i]))
+		}
+	}
 
 	for i := range m.queues {
 		errs = append(errs, m.unpipe(ctx, m.queues[i], m.topics[i]))
@@ -346,18 +370,29 @@ func (m *mixed) unpipe(ctx context.Context, queueURL, topicARN string) error {
 	var errs []error
 
 	if topicARN != "" {
-		_, err := m.sns.call(ctx, "DeleteTopic", "&TopicArn="+url.QueryEscape(topicARN))
-		errs = append(errs, err)
+		errs = append(errs, m.deleteTopic(ctx, topicARN))
 	}
 
 	if queueURL != "" {
-		_, err := m.sqs.client.DeleteQueue(ctx, &sqs.DeleteQueueInput{QueueUrl: &queueURL})
-		if err != nil {
-			errs = append(errs, fmt.Errorf("delete queue: %w", err))
-		}
+		errs = append(errs, m.deleteQueue(ctx, queueURL))
 	}
 
 	return errors.Join(errs...)
+}
+
+func (m *mixed) deleteTopic(ctx context.Context, topicARN string) error {
+	_, err := m.sns.call(ctx, "DeleteTopic", "&TopicArn="+url.QueryEscape(topicARN))
+
+	return err
+}
+
+func (m *mixed) deleteQueue(ctx context.Context, queueURL string) error {
+	_, err := m.sqs.client.DeleteQueue(ctx, &sqs.DeleteQueueInput{QueueUrl: &queueURL})
+	if err != nil {
+		return fmt.Errorf("delete queue: %w", err)
+	}
+
+	return nil
 }
 
 // cycle is a steady cycle or a churn cycle, by worker.
@@ -371,10 +406,21 @@ func (m *mixed) cycle(ctx context.Context, worker int, rec *recorder) {
 	m.steady(ctx, worker, rec)
 }
 
-// steady is one cycle of a steady worker. A failed call ends the cycle.
+// steady is one cycle of a steady worker. A failed call ends the cycle, and the
+// messages it left on the queue are drained before the next one starts, so that
+// cycle's receive waits for its own.
 func (m *mixed) steady(ctx context.Context, worker int, rec *recorder) {
 	object := m.bucket + "/" + workerKey(worker)
 	queue := m.queues[worker]
+
+	if m.owed[worker] > 0 {
+		err := m.drain(ctx, worker)
+		if err != nil {
+			rec.fail(opMixedReceive, err)
+
+			return
+		}
+	}
 
 	ok := rec.measure(opMixedS3Put, func() error { return m.s3.call(ctx, http.MethodPut, object, m.object) }) &&
 		rec.measure(opMixedS3Get, func() error { return m.s3.get(ctx, object, len(m.object)) }) &&
@@ -388,13 +434,13 @@ func (m *mixed) steady(ctx context.Context, worker int, rec *recorder) {
 		rec.measure(opMixedParameter, func() error { return m.ssm.getParameter(ctx, m.parameter, len(m.value)) }) &&
 		rec.measure(opMixedSecret, func() error { return m.sm.getSecretValue(ctx, m.secret, len(m.value)) }) &&
 		rec.measure(opMixedSend, func() error {
-			return m.sqs.send(ctx, queue, []message{{body: string(m.value)}})
+			return m.owe(worker, m.sqs.send(ctx, queue, []message{{body: string(m.value)}}))
 		}) &&
 		rec.measure(opMixedPublish, func() error {
 			_, publishErr := m.sns.call(ctx, "Publish", "&TopicArn="+url.QueryEscape(m.topics[worker])+
 				"&Message="+url.QueryEscape(string(m.value)))
 
-			return publishErr
+			return m.owe(worker, publishErr)
 		})
 	if !ok {
 		return
@@ -408,12 +454,70 @@ func (m *mixed) steady(ctx context.Context, worker int, rec *recorder) {
 
 		return takeErr
 	}) {
+		// What it took before it failed is deleted untimed; the rest is drained.
+		if len(handles) > 0 && m.sqs.remove(context.WithoutCancel(ctx), queue, handles) == nil {
+			m.paid(worker, len(handles))
+		}
+
 		return
 	}
 
 	if rec.measure(opMixedDelete, func() error { return m.sqs.remove(ctx, queue, handles) }) {
+		m.paid(worker, len(handles))
 		rec.cycles++
 	}
+}
+
+// owe counts a message a steady worker put on its queue, when err says it did.
+func (m *mixed) owe(worker int, err error) error {
+	if err == nil {
+		m.owed[worker]++
+	}
+
+	return err
+}
+
+// paid counts n messages a steady worker took off its queue and deleted.
+func (m *mixed) paid(worker, n int) { m.owed[worker] = max(0, m.owed[worker]-n) }
+
+// drain takes off a steady worker's queue, untimed, the messages a failed cycle
+// left there. A message whose delete failed is in flight until its visibility
+// timeout ends (30 s by default), which drainEmpty receives of drainWait
+// outlast. Messages that do not come back by then are lost, and an error; the
+// worker owes none after it.
+func (m *mixed) drain(ctx context.Context, worker int) error {
+	queue := m.queues[worker]
+
+	for empty := 0; m.owed[worker] > 0; {
+		got, err := m.sqs.receive(ctx, queue, min(m.owed[worker], batchSize), drainWait)
+		if err != nil {
+			return fmt.Errorf("drain: %w", err)
+		}
+
+		if len(got) == 0 {
+			empty++
+			if empty >= drainEmpty {
+				lost := m.owed[worker]
+				m.owed[worker] = 0
+
+				return fmt.Errorf("%w: drain: %d messages a failed cycle left on %s did not come back in %d "+
+					"receives of %d s", errMixed, lost, queue, empty, drainWait)
+			}
+
+			continue
+		}
+
+		empty = 0
+
+		err = m.sqs.remove(ctx, queue, got)
+		if err != nil {
+			return fmt.Errorf("drain: %w", err)
+		}
+
+		m.paid(worker, len(got))
+	}
+
+	return nil
 }
 
 // getItem reads a steady worker's item and checks its size.
@@ -434,7 +538,8 @@ func (m *mixed) getItem(ctx context.Context, request []byte) error {
 
 // take receives from queue until it holds want messages, waiting for a delivery,
 // and returns their receipt handles. An empty receive counts in m.empty, and
-// gives up after snsMaxEmpty of them.
+// gives up after snsMaxEmpty of them. With an error it returns the handles it
+// took before it, for the caller to delete.
 func (m *mixed) take(ctx context.Context, queue string, want int) ([]string, error) {
 	var (
 		handles []string
@@ -446,7 +551,7 @@ func (m *mixed) take(ctx context.Context, queue string, want int) ([]string, err
 
 		got, err := m.sqs.receive(ctx, queue, want-len(handles), snsReceiveWait)
 		if err != nil {
-			return nil, err
+			return handles, err
 		}
 
 		if len(got) == 0 {
@@ -454,7 +559,7 @@ func (m *mixed) take(ctx context.Context, queue string, want int) ([]string, err
 
 			empty++
 			if empty >= snsMaxEmpty {
-				return nil, fmt.Errorf("%w: took %d of %d messages off %s in %d empty receives of %d s", errMixed,
+				return handles, fmt.Errorf("%w: took %d of %d messages off %s in %d empty receives of %d s", errMixed,
 					len(handles), want, queue, empty, snsReceiveWait)
 			}
 		}
@@ -465,26 +570,37 @@ func (m *mixed) take(ctx context.Context, queue string, want int) ([]string, err
 	return handles, nil
 }
 
-// churned is what one churn cycle made, so its delete phase deletes it.
+// churned is what one churn cycle made. A resource's field is set once the
+// target answered its create and cleared once it answered its delete, so a
+// failed cycle deletes what it made and nothing else.
 type churned struct {
-	name, queue, topic, bucket string
+	name, queue, topic, bucket, table, parameter string
 }
 
-// churn is one cycle of a churn worker: make, use once, delete.
+func (c churned) made() bool {
+	return c.queue != "" || c.topic != "" || c.bucket != "" || c.table != "" || c.parameter != ""
+}
+
+// churnObject is the key of the object a churn cycle puts in its bucket.
+const churnObject = "object"
+
+// churn is one cycle of a churn worker: make, use once, delete. A failed cycle
+// deletes what it made, untimed, and leaves what the target would not delete to
+// tearDown, which fails the run when it cannot delete it either: a soak's
+// memory is the target's own only while nothing the cell made outlives it.
 func (m *mixed) churn(ctx context.Context, worker int, rec *recorder) {
 	c := churned{name: m.name + "-c" + strconv.Itoa(worker) + "-" + strconv.FormatInt(m.churns.Add(1), 10)}
-	c.bucket = "/" + c.name
 
-	if !rec.measure(opMixedChurnCreate, func() error { return m.churnCreate(ctx, &c) }) {
-		return
-	}
-
-	if !rec.measure(opMixedChurnUse, func() error { return m.churnUse(ctx, c) }) {
-		return
-	}
-
-	if rec.measure(opMixedChurnDelete, func() error { return m.churnDelete(ctx, c) }) {
+	if rec.measure(opMixedChurnCreate, func() error { return m.churnCreate(ctx, &c) }) &&
+		rec.measure(opMixedChurnUse, func() error { return m.churnUse(ctx, c) }) &&
+		rec.measure(opMixedChurnDelete, func() error { return m.churnDelete(ctx, &c) }) {
 		rec.cycles++
+
+		return
+	}
+
+	if c.made() && m.churnDelete(context.WithoutCancel(ctx), &c) != nil {
+		m.left[worker] = append(m.left[worker], c)
 	}
 }
 
@@ -496,17 +612,28 @@ func (m *mixed) churnCreate(ctx context.Context, c *churned) error {
 		return err
 	}
 
-	err = m.s3.call(ctx, http.MethodPut, c.bucket, nil)
+	err = m.s3.call(ctx, http.MethodPut, "/"+c.name, nil)
 	if err != nil {
 		return fmt.Errorf("create bucket: %w", err)
 	}
+
+	c.bucket = "/" + c.name
 
 	err = m.ddb.createNamedTable(ctx, c.name)
 	if err != nil {
 		return err
 	}
 
-	return m.ssm.putParameter(ctx, "/"+c.name, string(m.value))
+	c.table = c.name
+
+	err = m.ssm.putParameter(ctx, "/"+c.name, string(m.value))
+	if err != nil {
+		return err
+	}
+
+	c.parameter = "/" + c.name
+
+	return nil
 }
 
 func (m *mixed) churnUse(ctx context.Context, c churned) error {
@@ -526,7 +653,7 @@ func (m *mixed) churnUse(ctx context.Context, c churned) error {
 		return err
 	}
 
-	object := c.bucket + "/object"
+	object := c.bucket + "/" + churnObject
 
 	err = m.s3.call(ctx, http.MethodPut, object, m.object)
 	if err != nil {
@@ -538,7 +665,7 @@ func (m *mixed) churnUse(ctx context.Context, c churned) error {
 		return err
 	}
 
-	put, err := putBody(c.name, "churn", "item", mixedItemBytes)
+	put, err := putBody(c.table, "churn", "item", mixedItemBytes)
 	if err != nil {
 		return err
 	}
@@ -548,7 +675,7 @@ func (m *mixed) churnUse(ctx context.Context, c churned) error {
 		return err
 	}
 
-	get, err := json.Marshal(map[string]any{ddbTableName: c.name, ddbKeyMember: ddbKey("churn", "item")})
+	get, err := json.Marshal(map[string]any{ddbTableName: c.table, ddbKeyMember: ddbKey("churn", "item")})
 	if err != nil {
 		return fmt.Errorf("encode GetItem: %w", err)
 	}
@@ -558,29 +685,46 @@ func (m *mixed) churnUse(ctx context.Context, c churned) error {
 		return err
 	}
 
-	return m.ssm.getParameter(ctx, "/"+c.name, len(m.value))
+	return m.ssm.getParameter(ctx, c.parameter, len(m.value))
 }
 
-func (m *mixed) churnDelete(ctx context.Context, c churned) error {
-	err := m.s3.call(ctx, http.MethodDelete, c.bucket+"/object", nil)
-	if err != nil {
-		return err
+// churnDelete deletes what c holds, trying every deletion, and clears each one
+// the target deleted.
+func (m *mixed) churnDelete(ctx context.Context, c *churned) error {
+	var errs []error
+
+	deleted := func(field *string, err error) {
+		if err == nil {
+			*field = ""
+		}
+
+		errs = append(errs, err)
 	}
 
-	err = m.s3.call(ctx, http.MethodDelete, c.bucket, nil)
-	if err != nil {
-		return err
+	if c.bucket != "" {
+		err := m.s3.call(ctx, http.MethodDelete, c.bucket+"/"+churnObject, nil)
+		if err == nil {
+			err = m.s3.call(ctx, http.MethodDelete, c.bucket, nil)
+		}
+
+		deleted(&c.bucket, err)
 	}
 
-	err = m.ddb.call(ctx, "DeleteTable", map[string]string{ddbTableName: c.name}, nil)
-	if err != nil {
-		return err
+	if c.table != "" {
+		deleted(&c.table, m.ddb.call(ctx, "DeleteTable", map[string]string{ddbTableName: c.table}, nil))
 	}
 
-	err = m.ssm.call(ctx, "DeleteParameter", map[string]string{fieldName: "/" + c.name}, nil)
-	if err != nil {
-		return err
+	if c.parameter != "" {
+		deleted(&c.parameter, m.ssm.call(ctx, "DeleteParameter", map[string]string{fieldName: c.parameter}, nil))
 	}
 
-	return m.unpipe(ctx, c.queue, c.topic)
+	if c.topic != "" {
+		deleted(&c.topic, m.deleteTopic(ctx, c.topic))
+	}
+
+	if c.queue != "" {
+		deleted(&c.queue, m.deleteQueue(ctx, c.queue))
+	}
+
+	return errors.Join(errs...)
 }

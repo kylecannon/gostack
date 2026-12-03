@@ -86,9 +86,12 @@ type pageData struct {
 	unused []unusedResult
 }
 
-// soaks reports whether the result holds a soak of some target.
+// soaks reports whether the result holds a soak of some target that completed a
+// segment.
 func (r result) soaks() bool {
-	return slices.ContainsFunc(r.rep.Targets, func(t targetResult) bool { return len(t.Soaks) > 0 })
+	return slices.ContainsFunc(r.rep.Targets, func(t targetResult) bool {
+		return slices.ContainsFunc(t.Soaks, func(s soakRun) bool { return len(s.Segments) > 0 })
+	})
 }
 
 // codeServices lists the services the bench has a workload for.
@@ -111,7 +114,13 @@ func selectResults(results []result, skipped []unusedResult, services []string) 
 	picked := map[string]bool{}
 
 	for _, service := range services {
-		i := slices.IndexFunc(sorted, func(r result) bool { return r.measures(service) })
+		// A soak result measures neither the slim image nor anything but the
+		// soak's cells, so a service takes one only when nothing else measured it.
+		i := slices.IndexFunc(sorted, func(r result) bool { return r.rep.Profile != profileSoak && r.measures(service) })
+		if i < 0 {
+			i = slices.IndexFunc(sorted, func(r result) bool { return r.measures(service) })
+		}
+
 		if i < 0 {
 			continue
 		}
@@ -129,10 +138,10 @@ func selectResults(results []result, skipped []unusedResult, services []string) 
 		switch {
 		case picked[r.name]:
 			data.used = append(data.used, r)
-		case slices.ContainsFunc(services, r.measures):
-			data.unused = append(data.unused, unusedResult{r.name, "a newer result holds every service it measured"})
 		case r.soaks():
 			data.unused = append(data.unused, unusedResult{r.name, "a newer result holds a soak"})
+		case slices.ContainsFunc(services, r.measures):
+			data.unused = append(data.unused, unusedResult{r.name, "a newer result holds every service it measured"})
 		default:
 			data.unused = append(data.unused, unusedResult{r.name, "no cells of a service the bench runs"})
 		}
