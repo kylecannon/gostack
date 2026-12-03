@@ -20,6 +20,7 @@ const (
 	msgSetFuncTarget  = "The first argument to %s must equal the assignment value"
 	msgSetFuncValue   = "The second argument to %s must be a value with type SET at "
 	msgUpdateFunc     = "The function is not allowed in an update expression; function: "
+	msgUpdateCond     = "Unsupported operator in Update Expression. Operator: "
 	// msgEmptyComponent refuses a path step that names an empty string.
 	msgEmptyComponent = "Path component cannot be an empty string"
 )
@@ -511,6 +512,11 @@ func (r *render) isSet(n *partiql.Node) bool {
 // updateValue renders the value an UPDATE's SET assigns.
 func (r *render) updateValue(n *partiql.Node) (string, error) {
 	switch n.Kind {
+	case partiql.KindAnd, partiql.KindOr, partiql.KindNot, partiql.KindCompare, partiql.KindBetween,
+		partiql.KindIn, partiql.KindIsNull, partiql.KindIsMissing:
+		// A SET value is a path, a value, a sum or a function, never a
+		// comparison: rendered, it would read as "a = :v0 = :v1".
+		return "", value.Invalid(msgUpdateCond + conditionOperator(n))
 	case partiql.KindArith:
 		return r.joinedUpdate(n)
 	case partiql.KindCall:
@@ -533,6 +539,27 @@ func (r *render) updateValue(n *partiql.Node) (string, error) {
 		return r.callWith(n, r.updateValue)
 	default:
 		return r.operand(n)
+	}
+}
+
+// conditionOperator is the operator word the image names when a SET value is a
+// condition: the comparison's own symbol, or the lower-case keyword.
+func conditionOperator(n *partiql.Node) string {
+	switch n.Kind {
+	case partiql.KindAnd:
+		return "and"
+	case partiql.KindOr:
+		return "or"
+	case partiql.KindNot:
+		return "not"
+	case partiql.KindCompare:
+		return n.Op
+	case partiql.KindBetween:
+		return "between"
+	case partiql.KindIn:
+		return "in"
+	default:
+		return "is"
 	}
 }
 

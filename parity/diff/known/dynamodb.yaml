@@ -3058,11 +3058,11 @@
     seed 6600: 'WHE,RE' after the table name; the image answers 'EXISTS can only be used in ExecuteTransaction write requests.', gostack refuses the statement as not well formed; one row, not probed
 - id: dynamodb/gen/partiql/seed=7737#2
   op: ExecuteStatement
-  a: ValidationException 7b300b0ae397
+  a: ValidationException b3b42cf3470a
   b: ValidationException 2d7f035d5e10
   reason: localstack-unverified
   note: >-
-    seed 7737: AND inside list_append in a SET value; the image answers 'Unsupported operator in Update Expression. Operator: and', gostack refuses the parameter in a later list literal first; one row, order not probed
+    seed 7737: AND inside list_append in a SET value; the image answers 'Unsupported operator in Update Expression. Operator: and', gostack now names the operator too, but its answer still differs from the image answer on a ledger hash that was not probed further; one row
 - id: dynamodb/gen/partiql/seed=7807#2
   op: ExecuteStatement
   a: ValidationException cc282f39633f
