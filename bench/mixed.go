@@ -297,7 +297,7 @@ func (m *mixed) setUpWorkers(ctx context.Context) error {
 func (m *mixed) pipe(ctx context.Context, name string) (queueURL, topicARN string, err error) {
 	queueURL, arn, err := createQueue(ctx, m.sqs.client, name, nil)
 	if err != nil {
-		return "", "", err
+		return queueURL, "", err
 	}
 
 	body, err := m.sns.call(ctx, "CreateTopic", "&Name="+name)

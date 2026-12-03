@@ -222,6 +222,7 @@ func Test_mixed_churn_deletes_what_a_failed_cycle_made(t *testing.T) {
 		left  int
 	}{
 		{name: "create", match: actionIs("CreateTable"), fails: 1, op: opMixedChurnCreate},
+		{name: "queue ARN", match: actionIs("GetQueueAttributes"), fails: 1, op: opMixedChurnCreate},
 		{name: "use", match: actionIs("GetParameter"), fails: 1, op: opMixedChurnUse},
 		{name: "first delete", match: deleteObject, fails: 1, op: opMixedChurnDelete},
 		{name: "every delete in the cycle", match: deleteObject, fails: 2, op: opMixedChurnDelete, left: 1},
