@@ -292,7 +292,7 @@ func Test_labelAndSelectorQuirks(t *testing.T) {
 	require.InDelta(t, 1, param(c.ok(kGetParameter, obj{kName: "plain:1"}))[kVersion], 0)
 
 	msg = c.fails(kUnlabelParameterVersion, obj{kName: namePlain, fieldLabels: []string{"ok"}}, kValidationException)
-	require.Equal(t, "1 validation error detected: Value 'null' at 'parameterVersion' failed to satisfy constraint: "+
+	require.Equal(t, "1 validation error detected: Value null at 'parameterVersion' failed to satisfy constraint: "+
 		"Member must not be null", msg)
 
 	// A legacy filter of a key moto does not know passes nothing.

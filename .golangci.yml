@@ -130,7 +130,7 @@ linters:
       # The differential harness's case data and generator pools: limits, counts,
       # keys and weights are the inputs under test, and a case list grows with its
       # cases. Helpers live in other files, which are linted in full.
-      - path: (^|/)parity/diff/dynamodb-(cases|gen)[^/]*\.go$
+      - path: (^|/)parity/diff/(dynamodb|secretsmanager|ssm)-(cases|gen)[^/]*\.go$
         linters:
           - funlen
           - goconst

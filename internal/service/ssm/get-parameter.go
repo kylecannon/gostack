@@ -21,7 +21,7 @@ func (p *Provider) GetParameter(ctx context.Context, in *ssmapi.GetParameterInpu
 	}
 
 	if in.Name == nil {
-		return nil, missing("name")
+		return nil, missing(memberName)
 	}
 
 	name, err := normalizeReadName(*in.Name)
@@ -58,6 +58,11 @@ func (p *Provider) GetParameters(
 	ctx context.Context, in *ssmapi.GetParametersInput,
 ) (*ssmapi.GetParametersOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = required(member{"names", in.Names != nil})
 	if err != nil {
 		return nil, err
 	}

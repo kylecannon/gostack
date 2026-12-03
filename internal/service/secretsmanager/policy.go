@@ -7,23 +7,19 @@ import (
 	"github.com/kylecannon/gostack/internal/request"
 )
 
-// msgNoPolicy is AWS's answer for a PutResourcePolicy without a policy, where
-// LocalStack fails on the missing key.
-const msgNoPolicy = "1 validation error detected: Value null at 'resourcePolicy' failed to satisfy constraint: " +
-	"Member must not be null"
-
 // PutResourcePolicy stores the policy verbatim. It is never enforced: any
 // account may call any operation on a secret by its ARN, as on LocalStack.
 func (p *Provider) PutResourcePolicy(
 	ctx context.Context, in *api.PutResourcePolicyInput,
 ) (*api.PutResourcePolicyOutput, error) {
+	cerr := checkRequired(secretIDMember(in.SecretId), member{"resourcePolicy", in.ResourcePolicy != nil})
+	if cerr != nil {
+		return nil, cerr
+	}
+
 	var out *api.PutResourcePolicyOutput
 
 	err := p.withSecret(ctx, in.SecretId, func(_ *request.Context, secret *Secret) error {
-		if in.ResourcePolicy == nil {
-			return errValidation(msgNoPolicy)
-		}
-
 		secret.policy = new(*in.ResourcePolicy)
 		out = &api.PutResourcePolicyOutput{ARN: new(secret.arn), Name: new(secret.name)}
 
