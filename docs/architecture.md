@@ -135,6 +135,8 @@ carries a nodeid and a reason: `requires_in_process`, `engine-deferred`,
 - moto's `IMPLEMENTATION_COVERAGE.md` from `localstack/moto` at the tag of the
   pinned moto-ext version (5.1.25), recorded by commit as `moto_commit`. The
   moto-ext sdist does not ship it.
+- jsonata-js's `test-suite/` and `LICENSE` at v2.3.0, recorded by commit as
+  `jsonata_commit`: the cases `internal/jsonata` is checked against.
 
 This departs on purpose from rustack and aws-emulator, which use Smithy.
 LocalStack's snapshots were recorded against patched botocore, so those specs
@@ -381,11 +383,12 @@ internal/
   dns/                       DNS server for *.localhost.localstack.cloud (DNS_ADDRESS=0 disables it)
   container/                 Lambda container lifecycle on the moby client
   tlscert/                   self-signed generation, custom cert, opt-in fetch
+  jsonata/                   JSONata 2.3 evaluator ported from jsonata-js, run against its test suite in specs/jsonata
   api/<svc>/                 GENERATED: types, operation enum, errors, codec, Handler interface, Unimplemented, OperationMethod
   service/<svc>/             hand-written providers and state
 tools/                       go.mod and go.sum for golangci-lint, kept out of the product module
 codegen/                     generator (package main under codegen/cmd/gostack-codegen), reads specs/
-specs/                       vendored botocore JSON + LocalStack patches + SOURCES.lock
+specs/                       vendored botocore JSON + LocalStack patches + moto coverage + jsonata-js test suite + SOURCES.lock
 parity/                      runner Dockerfile, pytest_gostack.py, exclusions/, ledger/, demotions.yaml, diff/, scripts
 bench/                       system workloads (Go + aws-sdk-go-v2), results/*.json
 docker/                      Dockerfile (full), Dockerfile.slim
