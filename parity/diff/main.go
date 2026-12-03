@@ -242,14 +242,22 @@ func runCorpora(
 
 	var diffs []Difference
 
+	warmed := map[string]bool{}
+
 	for _, c := range corpora {
 		r := &runner{a: a.side, b: b.side, service: c.service, workers: workers, progress: progress, fail: cancel}
 
-		if warm := services[c.service].warm; warm != nil {
-			err := warm(runCtx, a.side, b.side)
+		for _, svc := range withNeeds(c.service) {
+			if warmed[svc] {
+				continue
+			}
+
+			err := warmUntil(runCtx, svc, a.side, b.side)
 			if err != nil {
 				return diffs, fmt.Errorf("%s: %w", c.service, err)
 			}
+
+			warmed[svc] = true
 		}
 
 		found := r.runAll(runCtx, c)

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -380,4 +381,82 @@ func text(v any) string {
 	s, _ := v.(string)
 
 	return s
+}
+
+// Test_requiredMembers: a call without a member the model requires is AWS's
+// ValidationException, one failure for each missing member, and changes
+// nothing; each lists every member the model requires, in the model's order.
+// GetParameters and DeleteParameters without Names answered 200 with empty
+// lists, LabelParameterVersion without Labels and the tag operations without
+// ResourceId, Tags or TagKeys answered 200, ListTagsForResource without
+// ResourceId answered InvalidResourceId with no message, a missing
+// ResourceType InvalidResourceType, and the window operations without WindowId
+// answered DoesNotExistException for the window "". LocalStack crashes on most
+// of them (differential case ssm/param/required).
+func Test_requiredMembers(t *testing.T) {
+	c := newClient(t, ssm.New())
+	c.ok(kPutParameter, obj{kName: "/q", kValue: "v", kType: kString, kTags: []obj{{fieldKey: "k", kValue: "v"}}})
+
+	null := func(members ...string) string {
+		parts := make([]string, 0, len(members))
+		for _, m := range members {
+			parts = append(parts, "Value null at '"+m+"' failed to satisfy constraint: Member must not be null")
+		}
+
+		count := "1 validation error"
+		if len(members) > 1 {
+			count = strconv.Itoa(len(members)) + " validation errors"
+		}
+
+		return count + " detected: " + strings.Join(parts, "; ")
+	}
+	param := obj{kResourceType: resourceParameter, kResourceID: "/q"}
+
+	for _, tc := range []struct {
+		op   string
+		body obj
+		want string
+	}{
+		{kGetParameters, obj{}, null("names")},
+		{kDeleteParameters, obj{}, null("names")},
+		{kLabelParameterVersion, obj{kName: "/q"}, null("labels")},
+		{kLabelParameterVersion, obj{}, null("name", "labels")},
+		{kUnlabelParameterVersion, obj{kName: "/q"}, null("parameterVersion", "labels")},
+		{kUnlabelParameterVersion, obj{kName: "/none", fieldLabels: []string{"l"}}, null("parameterVersion")},
+		{kUnlabelParameterVersion, obj{}, null("name", "parameterVersion", "labels")},
+		{kPutParameter, obj{kName: "/q2", kType: kString}, null("value")},
+		{kPutParameter, obj{}, null("name", "value")},
+		{kAddTagsToResource, param, null("tags")},
+		{kAddTagsToResource, obj{kResourceType: resourceParameter}, null("resourceId", "tags")},
+		{kAddTagsToResource, obj{kTags: []obj{{fieldKey: "a", kValue: "b"}}}, null("resourceType", "resourceId")},
+		{kAddTagsToResource, obj{kResourceID: "/q", kTags: []obj{{fieldKey: "a", kValue: "b"}}}, null("resourceType")},
+		{kRemoveTagsFromResource, param, null("tagKeys")},
+		{kRemoveTagsFromResource, obj{kResourceType: resourceParameter, fieldTagKeys: []string{"k"}}, null("resourceId")},
+		{kRemoveTagsFromResource, obj{}, null("resourceType", "resourceId", "tagKeys")},
+		{kListTagsForResource, obj{kResourceType: resourceParameter}, null("resourceId")},
+		{kListTagsForResource, obj{kResourceID: "/q"}, null("resourceType")},
+		{kGetMaintenanceWindow, obj{}, null("windowId")},
+		{kDeleteMaintenanceWindow, obj{}, null("windowId")},
+	} {
+		require.Equal(t, tc.want, c.fails(tc.op, tc.body, kValidationException), "%s %v", tc.op, tc.body)
+	}
+
+	require.Equal(t, []any{obj{fieldKey: "k", kValue: "v"}}, list(c.ok(kListTagsForResource, param), kTagList))
+	require.Len(t, list(c.ok(kGetParameters, obj{fieldNames: []string{"/q"}}), kParameters), 1)
+	c.fails(kGetParameter, obj{kName: "/q2"}, "ParameterNotFound")
+
+	// An empty list is sent, not missing: each of these answers 200.
+	for _, tc := range []struct {
+		op   string
+		body obj
+	}{
+		{kGetParameters, obj{fieldNames: []string{}}},
+		{kDeleteParameters, obj{fieldNames: []string{}}},
+		{kLabelParameterVersion, obj{kName: "/q", fieldLabels: []string{}}},
+		{kUnlabelParameterVersion, obj{kName: "/q", fieldVersion: 1, fieldLabels: []string{}}},
+		{kAddTagsToResource, with(param, kTags, []obj{})},
+		{kRemoveTagsFromResource, with(param, fieldTagKeys, []string{})},
+	} {
+		c.ok(tc.op, tc.body)
+	}
 }

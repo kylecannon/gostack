@@ -253,7 +253,7 @@ func valuesIn(values []string, allowed ...string) error {
 
 // matchFilters is moto's _match_filters: whether the version of a parameter
 // with tags passes every filter.
-func matchFilters(v *version, tags map[string]string, filters []ssmapi.ParameterStringFilter) bool {
+func matchFilters(v *version, tags *tagSet, filters []ssmapi.ParameterStringFilter) bool {
 	for i := range filters {
 		if !matchFilter(v, tags, &filters[i]) {
 			return false
@@ -264,7 +264,7 @@ func matchFilters(v *version, tags map[string]string, filters []ssmapi.Parameter
 }
 
 // matchFilter is one filter of matchFilters.
-func matchFilter(v *version, tags map[string]string, f *ssmapi.ParameterStringFilter) bool {
+func matchFilter(v *version, tags *tagSet, f *ssmapi.ParameterStringFilter) bool {
 	key, option, values := deref(f.Key), filterOption(f), f.Values
 	rooted := "/" + strings.TrimLeft(v.Name, "/")
 
@@ -284,7 +284,7 @@ func matchFilter(v *version, tags map[string]string, f *ssmapi.ParameterStringFi
 	case key == keyPath:
 		return matchPath(rooted, rootAll(values, strings.Trim), option)
 	case strings.HasPrefix(key, "tag:"):
-		value, found := tags[key[len("tag:"):]]
+		value, found := tags.get(key[len("tag:"):])
 		if !found {
 			return false
 		}

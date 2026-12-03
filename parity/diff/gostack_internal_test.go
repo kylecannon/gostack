@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// gostackServices is what a service needs served in process: its
-// registrations, with any service it calls (SNS delivers to SQS), and the
-// routes it mounts on the gateway's internal router. A registration two
-// services both list is served once.
+// gostackServices is what one service needs served in process: its own
+// registrations, and the routes it mounts on the gateway's internal router. A
+// service it calls (SNS delivers to SQS) is one its harness descriptor needs,
+// served from that service's own gostackServices.
 type gostackServices struct {
 	regs     []service.Registration
 	internal func(chi.Router)
@@ -45,8 +45,10 @@ func serveGostack(name string, build func() gostackServices) bool {
 	return true
 }
 
-// newServer serves an in-process gostack with every registered service on a
-// loopback port, wired as cmd/gostack's start wires them: each service's
+// newServer serves an in-process gostack on a loopback port with every
+// service that has a corpus and every service those need (withNeeds), each
+// built once from its own gostackServices, wired as cmd/gostack's start wires
+// them: each service's
 // internal routes (SNS's signing certificate) are mounted, and the services
 // call each other through an in-process hub on the gateway's internal handler,
 // so SNS delivers to SQS. wrap, when set, sits between the client and the
@@ -69,16 +71,12 @@ func serve(t *testing.T, wrap func(http.Handler) http.Handler, bind func(*gatewa
 		internal []func(chi.Router)
 	)
 
-	for _, name := range slices.Sorted(maps.Keys(gostacks)) {
-		g := gostacks[name]()
+	for _, name := range withNeeds(registered()...) {
+		build, ok := gostacks[name]
+		require.True(t, ok, "%s is served in process and registers no in-process gostack", name)
 
-		for _, r := range g.regs {
-			if !slices.ContainsFunc(regs, func(have service.Registration) bool {
-				return have.Metadata.Name == r.Metadata.Name
-			}) {
-				regs = append(regs, r)
-			}
-		}
+		g := build()
+		regs = append(regs, g.regs...)
 
 		if g.internal != nil {
 			internal = append(internal, g.internal)
@@ -119,14 +117,39 @@ func serve(t *testing.T, wrap func(http.Handler) http.Handler, bind func(*gatewa
 	return srv.URL
 }
 
-// Test_gostacks checks that every service with a corpus has an in-process
-// gostack, and that none is registered for a service the harness lacks.
+// Test_gostacks checks that every service with a corpus, and every service one
+// needs, has an in-process gostack, that none is registered for a service the
+// harness lacks, and that no two serve one gostack service.
 func Test_gostacks(t *testing.T) {
-	for _, name := range registered() {
-		assert.Contains(t, gostacks, name, "%s has a corpus and no in-process gostack", name)
+	for _, name := range withNeeds(registered()...) {
+		assert.Contains(t, gostacks, name, "%s has a corpus or is needed, and no in-process gostack", name)
 	}
 
-	for name := range gostacks {
+	served := map[string]string{}
+
+	for _, name := range slices.Sorted(maps.Keys(gostacks)) {
 		assert.Contains(t, services, name, "an in-process gostack for %s, which the harness does not register", name)
+
+		for _, r := range gostacks[name]().regs {
+			if have, ok := served[r.Metadata.Name]; ok {
+				t.Errorf("%s and %s both serve gostack's %s: each serves its own, and needs the other", have, name,
+					r.Metadata.Name)
+			}
+
+			served[r.Metadata.Name] = name
+		}
 	}
+}
+
+// Test_needs checks that each service's needs name other registered
+// services, so the run warms them and the tests serve them.
+func Test_needs(t *testing.T) {
+	for name, s := range services {
+		for _, need := range s.needs {
+			assert.NotEqual(t, name, need, "%s needs itself", name)
+			assert.Contains(t, services, need, "%s needs %s, which the harness does not register", name, need)
+		}
+	}
+
+	assert.Equal(t, []string{serviceSNS, serviceSQS}, withNeeds(serviceSNS))
 }
