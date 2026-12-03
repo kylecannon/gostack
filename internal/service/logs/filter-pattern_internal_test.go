@@ -1,8 +1,10 @@
 package logs
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -257,4 +259,50 @@ func Test_streamInsert(t *testing.T) {
 
 	lo, hi := s.window(new(int64(20)), new(int64(40)))
 	require.Equal(t, [2]int{3, 8}, [2]int{lo, hi})
+}
+
+// Test_regexProgramIsBounded checks a regular expression that compiles to a
+// program past maxRegexInst is refused before it is built, in each place a
+// pattern takes one, so the pattern matches every event as an unreadable one
+// does, at once; a small one still filters.
+func Test_regexProgramIsBounded(t *testing.T) {
+	t.Parallel()
+
+	// 1,011 characters, under the 1,024 the API allows: about a million
+	// instructions once the repeat expands.
+	huge := "(" + strings.Repeat(".?", 500) + "){1000}#"
+	message := strings.Repeat("a", 1000)
+
+	for _, pattern := range []string{"%" + huge + "%", "x %" + huge + "%", `{ $.a = %` + huge + `% }`} {
+		start := time.Now()
+		match := compilePattern(pattern)
+		require.True(t, match(message), pattern[:12])
+		require.Less(t, time.Since(start), time.Second, pattern[:12])
+	}
+
+	match := compilePattern(`%ERR(OR)?\s[0-9]{3}%`)
+	require.True(t, match("ERROR 500"))
+	require.False(t, match("ERROR five"))
+}
+
+// Test_mergeStopsForAGoneCaller checks the merge returns the context's error
+// once the request's context is done, not the events.
+func Test_mergeStopsForAGoneCaller(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	events := make([]event, 1000)
+	for i := range events {
+		events[i] = event{Timestamp: int64(i), Seq: uint64(i), Message: "m"}
+	}
+
+	out, err := mergeSources(ctx, []source{{name: "s", events: events}}, matchAll, 10)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, out)
+
+	out, err = mergeSources(t.Context(), []source{{name: "s", events: events}}, matchAll, 10)
+	require.NoError(t, err)
+	require.Len(t, out.Events, 10)
 }

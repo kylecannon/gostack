@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"regexp"
+	"regexp/syntax"
 	"strings"
 )
 
@@ -66,12 +67,38 @@ func compilePattern(pattern string) matcher {
 
 // compileRegexTerm is the matcher of a %regex% pattern.
 func compileRegexTerm(expr string) (matcher, bool) {
-	re, err := regexp.Compile(expr)
-	if err != nil {
+	re, ok := compileRegex(expr)
+	if !ok {
 		return nil, false
 	}
 
 	return re.MatchString, true
+}
+
+// maxRegexInst bounds the program a pattern's regular expression compiles to.
+// The 1,024-character pattern bound does not bound it: a repeat such as
+// (.?.?…){1000} expands to about a million instructions, about 200 MB and
+// seconds per event. AWS's own regex subset (character classes, a few
+// quantifiers, at most two alternations) compiles to far fewer than this.
+const maxRegexInst = 2000
+
+// compileRegex compiles expr, or refuses it when it does not parse or its
+// program passes maxRegexInst. It counts the program before regexp.Compile
+// builds the matcher, so a refused expression costs only its parse.
+func compileRegex(expr string) (*regexp.Regexp, bool) {
+	parsed, err := syntax.Parse(expr, syntax.Perl)
+	if err != nil {
+		return nil, false
+	}
+
+	prog, err := syntax.Compile(parsed.Simplify())
+	if err != nil || len(prog.Inst) > maxRegexInst {
+		return nil, false
+	}
+
+	re, err := regexp.Compile(expr)
+
+	return re, err == nil
 }
 
 // blanks are the bytes that separate the terms of a pattern.
@@ -154,9 +181,9 @@ func (t term) compile() (needle, bool) {
 		return needle{text: t.text}, true
 	}
 
-	re, err := regexp.Compile(t.text[1 : len(t.text)-1])
+	re, ok := compileRegex(t.text[1 : len(t.text)-1])
 
-	return needle{re: re}, err == nil
+	return needle{re: re}, ok
 }
 
 // anyIn reports whether one of needles is in message.

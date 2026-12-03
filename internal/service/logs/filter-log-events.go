@@ -3,6 +3,7 @@ package logs
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -101,14 +102,24 @@ func (p *Provider) FilterLogEvents(
 		return nil, err
 	}
 
-	return mergeSources(sources, compilePattern(deref(in.FilterPattern)), limit), nil
+	return mergeSources(ctx, sources, compilePattern(deref(in.FilterPattern)), limit)
 }
+
+// ctxCheckEvery is how many events the merge scans between looks at the
+// request's context.
+const ctxCheckEvery = 256
 
 // mergeSources returns the first limit events of the sources that match, in
 // (timestamp, Seq) order, with the token of the next page when more match. It
 // keeps the sources in a binary heap by their next event, so an event costs a
 // log of the streams, not a pass over them.
-func mergeSources(sources []source, match matcher, limit int) *logsapi.FilterLogEventsOutput {
+//
+// It stops with the context's error once the caller has gone: matching a
+// pattern costs time per byte of every message, and a request whose client
+// disconnected would otherwise run to the end of the group.
+func mergeSources(
+	ctx context.Context, sources []source, match matcher, limit int,
+) (*logsapi.FilterLogEventsOutput, error) {
 	// searchedLogStreams is the empty list the API reference has documented
 	// since 2020.
 	out := &logsapi.FilterLogEventsOutput{
@@ -127,7 +138,11 @@ func mergeSources(sources []source, match matcher, limit int) *logsapi.FilterLog
 		siftDown(heads, i)
 	}
 
-	for len(heads) > 0 {
+	for scanned := 0; len(heads) > 0; scanned++ {
+		if scanned%ctxCheckEvery == 0 && ctx.Err() != nil {
+			return nil, fmt.Errorf("filter log events: %w", ctx.Err())
+		}
+
 		top := heads[0]
 		e := &top.events[0]
 
@@ -147,7 +162,7 @@ func mergeSources(sources []source, match matcher, limit int) *logsapi.FilterLog
 			seq, _ := strconv.ParseUint(*last.EventId, 10, 64)
 			out.NextToken = new(filterCursor{timestamp: *last.Timestamp, seq: seq}.String())
 
-			return out
+			return out, nil
 		}
 
 		out.Events = append(out.Events, logsapi.FilteredLogEvent{
@@ -159,7 +174,7 @@ func mergeSources(sources []source, match matcher, limit int) *logsapi.FilterLog
 		})
 	}
 
-	return out
+	return out, nil
 }
 
 // siftDown restores the heap order of heads below i: each source's next

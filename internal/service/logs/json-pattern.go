@@ -16,10 +16,12 @@ import (
 //	unary      = comparison | "(" expr ")"
 //	comparison = selector ( op value | "IS" ("NULL" | "TRUE" | "FALSE") | "NOT" "EXISTS" )
 //	selector   = "$" segment { segment }
-//	segment    = "." name | ".*" | "[" index "]" | "[*]" | "['" name "']" | ".['" name "']"
+//	segment    = subscript | "." subscript | "." name | ".*"
+//	subscript  = "[" index "]" | "[*]" | "['" text "']"
 //	value      = "quoted" | %regex% | number | bare
 //
-// && binds tighter than ||. A name is letters, digits, - and _. An op is one
+// && binds tighter than ||. A name is letters, digits, - and _; the text of a
+// quoted subscript is any text without a ]. An op is one
 // of = != < <= > >=; the four orderings take a number only. A number is an
 // integer or decimal with an optional sign and exponent; any other bare value,
 // such as Inf or 0x10, is a string. A * in a quoted or bare string is a
@@ -555,8 +557,8 @@ func (c *jsonComparison) setValue(raw string) bool {
 	case raw == "":
 		return false
 	case raw[0] == '%':
-		re, err := regexp.Compile(raw[1 : len(raw)-1])
-		if err != nil || ordering {
+		re, ok := compileRegex(raw[1 : len(raw)-1])
+		if !ok || ordering {
 			return false
 		}
 
