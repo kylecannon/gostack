@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -226,11 +227,14 @@ func Test_kmsByteCounts(t *testing.T) {
 		normalize(serviceKMS, opDecrypt, map[string]any{memberPlaintext: "cA=="}), "Decrypt's plaintext is compared")
 }
 
-// Test_registerIn checks that a second registration of one name is refused.
+// Test_registerIn checks that a second registration of one name, or of one
+// client options type, is refused.
 func Test_registerIn(t *testing.T) {
 	m := map[string]*harnessService{}
-	registerIn(m, &harnessService{name: "x"})
+	registerIn(m, &harnessService{name: "x", options: reflect.TypeFor[kms.Options]()})
+	registerIn(m, &harnessService{name: "z"})
 
 	assert.Panics(t, func() { registerIn(m, &harnessService{name: "x"}) })
-	assert.Len(t, m, 1)
+	assert.Panics(t, func() { registerIn(m, &harnessService{name: "y", options: reflect.TypeFor[kms.Options]()}) })
+	assert.Len(t, m, 2)
 }

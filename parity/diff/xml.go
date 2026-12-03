@@ -55,6 +55,10 @@ func xmlTree(body []byte) (any, error) {
 			return nil, fmt.Errorf("%w: %w", errXMLBody, err)
 		}
 
+		if text, isText := tok.(xml.CharData); isText && len(bytes.TrimSpace(text)) != 0 {
+			return nil, fmt.Errorf("%w: text before the root element", errXMLBody)
+		}
+
 		start, ok := tok.(xml.StartElement)
 		if !ok {
 			continue
@@ -177,9 +181,14 @@ func xmlValueOf(children map[string]any, order []string, attrs int, text string)
 		return text
 	}
 
+	// A child is a list of its elements only when its name repeated: a single
+	// <member> whose value is itself a list is one element holding a list.
+	multi := map[string]bool{}
+
 	for _, name := range order {
 		if r, ok := children[name].(repeated); ok {
 			children[name] = []any(r)
+			multi[name] = true
 		}
 	}
 
@@ -190,18 +199,26 @@ func xmlValueOf(children map[string]any, order []string, attrs int, text string)
 	}
 
 	if attrs == 0 && len(order) == 1 && order[0] == xmlMember {
-		if list, ok := children[xmlMember].([]any); ok {
-			return list
-		}
-
-		return []any{children[xmlMember]}
+		return elements(children, multi, xmlMember)
 	}
 
-	if m, ok := entryMap(children, order, attrs); ok {
+	if m, ok := entryMap(children, order, attrs, multi); ok {
 		return m
 	}
 
 	return children
+}
+
+// elements is the list of the elements children holds under name: the list
+// its name built when it repeated (multi), or its one element.
+func elements(children map[string]any, multi map[string]bool, name string) []any {
+	if multi[name] {
+		list, _ := children[name].([]any)
+
+		return list
+	}
+
+	return []any{children[name]}
 }
 
 // emptyLists gives each empty element under resultPath(op) the empty list the
@@ -263,16 +280,12 @@ func ownName(element string) string { return element }
 // one <key> and one <value>, into an object keyed by the keys. ok is false
 // for any other element, or for a key that repeats. The caller has already
 // kept an element that holds text beside its children as an object.
-func entryMap(children map[string]any, order []string, attrs int) (map[string]any, bool) {
+func entryMap(children map[string]any, order []string, attrs int, multi map[string]bool) (map[string]any, bool) {
 	if attrs != 0 || len(order) != 1 || order[0] != xmlEntry {
 		return nil, false
 	}
 
-	entries, isList := children[xmlEntry].([]any)
-	if !isList {
-		entries = []any{children[xmlEntry]}
-	}
-
+	entries := elements(children, multi, xmlEntry)
 	out := make(map[string]any, len(entries))
 
 	for _, e := range entries {
