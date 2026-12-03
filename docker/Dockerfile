@@ -32,6 +32,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
       -o /out/gostack ./cmd/gostack
 
+# LICENSE, NOTICE and the licence text of every module in the binary's build
+# info, read from the module cache.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    bash scripts/collect-licenses.sh /out/gostack /out/licenses
+
 FROM debian:trixie-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -59,6 +64,7 @@ RUN mkdir -p /var/lib/localstack /usr/lib/localstack /tmp/localstack && \
     touch /tmp/localstack/.marker /usr/lib/localstack/.community-version
 
 COPY --from=build /out/gostack /usr/local/bin/gostack
+COPY --from=build /out/licenses/ /usr/share/licenses/gostack/
 RUN ln -s gostack /usr/local/bin/localstack
 
 EXPOSE 4566 4510-4559

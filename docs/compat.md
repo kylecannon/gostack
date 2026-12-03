@@ -107,7 +107,7 @@ KMS persists every key with its metadata, state, deletion date, policy, tags, ro
 
 | Variable | Effect |
 |---|---|
-| `LOCALSTACK_AUTH_TOKEN`, `LOCALSTACK_API_KEY` | Never used for anything but the startup notice: the community-image notice when the token is unset, the wrong-image notice when either is set. |
+| `LOCALSTACK_AUTH_TOKEN`, `LOCALSTACK_API_KEY` | Never read. gostack prints one `gostack <version>` line at startup and none of LocalStack's Community or Pro notices, whether or not either is set. |
 | `SUPERVISOR_PID` | Set by the supervisor, so a restart request reaches it. Not a setting. |
 
 # Differences from LocalStack

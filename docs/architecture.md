@@ -2151,10 +2151,10 @@ Tests split along the same line:
     - It honors `SHUTDOWN_TIMEOUT` (default 5 seconds): a child still running
       after that is sent SIGKILL.
     - Under any other PID, gostack runs directly with no supervisor.
-  - `internal/lifecycle` also prints LocalStack's two entrypoint warnings: the
-    community-image notice when `LOCALSTACK_AUTH_TOKEN` is unset, and the
-    wrong-image notice when `LOCALSTACK_API_KEY` or `LOCALSTACK_AUTH_TOKEN` is
-    set.
+  - `cmd/gostack` prints one line at startup, `gostack <version>`
+    (`lifecycle.WriteStartupLine`), once per container: the supervisor prints
+    it and its child does not. LocalStack's community-image and wrong-image
+    notices are not printed, with or without `LOCALSTACK_AUTH_TOKEN`.
 - **Shutdown.** SIGTERM, SIGINT, a `restart` and a `kill` action all take one
   path, and it ends before the supervisor's SIGKILL. LocalStack runs one
   `on_infra_shutdown` hook list (`runtime/runtime.py`, `runtime/shutdown.py`):
