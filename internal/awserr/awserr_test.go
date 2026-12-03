@@ -55,6 +55,16 @@ func Test_NotImplemented(t *testing.T) {
 	assert.Equal(t, "InternalFailure: "+err.Message, err.Error())
 }
 
+func Test_ServiceNotImplemented(t *testing.T) {
+	err := awserr.ServiceNotImplemented("lambda")
+
+	assert.Equal(t, "InternalFailure", err.Code)
+	assert.Equal(t, http.StatusNotImplemented, err.StatusCode)
+	assert.Equal(t, awserr.FaultReceiver, err.Fault)
+	assert.Equal(t, "Service 'lambda' is not enabled: gostack does not implement it", err.Message)
+	assert.Contains(t, err.Message, awserr.ServiceNotImplementedPhrase)
+}
+
 func Test_Internal(t *testing.T) {
 	err := awserr.Internal("disk full")
 

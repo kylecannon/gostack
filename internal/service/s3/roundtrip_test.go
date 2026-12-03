@@ -463,7 +463,7 @@ func TestRequestsS3DoesNotServeYetAnswer501(t *testing.T) {
 	}{
 		{
 			name: "s3control", giveHost: "", giveTarget: "/v20180820/configuration/publicAccessBlock",
-			wantBody: "Service 's3control' is not enabled.",
+			wantBody: "Service 's3control' is not enabled: gostack does not implement it",
 		},
 		{
 			name: "an operation not implemented yet", giveHost: "", giveTarget: "/bucket/key?torrent",
