@@ -222,17 +222,17 @@ func Test_Gateway_formOverCapKeepsRefusalOrder(t *testing.T) {
 		{
 			name: "iam by host", method: http.MethodPost, target: "http://iam.localhost.localstack.cloud:4566/",
 			headers: map[string]string{headerType: formType}, status: http.StatusNotImplemented,
-			contains: "Service 'iam' is not enabled",
+			contains: "Service 'iam' is not enabled: gostack does not implement it",
 		},
 		{
 			name: "iam by scope", method: http.MethodPost, target: localhost,
 			headers: map[string]string{headerType: formType, headerAuth: signed("test", usEast1, "iam")},
-			status:  http.StatusNotImplemented, contains: "Service 'iam' is not enabled",
+			status:  http.StatusNotImplemented, contains: "Service 'iam' is not enabled: gostack does not implement it",
 		},
 		{
 			name: "logs by target", method: http.MethodPost, target: localhost,
 			headers: map[string]string{headerType: formType, headerTarget: "Logs_20140328.PutLogEvents"},
-			status:  http.StatusNotImplemented, contains: "Service 'logs' is not enabled",
+			status:  http.StatusNotImplemented, contains: "Service 'logs' is not enabled: gostack does not implement it",
 		},
 		{
 			name: "preflight", method: http.MethodOptions, target: localhost,
@@ -252,8 +252,14 @@ func Test_Gateway_formOverCapKeepsRefusalOrder(t *testing.T) {
 			status:  http.StatusNotFound, contains: notFoundText,
 		},
 		{
-			name: "no service named, unknown scope", method: http.MethodPost, target: localhost,
+			// An unknown scope names its own service, as iam's does above.
+			name: "unknown scope", method: http.MethodPost, target: localhost,
 			headers: map[string]string{headerType: formType, headerAuth: signed("test", usEast1, "foo")},
+			status:  http.StatusNotImplemented, contains: "Service 'foo' is not enabled: gostack does not implement it",
+		},
+		{
+			name: "no service named, a scope no service could have", method: http.MethodPost, target: localhost,
+			headers: map[string]string{headerType: formType, headerAuth: signed("test", usEast1, "Foo!")},
 			status:  http.StatusBadRequest, contains: "<Code>" + malformedQuery + "</Code>",
 		},
 		{
