@@ -290,11 +290,12 @@ func (f *numberFormat) analyse(parts numberPictureParts) numberPicture {
 	return p
 }
 
-func fnFormatNumber(_ *callCtx, args []any) (any, error) {
+func fnFormatNumber(c *callCtx, args []any) (any, error) {
 	value, ok := numArg(args, 0)
 	if !ok {
 		return nil, nil
 	}
+	st := c.env.state
 	picture, _ := strArg(args, 1)
 	props := map[string]string{
 		"decimal-separator":  ".",
@@ -311,8 +312,26 @@ func fnFormatNumber(_ *callCtx, args []any) (any, error) {
 	}
 	if o, ok := arg(args, 2).(*Object); ok {
 		for _, k := range o.keys {
-			props[k] = rawString(o.vals[k])
+			err := st.tick()
+			if err != nil {
+				return nil, err
+			}
+			props[k], err = textOf(st, o.vals[k])
+			if err != nil {
+				return nil, err
+			}
 		}
+	}
+	// The option strings can each be as long as MaxLength allows, and the
+	// picture analysis below searches and joins them, so that work and
+	// what it copies count against the timeout and the memory budget.
+	options := 0
+	for _, v := range props {
+		options += len(v)
+	}
+	err := st.charge(4*options, "D2017")
+	if err != nil {
+		return nil, err
 	}
 	f := &numberFormat{props: props}
 	zero := firstRune(props["zero-digit"])
@@ -335,7 +354,7 @@ func fnFormatNumber(_ *callCtx, args []any) (any, error) {
 		parts[i] = f.splitParts(s)
 	}
 	for _, p := range parts {
-		err := f.validate(p)
+		err = f.validate(p)
 		if err != nil {
 			return nil, err
 		}
@@ -383,6 +402,17 @@ func fnFormatNumber(_ *callCtx, args []any) (any, error) {
 		rounded = roundDecimalDigits(shifted, pic.maximumFactionalPartSize)
 		exponent++
 	}
+	// Each step below copies the whole number string, which holds the
+	// decimal separator however long it is, and most convert it to runes on
+	// the way: charged as five bytes for each of its bytes, and checked
+	// against MaxLength as it grows.
+	copySV := func(sv string, grow int) error {
+		cerr := st.checkString(len(sv) + grow)
+		if cerr == nil {
+			cerr = st.charge(5*len(sv)+grow, "D2017")
+		}
+		return cerr
+	}
 	makeString := func(s string) string {
 		if zero == '0' {
 			return s
@@ -401,6 +431,10 @@ func fnFormatNumber(_ *callCtx, args []any) (any, error) {
 	gsep := props["grouping-separator"]
 	zs := string(zero)
 	sv := makeString(decimalDigitsToString(rounded, pic.maximumFactionalPartSize))
+	err = copySV(sv, len(dsep))
+	if err != nil {
+		return nil, err
+	}
 	if !strings.Contains(sv, ".") {
 		sv += dsep
 	} else {
@@ -412,37 +446,74 @@ func fnFormatNumber(_ *callCtx, args []any) (any, error) {
 	for strings.HasSuffix(sv, zs) {
 		sv = sv[:len(sv)-len(zs)]
 	}
+	err = copySV(sv, 0)
+	if err != nil {
+		return nil, err
+	}
 	decimalPos := runeIndex(sv, dsep)
 	padLeft := pic.minimumIntegerPartSize - decimalPos
 	padRight := pic.minimumFactionalPartSize - (len([]rune(sv)) - decimalPos - 1)
 	if padLeft > 0 {
+		err = copySV(sv, padLeft*len(zs))
+		if err != nil {
+			return nil, err
+		}
 		sv = strings.Repeat(zs, padLeft) + sv
 	}
 	if padRight > 0 {
+		err = copySV(sv, padRight*len(zs))
+		if err != nil {
+			return nil, err
+		}
 		sv += strings.Repeat(zs, padRight)
 	}
-	insert := func(s string, at int, ins string) string {
+	insert := func(s string, at int, ins string) (string, error) {
+		ierr := copySV(s, len(ins))
+		if ierr != nil {
+			return "", ierr
+		}
 		r := []rune(s)
 		at = max(0, min(at, len(r)))
-		return string(r[:at]) + ins + string(r[at:])
+		return string(r[:at]) + ins + string(r[at:]), nil
+	}
+	err = copySV(sv, 0)
+	if err != nil {
+		return nil, err
 	}
 	decimalPos = runeIndex(sv, dsep)
 	if pic.regularGrouping > 0 {
 		groupCount := int(math.Floor(float64(decimalPos-1) / float64(pic.regularGrouping)))
 		for group := 1; group <= groupCount; group++ {
-			sv = insert(sv, decimalPos-group*pic.regularGrouping, gsep)
+			sv, err = insert(sv, decimalPos-group*pic.regularGrouping, gsep)
+			if err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		for _, pos := range pic.integerPartGroupingPositions {
 			if decimalPos > pos {
-				sv = insert(sv, decimalPos-pos, gsep)
+				sv, err = insert(sv, decimalPos-pos, gsep)
+				if err != nil {
+					return nil, err
+				}
 				decimalPos++
 			}
 		}
 	}
+	err = copySV(sv, 0)
+	if err != nil {
+		return nil, err
+	}
 	decimalPos = runeIndex(sv, dsep)
 	for _, pos := range pic.fractionalPartGroupingPositions {
-		sv = insert(sv, pos+decimalPos+1, gsep)
+		sv, err = insert(sv, pos+decimalPos+1, gsep)
+		if err != nil {
+			return nil, err
+		}
+	}
+	err = copySV(sv, 0)
+	if err != nil {
+		return nil, err
 	}
 	decimalPos = runeIndex(sv, dsep)
 	if !strings.Contains(pic.picture, dsep) || decimalPos == len([]rune(sv))-1 {
@@ -459,6 +530,10 @@ func fnFormatNumber(_ *callCtx, args []any) (any, error) {
 			minus = props["minus-sign"]
 		}
 		sv += props["exponent-separator"] + minus + se
+	}
+	err = copySV(sv, len(pic.prefix)+len(pic.suffix))
+	if err != nil {
+		return nil, err
 	}
 	return pic.prefix + sv + pic.suffix, nil
 }

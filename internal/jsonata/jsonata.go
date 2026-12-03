@@ -7,10 +7,10 @@
 //
 // Four error codes are gostack's own, for what jsonata-js leaves to the
 // JavaScript engine or never bounds: D1015 (a transform that would make an
-// object contain itself), D2015 and D2017 (MaxLength, which also counts each
-// tuple of a path's tuple stream as 16 values), and D3143 (a picture longer
-// than 4096 characters, or asking for more digits or grouping separators
-// than that, given to $formatInteger, $formatNumber or $fromMillis).
+// object contain itself), D2015 and D2017 (MaxLength, and the memory budget
+// it sets; see Options), and D3143 (a picture longer than 4096 characters, or
+// asking for more digits or grouping separators than that, given to
+// $formatInteger, $formatNumber or $fromMillis).
 package jsonata
 
 import (
@@ -36,7 +36,16 @@ type Options struct {
 	// longer than four bytes per allowed character (4×MaxLength bytes, the
 	// most MaxLength characters can take in UTF-8) fails D2017, and an array
 	// with more items, or a result that would hold more values once written
-	// out, fails D2015. Zero means DefaultMaxLength.
+	// out, fails D2015. A path's tuple stream counts 16 values for each
+	// tuple.
+	//
+	// MaxLength also sets one evaluation's memory budget, 48 bytes for each
+	// unit of it (768 MiB at the default). Every string, array, object and
+	// tuple the evaluation copies or builds, builtins included, is charged
+	// against it by its size in bytes, and nothing is given back, so the
+	// budget bounds all the evaluation allocates, garbage included. Past it,
+	// a string fails D2017 and anything else D2015. Zero means
+	// DefaultMaxLength.
 	MaxLength int
 }
 
@@ -148,7 +157,7 @@ func (e *Expression) run(ctx context.Context, input any, bindings map[string]any
 	}
 	now := time.Now()
 	state := &evalState{
-		ctx: ctx, maxDepth: maxDepth, maxLength: maxLength,
+		ctx: ctx, maxDepth: maxDepth, maxLength: maxLength, budget: budgetFor(maxLength),
 		start: now, timeout: e.options.Timeout, timestamp: now,
 	}
 	root := &frame{state: state, global: builtins}

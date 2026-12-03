@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Integer and date/time pictures, ported from datetime.js. Strings are
@@ -284,7 +285,7 @@ func jsSubstr(s []rune, start, length int) string {
 	return string(s[start:end])
 }
 
-func formatIntegerValue(value float64, format *integerFormat) (string, error) {
+func formatIntegerValue(st *evalState, value float64, format *integerFormat) (string, error) {
 	var out string
 	negative := value < 0
 	value = math.Abs(value)
@@ -327,9 +328,27 @@ func formatIntegerValue(value float64, format *integerFormat) (string, error) {
 		}
 		out = decimalDigitsToString(decimalDigits(value), 0)
 		if pad := format.mandatoryDigits - len(out); pad > 0 {
+			err := st.newString(2 * (pad + len(out)))
+			if err != nil {
+				return "", err
+			}
 			out = strings.Repeat("0", pad) + out
 		}
+		// Each step below converts out to runes, four bytes for each of
+		// its bytes, and back to a string, at most three: charged before it
+		// does.
+		convert := func() error {
+			err := st.checkString(3 * len(out))
+			if err == nil {
+				err = st.chargeString(7 * len(out))
+			}
+			return err
+		}
 		if format.zeroCode != '0' {
+			err := convert()
+			if err != nil {
+				return "", err
+			}
 			runes := []rune(out)
 			for i, r := range runes {
 				runes[i] = r + format.zeroCode - '0'
@@ -341,18 +360,30 @@ func formatIntegerValue(value float64, format *integerFormat) (string, error) {
 			runes := []rune(out)
 			n := (len(runes) - 1) / sep.position
 			for ii := n; ii > 0; ii-- {
+				err := convert()
+				if err != nil {
+					return "", err
+				}
 				runes = []rune(out)
 				pos := len(runes) - ii*sep.position
 				out = jsSubstr(runes, 0, pos) + sep.character + jsSubstr(runes, pos, len(runes))
 			}
 		} else {
 			for _, sep := range slices.Backward(format.groupingSeparators) {
+				err := convert()
+				if err != nil {
+					return "", err
+				}
 				runes := []rune(out)
 				pos := len(runes) - sep.position
 				out = jsSubstr(runes, 0, pos) + sep.character + jsSubstr(runes, pos, len(runes))
 			}
 		}
 		if format.ordinal {
+			err := convert()
+			if err != nil {
+				return "", err
+			}
 			runes := []rune(out)
 			suffix := ""
 			switch runes[len(runes)-1] {
@@ -393,7 +424,7 @@ func pictureTooLong() error {
 	return &Error{Code: "D3143", Value: float64(maxPictureLength)}
 }
 
-func analyseIntegerPicture(picture string) (*integerFormat, error) {
+func analyseIntegerPicture(st *evalState, picture string) (*integerFormat, error) {
 	format := &integerFormat{primary: fmtDecimal, tcase: caseLower}
 	primaryFormat := picture
 	if before, after, ok := strings.CutLast(picture, ";"); ok {
@@ -425,6 +456,14 @@ func analyseIntegerPicture(picture string) (*integerFormat, error) {
 		zeroCode := rune(-1)
 		mandatory, optional, position := 0, 0, 0
 		var separators []groupingSeparator
+		// The picture's runes, four bytes for each of its bytes.
+		err := st.chargeString(4 * len(primaryFormat))
+		if err == nil {
+			err = st.work(len(primaryFormat))
+		}
+		if err != nil {
+			return nil, err
+		}
 		codepoints := []rune(primaryFormat)
 		slices.Reverse(codepoints)
 		for _, cp := range codepoints {
@@ -447,6 +486,12 @@ func analyseIntegerPicture(picture string) (*integerFormat, error) {
 					position++
 					optional++
 				} else {
+					// A separator, and the slice that holds it as it
+					// doubles.
+					err = st.chargeItems(2)
+					if err != nil {
+						return nil, err
+					}
 					separators = append(separators, groupingSeparator{position, string(cp)})
 				}
 			}
@@ -494,17 +539,18 @@ func regularRepeat(separators []groupingSeparator) int {
 	return factor
 }
 
-func fnFormatInteger(_ *callCtx, args []any) (any, error) {
+func fnFormatInteger(c *callCtx, args []any) (any, error) {
 	value, ok := numArg(args, 0)
 	if !ok {
 		return nil, nil
 	}
+	st := c.env.state
 	picture, _ := strArg(args, 1)
-	format, err := analyseIntegerPicture(picture)
+	format, err := analyseIntegerPicture(st, picture)
 	if err != nil {
 		return nil, err
 	}
-	return formatIntegerValue(math.Floor(value), format)
+	return formatIntegerValue(st, math.Floor(value), format)
 }
 
 // optInt is a width modifier: undefined, or a number that may be NaN.
@@ -546,9 +592,9 @@ type fractionalFormat struct {
 	maxDigits float64
 }
 
-func fractionalSecondsFormat(part *datePart) (*fractionalFormat, error) {
+func fractionalSecondsFormat(st *evalState, part *datePart) (*fractionalFormat, error) {
 	picture := []rune(part.presentation1)
-	format, err := analyseIntegerPicture(part.presentation1 + ";")
+	format, err := analyseIntegerPicture(st, part.presentation1+";")
 	if err != nil {
 		return nil, err
 	}
@@ -578,12 +624,23 @@ func jsMax(a, b float64) float64 {
 
 // analyseDateTimePicture returns nil when maxLength is set and the picture
 // cannot match a timestamp that long.
-func analyseDateTimePicture(picture string, maxLength int) ([]*datePart, error) {
+func analyseDateTimePicture(st *evalState, picture string, maxLength int) ([]*datePart, error) {
 	var spec []*datePart
 	minLength := 0
+	// The picture's runes, four bytes for each of its bytes.
+	err := st.chargeString(4 * len(picture))
+	if err != nil {
+		return nil, err
+	}
 	pic := []rune(picture)
+	// part charges a part of n runes of picture: the part and its place in
+	// spec, and its text copied to a string, to runes and back.
+	part := func(n int) {
+		must(st.chargeString(datePartBytes + 16*n))
+	}
 	addLiteral := func(start, end int) {
 		if end > start {
+			part(end - start)
 			literal := strings.ReplaceAll(string(pic[start:end]), "]]", "]")
 			spec = append(spec, &datePart{literal: true, value: literal})
 			minLength += len([]rune(literal))
@@ -591,9 +648,14 @@ func analyseDateTimePicture(picture string, maxLength int) ([]*datePart, error) 
 	}
 	start, pos := 0, 0
 	for pos < len(pic) {
+		err = st.tick()
+		if err != nil {
+			return nil, err
+		}
 		if pic[pos] == '[' {
 			if pos+1 < len(pic) && pic[pos+1] == '[' {
 				addLiteral(start, pos)
+				part(1)
 				spec = append(spec, &datePart{literal: true, value: "["})
 				minLength++
 				pos += 2
@@ -612,6 +674,11 @@ func analyseDateTimePicture(picture string, maxLength int) ([]*datePart, error) 
 			if pos == -1 {
 				return nil, &Error{Code: "D3135"}
 			}
+			err = st.work(pos - start)
+			if err != nil {
+				return nil, err
+			}
+			part(pos - start)
 			marker := []rune(strings.Join(strings.FieldsFunc(string(pic[start+1:pos]), isJSSpace), ""))
 			def := &datePart{n: -1}
 			if len(marker) > 0 {
@@ -679,7 +746,7 @@ func analyseDateTimePicture(picture string, maxLength int) ([]*datePart, error) 
 				if def.presentation2 != "" {
 					pattern += ";" + def.presentation2
 				}
-				format, err := analyseIntegerPicture(pattern)
+				format, err := analyseIntegerPicture(st, pattern)
 				if err != nil {
 					return nil, err
 				}
@@ -705,7 +772,7 @@ func analyseDateTimePicture(picture string, maxLength int) ([]*datePart, error) 
 			default:
 			}
 			if def.component == 'Z' || def.component == 'z' {
-				format, err := analyseIntegerPicture(def.presentation1)
+				format, err := analyseIntegerPicture(st, def.presentation1)
 				if err != nil {
 					return nil, err
 				}
@@ -723,6 +790,13 @@ func analyseDateTimePicture(picture string, maxLength int) ([]*datePart, error) 
 	}
 	return spec, nil
 }
+
+// datePartBytes is what one part of a date picture allocates besides its
+// text: the part, its integer format, its place in the spec and its
+// formatting. Formatting with "[Y]" or "[Y0001]" repeated allocates about
+// 324 and 371 bytes for each part, which datePartBytes and 16 bytes for each
+// rune of the part cover.
+const datePartBytes = 320
 
 func isJSSpace(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF }
 
@@ -987,7 +1061,7 @@ func dateTimeFragment(date jsDate, component rune) any {
 
 var iso8601Picture = "[Y0001]-[M01]-[D01]T[H01]:[m01]:[s01].[f001][Z01:01t]"
 
-func formatDateTime(millis float64, picture *string, timezone *string) (string, error) {
+func formatDateTime(st *evalState, millis float64, picture *string, timezone *string) (string, error) {
 	offsetHours, offsetMinutes := 0.0, 0.0
 	if timezone != nil {
 		offset := jsParseInt(*timezone)
@@ -998,28 +1072,48 @@ func formatDateTime(millis float64, picture *string, timezone *string) (string, 
 	if picture != nil {
 		pic = *picture
 	}
-	spec, err := analyseDateTimePicture(pic, -1)
+	spec, err := analyseDateTimePicture(st, pic, -1)
 	if err != nil {
 		return "", err
 	}
 	offsetMillis := (60*offsetHours + offsetMinutes) * 60 * 1000
 	date := newJSDate(millis + offsetMillis)
 	var b strings.Builder
-	for _, part := range spec {
-		if part.literal {
-			b.WriteString(part.value)
-			continue
+	write := func(s string) error {
+		werr := st.checkString(b.Len() + len(s))
+		if werr == nil {
+			werr = st.chargeBuilder(len(s))
 		}
-		s, err := formatComponent(date, part, offsetHours, offsetMinutes)
+		if werr != nil {
+			return werr
+		}
+		b.WriteString(s)
+		return nil
+	}
+	for _, part := range spec {
+		err = st.tick()
 		if err != nil {
 			return "", err
 		}
-		b.WriteString(s)
+		if part.literal {
+			err = write(part.value)
+			if err != nil {
+				return "", err
+			}
+			continue
+		}
+		s, err := formatComponent(st, date, part, offsetHours, offsetMinutes)
+		if err == nil {
+			err = write(s)
+		}
+		if err != nil {
+			return "", err
+		}
 	}
 	return b.String(), nil
 }
 
-func formatComponent(date jsDate, part *datePart, offsetHours, offsetMinutes float64) (string, error) {
+func formatComponent(st *evalState, date jsDate, part *datePart, offsetHours, offsetMinutes float64) (string, error) {
 	value := dateTimeFragment(date, part.component)
 	switch {
 	case strings.ContainsRune("YMDdFWwXxHhms", part.component) && part.component != 0:
@@ -1055,16 +1149,16 @@ func formatComponent(date jsDate, part *datePart, offsetHours, offsetMinutes flo
 			}
 			return name, nil
 		}
-		return formatIntegerValue(num, part.integerFormat)
+		return formatIntegerValue(st, num, part.integerFormat)
 	case part.component == 'f':
 		if part.names != "" {
 			return "", &Error{Code: "D3133", Value: string(part.component)}
 		}
 		num, _ := value.(float64)
 		if part.integerFormat.primary != fmtDecimal || math.IsNaN(num) {
-			return formatIntegerValue(num, part.integerFormat)
+			return formatIntegerValue(st, num, part.integerFormat)
 		}
-		ff, err := fractionalSecondsFormat(part)
+		ff, err := fractionalSecondsFormat(st, part)
 		if err != nil {
 			return "", err
 		}
@@ -1080,11 +1174,21 @@ func formatComponent(date jsDate, part *datePart, offsetHours, offsetMinutes flo
 		for i := range fraction {
 			digits[i] = string(ff.format.zeroCode + rune(fraction[i]-'0'))
 		}
+		// Each separator in the picture is prepended to its digit, a copy
+		// of all that digit holds so far.
 		position := 0
 		for _, ch := range ff.picture {
+			err = st.tick()
+			if err != nil {
+				return "", err
+			}
 			if ch == '#' || ch >= ff.format.zeroCode && ch <= ff.format.zeroCode+9 {
 				position++
 			} else if position < len(digits) {
+				err = st.newString(len(digits[position]) + utf8.RuneLen(ch))
+				if err != nil {
+					return "", err
+				}
 				digits[position] = string(ch) + digits[position]
 			}
 		}
@@ -1094,18 +1198,18 @@ func formatComponent(date jsDate, part *datePart, offsetHours, offsetMinutes flo
 		var s string
 		var err error
 		if part.integerFormat.regular {
-			s, err = formatIntegerValue(math.Abs(offset), part.integerFormat)
+			s, err = formatIntegerValue(st, math.Abs(offset), part.integerFormat)
 		} else {
 			switch numDigits := part.integerFormat.mandatoryDigits; numDigits {
 			case 1, 2:
-				s, err = formatIntegerValue(math.Abs(offsetHours), part.integerFormat)
+				s, err = formatIntegerValue(st, math.Abs(offsetHours), part.integerFormat)
 				if err == nil && offsetMinutes != 0 {
 					twoDigits := &integerFormat{primary: fmtDecimal, zeroCode: '0', mandatoryDigits: 2}
-					m, _ := formatIntegerValue(math.Abs(offsetMinutes), twoDigits)
+					m, _ := formatIntegerValue(st, math.Abs(offsetMinutes), twoDigits)
 					s += ":" + m
 				}
 			case 3, 4:
-				s, err = formatIntegerValue(math.Abs(offset), part.integerFormat)
+				s, err = formatIntegerValue(st, math.Abs(offset), part.integerFormat)
 			default:
 				return "", &Error{Code: "D3134", Value: float64(numDigits)}
 			}
@@ -1237,9 +1341,15 @@ func removeGroupingSeparators(digits string, format *integerFormat) string {
 	}, digits)
 }
 
-func generateDateMatchers(spec []*datePart) ([]*matcher, error) {
+func generateDateMatchers(st *evalState, spec []*datePart) ([]*matcher, error) {
 	out := make([]*matcher, len(spec))
 	for i, part := range spec {
+		// A matcher holds about what its part does, and a literal one its
+		// text as runes.
+		err := st.chargeString(datePartBytes + 4*len(part.value))
+		if err != nil {
+			return nil, err
+		}
 		var res *matcher
 		switch {
 		case part.literal:
@@ -1303,7 +1413,7 @@ func generateDateMatchers(spec []*datePart) ([]*matcher, error) {
 		case part.component == 'f':
 			res = &matcher{hasParse: true, chars: digitChars}
 			if part.integerFormat != nil && part.integerFormat.parseWidth != 0 && part.integerFormat.primary == fmtDecimal {
-				ff, err := fractionalSecondsFormat(part)
+				ff, err := fractionalSecondsFormat(st, part)
 				if err != nil {
 					return nil, err
 				}
@@ -1617,15 +1727,26 @@ func (c *partCursor) next() int {
 	return end
 }
 
-func matchParts(parts []*matcher, timestamp string) []string {
+func matchParts(st *evalState, parts []*matcher, timestamp string) ([]string, error) {
+	// The timestamp's runes, twice, and its canonical form.
+	err := st.chargeString(10 * len(timestamp))
+	if err != nil {
+		return nil, err
+	}
 	ts := []rune(timestamp)
 	count := len(parts)
 	stride := len(ts) + 1
 	if count == 0 {
 		if len(ts) == 0 {
-			return []string{}
+			return []string{}, nil
 		}
-		return nil
+		return nil, nil
+	}
+	// The memo and the lowest ends tried, nine bytes for each part and
+	// position, which analyseDateTimePicture bounds at maxMatchSize.
+	err = st.chargeString(9 * stride * count)
+	if err != nil {
+		return nil, err
 	}
 	mc := &matchContext{
 		text:        []rune(canonicalize(timestamp)),
@@ -1653,6 +1774,10 @@ func matchParts(parts []*matcher, timestamp string) []string {
 	}
 	enter(0, 0)
 	for depth > 0 {
+		err = st.tick()
+		if err != nil {
+			return nil, err
+		}
 		index := depth - 1
 		end := cursors[index].next()
 		switch {
@@ -1666,7 +1791,7 @@ func matchParts(parts []*matcher, timestamp string) []string {
 				for ii := range count {
 					out[ii] = string(ts[starts[ii]:ends[ii]])
 				}
-				return out
+				return out, nil
 			}
 		case end < stride && mc.memo[(index+1)*stride+end]&matchFailed == 0:
 			ends[index] = end
@@ -1674,16 +1799,17 @@ func matchParts(parts []*matcher, timestamp string) []string {
 		default:
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-func fnParseInteger(_ *callCtx, args []any) (any, error) {
+func fnParseInteger(c *callCtx, args []any) (any, error) {
 	value, ok := strArg(args, 0)
 	if !ok {
 		return nil, nil
 	}
+	st := c.env.state
 	picture, _ := strArg(args, 1)
-	format, err := analyseIntegerPicture(picture)
+	format, err := analyseIntegerPicture(st, picture)
 	if err != nil {
 		return nil, err
 	}
@@ -1705,18 +1831,18 @@ func componentSet(v any) bool {
 	return false
 }
 
-func parseDateTime(timestamp, picture string, now time.Time) (any, error) {
-	spec, err := analyseDateTimePicture(picture, len([]rune(timestamp)))
+func parseDateTime(st *evalState, timestamp, picture string, now time.Time) (any, error) {
+	spec, err := analyseDateTimePicture(st, picture, len([]rune(timestamp)))
 	if err != nil || spec == nil {
 		return nil, err
 	}
-	parts, err := generateDateMatchers(spec)
+	parts, err := generateDateMatchers(st, spec)
 	if err != nil {
 		return nil, err
 	}
-	info := matchParts(parts, timestamp)
-	if info == nil {
-		return nil, nil
+	info, err := matchParts(st, parts, timestamp)
+	if err != nil || info == nil {
+		return nil, err
 	}
 	const (
 		dmA = 161
@@ -1899,7 +2025,7 @@ func fnToMillis(c *callCtx, args []any) (any, error) {
 		}
 		return parseISO8601(timestamp), nil
 	}
-	return parseDateTime(timestamp, picture, c.env.state.timestamp)
+	return parseDateTime(c.env.state, timestamp, picture, c.env.state.timestamp)
 }
 
 func optString(args []any, i int) *string {
@@ -1909,16 +2035,16 @@ func optString(args []any, i int) *string {
 	return nil
 }
 
-func fnFromMillis(_ *callCtx, args []any) (any, error) {
+func fnFromMillis(c *callCtx, args []any) (any, error) {
 	millis, ok := numArg(args, 0)
 	if !ok {
 		return nil, nil
 	}
-	return formatDateTime(millis, optString(args, 1), optString(args, 2))
+	return formatDateTime(c.env.state, millis, optString(args, 1), optString(args, 2))
 }
 
 func fnNow(c *callCtx, args []any) (any, error) {
-	return formatDateTime(float64(c.env.state.timestamp.UnixMilli()), optString(args, 0), optString(args, 1))
+	return formatDateTime(c.env.state, float64(c.env.state.timestamp.UnixMilli()), optString(args, 0), optString(args, 1))
 }
 
 func fnMillis(c *callCtx, _ []any) (any, error) {

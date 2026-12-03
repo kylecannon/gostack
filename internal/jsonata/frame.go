@@ -73,6 +73,10 @@ type evalState struct {
 	ticks     int
 	sites     map[any]*callSite
 	maxLength int
+	// spent is the bytes charged so far against budget: every string,
+	// array, object, tuple and frame the evaluation builds, kept or not.
+	spent  int
+	budget int
 }
 
 // guard runs on every evaluate, as environment.base.guardrails does.
@@ -85,10 +89,21 @@ func (s *evalState) guard() error {
 
 // tick is guard without the depth check, for the loops inside builtins and
 // value walkers that do not call evaluate: every 256th call checks the
-// timeout and the context.
+// timeout and the context. A nil state, outside an evaluation, never stops.
 func (s *evalState) tick() error {
-	s.ticks++
-	if s.ticks&0xff != 0 {
+	return s.work(1)
+}
+
+// work is tick for n steps at once, for a loop whose steps each do more than
+// a tick's worth, such as a copy of a long string: the timeout is checked
+// each time the count passes a multiple of 256.
+func (s *evalState) work(n int) error {
+	if s == nil {
+		return nil
+	}
+	before := s.ticks
+	s.ticks += n
+	if before>>8 == s.ticks>>8 {
 		return nil
 	}
 	if s.timeout > 0 && time.Since(s.start) > s.timeout {
@@ -187,6 +202,123 @@ func (s *evalState) checkValue(v any) error {
 		return s.checkArray(len(t.Items))
 	}
 	return nil
+}
+
+// The bytes each kind of value is charged against the memory budget, at
+// least what Go allocates for it, measured on go1.26: a string its length;
+// an array item its interface slot and the box a number takes; an object or
+// a tuple its map, and each key its map slot and, for an object, its place in
+// the key order, with the garbage that growing the map one key at a time
+// leaves; a frame its bindings, two slices that grow the same way.
+const (
+	itemBytes          = 24
+	objectBytes        = 320
+	objectKeyBytes     = 192
+	tupleBytes         = 320
+	tupleBindingBytes  = 80
+	frameBytes         = 96
+	frameBindingBytes  = 64
+	budgetPerMaxLength = 2 * itemBytes
+)
+
+// budgetFor is the memory budget of an evaluation whose MaxLength is
+// maxLength: 48 bytes for each value MaxLength allows, 768 MiB by default,
+// so that an array of numbers at MaxLength fits twice, as it does when one
+// step copies another's result: [1..n] builds a range and copies it into
+// the array the brackets make.
+func budgetFor(maxLength int) int {
+	if maxLength > math.MaxInt/budgetPerMaxLength {
+		return math.MaxInt
+	}
+	return budgetPerMaxLength * maxLength
+}
+
+// charge counts n bytes against the evaluation's memory budget, failing
+// with code once the evaluation has built more than the budget in all, and
+// counts the copy as work for the timeout: one tick per 4 KiB. Callers
+// charge before they allocate, so that a loop that would build past the
+// budget stops first. A nil state, outside an evaluation, never stops.
+func (s *evalState) charge(n int, code string) error {
+	if s == nil || n <= 0 {
+		return nil
+	}
+	if n > s.budget-s.spent {
+		s.spent = s.budget
+		return &Error{Code: code, Value: float64(s.budget), budget: s.budget}
+	}
+	s.spent += n
+	return s.work(n >> 12)
+}
+
+// chargeString charges a string of n bytes; past the budget it fails D2017.
+func (s *evalState) chargeString(n int) error { return s.charge(n, "D2017") }
+
+// chargeBuilder charges n bytes written to a strings.Builder, which
+// allocates about twice what it holds as it doubles; past the budget it
+// fails D2017.
+func (s *evalState) chargeBuilder(n int) error {
+	if n > math.MaxInt/2 {
+		n = math.MaxInt / 2
+	}
+	return s.charge(2*n, "D2017")
+}
+
+// chargeItems charges n array items; past the budget it fails D2015.
+func (s *evalState) chargeItems(n int) error {
+	if n > math.MaxInt/itemBytes {
+		n = math.MaxInt / itemBytes
+	}
+	return s.charge(n*itemBytes, "D2015")
+}
+
+// chargeObject charges an object of keys keys; past the budget it fails
+// D2015.
+func (s *evalState) chargeObject(keys int) error {
+	return s.charge(objectBytes+keys*objectKeyBytes, "D2015")
+}
+
+// chargeKeys charges keys more keys set on an object already charged.
+func (s *evalState) chargeKeys(keys int) error {
+	return s.charge(keys*objectKeyBytes, "D2015")
+}
+
+// chargeTuple charges one tuple of bindings bindings; past the budget it
+// fails D2015.
+func (s *evalState) chargeTuple(bindings int) error {
+	return s.charge(tupleBytes+bindings*tupleBindingBytes, "D2015")
+}
+
+// chargeFrame charges a frame of bindings bindings; past the budget it
+// fails D2015.
+func (s *evalState) chargeFrame(bindings int) error {
+	return s.charge(frameBytes+bindings*frameBindingBytes, "D2015")
+}
+
+// push charges one item and appends v to a.
+func (s *evalState) push(a *Array, v any) error {
+	err := s.chargeItems(1)
+	if err != nil {
+		return err
+	}
+	a.push(v)
+	return nil
+}
+
+// newString is checkString and chargeString for a string of n bytes about
+// to be built.
+func (s *evalState) newString(n int) error {
+	err := s.checkString(n)
+	if err != nil {
+		return err
+	}
+	return s.chargeString(n)
+}
+
+// must carries err out of a helper with no error result, as mustTick does.
+func must(err error) {
+	if err != nil {
+		panic(abort{err})
+	}
 }
 
 // maxValueDepth bounds how deep the value walkers (JSON writing, deep

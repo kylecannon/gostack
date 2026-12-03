@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
 	"strconv"
@@ -183,7 +184,34 @@ func hostileCases() []hostileCase {
 			want: "D3143",
 		},
 		{name: "parseInteger with a long picture", expr: `$parseInteger("1", $pad("", 20000, "#") & "0")`, want: "=1"},
+		slow("lookup of one large array many times",
+			`($o := {"a": [1..10000000]}; $count($lookup([1..1000].($o), "a")))`, "D2015"),
+		slow("fromMillis with many fractional-second separators",
+			`$length($fromMillis(0, "[f" & $pad("", 1000000, "x") & "0]"))`, "D2017"),
+		slow("fromMillis with many components",
+			`($p := $pad("", 9999999, "[Y]"); $length($fromMillis(0, $p & $p)))`, "D2017"),
+		slow("formatNumber with a long decimal separator",
+			`$length($formatNumber(1e300, "#,##0", {"decimal-separator": $pad("", 10000000, ".")}))`, "D2017"),
+		{
+			name: "keys of one large object many times",
+			expr: `($o := $merge([1..100000].{$string($): 1}); $count($keys([1..100000].($o))))`,
+			want: "D1012",
+		},
+		{name: "tuple stream with many bindings", expr: chainedTuples(1000000, 60), want: "D2015", timeout: 30 * time.Second},
 	}
+}
+
+// chainedTuples is a path that binds n numbers, then adds one focus
+// variable per step for steps steps, so that each tuple of its stream holds
+// steps+1 bindings while the stream stays n tuples long.
+func chainedTuples(n, steps int) string {
+	var b strings.Builder
+	b.WriteString("($x := [1.." + strconv.Itoa(n) + "]; $count($x@$v")
+	for i := range steps {
+		b.WriteString(`.{"a": 1}@$v` + strconv.Itoa(i))
+	}
+	b.WriteString("))")
+	return b.String()
 }
 
 func Test_hostileExpressions(t *testing.T) {
@@ -279,4 +307,47 @@ func watchHeap() {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// Test_tupleStreamBudget shows a tuple stream whose tuples each hold many
+// bindings: the fixed tupleWeight admits it under a MaxLength, though it
+// allocates far more than that weight stands for, and the memory budget
+// for the same MaxLength stops it.
+func Test_tupleStreamBudget(t *testing.T) {
+	const n, steps, maxLength = 200, 40, 1 << 16
+	expr := chainedTuples(n, steps)
+	evaluate := func(opts Options) (any, error) {
+		e, err := Compile(expr, opts)
+		require.NoError(t, err)
+		return e.Evaluate(context.Background(), nil, nil)
+	}
+
+	// What the stream allocates with nothing in its way, against what the
+	// fixed weight counts for its n tuples at each step.
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := evaluate(Options{})
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	require.InDelta(t, float64(n), got, 0)
+	allocated := int(after.TotalAlloc - before.TotalAlloc)
+	counted := n * steps * tupleWeight * itemBytes
+	require.Greater(t, allocated, 4*counted, "the fixed weight counts a tuple of many bindings for under a quarter of it")
+
+	// The fixed weight admits the stream under maxLength, and the stream
+	// allocates past the budget maxLength sets, which stops it.
+	require.NoError(t, checkTuples(&evalState{maxLength: maxLength}, n))
+	require.Greater(t, allocated, budgetFor(maxLength))
+	_, err = evaluate(Options{MaxLength: maxLength})
+	require.Equal(t, "D2015", errorCode(t, err))
+	var je *Error
+	require.ErrorAs(t, err, &je)
+	require.Contains(t, je.Message, "memory budget")
+
+	// The same stream with two steps fits the budget.
+	e, err := Compile(chainedTuples(n, 2), Options{MaxLength: maxLength})
+	require.NoError(t, err)
+	got, err = e.Evaluate(context.Background(), nil, nil)
+	require.NoError(t, err)
+	require.InDelta(t, float64(n), got, 0)
 }

@@ -211,10 +211,20 @@ type u16 struct {
 	offsets []int // byte offset of each code unit, plus one past the end
 }
 
-func newU16(s string) *u16 {
+// newU16 indexes s, charging st for the offsets a string past ASCII needs:
+// eight bytes for each byte of s, at most.
+func newU16(st *evalState, s string) (*u16, error) {
+	err := st.work(len(s) >> 12)
+	if err != nil {
+		return nil, err
+	}
 	u := &u16{s: s, ascii: isASCII(s)}
 	if u.ascii {
-		return u
+		return u, nil
+	}
+	err = st.charge(8*(len(s)+1), "D2017")
+	if err != nil {
+		return nil, err
 	}
 	u.offsets = make([]int, 0, len(s)+1)
 	for i, r := range s {
@@ -224,7 +234,7 @@ func newU16(s string) *u16 {
 		}
 	}
 	u.offsets = append(u.offsets, len(s))
-	return u
+	return u, nil
 }
 
 func (u *u16) length() int {
@@ -274,6 +284,7 @@ func (u *u16) substring(from, to int) string {
 type regexSearch struct {
 	re   *jsRegex
 	expr *node
+	st   *evalState
 	str  string
 	u    *u16
 	// all is every match of a contextual pattern, found on the first
@@ -283,10 +294,15 @@ type regexSearch struct {
 }
 
 // exec finds the first match at or after byte offset from, as RegExp.exec
-// with lastIndex does. It returns the submatch byte offsets.
-func (rs *regexSearch) exec(from int) []int {
+// with lastIndex does. It returns the submatch byte offsets. The search is
+// counted as work for st, one tick for each 4 KiB it may scan.
+func (rs *regexSearch) exec(from int) ([]int, error) {
+	err := rs.st.work((len(rs.str) - from) >> 12)
+	if err != nil {
+		return nil, err
+	}
 	if from == 0 {
-		return rs.re.re.FindStringSubmatchIndex(rs.str)
+		return rs.re.re.FindStringSubmatchIndex(rs.str), nil
 	}
 	if !rs.re.contextual {
 		loc := rs.re.re.FindStringSubmatchIndex(rs.str[from:])
@@ -295,30 +311,45 @@ func (rs *regexSearch) exec(from int) []int {
 				loc[i] += from
 			}
 		}
-		return loc
+		return loc, nil
 	}
 	if !rs.allDone {
 		rs.all = rs.re.re.FindAllStringSubmatchIndex(rs.str, -1)
 		rs.allDone = true
+		// Every match's offsets, charged once they are found: a slice
+		// header and two offsets for each group and the whole match.
+		groups := rs.re.re.NumSubexp() + 1
+		err = rs.st.chargeItems(len(rs.all) * (1 + groups))
+		if err != nil {
+			return nil, err
+		}
 	}
 	i, _ := slices.BinarySearchFunc(rs.all, from, func(loc []int, from int) int {
 		return cmp.Compare(loc[0], from)
 	})
 	if i < len(rs.all) {
-		return rs.all[i]
+		return rs.all[i], nil
 	}
-	return nil
+	return nil, nil
 }
 
 // match is the matcher's result for a search from code unit fromIndex:
-// {match, start, end, groups, next}, or nil when nothing matches.
-func (rs *regexSearch) match(fromIndex int) any {
+// {match, start, end, groups, next}, or nil when nothing matches. What it
+// builds is charged to rs.st.
+func (rs *regexSearch) match(fromIndex int) (any, error) {
 	if fromIndex > rs.u.length() {
-		return nil
+		return nil, nil
 	}
-	loc := rs.exec(rs.u.byteAt(fromIndex))
-	if loc == nil {
-		return nil
+	loc, err := rs.exec(rs.u.byteAt(fromIndex))
+	if err != nil || loc == nil {
+		return nil, err
+	}
+	err = rs.st.chargeObject(5)
+	if err == nil {
+		err = rs.st.chargeItems(len(loc) / 2)
+	}
+	if err != nil {
+		return nil, err
 	}
 	str := rs.str
 	start, end := rs.u.unitAt(loc[0]), rs.u.unitAt(loc[1])
@@ -340,7 +371,10 @@ func (rs *regexSearch) match(fromIndex int) any {
 		if lastIndex >= rs.u.length() {
 			return nil, nil
 		}
-		next := rs.match(lastIndex)
+		next, err := rs.match(lastIndex)
+		if err != nil {
+			return nil, err
+		}
 		if o, ok := next.(*Object); ok {
 			if m, _ := o.Get("match"); m == "" {
 				e := &Error{Code: "D1004", Value: rs.re.source}
@@ -350,13 +384,14 @@ func (rs *regexSearch) match(fromIndex int) any {
 		}
 		return next, nil
 	}})
-	return result
+	return result, nil
 }
 
 // evaluateRegex is the matcher function a regex literal evaluates to:
 // called with a string, it returns the first match as {match, start, end,
-// groups, next}.
-func evaluateRegex(expr *node) any {
+// groups, next}. Its searches tick st and what they build is charged to
+// st, the state of the evaluation the literal is evaluated in.
+func evaluateRegex(expr *node, st *evalState) any {
 	re, _ := expr.value.(*jsRegex)
 	return &goFunc{
 		arity:  2,
@@ -369,8 +404,12 @@ func evaluateRegex(expr *node) any {
 				// rather than converting an out-of-range float.
 				from = int(min(f, math.MaxInt32))
 			}
-			rs := &regexSearch{re: re, expr: expr, str: str, u: newU16(str)}
-			return rs.match(from), nil
+			u, err := newU16(st, str)
+			if err != nil {
+				return nil, err
+			}
+			rs := &regexSearch{re: re, expr: expr, st: st, str: str, u: u}
+			return rs.match(from)
 		},
 	}
 }

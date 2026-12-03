@@ -159,23 +159,33 @@ func isNumeric(v any) (bool, error) {
 	return true, nil
 }
 
-func isArrayOfStrings(v any) bool {
-	a, ok := v.(*Array)
-	if !ok {
-		return false
-	}
-	for _, it := range a.Items {
-		if _, ok := it.(string); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func isArrayOfNumbers(v any) (bool, error) {
+// isArrayOfStrings counts one tick of st's work for each item it looks at.
+func isArrayOfStrings(st *evalState, v any) (bool, error) {
 	a, ok := v.(*Array)
 	if !ok {
 		return false, nil
+	}
+	err := st.work(len(a.Items))
+	if err != nil {
+		return false, err
+	}
+	for _, it := range a.Items {
+		if _, ok := it.(string); !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// isArrayOfNumbers counts one tick of st's work for each item it looks at.
+func isArrayOfNumbers(st *evalState, v any) (bool, error) {
+	a, ok := v.(*Array)
+	if !ok {
+		return false, nil
+	}
+	err := st.work(len(a.Items))
+	if err != nil {
+		return false, err
 	}
 	for _, it := range a.Items {
 		n, err := isNumeric(it)
