@@ -26,7 +26,7 @@ change applies from the next one.
 | `LOCALSTACK_RESPONSE_HEADER_ENABLED` | The `x-localstack` and `x-gostack` response headers, on unless set to a false value. |
 | `ENABLE_CONFIG_UPDATES` | Mounts `GET` and `POST /_localstack/config`. |
 | `GOSTACK_COMPAT_PATHS` | `0` turns off the `/_localstack` and `/_aws` developer aliases. Only the `GOSTACK_` form exists. |
-| `GOSTACK_MAX_REQUEST_BODY` | The most bytes of a request body that is not streamed gostack reads: a form, a json body, an XML document. A number of bytes, or a number with a `KiB`, `MiB` or `GiB` suffix (`16MiB` and `16777216` are equal). Defaults to 16 MiB; `0` means no limit, which is LocalStack's behavior. A value that does not parse logs a warning and keeps the default. Read at start-up only: `POST /_localstack/config` does not change it. A streamed payload (an S3 object body) is never limited. Over the limit, S3 answers `400 MaxMessageLengthExceeded`, DynamoDB answers `413` with `{"__type":"413"}`, the json services other than DynamoDB and SQS answer `413 RequestEntityTooLarge`, and SQS json answers `400 MalformedQueryString`. A query form (SQS, STS, SNS) answers `400 MalformedQueryString` whether its Action is in the URL, in the body, or its path is an SQS queue URL; when the bodies in flight leave it no room, or the shutdown stops its wait, it answers `400 Throttling`, at an SQS queue URL too. A form that carries the Action in its body is read by the gateway to find it, and when that read fails (the body is over the limit, cannot be read, holds more pairs than the decode budget allows, or finds no room) the Action may be lost with it. The service the SigV4 `Authorization` header names, or that the `Host` alone names (`sqs.<region>.localhost.localstack.cloud`), then writes the answer, in its namespace: SNS answers `text/xml` and nothing else, and STS and SQS answer JSON when the client asks with `Accept: application/json`. When no service is named, the gateway writes it in the query protocol, in XML with no namespace. These answers stay as they were: a call for a service LocalStack has and gostack does not serve (`501`), a preflight while `DISABLE_PREFLIGHT_PROCESSING` is set (`200`), an internal path (`404`), a call signed for the `dynamodb` scope, which DynamoDB and DynamoDB Streams share, with no `X-Amz-Target` (`404`), a call signed for KMS, SSM or Secrets Manager with no target (`400 InvalidAction` in `application/x-amz-json-1.1`, written by that service), and an unsigned form whose call S3 claims by its fallback: with an aws-cli `User-Agent` or an `AWS ` authorization S3 answers `405 MethodNotAllowed`, and with presign parameters in the URL it answers `400 AuthorizationQueryParametersError`. A body that is only not UTF-8 is not a failed read: with no Action it answers as any other form with none. Only the `GOSTACK_` form exists. |
+| `GOSTACK_MAX_REQUEST_BODY` | The most bytes of a request body that is not streamed gostack reads: a form, a json body, an XML document. A number of bytes, or a number with a `KiB`, `MiB` or `GiB` suffix (`16MiB` and `16777216` are equal). Defaults to 16 MiB; `0` means no limit, which is LocalStack's behavior. A value that does not parse logs a warning and keeps the default. Read at start-up only: `POST /_localstack/config` does not change it. A streamed payload (an S3 object body) is never limited. Over the limit, S3 answers `400 MaxMessageLengthExceeded`, DynamoDB answers `413` with `{"__type":"413"}`, the json services other than DynamoDB and SQS answer `413 RequestEntityTooLarge`, and SQS json answers `400 MalformedQueryString`. A query form (SQS, STS, SNS) answers `400 MalformedQueryString` whether its Action is in the URL, in the body, or its path is an SQS queue URL; when the bodies in flight leave it no room, or the shutdown stops its wait, it answers `400 Throttling`, at an SQS queue URL too. A form that carries the Action in its body is read by the gateway to find it, and when that read fails (the body is over the limit, cannot be read, holds more pairs than the decode budget allows, or finds no room) the Action may be lost with it. The service the SigV4 `Authorization` header names, or that the `Host` alone names (`sqs.<region>.localhost.localstack.cloud`), then writes the answer, in its namespace: SNS answers `text/xml` and nothing else, and STS and SQS answer JSON when the client asks with `Accept: application/json`. When no service is named, the gateway writes it in the query protocol, in XML with no namespace. These answers stay as they were: a call for a service LocalStack has and gostack does not serve, or signed for a service neither knows (`501`, see [Services gostack does not build](#services-gostack-does-not-build)), a preflight while `DISABLE_PREFLIGHT_PROCESSING` is set (`200`), an internal path (`404`), a call signed for the `dynamodb` scope, which DynamoDB and DynamoDB Streams share, with no `X-Amz-Target` (`404`), a call signed for KMS, SSM or Secrets Manager with no target (`400 InvalidAction` in `application/x-amz-json-1.1`, written by that service), and an unsigned form whose call S3 claims by its fallback: with an aws-cli `User-Agent` or an `AWS ` authorization S3 answers `405 MethodNotAllowed`, and with presign parameters in the URL it answers `400 AuthorizationQueryParametersError`. A body that is only not UTF-8 is not a failed read: with no Action it answers as any other form with none. Only the `GOSTACK_` form exists. |
 | `GOSTACK_MAX_IN_FLIGHT_BODIES` | The most bytes the request bodies being read at once, and what decoding them holds past 1 MiB each, may take in all. Same units as `GOSTACK_MAX_REQUEST_BODY`. Defaults to 64 MiB. A value below twice one byte over `GOSTACK_MAX_REQUEST_BODY` is raised to that, so a body at the cap always fits with as much room again for decoding it; `0` means no bound. A request that finds no room waits in order for up to 5 s, then gets its protocol's throttling answer (see [Request memory limits](#request-memory-limits)). Read at start-up only. Only the `GOSTACK_` form exists. |
 | `GOMEMLIMIT` | The Go runtime's soft memory limit, honored as the runtime reads it (`off` included). When it is not set, gostack sets it at start-up to 85% of the memory it may use, the smaller of its cgroup memory limit and the machine's `MemTotal` (how each is read: [architecture.md, "Request memory"](architecture.md#request-memory)), and logs both numbers once at INFO; on darwin, where it reads neither, it sets none. When it is set, that 85% still caps the room DynamoDB's decode budget takes from it. gostack-only: LocalStack runs on Python and has none. See [Request memory limits](#request-memory-limits). |
 | `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` | Whole seconds a request body of any size that a service reads whole may send nothing before its request is answered and what it holds of `GOSTACK_MAX_IN_FLIGHT_BODIES` is given back. Each read that returns data starts the window again, so a read that waits for several bytes, such as the 10-byte gzip header of a gzip-encoded body, a chunk-size line or a TLS record split across packets, is timed as one. Defaults to 20; `0` means no limit. A streamed S3 object body, the fields of an S3 browser `POST` form, an SNS `/phone-opt-outs` body and the first 64 KiB S3 reads of a `POST ?delete` or browser `POST` body to route it are never timed this way, and with `GOSTACK_MAX_IN_FLIGHT_BODIES=0` no body is. Read at start-up only. Only the `GOSTACK_` form exists. |
@@ -109,6 +109,38 @@ KMS persists every key with its metadata, state, deletion date, policy, tags, ro
 |---|---|
 | `LOCALSTACK_AUTH_TOKEN`, `LOCALSTACK_API_KEY` | Never used. gostack prints one `gostack <version>` line at startup and none of LocalStack's Community or Pro notices, whether or not either is set. |
 | `SUPERVISOR_PID` | Set by the supervisor, so a restart request reaches it. Not a setting. |
+
+The binary, under either name the image installs (`gostack`, `localstack`),
+takes three command lines: none, which starts gostack; `--version`; and
+`status [services] [--format=json|plain|table]`, the image's healthcheck. Any
+other, such as `localstack wait -t 5`, `localstack config show` or
+`gostack version`, prints a usage line and exits 2 without reading the
+configuration, so `docker exec` never starts a second gostack beside the
+running one.
+
+The full image has `/usr/local/bin/docker-entrypoint.sh`, LocalStack's
+entrypoint path, which runs gostack with its arguments. Testcontainers for
+Java's `LocalStackContainer` replaces the entrypoint with an `sh` loop that waits
+for `/testcontainers_start.sh` and runs it, and that script runs
+`/usr/local/bin/docker-entrypoint.sh`. gostack is then not PID 1: it serves
+without its supervisor, and a stop signal sent to the container goes to that
+`sh`, not to gostack. The module checks the image name and reads the tag as a
+LocalStack version:
+
+- Declare the image a substitute:
+  `DockerImageName.parse("ghcr.io/kylecannon/gostack:<tag>").asCompatibleSubstituteFor("localstack/localstack")`.
+- The tag `latest` works as it is. Any other tag, a version such as `0.0.1` or
+  a build tag such as `main-<sha7>`, reads as a LocalStack version before 0.11
+  or as no version, either of which puts the module in legacy mode, one port
+  per service. Use the two-argument constructor with `false`,
+  `new LocalStackContainer(image, false)`, and name the services with
+  `withServices(...)`, which such a tag requires. For a version below 2.0.0 the
+  module sets `HOSTNAME_EXTERNAL`, which gostack does not read, so set
+  `LOCALSTACK_HOST` with `withEnv` when queue URLs must name the container's
+  host.
+
+The slim image (`docker/Dockerfile.slim`) has no shell, so Testcontainers for
+Java cannot start it: use the full image there.
 
 # Differences from LocalStack
 
@@ -277,6 +309,29 @@ Kept from LocalStack because its tests build and read them, though AWS differs:
 | `Truncated` in `ListKeys`, `ListAliases` and `ListGrants`, and `LastUpdatedDate` in `ListAliases` | `Truncated` only when it is true (it sends `false` for `ListKeyPolicies` and `ListResourceTags`); an alias has no `LastUpdatedDate` | `Truncated: false` on the last page, and each alias carries `LastUpdatedDate`, the time it was last pointed at a key | The Example Responses of the `ListKeys`, `ListAliases` and `ListGrants` API references end with `"Truncated": false`, and each `ListAliases` entry there carries `LastUpdatedDate`. Found by the differential harness |
 | A required member missing from `UpdateKeyDescription` (`KeyId`, `Description`), `CreateGrant` (`KeyId`, `GranteePrincipal`, `Operations`), `DescribeKey` (`KeyId`) or `UntagResource` (`KeyId`, `TagKeys`) | `UpdateKeyDescription` and `CreateGrant` answer 200: the image passes a missing member to the provider as None, so `UpdateKeyDescription` stores None and `DescribeKey` then leaves `Description` out, and `_validate_grant_request`'s "not in data" check never fires, so a grant with no grantee is stored. A missing `Operations` reaches the same loop and answers `500 InternalError`, as do `DescribeKey` with no `KeyId` and `UntagResource` with no `TagKeys`. Both look the key up first, so `UpdateKeyDescription` of a key that does not exist answers `400 NotFoundException` whether or not it has a `Description` | `400 ValidationException`, "1 validation error detected: Value null at 'description' failed to satisfy constraint: Member must not be null", naming the member, one failure per missing member in the model's order, and nothing changes. The request is checked before the key is looked up, so a missing member of a call on a key that does not exist answers this and not `NotFoundException`; `CreateGrant` checks its `Operations` enum there too. That order is inferred from AWS checking a model constraint before it runs the operation; no AWS answer to such a call is recorded | Model: `UpdateKeyDescriptionRequest`, `CreateGrantRequest`, `DescribeKeyRequest` and `UntagResourceRequest` list these members as required; KMS API reference, Common Errors, `ValidationException`. Found by the differential harness |
 | `Sign` and `Verify` with `MessageType` `DIGEST` and a digest of the wrong length for an RSA key | `400 ValidationException`, "The provided data must be the same length as the hash algorithm's digest size." (the cryptography library's text) | `400 ValidationException`, "Digest is invalid length for algorithm `<algorithm>`." | `test_sign_verify` (aws.validated), the `bad-digest` snapshot |
+## Services gostack does not build
+
+A call to a service LocalStack has and gostack does not build, such as
+`awslocal lambda list-functions`, answers LocalStack's `501 InternalFailure` in
+that service's protocol, with the message
+`Service 'lambda' is not enabled: gostack does not implement it` in place of
+LocalStack's pointer to the `SERVICES` variable, which gostack does not filter
+on. The first such call for each service logs one warning,
+`gostack does not implement this service; its calls answer 501 service=lambda`.
+
+A call signed for a service that is not in gostack's list of LocalStack's
+services (`internal/route/known.go`), such as bedrock or eks, gets the same
+answer, named after its signing name, where it used to fall through to S3 and
+answer `NoSuchBucket`. Its protocol is read from the request: json with an
+`X-Amz-Target`, query with a form body, rest-json otherwise, so a rest-xml
+client (CloudFront, Route 53), a CBOR client, or a query call sent as a GET
+gets the 501 status with a body it cannot parse. A call signed for
+`s3express` or `s3-object-lambda`, which S3's own calls use, still reaches S3,
+and so does a signing name that is not lowercase letters, digits and hyphens.
+A path-style call whose first path segment names a bucket that exists is S3's
+whatever it is signed for, as in LocalStack: GET `/foundation-models` signed
+for bedrock lists that bucket when there is one.
+
 ## Request nesting limits
 
 How deeply a request body may nest before gostack refuses it. Each bound sits

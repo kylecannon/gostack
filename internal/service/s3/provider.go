@@ -217,12 +217,7 @@ func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
 	case isControlCall(r):
 		// gostack has no s3control, so its calls get the gateway's answer for a
 		// service that is not enabled.
-		query.WriteError(w, &query.Envelope{RequestID: rc.RequestID}, &awserr.Error{
-			Code:       "InternalFailure",
-			Message:    "Service 's3control' is not enabled. Please check your 'SERVICES' configuration variable.",
-			StatusCode: http.StatusNotImplemented,
-			Fault:      awserr.FaultReceiver,
-		})
+		query.WriteError(w, &query.Envelope{RequestID: rc.RequestID}, awserr.ServiceNotImplemented("s3control"))
 	default:
 		rw := &responseWriter{
 			ResponseWriter: w, method: r.Method, http1: r.ProtoMajor == 1, http11: r.ProtoAtLeast(1, 1), inflight: &p.taken,

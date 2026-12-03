@@ -2,12 +2,20 @@ package gateway_test
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/request"
 	"github.com/kylecannon/gostack/internal/service"
 	"github.com/stretchr/testify/assert"
+)
+
+const (
+	nameLambda  = "lambda"
+	nameBedrock = "bedrock"
 )
 
 // echoService answers with the name of the service that got the call.
@@ -79,7 +87,7 @@ func Test_Gateway_serviceNotEnabled(t *testing.T) {
 	g := newGateway(t, newSettings(), []service.Registration{sqsRegistration(okServe), stsRegistration(okServe)})
 
 	notEnabled := func(name string) string {
-		return "Service '" + name + "' is not enabled. Please check your 'SERVICES' configuration variable."
+		return "Service '" + name + "' is not enabled: gostack does not implement it"
 	}
 
 	tests := []struct {
@@ -196,10 +204,22 @@ func Test_Gateway_serviceNotEnabledBeforeFallback(t *testing.T) {
 			resp, body := call(t, g.Handler(), tt.give)
 
 			assert.Equal(t, http.StatusNotImplemented, resp.StatusCode)
-			assert.Contains(t, body, "Service '"+tt.wantService+"' is not enabled.")
+			assert.Contains(t, body, "Service '"+tt.wantService+"' is not enabled: gostack does not implement it")
 			assert.Zero(t, served.Load(), "s3 never serves it")
 		})
 	}
+
+	t.Run("a call signed for a service neither knows is not S3's", func(t *testing.T) {
+		resp, body := call(t, g.Handler(), newRequest(t, http.MethodGet, "http://localhost:4566/foundation-models", "",
+			map[string]string{headerAuth: signed("test", usEast1, nameBedrock)}))
+
+		assert.Equal(t, http.StatusNotImplemented, resp.StatusCode)
+		assert.Equal(t, []string{contentJSON}, resp.Header.Values(headerType))
+		assert.JSONEq(t,
+			`{"__type":"InternalFailure","message":"Service 'bedrock' is not enabled: gostack does not implement it"}`,
+			body)
+		assert.Zero(t, served.Load(), "s3 never serves it")
+	})
 
 	t.Run("an unsigned call still reaches the Fallback", func(t *testing.T) {
 		resp, _ := call(t, g.Handler(), newRequest(t, http.MethodGet, "http://localhost:4566/bucket/key", "", nil))
@@ -207,4 +227,56 @@ func Test_Gateway_serviceNotEnabledBeforeFallback(t *testing.T) {
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Equal(t, int64(1), served.Load())
 	})
+}
+
+// Test_Gateway_serviceNotImplementedLoggedOnce: the first call to each service
+// gostack does not implement is logged, once, however many arrive at once.
+func Test_Gateway_serviceNotImplementedLoggedOnce(t *testing.T) {
+	const callsEach = 20
+
+	log := &recordLog{}
+	previous := slog.Default()
+
+	slog.SetDefault(slog.New(log))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	g := newGateway(t, newSettings(), []service.Registration{sqsRegistration(okServe), stsRegistration(okServe)})
+
+	var calls sync.WaitGroup
+
+	for range callsEach {
+		for _, signing := range []string{nameLambda, nameBedrock} {
+			calls.Go(func() {
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:4566/x", nil)
+				r.Header.Set(headerAuth, signed("test", usEast1, signing))
+
+				w := httptest.NewRecorder()
+				g.Handler().ServeHTTP(w, r)
+				assert.Equal(t, http.StatusNotImplemented, w.Code)
+			})
+		}
+	}
+
+	calls.Wait()
+
+	log.mu.Lock()
+	defer log.mu.Unlock()
+
+	logged := map[string]int{}
+
+	for _, record := range log.records {
+		if record.Level != slog.LevelWarn {
+			continue
+		}
+
+		record.Attrs(func(attr slog.Attr) bool {
+			if attr.Key == "service" {
+				logged[attr.Value.String()]++
+			}
+
+			return true
+		})
+	}
+
+	assert.Equal(t, map[string]int{nameLambda: 1, nameBedrock: 1}, logged)
 }
