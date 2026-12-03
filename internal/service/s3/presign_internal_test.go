@@ -384,11 +384,16 @@ func presignedRequest(rawQuery string) *http.Request {
 // presignV4 is the query of a path-style GET URL that botocore presigns for host
 // with the "test" secret, signing only the host.
 func presignV4(host string, at time.Time, expires int) string {
+	return presignV4With(host, at, expires, "test", presignSecret)
+}
+
+// presignV4With is presignV4 signed by accessKey with secret.
+func presignV4With(host string, at time.Time, expires int, accessKey, secret string) string {
 	amzDate := at.UTC().Format(amzDateLayout)
 	day := amzDate[:8]
 	params := []sigv4.Pair{
 		{Key: paramAlgorithm, Value: sigv4.Algorithm},
-		{Key: paramCredential, Value: "test/" + day + "/us-east-1/s3/aws4_request"},
+		{Key: paramCredential, Value: accessKey + "/" + day + "/us-east-1/s3/aws4_request"},
 		{Key: paramDate, Value: amzDate},
 		{Key: paramExpires, Value: strconv.Itoa(expires)},
 		{Key: "X-Amz-SignedHeaders", Value: "host"},
@@ -396,7 +401,7 @@ func presignV4(host string, at time.Time, expires int) string {
 	query := sigv4.CanonicalQuery(params)
 	block, signed := sigv4.CanonicalHeaders([]sigv4.Header{{Name: "host", Value: host}})
 	canonical := sigv4.CanonicalRequest(http.MethodGet, presignedPath, query, block, signed, sigv4.UnsignedPayload)
-	key := sigv4.SigningKey(presignSecret, day, "us-east-1", serviceName)
+	key := sigv4.SigningKey(secret, day, "us-east-1", serviceName)
 	signature := sigv4.Signature(key, sigv4.StringToSign(amzDate, sigv4.Scope(day, "us-east-1", serviceName), canonical))
 
 	return query + "&" + paramSignatureV4 + "=" + signature

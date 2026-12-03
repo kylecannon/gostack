@@ -173,16 +173,11 @@ func BenchmarkGetRole(b *testing.B) {
 }
 
 // BenchmarkCreateRole creates a new role on every call, across the trust
-// policy size and the tag count, with persistence off and then on. The
-// persisted rows run without tags.
+// policy size and the tag count, with persistence off and then on.
 func BenchmarkCreateRole(b *testing.B) {
 	for _, persisted := range []bool{false, true} {
 		for _, document := range benchDocuments {
 			for _, tags := range benchTagCounts {
-				if persisted && tags > 0 {
-					continue
-				}
-
 				for _, workers := range benchConcurrency {
 					name := fmt.Sprintf("document=%s/tags=%d/concurrency=%d", document.name, tags, workers)
 					if persisted {
@@ -263,42 +258,101 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// benchFills are the kinds of state a snapshot holds, each filled n deep:
+// roles, users with two access keys each, and managed policies.
+var benchFills = []struct {
+	name string
+	fill func(b *testing.B, n int) *iam.Provider
+}{
+	{"roles", func(b *testing.B, n int) *iam.Provider { p, _ := filledRoles(b, n); return p }},
+	{"users", filledUsers},
+	{"policies", filledPolicies},
+}
+
+// filledUsers returns a provider whose default account holds n users with two
+// access keys each.
+func filledUsers(b *testing.B, n int) *iam.Provider {
+	b.Helper()
+
+	p := iam.New(nil)
+	h := handlerFor(b, p, nil)
+	w := newSink()
+
+	for i := range n {
+		user := url.Values{userParam: {"user-" + strconv.Itoa(i)}}
+		require.NoError(b, send(h, w, "CreateUser", form("CreateUser", user)))
+		require.NoError(b, send(h, w, "CreateAccessKey", form("CreateAccessKey", user)))
+		require.NoError(b, send(h, w, "CreateAccessKey", form("CreateAccessKey", user)))
+	}
+
+	return p
+}
+
+// filledPolicies returns a provider whose default account holds n managed
+// policies.
+func filledPolicies(b *testing.B, n int) *iam.Provider {
+	b.Helper()
+
+	p := iam.New(nil)
+	h := handlerFor(b, p, nil)
+	w := newSink()
+
+	for i := range n {
+		body := form("CreatePolicy", url.Values{policyParam: {"policy-" + strconv.Itoa(i)}, docParam: {permissions}})
+		require.NoError(b, send(h, w, "CreatePolicy", body))
+	}
+
+	return p
+}
+
 func BenchmarkSnapshot(b *testing.B) {
-	for _, n := range benchRoleCounts {
-		b.Run("roles="+strconv.Itoa(n), func(b *testing.B) {
-			p, _ := filledRoles(b, n)
-
-			var file countingWriter
-
-			b.ReportAllocs()
-
-			for b.Loop() {
-				file.n = 0
-				require.NoError(b, p.Snapshot(&file))
-			}
-
-			b.SetBytes(int64(file.n))
-		})
+	for _, fill := range benchFills {
+		for _, n := range benchRoleCounts {
+			b.Run(fill.name+"="+strconv.Itoa(n), func(b *testing.B) {
+				benchSnapshot(b, fill.fill(b, n))
+			})
+		}
 	}
 }
 
+func benchSnapshot(b *testing.B, p *iam.Provider) {
+	b.Helper()
+
+	var file countingWriter
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		file.n = 0
+		require.NoError(b, p.Snapshot(&file))
+	}
+
+	b.SetBytes(int64(file.n))
+}
+
 func BenchmarkRestore(b *testing.B) {
-	for _, n := range benchRoleCounts {
-		b.Run("roles="+strconv.Itoa(n), func(b *testing.B) {
-			p, _ := filledRoles(b, n)
+	for _, fill := range benchFills {
+		for _, n := range benchRoleCounts {
+			b.Run(fill.name+"="+strconv.Itoa(n), func(b *testing.B) {
+				benchRestore(b, fill.fill(b, n))
+			})
+		}
+	}
+}
 
-			var file bytes.Buffer
-			require.NoError(b, p.Snapshot(&file))
+func benchRestore(b *testing.B, p *iam.Provider) {
+	b.Helper()
 
-			raw := file.Bytes()
-			target := iam.New(nil)
+	var file bytes.Buffer
+	require.NoError(b, p.Snapshot(&file))
 
-			b.SetBytes(int64(len(raw)))
-			b.ReportAllocs()
+	raw := file.Bytes()
+	target := iam.New(nil)
 
-			for b.Loop() {
-				require.NoError(b, target.Restore(bytes.NewReader(raw)))
-			}
-		})
+	b.SetBytes(int64(len(raw)))
+	b.ReportAllocs()
+
+	for b.Loop() {
+		require.NoError(b, target.Restore(bytes.NewReader(raw)))
 	}
 }

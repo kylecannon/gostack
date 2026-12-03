@@ -23,6 +23,8 @@ const (
 	userAccount   = "123123123123"
 	paramUserName = "UserName"
 	userName      = "dev"
+	iamAPIVersion = "2010-05-08"
+	paramVersion  = "Version"
 )
 
 // withIAM is one gateway that serves STS and IAM, wired as cmd/gostack wires
@@ -65,7 +67,7 @@ func newWithIAM(t *testing.T, parity bool) *withIAM {
 func (w *withIAM) iam(t *testing.T, accessKey string, out any, params url.Values) {
 	t.Helper()
 
-	params.Set("Version", "2010-05-08")
+	params.Set(paramVersion, iamAPIVersion)
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, w.server.URL+"/",
 		strings.NewReader(params.Encode()))
@@ -116,6 +118,11 @@ func Test_AssumeRole_namesTheSessionAfterTheIAMRole(t *testing.T) {
 	assert.Equal(t, role.RoleID+":"+session1, callerIdentity(t, w.server,
 		assumeRole(t, w.server, defaultKey, role.Arn, session1).Credentials.AccessKeyID).UserID,
 		"the session keeps the ID")
+
+	// An ARN that XML escapes is read as itself.
+	escaped := w.createRole(t, "amp", "/a&b<c/")
+	assert.Equal(t, escaped.RoleID+":"+session1,
+		assumeRole(t, w.server, defaultKey, escaped.Arn, session1).AssumedRoleUser.AssumedRoleID)
 
 	for name, arn := range map[string]string{
 		"no such role":    "arn:aws:iam::000000000000:role/ghost",

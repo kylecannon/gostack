@@ -1,6 +1,7 @@
 package sts
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
 	"net/url"
@@ -15,11 +16,15 @@ const (
 	iamContentType = "application/x-www-form-urlencoded; charset=utf-8"
 )
 
-// getRoleResult is the part of IAM's GetRole answer roleID reads.
-type getRoleResult struct {
-	Arn    string `xml:"GetRoleResult>Role>Arn"`
-	RoleID string `xml:"GetRoleResult>Role>RoleId"`
-}
+// The elements of IAM's GetRole answer roleID reads. The role's are the first
+// of each name in it: no member before them, and none of the role's others,
+// has either name.
+var (
+	roleIDOpen  = []byte("<RoleId>")
+	roleIDClose = []byte("</RoleId>")
+	arnOpen     = []byte("<Arn>")
+	arnClose    = []byte("</Arn>")
+)
 
 // roleID is the RoleId the session of an assumed role is named after: moto's
 // AssumedRole.user_id. IAM is asked for the role named roleName in roleAccount
@@ -38,12 +43,35 @@ func (p *Provider) roleID(ctx context.Context, roleAccount, roleArn, roleName st
 		return newRoleID()
 	}
 
-	var got getRoleResult
+	id, idFound := xmlElement(resp.Body, roleIDOpen, roleIDClose)
+	arn, arnFound := xmlElement(resp.Body, arnOpen, arnClose)
 
-	err = xml.Unmarshal(resp.Body, &got)
-	if err != nil || got.Arn != roleArn || got.RoleID == "" {
+	if !idFound || !arnFound || arn != roleArn || id == "" {
 		return newRoleID()
 	}
 
-	return got.RoleID
+	return id
+}
+
+// xmlElement is the text of the first element of body that open and closeTag
+// bound, decoded by encoding/xml so an escaped character reads as itself. Only
+// that element is decoded: xml.Unmarshal of the whole answer, with its
+// URL-encoded trust policy, was a sixth of an AssumeRole's CPU time.
+func xmlElement(body, open, closeTag []byte) (string, bool) {
+	start := bytes.Index(body, open)
+	if start < 0 {
+		return "", false
+	}
+
+	length := bytes.Index(body[start:], closeTag)
+	if length < 0 {
+		return "", false
+	}
+
+	var text string
+	if xml.Unmarshal(body[start:start+length+len(closeTag)], &text) != nil {
+		return "", false
+	}
+
+	return text, true
 }
