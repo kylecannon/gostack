@@ -223,12 +223,15 @@ func gcd(a, b int) int {
 	return gcd(b, a%b)
 }
 
-func (f *numberFormat) analyse(parts numberPictureParts) numberPicture {
+func (f *numberFormat) analyse(st *evalState, parts numberPictureParts) numberPicture {
 	gsep := f.prop("grouping-separator")
 	groupingPositions := func(part string, toLeft bool) []int {
 		var positions []int
 		pos := runeIndex(part, gsep)
 		for pos != -1 {
+			// Each separator rescans the part, so a picture with many
+			// of them is quadratic in its length.
+			must(st.work(1 + (len(part)+len(parts.integerPart))>>6))
 			var side string
 			if toLeft {
 				side = runeSub(part, 0, pos)
@@ -251,6 +254,7 @@ func (f *numberFormat) analyse(parts numberPictureParts) numberPicture {
 			factor = gcd(factor, i)
 		}
 		for index := 1; index <= len(indexes); index++ {
+			must(st.work(1 + len(indexes)>>6))
 			if !slices.Contains(indexes, index*factor) {
 				return 0
 			}
@@ -361,7 +365,7 @@ func fnFormatNumber(c *callCtx, args []any) (any, error) {
 	}
 	variables := make([]numberPicture, 0, len(parts)+1)
 	for _, p := range parts {
-		variables = append(variables, f.analyse(p))
+		variables = append(variables, f.analyse(st, p))
 	}
 	if len(variables) == 1 {
 		neg := variables[0]

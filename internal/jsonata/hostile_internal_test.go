@@ -204,6 +204,13 @@ func hostileCases() []hostileCase {
 			want: "D1012",
 		},
 		{name: "tuple stream with many bindings", expr: chainedTuples(1000000, 60), want: "D2015", timeout: 30 * time.Second},
+		{
+			name: "transform deleting every key of a large object",
+			expr: `($o := [1..300000]{$string($): 1}; $count($keys($o ~> |$|{}, $keys($o)|)))`,
+			// Long enough that building the object never reaches it, even
+			// under the race detector, so the deletes decide the result.
+			want: "D1012", timeout: 10 * time.Second,
+		},
 	}
 }
 
