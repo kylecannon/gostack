@@ -292,7 +292,11 @@ DEPENDS_ON = {
     "s3": ("kms", "sns", "sqs"),
     # test_cross_account_access_non_default_key makes a key with kms.
     "secretsmanager": ("kms",),
-    "sns": ("sqs",),
+    # ses publishes event destinations' events to sns; its tests read them
+    # through sqs subscriptions.
+    "ses": ("sns", "sqs"),
+    # sns delivers to sqs, and its email subscriptions through ses.
+    "sns": ("ses", "sqs"),
     "ssm": ("secretsmanager",),
     EVERY_SERVICE: ("sts",),
 }

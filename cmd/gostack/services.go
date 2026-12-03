@@ -19,6 +19,7 @@ import (
 	"github.com/kylecannon/gostack/internal/service/kms"
 	"github.com/kylecannon/gostack/internal/service/s3"
 	"github.com/kylecannon/gostack/internal/service/secretsmanager"
+	"github.com/kylecannon/gostack/internal/service/ses"
 	"github.com/kylecannon/gostack/internal/service/sns"
 	"github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/kylecannon/gostack/internal/service/ssm"
@@ -80,6 +81,7 @@ func registrations(
 		snsProvider.Registration(),
 		secretsmanager.New(changed).Registration(),
 		ssm.New().Registration(),
+		ses.New().Registration(),
 	}
 }
 

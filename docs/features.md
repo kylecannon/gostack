@@ -23,6 +23,7 @@ Only tests LocalStack passes count toward Parity done and Complete. Excluded tes
 - [kms](#kms)
 - [s3](#s3)
 - [secretsmanager](#secretsmanager)
+- [ses](#ses)
 - [sns](#sns)
 - [sqs](#sqs)
 - [ssm](#ssm)
@@ -63,7 +64,7 @@ Only tests LocalStack passes count toward Parity done and Complete. Excluded tes
 | [s3control](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
 | [scheduler](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
 | [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
-| [ses](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
+| [ses](#ses) | In progress | 47 of 71 | [2](parity.md#ses) | [row](parity.md#ses) |  |
 | [sns](#sns) | Parity done | 36 of 42 | [25](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
@@ -265,6 +266,46 @@ Other headings of compat.md with a table row under them that names secretsmanage
 - Stop (1): `StopReplicationToReplica`
 - Validate (1): `ValidateResourcePolicy`
 
+### ses
+
+Status: In progress. Operations implemented: 47 of 71.
+
+In progress because 38 of the 38 tests LocalStack passes do not pass on gostack.
+
+Parity: [ses in parity.md](parity.md#ses), which counts its excluded tests.
+
+Persistence: state saved when `PERSIST_SES` is on.
+
+Headings of [compat.md](compat.md) that name ses: [SES](compat.md#ses).
+
+Other headings of compat.md with a table row under them that names ses: [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity).
+
+**Implemented (47)**
+
+- Clone (1): `CloneReceiptRuleSet`
+- Create (5): `CreateConfigurationSet`, `CreateConfigurationSetEventDestination`, `CreateReceiptRule`, `CreateReceiptRuleSet`, `CreateTemplate`
+- Delete (7): `DeleteConfigurationSet`, `DeleteConfigurationSetEventDestination`, `DeleteIdentity`, `DeleteReceiptRule`, `DeleteReceiptRuleSet`, `DeleteTemplate`, `DeleteVerifiedEmailAddress`
+- Describe (4): `DescribeActiveReceiptRuleSet`, `DescribeConfigurationSet`, `DescribeReceiptRule`, `DescribeReceiptRuleSet`
+- Get (7): `GetIdentityDkimAttributes`, `GetIdentityMailFromDomainAttributes`, `GetIdentityNotificationAttributes`, `GetIdentityVerificationAttributes`, `GetSendQuota`, `GetSendStatistics`, `GetTemplate`
+- List (5): `ListConfigurationSets`, `ListIdentities`, `ListReceiptRuleSets`, `ListTemplates`, `ListVerifiedEmailAddresses`
+- Send (4): `SendBulkTemplatedEmail`, `SendEmail`, `SendRawEmail`, `SendTemplatedEmail`
+- Set (5): `SetActiveReceiptRuleSet`, `SetIdentityFeedbackForwardingEnabled`, `SetIdentityHeadersInNotificationsEnabled`, `SetIdentityMailFromDomain`, `SetIdentityNotificationTopic`
+- Test (1): `TestRenderTemplate`
+- Update (4): `UpdateConfigurationSetEventDestination`, `UpdateConfigurationSetReputationMetricsEnabled`, `UpdateReceiptRule`, `UpdateTemplate`
+- Verify (4): `VerifyDomainDkim`, `VerifyDomainIdentity`, `VerifyEmailAddress`, `VerifyEmailIdentity`
+
+**Not implemented, answered 501 (24)**
+
+- Create (3): `CreateConfigurationSetTrackingOptions`, `CreateCustomVerificationEmailTemplate`, `CreateReceiptFilter`
+- Delete (4): `DeleteConfigurationSetTrackingOptions`, `DeleteCustomVerificationEmailTemplate`, `DeleteIdentityPolicy`, `DeleteReceiptFilter`
+- Get (3): `GetAccountSendingEnabled`, `GetCustomVerificationEmailTemplate`, `GetIdentityPolicies`
+- List (3): `ListCustomVerificationEmailTemplates`, `ListIdentityPolicies`, `ListReceiptFilters`
+- Put (2): `PutConfigurationSetDeliveryOptions`, `PutIdentityPolicy`
+- Reorder (1): `ReorderReceiptRuleSet`
+- Send (2): `SendBounce`, `SendCustomVerificationEmail`
+- Set (2): `SetIdentityDkimEnabled`, `SetReceiptRulePosition`
+- Update (4): `UpdateAccountSendingEnabled`, `UpdateConfigurationSetSendingEnabled`, `UpdateConfigurationSetTrackingOptions`, `UpdateCustomVerificationEmailTemplate`
+
 ### sns
 
 Status: Parity done. Operations implemented: 36 of 42.
@@ -275,7 +316,7 @@ Persistence: state saved when `PERSIST_SNS` is on.
 
 Headings of [compat.md](compat.md) that name sns: [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS platform applications, endpoints and SMS](compat.md#sns-platform-applications-endpoints-and-sms), [SNS delivery](compat.md#sns-delivery).
 
-Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits).
+Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SES](compat.md#ses).
 
 **Implemented (36)**
 
@@ -433,7 +474,6 @@ Other headings of compat.md with a table row under them that names sts: [Gateway
 - route53resolver: No code yet.
 - s3control: No code yet.
 - scheduler: No code yet.
-- ses: No code yet.
 - stepfunctions: No code yet.
 - support: No code yet.
 - swf: No code yet.

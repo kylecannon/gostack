@@ -64,10 +64,15 @@ func subscriberOf(sub *Subscription) subscriber {
 	}
 }
 
-// delivers reports whether SNS delivers to the protocol: SQS, HTTP and HTTPS.
-// Delivery to the others belongs to later tickets.
+// delivers reports whether SNS delivers to the protocol: SQS, HTTP, HTTPS and
+// the two email protocols, which go through SES. Delivery to the others
+// belongs to later tickets.
 func delivers(protocol string) bool {
-	return protocol == protocolSQS || isHTTP(protocol)
+	return protocol == protocolSQS || isHTTP(protocol) || isEmail(protocol)
+}
+
+func isEmail(protocol string) bool {
+	return protocol == protocolEmail || protocol == protocolEmailJSON
 }
 
 func isHTTP(protocol string) bool {
@@ -75,7 +80,8 @@ func isHTTP(protocol string) bool {
 }
 
 // subscribers are t's confirmed SQS, HTTP and HTTPS subscriptions as they
-// stand now.
+// stand now, and its email subscriptions, confirmed or not: LocalStack sends
+// no confirmation to an email address, so it delivers to one that is pending.
 func (t *Topic) subscribers() []subscriber {
 	t.mu.Lock()
 	subs := slices.Clone(t.subs)
@@ -93,7 +99,7 @@ func (t *Topic) subscribers() []subscriber {
 		confirmed := sub.PendingConfirmation == valueFalse
 		sub.mu.Unlock()
 
-		if confirmed {
+		if confirmed || isEmail(s.protocol) {
 			out = append(out, s)
 		}
 	}
@@ -281,6 +287,12 @@ func (p *Provider) fanOut(rc *request.Context, t *Topic, msgs []*message) []*job
 		for j := range out {
 			m := &out[j]
 			if !s.matches(m) {
+				continue
+			}
+
+			if isEmail(s.protocol) {
+				deliveries = p.appendEmailDeliveries(deliveries, s, m, version)
+
 				continue
 			}
 
