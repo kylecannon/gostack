@@ -85,7 +85,7 @@ type parameter struct {
 	// seq is where the parameter stands in State.order.
 	seq      uint64
 	versions []*version
-	tags     map[string]string
+	tags     tagSet
 }
 
 // latest is the current version.
@@ -117,19 +117,19 @@ func (p *parameter) versionNumbered(n int64) *version {
 
 // window is a maintenance window, as moto's FakeMaintenanceWindow keeps it.
 type window struct {
-	ID                       string            `json:"id"`
-	Name                     *string           `json:"name,omitzero"`
-	Description              *string           `json:"description,omitzero"`
-	Duration                 *int32            `json:"duration,omitzero"`
-	Cutoff                   *int32            `json:"cutoff,omitzero"`
-	Schedule                 *string           `json:"schedule,omitzero"`
-	ScheduleTimezone         *string           `json:"scheduleTimezone,omitzero"`
-	ScheduleOffset           *int32            `json:"scheduleOffset,omitzero"`
-	StartDate                *string           `json:"startDate,omitzero"`
-	EndDate                  *string           `json:"endDate,omitzero"`
-	AllowUnassociatedTargets *bool             `json:"allowUnassociatedTargets,omitzero"`
-	Created                  time.Time         `json:"created"`
-	Tags                     map[string]string `json:"tags,omitempty"`
+	ID                       string    `json:"id"`
+	Name                     *string   `json:"name,omitzero"`
+	Description              *string   `json:"description,omitzero"`
+	Duration                 *int32    `json:"duration,omitzero"`
+	Cutoff                   *int32    `json:"cutoff,omitzero"`
+	Schedule                 *string   `json:"schedule,omitzero"`
+	ScheduleTimezone         *string   `json:"scheduleTimezone,omitzero"`
+	ScheduleOffset           *int32    `json:"scheduleOffset,omitzero"`
+	StartDate                *string   `json:"startDate,omitzero"`
+	EndDate                  *string   `json:"endDate,omitzero"`
+	AllowUnassociatedTargets *bool     `json:"allowUnassociatedTargets,omitzero"`
+	Created                  time.Time `json:"created"`
+	Tags                     tagSet    `json:"tags,omitempty"`
 }
 
 // State is the Parameter Store of one account and region. One lock covers it:

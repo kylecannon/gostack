@@ -17,7 +17,7 @@ func (p *Provider) DeleteParameter(
 	}
 
 	if in.Name == nil {
-		return nil, missing("name")
+		return nil, missing(memberName)
 	}
 
 	s := c.state
@@ -37,6 +37,11 @@ func (p *Provider) DeleteParameters(
 	ctx context.Context, in *ssmapi.DeleteParametersInput,
 ) (*ssmapi.DeleteParametersOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = required(member{"names", in.Names != nil})
 	if err != nil {
 		return nil, err
 	}

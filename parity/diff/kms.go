@@ -3,11 +3,9 @@ package main
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"reflect"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -74,29 +72,11 @@ func kmsCorpus(corpusOptions) *corpus {
 	return c
 }
 
-// warmKMS waits until both sides answer ListKeys. Nothing is recorded.
-func warmKMS(ctx context.Context, a, b *side) error {
-	for _, sd := range []*side{a, b} {
-		deadline := time.Now().Add(warmTimeout)
+// warmKMS is KMS's warm-up call, ListKeys.
+func warmKMS(ctx context.Context, sd *side) error {
+	_, err := sd.kms().ListKeys(ctx, &kms.ListKeysInput{})
 
-		for {
-			_, err := sd.kms().ListKeys(ctx, &kms.ListKeysInput{})
-			if err == nil {
-				break
-			}
-
-			if time.Now().After(deadline) || ctx.Err() != nil {
-				return fmt.Errorf("side %s never answered ListKeys: %w", sd.label, err)
-			}
-
-			select {
-			case <-ctx.Done():
-			case <-time.After(pollInterval):
-			}
-		}
-	}
-
-	return nil
+	return err //nolint:wrapcheck // warmUntil names the service and side
 }
 
 // kmsFn is the shape of a KMS client method.
