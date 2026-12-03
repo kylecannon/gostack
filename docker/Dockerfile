@@ -60,6 +60,8 @@ RUN mkdir -p /var/lib/localstack /usr/lib/localstack /tmp/localstack && \
 
 COPY --from=build /out/gostack /usr/local/bin/gostack
 RUN ln -s gostack /usr/local/bin/localstack
+# LocalStack's entrypoint path, which Testcontainers for Java runs.
+COPY --chmod=0755 docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 4566 4510-4559
 

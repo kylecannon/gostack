@@ -253,6 +253,14 @@ func buildTable(services []service.Metadata) (*Table, error) {
 // other step, even when they leave more than one service. The first Fallback
 // in registration order to claim r wins. Detect reports AmbiguousError when no
 // Fallback claims r and more than one service is left.
+//
+// A signing name that neither a registered nor a known service has, such as
+// bedrock or eks, skips the Fallback step, so the call is not taken as S3's.
+// LocalStack's catalog holds every botocore service and routes such a call to
+// that service; gostack holds no list of every signing name, so it treats any
+// name it does not know as one (signedForUnknown). Detect returns ErrNoService
+// for it when the earlier steps leave none, and Unregistered names the signing
+// name.
 func (t *Table) Detect(r *http.Request, form func() url.Values) (Match, error) {
 	if owner := t.index(service.OwnerOf(r)); owner >= 0 {
 		return t.match(owner, r)
@@ -303,8 +311,10 @@ func (t *Table) Detect(r *http.Request, form func() url.Values) (Match, error) {
 		return t.match(candidates[0], r)
 	}
 
-	if i, ok := t.fallback(r); ok {
-		return t.match(i, r)
+	if !t.signedForUnknown(r) {
+		if i, ok := t.fallback(r); ok {
+			return t.match(i, r)
+		}
 	}
 
 	if len(candidates) == 0 {
