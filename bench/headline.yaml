@@ -17,7 +17,7 @@
 #            system cells are the 100 B ones.
 #
 # Not found, so not listed (the matrix has no such cell):
-#   - the system bench has no STS, SES or gateway cell;
+#   - the system bench has no STS or gateway cell;
 #   - the SQS and SNS micro benchmarks have no concurrency axis, and the DynamoDB
 #     Query at 4 KiB has no 100-item cell at concurrency 16 (the matrix leaves it
 #     out as too slow to gate);
@@ -129,3 +129,6 @@ system:
   # Secrets Manager GetSecretValue and SSM GetParameter, 256 B.
   - secretsmanager/value/persist=off/payload=256B/c=16
   - ssm/parameter/persist=off/payload=256B/c=16
+
+  # SES SendEmail of 256 B and the removal of the message from the mailbox.
+  - ses/send/persist=off/payload=256B/c=16

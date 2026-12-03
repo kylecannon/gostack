@@ -531,7 +531,9 @@ here.
   `bench/headline.yaml`: SQS send and receive of a 256 B json message, S3 put
   and get of 1 KiB, DynamoDB put, get and query of 4 KiB, KMS encrypt, decrypt
   and GenerateDataKey of 32 B, SNS publish, Secrets Manager GetSecretValue, SSM
-  GetParameter, STS GetCallerIdentity and the gateway's routing, each at
+  GetParameter, SES SendEmail and SendRawEmail of 256 B (the system cell sends
+  and then removes the message from the mailbox), STS GetCallerIdentity and the
+  gateway's routing, each at
   concurrency 1 and 16 where the matrix has both. The file lists the cells the
   matrix lacks as not found. It has a `benchstat` list (package and row name)
   and a `system` list (cell ids).

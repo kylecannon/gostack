@@ -6,58 +6,73 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/kylecannon/gostack/internal/persist"
 	"github.com/kylecannon/gostack/internal/service"
 	"github.com/kylecannon/gostack/internal/service/ses"
+	"github.com/kylecannon/gostack/internal/service/sns"
 	"github.com/stretchr/testify/require"
 )
 
-// The SES send matrix (docs/standards.md, "Benchmarks"): SendEmail and
-// SendRawEmail through the real gateway handler, with no network between.
-// Sub-benchmark names carry the axes, for example
+// The SES send matrix (docs/standards.md, "Benchmarks"): SendEmail,
+// SendRawEmail and SendTemplatedEmail through the real gateway handler, with no
+// network between, and a send whose configuration set publishes its events to
+// SNS. Sub-benchmark names carry the axes, for example
 //
 //	BenchmarkSendEmail/persist=on/payload=64KiB/concurrency=16
 //
 // At concurrency 16 one iteration is 16 simultaneous sends, so ns/op is per
 // sixteen. A send counts in the quota and so marks SES dirty: the persist=on
 // rows count what that adds. Each send also keeps its message in the mailbox,
-// which the benchmark empties every clearEvery iterations, outside the timer,
-// so a cell measures a send and not a mailbox that grows with b.N.
+// which the benchmark empties outside the timer once it holds clearBytes of
+// payload or clearEvery iterations, so a cell measures a send and not a mailbox
+// that grows with b.N.
 
 const (
 	benchEndpoint = "http://localhost:4566/"
-	benchAuth     = "AWS4-HMAC-SHA256 Credential=test/20240101/us-east-1/ses/aws4_request, " +
-		"SignedHeaders=host, Signature=x"
+	sesName       = "ses"
+	snsName       = "sns"
+
+	// clearBytes and clearEvery bound what the mailbox holds between clears:
+	// at the largest payload it is cleared after every iteration.
+	clearBytes = 64 << 20
 	clearEvery = 256
-	sesName    = "ses"
 )
+
+// authFor is the SigV4 header of a call signed for service, which the gateway
+// routes on and nobody checks.
+func authFor(svc string) string {
+	return "AWS4-HMAC-SHA256 Credential=test/20240101/us-east-1/" + svc + "/aws4_request, " +
+		"SignedHeaders=host, Signature=x"
+}
+
+type payloadCell struct {
+	name string
+	size int
+}
 
 var (
 	benchConcurrency = []int{1, 16, 64}
 	// benchPayloads are a small body, 64 KiB, and the largest message SES
 	// takes: 10 MB after base64, which is 7 MiB of raw message.
-	benchPayloads = []struct {
-		name string
-		size int
-	}{{"256B", 256}, {"64KiB", 64 << 10}, {"max", 7 << 20}}
+	benchPayloads = []payloadCell{{"256B", 256}, {"64KiB", 64 << 10}, {"max", 7 << 20}}
+	// templatePayloads are the TemplateData of a templated send: small, 64
+	// KiB, and its largest, 262,144 bytes (botocore's TemplateData max).
+	templatePayloads = []payloadCell{{"256B", 256}, {"64KiB", 64 << 10}, {"max", 262144}}
+	// eventPayloads are the bodies of a send with an event destination. The
+	// events carry the message's headers, not its body, so the body's size is
+	// the plain send's axis and one payload stands for it here.
+	eventPayloads = benchPayloads[:1]
 )
-
-// tooSlowToGate is true for the cells that do not reach the 50 iterations in
-// the benchmark job's 500 ms that a cell needs to be gated on: a 7 MiB send at
-// one worker took 8.9 to 9.7 ms (SendEmail) and 31 to 34 ms (SendRawEmail) on
-// darwin/arm64, and 30 to 505 ms at 16 and 64 workers, so the max payload is
-// left out at every concurrency. The payload axis is covered by 64 KiB, whose
-// slowest cell, SendRawEmail at 64 workers, took 3.3 to 3.8 ms.
-func tooSlowToGate(payload int) bool {
-	return payload > 64<<10
-}
 
 // sink is a ResponseWriter that keeps the status and drops the body.
 type sink struct {
@@ -73,7 +88,7 @@ func (s *sink) WriteHeader(status int) { s.status = status }
 
 func (*sink) Write(p []byte) (int, error) { return len(p), nil }
 
-// send serves one query call and fails on any answer but 200.
+// send serves one SES query call and fails on any answer but 200.
 func send(h http.Handler, w *sink, body []byte) error {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, benchEndpoint, bytes.NewReader(body))
 	if err != nil {
@@ -81,7 +96,7 @@ func send(h http.Handler, w *sink, body []byte) error {
 	}
 
 	req.Header = http.Header{
-		"Authorization": {benchAuth},
+		"Authorization": {authFor(sesName)},
 		"Content-Type":  {"application/x-www-form-urlencoded"},
 	}
 	w.status = http.StatusOK
@@ -95,8 +110,24 @@ func send(h http.Handler, w *sink, body []byte) error {
 	return nil
 }
 
+// setup makes one query call of svc before the clock starts and returns
+// its answer.
+func setup(b *testing.B, h http.Handler, svc string, body []byte) string {
+	b.Helper()
+
+	req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, benchEndpoint, bytes.NewReader(body))
+	req.Header.Set("Authorization", authFor(svc))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	require.Equal(b, http.StatusOK, w.Code, w.Body.String())
+
+	return w.Body.String()
+}
+
 func form(params ...string) []byte {
-	v := url.Values{"Version": {"2010-12-01"}}
+	v := url.Values{paramVersion: {"2010-12-01"}}
 	for i := 0; i+1 < len(params); i += 2 {
 		v.Set(params[i], params[i+1])
 	}
@@ -104,14 +135,14 @@ func form(params ...string) []byte {
 	return []byte(v.Encode())
 }
 
-// fanOut runs fn once on each of workers goroutines and returns the first error.
-func fanOut(workers int, fn func(worker int) error) error {
-	errs := make([]error, workers)
+// fanOut runs fn once on each of clients goroutines and returns the first error.
+func fanOut(clients int, fn func(client int) error) error {
+	errs := make([]error, clients)
 
 	var wg sync.WaitGroup
 
-	for worker := range workers {
-		wg.Go(func() { errs[worker] = fn(worker) })
+	for client := range clients {
+		wg.Go(func() { errs[client] = fn(client) })
 	}
 
 	wg.Wait()
@@ -125,39 +156,65 @@ func fanOut(workers int, fn func(worker int) error) error {
 	return nil
 }
 
-// sendMatrix runs the call body makes at every payload, concurrency and
-// persistence, from a verified sender.
-func sendMatrix(b *testing.B, body func(payload string) []byte) {
-	b.Helper()
-
-	for _, persisted := range []bool{false, true} {
-		for _, payload := range benchPayloads {
-			for _, workers := range benchConcurrency {
-				if tooSlowToGate(payload.size) {
-					continue
-				}
-
-				name := fmt.Sprintf("payload=%s/concurrency=%d", payload.name, workers)
-				if persisted {
-					name = "persist=on/" + name
-				}
-
-				var engine func(*testing.B, *ses.Provider) *persist.Engine
-				if persisted {
-					engine = persistedEngine
-				}
-
-				b.Run(name, func(b *testing.B) {
-					sendCell(b, engine, payload.size, workers, body)
-				})
-			}
-		}
-	}
+// benchStack is SES behind the real gateway, with SNS beside it when a cell
+// publishes events.
+type benchStack struct {
+	handler http.Handler
+	ses     *ses.Provider
 }
 
-// persistedEngine is a real engine for p whose save is an hour away, so a
-// persisted row measures what a send adds by marking SES dirty, not the save
-// itself.
+// stackOpts says what a benchStack holds beside SES.
+type stackOpts struct {
+	// persisted wires SES to an engine whose save is an hour away, so a
+	// persisted row measures what a call adds by marking SES dirty and not
+	// the save itself.
+	persisted bool
+	// withSNS serves SNS beside SES, bound through the gateway.
+	withSNS bool
+}
+
+// newBenchStack builds SES with what opts holds. The sender is verified.
+func newBenchStack(b *testing.B, opts stackOpts) *benchStack {
+	b.Helper()
+
+	p := ses.New()
+	regs := []service.Registration{p.Registration()}
+
+	var (
+		eng    gateway.Dirtier
+		topics *sns.Provider
+		mount  func(chi.Router)
+	)
+
+	if opts.persisted {
+		eng = persistedEngine(b, p)
+	}
+
+	if opts.withSNS {
+		topics = sns.New(nil, nil)
+		regs = append(regs, topics.Registration())
+		mount = topics.MountProtocol
+
+		b.Cleanup(func() { topics.Close(context.WithoutCancel(b.Context())) })
+	}
+
+	g, err := gateway.New(func() gateway.Settings { return gateway.Settings{Listen: []string{listenAny}} },
+		regs, mount, eng)
+	require.NoError(b, err)
+
+	p.Registration().Bind(g.InternalHandler())
+
+	if topics != nil {
+		topics.Bind(g.InternalHandler())
+	}
+
+	s := &benchStack{handler: g.Handler(), ses: p}
+	setup(b, s.handler, sesName, form("Action", "VerifyEmailIdentity", "EmailAddress", sender))
+
+	return s
+}
+
+// persistedEngine is a real engine for p whose save is an hour away.
 func persistedEngine(b *testing.B, p *ses.Provider) *persist.Engine {
 	b.Helper()
 
@@ -171,65 +228,260 @@ func persistedEngine(b *testing.B, p *ses.Provider) *persist.Engine {
 	return engine
 }
 
-// sendCell runs one cell of sendMatrix, with SES persisted through what
-// engine makes, or not persisted when engine is nil.
-func sendCell(
-	b *testing.B, engine func(*testing.B, *ses.Provider) *persist.Engine, size, workers int,
-	body func(payload string) []byte,
-) {
-	b.Helper()
+// sendBench is one send benchmark: its payloads, whether it needs SNS, what it
+// makes before the clock, and the call it times.
+type sendBench struct {
+	payloads []payloadCell
+	withSNS  bool
+	prepare  func(b *testing.B, s *benchStack)
+	body     func(payload string) []byte
+}
 
-	p := ses.New()
+// run runs the call at every payload, concurrency and persistence.
+func (sb sendBench) run(b *testing.B) {
+	for _, persisted := range []bool{false, true} {
+		for _, payload := range sb.payloads {
+			for _, clients := range benchConcurrency {
+				name := fmt.Sprintf("payload=%s/concurrency=%d", payload.name, clients)
+				if persisted {
+					name = "persist=on/" + name
+				}
 
-	var eng gateway.Dirtier
-	if engine != nil {
-		eng = engine(b, p)
+				b.Run(name, func(b *testing.B) {
+					sb.cell(b, stackOpts{persisted: persisted, withSNS: sb.withSNS}, payload.size, clients)
+				})
+			}
+		}
+	}
+}
+
+// cell runs one cell of run.
+func (sb sendBench) cell(b *testing.B, opts stackOpts, size, clients int) {
+	s := newBenchStack(b, opts)
+	if sb.prepare != nil {
+		sb.prepare(b, s)
 	}
 
-	g, err := gateway.New(func() gateway.Settings { return gateway.Settings{Listen: []string{listenAny}} },
-		[]service.Registration{p.Registration()}, nil, eng)
-	require.NoError(b, err)
+	call := sb.body(strings.Repeat("x", size))
+	sinks := make([]*sink, clients)
 
-	h := g.Handler()
-	require.NoError(b, send(h, newSink(), form("Action", "VerifyEmailIdentity", "EmailAddress", sender)))
-
-	call := body(strings.Repeat("x", size))
-	sinks := make([]*sink, workers)
-
-	for worker := range workers {
-		sinks[worker] = newSink()
+	for client := range clients {
+		sinks[client] = newSink()
 	}
 
-	b.SetBytes(int64(size * workers))
+	b.SetBytes(int64(size * clients))
 	b.ReportAllocs()
 
-	i := 0
+	held, iterations := 0, 0
 
 	for b.Loop() {
-		err := fanOut(workers, func(worker int) error { return send(h, sinks[worker], call) })
+		err := fanOut(clients, func(client int) error { return send(s.handler, sinks[client], call) })
 		require.NoError(b, err)
 
-		if i++; i%clearEvery == 0 {
+		held += size * clients
+		if iterations++; held >= clearBytes || iterations%clearEvery == 0 {
 			b.StopTimer()
-			p.ClearMailbox()
+			s.ses.ClearMailbox()
 			b.StartTimer()
+
+			held = 0
 		}
 	}
 
-	p.ClearMailbox()
+	s.ses.ClearMailbox()
 }
 
 func BenchmarkSendEmail(b *testing.B) {
-	sendMatrix(b, func(payload string) []byte {
+	sendBench{payloads: benchPayloads, body: func(payload string) []byte {
 		return form("Action", "SendEmail", "Source", sender, "Destination.ToAddresses.member.1", recipient,
 			"Message.Subject.Data", "bench", "Message.Body.Text.Data", payload)
-	})
+	}}.run(b)
 }
 
 func BenchmarkSendRawEmail(b *testing.B) {
-	sendMatrix(b, func(payload string) []byte {
+	sendBench{payloads: benchPayloads, body: func(payload string) []byte {
 		raw := "From: " + sender + "\r\nTo: " + recipient + "\r\nSubject: bench\r\n\r\n" + payload
 
 		return form("Action", "SendRawEmail", "RawMessage.Data", base64.StdEncoding.EncodeToString([]byte(raw)))
-	})
+	}}.run(b)
+}
+
+// BenchmarkSendTemplatedEmail sends a template with TemplateData of the
+// payload's size, which SES keeps unrendered, as moto does.
+func BenchmarkSendTemplatedEmail(b *testing.B) {
+	sendBench{
+		payloads: templatePayloads,
+		prepare: func(b *testing.B, s *benchStack) {
+			b.Helper()
+			setup(b, s.handler, sesName, form("Action", "CreateTemplate", "Template.TemplateName", "bench",
+				"Template.SubjectPart", "Hi {{v}}", "Template.TextPart", "{{v}}"))
+		},
+		body: func(payload string) []byte {
+			// The data is a json object of exactly the payload's size.
+			data := `{"v":"` + payload[:len(payload)-len(`{"v":""}`)] + `"}`
+
+			return form("Action", "SendTemplatedEmail", "Source", sender, "Destination.ToAddresses.member.1", recipient,
+				"Template", "bench", "TemplateData", data)
+		},
+	}.run(b)
+}
+
+// BenchmarkSendEmailEventDestination sends through a configuration set whose
+// event destination matches send and delivery, so each send publishes two
+// events to an SNS topic through the gateway before it answers. The topic has
+// no subscriber: SNS's delivery is its own benchmarks'.
+func BenchmarkSendEmailEventDestination(b *testing.B) {
+	sendBench{
+		payloads: eventPayloads,
+		withSNS:  true,
+		prepare: func(b *testing.B, s *benchStack) {
+			b.Helper()
+
+			created := setup(b, s.handler, snsName, []byte(url.Values{
+				"Action": {"CreateTopic"}, paramVersion: {"2010-03-31"}, "Name": {"bench-events"},
+			}.Encode()))
+			_, rest, _ := strings.Cut(created, "<TopicArn>")
+			topic, _, _ := strings.Cut(rest, "</TopicArn>")
+			require.NotEmpty(b, topic, created)
+
+			setup(b, s.handler, sesName, form("Action", "CreateConfigurationSet", "ConfigurationSet.Name", "bench"))
+			setup(b, s.handler, sesName, form("Action", "CreateConfigurationSetEventDestination",
+				"ConfigurationSetName", "bench", "EventDestination.Name", "d", "EventDestination.Enabled", "true",
+				"EventDestination.MatchingEventTypes.member.1", "send",
+				"EventDestination.MatchingEventTypes.member.2", "delivery",
+				"EventDestination.SNSDestination.TopicARN", topic))
+		},
+		body: func(payload string) []byte {
+			return form("Action", "SendEmail", "Source", sender, "Destination.ToAddresses.member.1", recipient,
+				"Message.Subject.Data", "bench", "Message.Body.Text.Data", payload, "ConfigurationSetName", "bench")
+		},
+	}.run(b)
+}
+
+// mailboxSizes are the messages a mailbox listing runs at.
+var mailboxSizes = []int{10, 1_000}
+
+// BenchmarkMailboxList is a GET of /_aws/ses, the whole mailbox, holding
+// messages=N SendEmail messages of 256 B. It changes nothing, so it has no
+// persistence row.
+//
+//	BenchmarkMailboxList/messages=1000/concurrency=16
+func BenchmarkMailboxList(b *testing.B) {
+	for _, messages := range mailboxSizes {
+		for _, clients := range benchConcurrency[:2] {
+			b.Run(fmt.Sprintf("messages=%d/concurrency=%d", messages, clients), func(b *testing.B) {
+				s := newBenchStack(b, stackOpts{})
+				call := form("Action", "SendEmail", "Source", sender, "Destination.ToAddresses.member.1", recipient,
+					"Message.Subject.Data", "bench", "Message.Body.Text.Data", strings.Repeat("x", 256))
+
+				for range messages {
+					setup(b, s.handler, sesName, call)
+				}
+
+				b.ReportAllocs()
+
+				for b.Loop() {
+					err := fanOut(clients, func(int) error { return listMailbox(b.Context(), s.handler) })
+					require.NoError(b, err)
+				}
+			})
+		}
+	}
+}
+
+// listMailbox serves one GET of the mailbox and fails on any answer but 200.
+func listMailbox(ctx context.Context, h http.Handler) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, benchEndpoint+"_aws/ses", http.NoBody)
+	if err != nil {
+		return fmt.Errorf("build: %w", err)
+	}
+
+	w := newSink()
+	h.ServeHTTP(w, req)
+
+	if w.status != http.StatusOK {
+		return fmt.Errorf("answered %d", w.status)
+	}
+
+	return nil
+}
+
+// snapshotKinds are the kinds a snapshot and a restore run over: each fills a
+// region with count of one kind.
+var snapshotKinds = []struct {
+	name string
+	call func(i int) []byte
+}{
+	{"identities", func(i int) []byte {
+		return form("Action", "VerifyEmailIdentity", "EmailAddress", "bench-"+strconv.Itoa(i)+"@example.com")
+	}},
+	{"templates", func(i int) []byte {
+		return form("Action", "CreateTemplate", "Template.TemplateName", "bench-"+strconv.Itoa(i),
+			"Template.SubjectPart", "Hi {{name}}", "Template.TextPart", strings.Repeat("t", 64),
+			"Template.HtmlPart", "<p>"+strings.Repeat("h", 64)+"</p>")
+	}},
+	{"configsets", func(i int) []byte {
+		return form("Action", "CreateConfigurationSet", "ConfigurationSet.Name", "bench-"+strconv.Itoa(i))
+	}},
+}
+
+// snapshotSizes are the counts of each kind a snapshot and a restore run at.
+var snapshotSizes = []int{10, 1_000}
+
+// filled is a provider holding count of the kind's call, made through the
+// gateway.
+func filled(b *testing.B, call func(i int) []byte, count int) *ses.Provider {
+	b.Helper()
+
+	s := newBenchStack(b, stackOpts{})
+	for i := range count {
+		setup(b, s.handler, sesName, call(i))
+	}
+
+	return s.ses
+}
+
+// BenchmarkSnapshot writes a region holding count identities, templates or
+// configuration sets.
+//
+//	BenchmarkSnapshot/kind=templates/count=1000
+func BenchmarkSnapshot(b *testing.B) {
+	for _, kind := range snapshotKinds {
+		for _, count := range snapshotSizes {
+			b.Run("kind="+kind.name+"/count="+strconv.Itoa(count), func(b *testing.B) {
+				p := filled(b, kind.call, count)
+
+				var size bytes.Buffer
+				require.NoError(b, p.Snapshot(&size))
+				b.SetBytes(int64(size.Len()))
+				b.ReportAllocs()
+
+				for b.Loop() {
+					var out bytes.Buffer
+					require.NoError(b, p.Snapshot(&out))
+				}
+			})
+		}
+	}
+}
+
+// BenchmarkRestore reads back what BenchmarkSnapshot writes.
+func BenchmarkRestore(b *testing.B) {
+	for _, kind := range snapshotKinds {
+		for _, count := range snapshotSizes {
+			b.Run("kind="+kind.name+"/count="+strconv.Itoa(count), func(b *testing.B) {
+				var saved bytes.Buffer
+				require.NoError(b, filled(b, kind.call, count).Snapshot(&saved))
+
+				p := ses.New()
+
+				b.SetBytes(int64(saved.Len()))
+				b.ReportAllocs()
+
+				for b.Loop() {
+					require.NoError(b, p.Restore(bytes.NewReader(saved.Bytes())))
+				}
+			})
+		}
+	}
 }
