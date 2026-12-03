@@ -939,6 +939,11 @@ func (v *FilterLogEventsInput) validate(r *constraint.Report, at *constraint.Pat
 			r.Value(at, "logStreamNamePrefix", *v.LogStreamNamePrefix, "Member must have length greater than or equal to 1")
 		}
 	}
+	if v.FilterPattern != nil {
+		if constraint.Length(*v.FilterPattern) > 1024 {
+			r.Value(at, "filterPattern", *v.FilterPattern, "Member must have length less than or equal to 1024")
+		}
+	}
 	if v.Limit != nil {
 		if *v.Limit < 1 {
 			r.Value(at, "limit", constraint.Number(*v.Limit), "Member must have value greater than or equal to 1")

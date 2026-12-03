@@ -213,6 +213,10 @@ var serviceTable = map[string]serviceOptions{
 		"GetLogEventsRequest.limit": checkMin | checkMax,
 		// test_logs_filter_events.py::TestFilterLogEvents::test_filter_log_events_limit_validation.
 		"FilterLogEventsRequest.limit": checkMin | checkMax,
+		// botocore bounds a filter pattern at 1,024 characters. The pattern
+		// parser recurses per parenthesis, so the bound also keeps its depth
+		// small; without it one request of a million '(' ends the process.
+		"FilterLogEventsRequest.filterPattern": checkMax,
 		// botocore bounds both limits to 1..50. moto's describe_log_streams
 		// raises the same InvalidParameterException over 50; LocalStack's own
 		// describe_log_groups reads no limit (docs/compat.md).

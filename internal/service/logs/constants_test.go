@@ -4,6 +4,7 @@ package logs_test
 // three times or more in the package.
 const (
 	kLogGroupName        = "logGroupName"
+	kFilterPattern       = "filterPattern"
 	kLogStreamName       = "logStreamName"
 	kLogStreamNames      = "logStreamNames"
 	kLogEvents           = "logEvents"

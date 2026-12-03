@@ -12,7 +12,7 @@ var patternMessages = []string{
 	"hello", "world", "hello world", "goodbye world", "hello cruela", "goodbye cruel world",
 	`{"message":"hello","level":"ERROR","latency":250,"user":{"id":"u1"}}`,
 	`{"message":"bye","level":"INFO","latency":40}`,
-	// The level is ERROR, its R written as an escape.
+	// The level is ERROR with no message.
 	`{"level":"ERROR","latency":1}`,
 }
 

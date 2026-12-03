@@ -388,7 +388,7 @@ func benchFilter(b *testing.B, cell filterCell) {
 		}
 	}
 
-	raw, err := json.Marshal(obj{kLogGroupName: benchGroup, "filterPattern": pattern, kLimit: filterLimit})
+	raw, err := json.Marshal(obj{kLogGroupName: benchGroup, kFilterPattern: pattern, kLimit: filterLimit})
 	require.NoError(b, err)
 
 	sinks := make([]*sink, workers)

@@ -165,8 +165,6 @@ func missing(member string) error {
 		"' failed to satisfy constraint: Member must not be null")
 }
 
-// tooShort is the error for a name member sent empty, below the length of 1
-// the API reference sets.
 // refuseEmpty refuses an empty value among values, the tag keys or list
 // elements of member, which botocore gives a min length of 1 and the
 // generated checks do not reach.
@@ -180,6 +178,8 @@ func refuseEmpty(member string, values iter.Seq[string]) error {
 	return nil
 }
 
+// tooShort is the error for a name member sent empty, below the length of 1
+// the API reference sets.
 func tooShort(member string) error {
 	return invalid(member, "", "Member must have length greater than or equal to 1")
 }

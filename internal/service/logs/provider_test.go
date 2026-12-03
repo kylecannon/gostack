@@ -161,7 +161,7 @@ func TestFilterLogEventsPages(t *testing.T) {
 	require.Len(t, list(t, out, "events"), 25)
 	require.Equal(t, []any{}, out["searchedLogStreams"])
 
-	out = c.ok("FilterLogEvents", obj{"logGroupName": groupA, "filterPattern": `"number 2" -21`})
+	out = c.ok("FilterLogEvents", obj{"logGroupName": groupA, kFilterPattern: `"number 2" -21`})
 	require.Equal(t, []any{
 		"Message number 2", "Message number 20", "Message number 22", "Message number 23",
 		"Message number 24",
@@ -246,6 +246,17 @@ func TestGroupsAndStreams(t *testing.T) {
 		errParam, "1 validation error detected: Value '10001' at 'limit' failed to satisfy "+
 			"constraint: Member must have value less than or equal to 10000")
 	c.fail("FilterLogEvents", obj{kLogGroupName: groupA, kLimit: 10001}, errParam, "")
+
+	// botocore bounds a filter pattern at 1,024; the parser recurses per
+	// parenthesis, so the bound is what keeps a deep pattern from ending the
+	// process.
+	deep := "{" + strings.Repeat("(", 1022) + "}"
+	c.ok("FilterLogEvents", obj{kLogGroupName: groupA, kFilterPattern: deep})
+	c.fail("FilterLogEvents", obj{kLogGroupName: groupA, kFilterPattern: deep + " "}, errParam,
+		"1 validation error detected: Value '"+deep+" ' at 'filterPattern' failed to satisfy "+
+			"constraint: Member must have length less than or equal to 1024")
+	c.fail("FilterLogEvents", obj{kLogGroupName: groupA, kFilterPattern: "{" + strings.Repeat("(", 2<<20) + "}"},
+		errParam, "")
 	c.fail("GetLogEvents", obj{kLogGroupName: groupA, kLogStreamName: streamA, kNextToken: "bogus"},
 		errParam, "The specified nextToken is invalid.")
 	c.fail("FilterLogEvents", obj{kLogGroupName: groupA, kNextToken: "bogus"},

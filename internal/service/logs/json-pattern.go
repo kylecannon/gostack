@@ -16,7 +16,7 @@ import (
 //	unary      = comparison | "(" expr ")"
 //	comparison = selector ( op value | "IS" ("NULL" | "TRUE" | "FALSE") | "NOT" "EXISTS" )
 //	selector   = "$" segment { segment }
-//	segment    = "." name | ".*" | "[" index "]" | "[*]" | "['" name "']"
+//	segment    = "." name | ".*" | "[" index "]" | "[*]" | "['" name "']" | ".['" name "']"
 //	value      = "quoted" | %regex% | number | bare
 //
 // && binds tighter than ||. A name is letters, digits, - and _. An op is one
