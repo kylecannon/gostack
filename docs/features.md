@@ -64,7 +64,7 @@ Only tests LocalStack passes count toward Parity done and Complete. Excluded tes
 | [s3control](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
 | [scheduler](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
 | [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
-| [ses](#ses) | In progress | 47 of 71 | [2](parity.md#ses) | [row](parity.md#ses) |  |
+| [ses](#ses) | Parity done | 47 of 71 | [2](parity.md#ses) | [row](parity.md#ses) |  |
 | [sns](#sns) | Parity done | 36 of 42 | [25](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
@@ -268,9 +268,7 @@ Other headings of compat.md with a table row under them that names secretsmanage
 
 ### ses
 
-Status: In progress. Operations implemented: 47 of 71.
-
-In progress because 38 of the 38 tests LocalStack passes do not pass on gostack.
+Status: Parity done. Operations implemented: 47 of 71.
 
 Parity: [ses in parity.md](parity.md#ses), which counts its excluded tests.
 
@@ -278,7 +276,7 @@ Persistence: state saved when `PERSIST_SES` is on.
 
 Headings of [compat.md](compat.md) that name ses: [SES](compat.md#ses).
 
-Other headings of compat.md with a table row under them that names ses: [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity).
+Other headings of compat.md with a table row under them that names ses: [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity).
 
 **Implemented (47)**
 

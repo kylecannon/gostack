@@ -148,7 +148,9 @@ class AffectedServicesTest(ServedTestCase):
     def test_the_services_built_next_are_seeded_with_their_dependencies(self) -> None:
         # The branch that builds one edits no table. Each service in the seeded
         # entries is a test directory the ledger knows by name.
-        self.assertEqual(ledger.DEPENDS_ON["sns"], ("sqs",))
+        # sns sends email subscriptions through ses; ses publishes events to sns.
+        self.assertEqual(ledger.DEPENDS_ON["sns"], ("ses", "sqs"))
+        self.assertEqual(ledger.DEPENDS_ON["ses"], ("sns", "sqs"))
         self.assertEqual(ledger.DEPENDS_ON["ssm"], ("secretsmanager",))
         self.assertEqual(ledger.DEPENDS_ON["secretsmanager"], ("kms",))
         self.assertEqual(ledger.DEPENDS_ON["dynamodbstreams"], ("dynamodb", "kms"))
