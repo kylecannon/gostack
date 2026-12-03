@@ -157,7 +157,7 @@ BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check features-localstack features-localstack-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check smoke bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check features-localstack features-localstack-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check smoke release-check bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -347,6 +347,10 @@ smoke: export SMOKE_IMAGE = $(IMAGE)
 smoke:
 	@test -n "$$SMOKE_IMAGE" || { echo "usage: make smoke IMAGE=<ref>" >&2; exit 2; }
 	@scripts/smoke.sh "$$SMOKE_IMAGE"
+
+# Tests the tag, latest and gate rules release.yml runs through scripts/release.sh.
+release-check:
+	scripts/release_test.sh
 
 # -run '^$' skips the tests. -vet=off because go test starts the first
 # package's benchmarks once every test binary is linked, while vet of the later

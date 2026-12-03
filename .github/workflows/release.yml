@@ -5,16 +5,47 @@ name: release
 #   pull request:  nothing. The images are built, loaded and checked with --version.
 #   merge to main: :edge, :sha-<7 hex>, :edge-slim, :sha-<7 hex>-slim
 #                  (--version prints main-<7 hex>)
-#   v* tag:        :<version>, :latest, :<version>-slim, :latest-slim, :slim
-#                  (--version prints the tag)
-# :latest and :slim move only on a pushed tag; :edge only to main's current head.
-# A manual run publishes from main only.
+#   release tag:   :<version> and :<version>-slim, where <version> is the tag
+#                  without its v (--version prints it). :latest, :latest-slim
+#                  and :slim move too for a stable tag, and for a prerelease tag
+#                  while the repository has no stable tag.
+# A release tag is v<major>.<minor>.<patch> or v<major>.<minor>.<patch>-<alpha|beta|rc>.<n>;
+# scripts/release.sh holds these rules and scripts/release_test.sh tests them.
+#
+# A release tag publishes nothing until, in order:
+#   1. the gate passes: the tag is valid, the tagged commit is an ancestor of
+#      origin/main, and ci.yml's push run on main for that commit concluded success;
+#   2. each variant, built for linux/amd64 and loaded, passes `make smoke` with the
+#      tag's version.
+# Every published image carries a mode=max provenance and an SBOM attestation.
+# After a release tag's push, each variant is pulled on an arm64 runner and smoked.
+#
+# A manual run with no `tag` input publishes from main only. A manual run with
+# `tag` set is a dry run of that release from any branch: the gate, the amd64
+# smoke and every build run as for the tag, and nothing is pushed.
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-alpha.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
   pull_request:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Dry run: the release tag to simulate (v0.0.1-alpha.1). Pushes nothing. Empty for an ordinary manual run.'
+        required: false
+        default: ''
+      existing_tags:
+        description: 'Dry run: the tags to treat as existing, space separated, or none. Empty reads the repository''s tags.'
+        required: false
+        default: ''
+      commit:
+        description: 'Dry run: the commit the gate checks. Empty checks the commit this run builds, which the gate refuses unless it is on main with green ci.'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -35,13 +66,114 @@ defaults:
 
 env:
   IMAGE: ghcr.io/kylecannon/gostack
-  # Publishing happens on main and on a pushed v* tag. A pull request, a manual
-  # run on another branch and a manual run on a tag publish nothing.
-  PUBLISH: ${{ ((github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))) && 'true' || 'false' }}
+  # Publishing happens on main (a push, or a manual run without a tag) and on a
+  # pushed release tag. A pull request, a dry run and a manual run on any other
+  # ref publish nothing. The merge job repeats this expression in its `if`.
+  PUBLISH: ${{ ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag == ''))) || (github.event_name == 'push' && github.ref_type == 'tag')) && 'true' || 'false' }}
 
 jobs:
+  # A pushed release tag or a dry run: the version, the tags that move, and the
+  # gate. Nothing after this job runs when it fails.
+  release:
+    name: plan and gate
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # The gate reads ci.yml's runs for the tagged commit.
+      actions: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      latest: ${{ steps.plan.outputs.latest }}
+      tags_full: ${{ steps.plan.outputs.tags_full }}
+      tags_slim: ${{ steps.plan.outputs.tags_slim }}
+    env:
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    steps:
+      # Full history and every tag: the gate checks ancestry against
+      # origin/main, and the plan reads the existing tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - id: plan
+        env:
+          SIMULATED_TAGS: ${{ inputs.existing_tags }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$SIMULATED_TAGS" ]; then
+            tags=()
+            [ "$SIMULATED_TAGS" = none ] || read -ra tags <<<"$SIMULATED_TAGS"
+            echo "existing tags (simulated): ${tags[*]:-none}"
+          else
+            mapfile -t tags < <(git tag --list 'v*')
+            echo "existing tags: ${tags[*]:-none}"
+          fi
+          echo "tag: $TAG"
+          scripts/release.sh plan "$TAG" "${tags[@]}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_COMMIT: ${{ inputs.commit }}
+        run: |
+          commit="${GATE_COMMIT:-$GITHUB_SHA}"
+          on_main=$(scripts/release.sh on-main "$commit")
+          ci=$(scripts/release.sh ci "$GITHUB_REPOSITORY" "$commit")
+          echo "commit $commit: on main $on_main, ci $ci"
+          scripts/release.sh gate "$TAG" "$on_main" "$ci"
+
+  # Each variant built for linux/amd64, loaded, and run the way the README runs
+  # it. The build job, and so every push, waits for both.
+  smoke:
+    name: smoke ${{ matrix.variant }} amd64
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            dockerfile: docker/Dockerfile
+          - variant: slim
+            dockerfile: docker/Dockerfile.slim
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - id: pin
+        run: echo "toolchain=$(make -s toolchain)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: gostack-smoke:${{ matrix.variant }}
+          build-args: |
+            GOTOOLCHAIN=${{ steps.pin.outputs.toolchain }}
+            VERSION=${{ needs.release.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.variant }}-amd64
+          cache-to: type=gha,scope=${{ matrix.variant }}-amd64,mode=max
+
+      - name: make smoke
+        env:
+          SMOKE_REF: gostack-smoke:${{ matrix.variant }}
+          SMOKE_VERSION: ${{ needs.release.outputs.version }}
+        run: make smoke IMAGE="$SMOKE_REF" SMOKE_VERSION="$SMOKE_VERSION"
+
   build:
     name: build ${{ matrix.variant }} ${{ matrix.arch }}
+    needs: [release, smoke]
+    # Main and pull requests skip the release jobs. A release tag or a dry run
+    # builds only after the gate and both smokes passed.
+    if: ${{ !cancelled() && ((needs.release.result == 'skipped' && needs.smoke.result == 'skipped') || needs.smoke.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -73,14 +205,15 @@ jobs:
       - id: pin
         run: echo "toolchain=$(make -s toolchain)" >> "$GITHUB_OUTPUT"
 
-      # What `gostack --version` must print: the tag, main-<sha7>, pr-<number>,
-      # or dev-<sha7> for a manual run on another branch.
+      # What `gostack --version` must print: the release version, main-<sha7>,
+      # pr-<number>, or dev-<sha7> for a manual run on another ref.
       - id: version
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            version="$GITHUB_REF_NAME"
+          if [ -n "$RELEASE_VERSION" ]; then
+            version="$RELEASE_VERSION"
           elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             version="pr-$PR_NUMBER"
           elif [ "$GITHUB_REF" = refs/heads/main ]; then
@@ -99,7 +232,7 @@ jobs:
           tags: |
             type=raw,value=${{ steps.version.outputs.version }}
 
-      # Pull request: build into the local image store, publish nothing.
+      # Pull request or dry run: build into the local image store, publish nothing.
       - name: build (not published)
         if: env.PUBLISH != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -127,8 +260,8 @@ jobs:
           echo "got=$got want=$WANT"
           test "$got" = "$WANT"
 
-      # Main or tag: push the image by digest. The merge job joins the
-      # architectures into one manifest and applies the tags.
+      # Main or release tag: push the image by digest, with its attestations.
+      # The merge job joins the architectures into one manifest and applies the tags.
       - name: log in to ghcr.io
         if: env.PUBLISH == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -147,6 +280,8 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.labels.outputs.labels }}
+          provenance: mode=max
+          sbom: true
           build-args: |
             GOTOOLCHAIN=${{ steps.pin.outputs.toolchain }}
             VERSION=${{ steps.version.outputs.version }}
@@ -172,8 +307,8 @@ jobs:
 
   merge:
     name: publish ${{ matrix.variant }}
-    needs: build
-    if: (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: [release, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.tag == ''))) || (github.event_name == 'push' && github.ref_type == 'tag')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -187,6 +322,9 @@ jobs:
           - variant: slim
             suffix: '-slim'
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -200,45 +338,38 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/digests
 
-      # sha belongs to main; the version and latest tags to a v* tag. :edge is
-      # not here: the last step moves it.
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            latest=false
-          tags: |
-            type=sha,prefix=sha-,format=short,suffix=${{ matrix.suffix }},enable=${{ github.ref_type == 'branch' }}
-            type=semver,pattern={{version}},suffix=${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
-            type=raw,value=latest${{ matrix.suffix }},enable=${{ github.ref_type == 'tag' }}
-            type=raw,value=slim,enable=${{ github.ref_type == 'tag' && matrix.variant == 'slim' }}
+      # A release tag gets the tags its plan lists; main gets :sha-<7 hex>. :edge
+      # is not here: the last step moves it. The first tag is the one the checks read.
+      - id: tags
+        env:
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+          RELEASE_TAGS: ${{ matrix.variant == 'slim' && needs.release.outputs.tags_slim || needs.release.outputs.tags_full }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          if [ -n "$RELEASE_VERSION" ]; then
+            read -ra names <<<"$RELEASE_TAGS"
+          else
+            names=("sha-${GITHUB_SHA::7}$SUFFIX")
+          fi
+          printf '%s\n' "${names[@]/#/$IMAGE:}" | tee "$RUNNER_TEMP/tags"
+          echo "first=$IMAGE:${names[0]}" >> "$GITHUB_OUTPUT"
+          if [ -n "$RELEASE_VERSION" ]; then
+            echo "want=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "want=main-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: create the multi-arch manifest
         working-directory: ${{ runner.temp }}/digests
         run: |
-          # shellcheck disable=SC2046
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf "$IMAGE@sha256:%s " *)
-
-      # The tag the checks read: :sha-<7 hex> on main, the version tag on a v*
-      # tag (semver sorts first among metadata-action's tags).
-      - id: first
-        env:
-          META_JSON: ${{ steps.meta.outputs.json }}
-          SUFFIX: ${{ matrix.suffix }}
-        run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            tag=$(jq -r '.tags[0]' <<< "$META_JSON")
-          else
-            tag="$IMAGE:sha-${GITHUB_SHA::7}$SUFFIX"
-          fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          args=()
+          while read -r tag; do args+=(-t "$tag"); done < "$RUNNER_TEMP/tags"
+          for digest in *; do args+=("$IMAGE@sha256:$digest"); done
+          docker buildx imagetools create "${args[@]}"
 
       - name: inspect the manifest
         env:
-          REF: ${{ steps.first.outputs.tag }}
+          REF: ${{ steps.tags.outputs.first }}
         run: |
           docker buildx imagetools inspect "$REF"
           platforms=$(docker buildx imagetools inspect "$REF" --format '{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{end}}')
@@ -250,20 +381,21 @@ jobs:
             esac
           done
 
+      - name: check the attestations
+        env:
+          REF: ${{ steps.tags.outputs.first }}
+        run: scripts/release.sh attestations "$REF"
+
       # Pull that tag on this amd64 runner and run it.
       - name: check --version of the published image
         env:
-          REF: ${{ steps.first.outputs.tag }}
+          REF: ${{ steps.tags.outputs.first }}
+          WANT: ${{ steps.tags.outputs.want }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            want="$GITHUB_REF_NAME"
-          else
-            want="main-${GITHUB_SHA::7}"
-          fi
           docker pull "$REF"
           got=$(docker run --rm "$REF" --version)
-          echo "got=$got want=$want"
-          test "$got" = "$want"
+          echo "got=$got want=$WANT"
+          test "$got" = "$WANT"
 
       # :edge follows main's head. A run whose commit is no longer the head (a
       # later merge, or a re-run of an older run) leaves it where it is.
@@ -271,7 +403,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ steps.first.outputs.tag }}
+          REF: ${{ steps.tags.outputs.first }}
           SUFFIX: ${{ matrix.suffix }}
         run: |
           head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
@@ -280,3 +412,38 @@ jobs:
             exit 0
           fi
           docker buildx imagetools create -t "$IMAGE:edge$SUFFIX" "$REF"
+
+  # A release tag's published image, pulled on an arm64 runner and smoked.
+  smoke-arm64:
+    name: smoke ${{ matrix.variant }} arm64 (published)
+    needs: [release, merge]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.merge.result == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            suffix: ''
+          - variant: slim
+            suffix: '-slim'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: make smoke
+        env:
+          SMOKE_REF: ${{ env.IMAGE }}:${{ needs.release.outputs.version }}${{ matrix.suffix }}
+          SMOKE_VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          docker pull --platform linux/arm64 "$SMOKE_REF"
+          make smoke IMAGE="$SMOKE_REF" SMOKE_VERSION="$SMOKE_VERSION"
