@@ -203,7 +203,13 @@ func (g *generator) emitRead(p *printer, op *operation) {
 		p.f("\t\tif err != nil {")
 		p.f("\t\t\treturn nil, err")
 		p.f("\t\t}")
-		p.f("\t\treturn decodeJSON[%s](rc, body)", op.input.goName)
+		if f := rawFieldOf(op.input); f != nil {
+			p.f("\t\treturn decodeJSONRaw(rc, body, func(in *%s) (*%s, *[]byte) {", op.input.goName, f.typ)
+			p.f("\t\t\treturn &in.%s, &in.%s", f.goName, f.raw.goName)
+			p.f("\t\t})")
+		} else {
+			p.f("\t\treturn decodeJSON[%s](rc, body)", op.input.goName)
+		}
 	}
 
 	if g.hasProtocol(protoQuery) {
@@ -424,6 +430,7 @@ func (g *generator) emitReaders(p *printer) {
 		p.f("}")
 		p.blank()
 		g.emitDecodeJSON(p)
+		g.emitDecodeJSONRaw(p)
 		p.f("// errBodyNotUTF8 is the answer to a json body that is not valid UTF-8: the same as")
 		p.f("// broken json and a lone surrogate escape (awsjson.Decode). LocalStack answers 500")
 		p.f("// here, which is a crash in its parser and not an answer to copy.")
@@ -481,6 +488,27 @@ func (g *generator) emitDecodeJSON(p *printer) {
 		p.f("\t}")
 	}
 
+	p.f("\tif lenient {")
+	p.f("\t\trc.Request.Body = io.NopCloser(bytes.NewReader(body))")
+	p.f("\t}")
+	p.f("\treturn in, err")
+	p.f("}")
+	p.blank()
+}
+
+// emitDecodeJSONRaw writes decodeJSONRaw, decodeJSON for an operation whose
+// input has a raw member, when the service has one.
+func (g *generator) emitDecodeJSONRaw(p *printer) {
+	if len(g.opts.RawMembers) == 0 {
+		return
+	}
+
+	p.f("// decodeJSONRaw is decodeJSON for an input whose member pick returns is left as")
+	p.f("// json, in the field pick returns beside it (awsjson.DecodeRawWithin).")
+	p.f("func decodeJSONRaw[T, V any](")
+	p.f("\trc *request.Context, body []byte, pick func(*T) (*V, *[]byte),")
+	p.f(") (*T, *awserr.Error) {")
+	p.f("\tin, lenient, err := awsjson.DecodeRawWithin(body, rc.DecodeBudget(len(body)), rc, pick)")
 	p.f("\tif lenient {")
 	p.f("\t\trc.Request.Body = io.NopCloser(bytes.NewReader(body))")
 	p.f("\t}")

@@ -63,6 +63,14 @@ type serviceOptions struct {
 	// that holds awsjson.Encoded in place of each such value. A json service
 	// only; a shape no member reaches fails generation.
 	EncodedShapes []string
+	// RawMembers are members of an operation input, "Input.Member" in the
+	// model's names, that the generated reader leaves as json: the input gets a
+	// sibling field, the member's Go name with JSON appended, that holds the
+	// member's json as a view of the request body, and the member itself stays
+	// nil (docs/architecture.md, "Raw input members"). The member must be a
+	// map; another member of the same type is decoded as ever. A json
+	// service only; an entry that is no such member fails generation.
+	RawMembers []string
 	// Validation gives every operation input a Validate method that checks the
 	// model traits its Checks list and answers every failure at once in AWS's
 	// "N validation errors detected" message. The generated dispatch never
@@ -143,6 +151,8 @@ var serviceTable = map[string]serviceOptions{
 		// A stored item can be written straight from its json: GetItem's Item,
 		// Query's and Scan's Items, BatchGetItem's Responses.
 		EncodedShapes: []string{"AttributeMap"},
+		// A put packs its item straight from the request's json.
+		RawMembers: []string{"PutItemInput.Item"},
 		Validation: &validation{Checks: map[string]check{
 			// test_dynamodb_execute_statement_empy_parameter, invalid-param-error.
 			"ExecuteStatementInput.Parameters": checkMin,

@@ -3,9 +3,12 @@ package dynamodb
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
+	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/expression"
+	"github.com/kylecannon/gostack/internal/service/dynamodb/table"
 	"github.com/kylecannon/gostack/internal/service/dynamodb/value"
 )
 
@@ -37,6 +40,14 @@ const (
 // PutItem stores an item, replacing the one with its key, when its
 // ConditionExpression, or the legacy Expected and ConditionalOperator, hold.
 func (p *Provider) PutItem(ctx context.Context, in *api.PutItemInput) (*api.PutItemOutput, error) {
+	// The request's item is read before anything else, where decoding the
+	// request would have read it. packed is the item when it is packed from
+	// its json; item is what the typed path decodes of it.
+	item, packed, err := putItem(in)
+	if err != nil {
+		return nil, err
+	}
+
 	name, e, err := p.lookupHome(p.caller(ctx), in.TableName)
 	if err != nil {
 		return nil, fmt.Errorf("item: %w", err)
@@ -47,15 +58,13 @@ func (p *Provider) PutItem(ctx context.Context, in *api.PutItemInput) (*api.PutI
 		return nil, err
 	}
 
-	if in.Item == nil {
+	if item == nil && packed == "" {
 		return nil, value.Invalid(msgNullItem)
 	}
 
-	err = value.ValidateItem(in.Item)
-	if err == nil {
-		err = e.data.CheckItem(in.Item)
-	}
+	w := &putWrite{item: item, packed: packed}
 
+	err = w.check(e)
 	if err != nil {
 		return nil, fmt.Errorf("item: %w", err)
 	}
@@ -69,16 +78,12 @@ func (p *Provider) PutItem(ctx context.Context, in *api.PutItemInput) (*api.PutI
 		return nil, err
 	}
 
-	packed := prepack(in.Item)
-
-	change, err := e.data.WritePacked(in.Item, func(old value.Packed) (value.Item, value.Packed, error) {
-		return in.Item, packed, guard.checkPacked(old)
-	})
+	change, err := w.write(e, guard)
 	if err != nil {
 		return nil, fmt.Errorf("item: %w", err)
 	}
 
-	used := writeCapacity(e, change.OldPacked, change.New)
+	used := putCapacity(e, change)
 	out := &api.PutItemOutput{ConsumedCapacity: used.report(in.ReturnConsumedCapacity, name)}
 
 	if returnOld {
@@ -86,6 +91,95 @@ func (p *Provider) PutItem(ctx context.Context, in *api.PutItemInput) (*api.PutI
 	}
 
 	return out, nil
+}
+
+// putWrite is the item of a PutItem as one of its two forms: packed from the
+// request's json, with the key attributes check read from it, or decoded.
+type putWrite struct {
+	item   value.Item
+	packed value.Packed
+	keys   value.Item
+}
+
+// check is the item's validation and its table's checks, which give the errors
+// DynamoDB gives in the order it gives them.
+func (w *putWrite) check(e *tableEntry) error {
+	if w.packed != "" {
+		var err error
+
+		w.keys, err = e.data.CheckPacked(w.packed)
+
+		return err //nolint:wrapcheck // PutItem wraps it
+	}
+
+	err := value.ValidateItem(w.item)
+	if err == nil {
+		err = e.data.CheckItem(w.item)
+	}
+
+	return err //nolint:wrapcheck // PutItem wraps it
+}
+
+// write stores the item, when the guard's condition holds.
+func (w *putWrite) write(e *tableEntry, guard *writeGuard) (table.Change, error) {
+	if w.packed != "" {
+		//nolint:wrapcheck // PutItem wraps it
+		return e.data.WritePackedKeys(w.keys, func(old value.Packed) (value.Item, value.Packed, error) {
+			return w.keys, w.packed, guard.checkPacked(old)
+		})
+	}
+
+	packed := prepack(w.item)
+
+	//nolint:wrapcheck // PutItem wraps it
+	return e.data.WritePacked(w.item, func(old value.Packed) (value.Item, value.Packed, error) {
+		return w.item, packed, guard.checkPacked(old)
+	})
+}
+
+// requestPackers keep the scratch of the packers that pack a request's item.
+var requestPackers = sync.Pool{New: func() any { return new(value.JSONPacker) }}
+
+// putItem is the item of a PutItem: the one the request decoded, or else, for
+// an item the reader left as json (api.PutItemInput.ItemJSON), the item packed
+// from that json, when it is json PackRequest takes, and otherwise the item
+// decoded from it as decoding the request would have. A packed item is the one
+// copy of the item a put holds, besides the request's body. An error is the
+// one a request that does not decode gives.
+func putItem(in *api.PutItemInput) (value.Item, value.Packed, error) {
+	if in.ItemJSON == nil {
+		return in.Item, "", nil
+	}
+
+	k, _ := requestPackers.Get().(*value.JSONPacker)
+	packed, ok := k.PackRequest(in.ItemJSON)
+
+	requestPackers.Put(k)
+
+	if ok {
+		return nil, packed, nil
+	}
+
+	item, err := awsjson.DecodeMember[value.Item](in.ItemJSON)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return item, "", nil
+}
+
+// putCapacity is the capacity a put used: writeCapacity for the item it
+// stored, which a put that packed its item has only as packed.
+func putCapacity(e *tableEntry, change table.Change) consumption {
+	if !change.NewKeys {
+		return writeCapacity(e, change.OldPacked, change.New)
+	}
+
+	if len(e.indexSpecs()) == 0 {
+		return consumption{table: sizeUnits(max(change.OldPacked.Size(), change.NewPacked.Size()))}
+	}
+
+	return writeCapacity(e, change.OldPacked, value.Unpack(change.NewPacked))
 }
 
 // prepack is a put's item packed before the table's lock is taken, so the

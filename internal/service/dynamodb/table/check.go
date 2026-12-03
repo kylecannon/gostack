@@ -2,6 +2,8 @@ package table
 
 import (
 	"errors"
+	"slices"
+	"strings"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/awserr"
@@ -97,6 +99,12 @@ func (t *Table) CheckItem(item value.Item) error {
 // leaves out the index keys, since an index added over stored items leaves out
 // the ones its key does not fit (indexed) and keeps them in the table.
 func (t *Table) checkStored(item value.Item) error {
+	return t.checkStoredSize(item, value.ItemSize(item))
+}
+
+// checkStoredSize is checkStored for an item of size bytes, which item need
+// not hold whole.
+func (t *Table) checkStoredSize(item value.Item, size int) error {
 	for _, attr := range t.keyAttributes() {
 		if _, ok := item[attr.Name]; !ok {
 			return value.Invalid(msgKeyMissing)
@@ -108,11 +116,69 @@ func (t *Table) checkStored(item value.Item) error {
 		return err
 	}
 
-	if value.ItemSize(item) > value.MaxItemSize {
+	if size > value.MaxItemSize {
 		return value.Invalid(msgItemTooLarge)
 	}
 
 	return nil
+}
+
+// CheckPacked is CheckItem for an item given packed, which ValidateItem has
+// accepted: it reads the key attributes of the table and of its indexes from
+// the item in place, checks them as CheckItem does, and returns them as an
+// item of their own. That item is what WritePackedKeys takes, and it holds no
+// byte of p.
+func (t *Table) CheckPacked(p value.Packed) (value.Item, error) {
+	list := t.indexList()
+	names := keyNames(t.key, specsOf(list))
+
+	keys := p.Attrs(names)
+
+	err := t.checkStoredSize(keys, p.Size())
+	if err != nil {
+		return nil, err
+	}
+
+	for _, idx := range list {
+		err := checkIndexKey(&idx.spec, keys)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return cloneItem(keys), nil
+}
+
+// cloneItem is item with strings and bytes of their own, for one whose
+// strings are views of a packed item that it must not pin.
+func cloneItem(item value.Item) value.Item {
+	out := make(value.Item, len(item))
+
+	for name, v := range item {
+		out[strings.Clone(name)] = cloneAttribute(v)
+	}
+
+	return out
+}
+
+// cloneAttribute is v, a key attribute, a string, number or binary, with
+// bytes of its own.
+func cloneAttribute(v api.AttributeValue) api.AttributeValue {
+	var out api.AttributeValue
+
+	if v.S != nil {
+		out.S = new(strings.Clone(*v.S))
+	}
+
+	if v.N != nil {
+		out.N = new(strings.Clone(*v.N))
+	}
+
+	if v.B != nil {
+		out.B = slices.Clone(v.B)
+	}
+
+	return out
 }
 
 func (t *Table) keyAttributes() []KeyAttribute {

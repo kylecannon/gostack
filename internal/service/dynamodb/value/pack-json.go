@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
@@ -22,6 +23,74 @@ import (
 type JSONPacker struct {
 	buf, text, quoted []byte
 	set               [][]byte
+	// names are the member names of the maps a PackRequest is inside, and ws
+	// the runs of white space it skipped, as start and end offsets.
+	names [][]byte
+	ws    []int
+}
+
+// PackRequest packs the item whose json is raw, the item of a request, which
+// the request's reader has checked is valid json, and reports false when it is
+// not json whose item ValidateItem accepts that PackRequest can pack. It
+// differs from Pack in what a request may do and a snapshot never does: white
+// space between tokens, which the Packed leaves out, and the json is refused
+// when a map names a member twice, which a decoded request keeps the last of. Everything else is Pack's: json that is
+// not as the encoder writes it, a number that is not in canonical form for
+// one, goes to the caller, who decodes it and packs the typed item.
+//
+// The Packed is the one allocation of the item's size: raw is read, and
+// copied once, into the string that holds the header and the json. It shares
+// no byte of raw.
+func (k *JSONPacker) PackRequest(raw []byte) (Packed, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+
+	k.names, k.ws = k.names[:0], k.ws[:0]
+
+	// A large blob's bytes are decoded to count them, into scratch the
+	// packer would then keep for the next item.
+	defer func() {
+		if cap(k.text) > scratchKept {
+			k.text = nil
+		}
+	}()
+
+	sc := jsonScan{k: k, s: raw, request: true}
+
+	size, attrs, ok := sc.object(1)
+
+	sc.skipSpace()
+
+	if !ok || sc.i != len(sc.s) {
+		return "", false
+	}
+
+	var (
+		head [packHeaderMax]byte
+		out  strings.Builder
+	)
+
+	header := appendHeader(head[:0], size, sc.scalars, attrs)
+
+	spaces := 0
+	for i := 0; i < len(k.ws); i += 2 {
+		spaces += k.ws[i+1] - k.ws[i]
+	}
+
+	out.Grow(len(header) + len(raw) - spaces)
+	out.Write(header)
+
+	from := 0
+
+	for i := 0; i < len(k.ws); i += 2 {
+		out.Write(raw[from:k.ws[i]])
+		from = k.ws[i+1]
+	}
+
+	out.Write(raw[from:])
+
+	return Packed(out.String()), true
 }
 
 // Pack packs the item whose json is raw, and reports false when raw is not
@@ -46,6 +115,9 @@ func (k *JSONPacker) Pack(raw []byte) (Packed, bool) {
 	return Packed(k.buf), true
 }
 
+// scratchKept is the most bytes of scratch a packer keeps between requests.
+const scratchKept = 64 << 10
+
 // jsonScan reads the json of one item, s, from s[i], adding up the S and N
 // values it meets.
 type jsonScan struct {
@@ -53,10 +125,37 @@ type jsonScan struct {
 	s       []byte
 	i       int
 	scalars int
+	// request marks the json of a request: white space between tokens is
+	// skipped, and noted in k.ws, and a map's names are checked for a repeat.
+	request bool
+}
+
+// skipSpace passes the white space at i, for a request, and notes it.
+func (sc *jsonScan) skipSpace() {
+	if !sc.request {
+		return
+	}
+
+	start := sc.i
+
+	for sc.i < len(sc.s) {
+		c := sc.s[sc.i]
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			break
+		}
+
+		sc.i++
+	}
+
+	if sc.i > start {
+		sc.k.ws = append(sc.k.ws, start, sc.i)
+	}
 }
 
 // next takes c if it is the byte at i.
 func (sc *jsonScan) next(c byte) bool {
+	sc.skipSpace()
+
 	if sc.i < len(sc.s) && sc.s[sc.i] == c {
 		sc.i++
 
@@ -68,6 +167,8 @@ func (sc *jsonScan) next(c byte) bool {
 
 // word takes w if it comes next.
 func (sc *jsonScan) word(w string) bool {
+	sc.skipSpace()
+
 	if len(sc.s)-sc.i >= len(w) && string(sc.s[sc.i:sc.i+len(w)]) == w {
 		sc.i += len(w)
 
@@ -89,11 +190,24 @@ func (sc *jsonScan) object(depth int) (int, int, bool) {
 	}
 
 	size, count := 0, 0
+	base := len(sc.k.names)
 
 	for {
+		sc.skipSpace()
+
+		start := sc.i
+
 		n, ok := sc.str()
+		end := sc.i
+
 		if !ok || n == 0 || !sc.next(':') {
 			return 0, 0, false
+		}
+
+		if sc.request {
+			// A name quoted as the encoder quotes it is the same name only
+			// when its json is.
+			sc.k.names = append(sc.k.names, sc.s[start:end])
 		}
 
 		v, ok := sc.value(depth)
@@ -105,13 +219,39 @@ func (sc *jsonScan) object(depth int) (int, int, bool) {
 		count++
 
 		if sc.next('}') {
-			return size, count, true
+			return size, count, sc.distinct(base)
 		}
 
 		if !sc.next(',') {
 			return 0, 0, false
 		}
 	}
+}
+
+// distinct reports whether the names a request's map holds, those of k.names
+// from base on, are all different, and takes them off the list.
+func (sc *jsonScan) distinct(base int) bool {
+	if !sc.request {
+		return true
+	}
+
+	names := sc.k.names[base:]
+	unique := true
+
+	if len(names) > 1 {
+		slices.SortFunc(names, bytes.Compare)
+
+		for i := 1; i < len(names); i++ {
+			if bytes.Equal(names[i], names[i-1]) {
+				unique = false
+			}
+		}
+	}
+
+	clear(names) // the names are views of raw, which the caller reuses
+	sc.k.names = sc.k.names[:base]
+
+	return unique
 }
 
 // value reads one attribute value at depth and returns its size as Size
@@ -178,6 +318,8 @@ func (sc *jsonScan) value(depth int) (int, bool) {
 // quotedAt reads the json string at i, quotes included, and reports whether
 // it has an escape.
 func (sc *jsonScan) quotedAt() ([]byte, bool, bool) {
+	sc.skipSpace()
+
 	start := sc.i
 	if !sc.next('"') {
 		return nil, false, false
@@ -290,6 +432,8 @@ func (sc *jsonScan) set(one func() (int, bool)) (int, bool) {
 	size := 0
 
 	for {
+		sc.skipSpace()
+
 		start := sc.i
 
 		n, ok := one()
