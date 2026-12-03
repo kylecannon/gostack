@@ -2,7 +2,7 @@
 paths:
   - "internal/service/dynamodb/**"
   - "internal/service/dynamodbstreams/**"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: 22646f1be4d87af879a5c4d327ad68e7cdcd66c9
 ---
 # DynamoDB and Streams
 The DynamoDB table and item engine: expressions, PartiQL, transactions, TTL and per-table streams. `dynamodbstreams` is a stateless read layer over the engine's stream shards.
@@ -17,7 +17,7 @@ The DynamoDB table and item engine: expressions, PartiQL, transactions, TTL and 
   - **Snapshot:** one cut of every table with all table locks held, encoded after they are released. `snapshot-streams.go` saves stream records under the `dynamodbstreams` name.
 - Touches: keys-and-config (`dynamodb/kms.go` calls KMS); state (Snapshotter); the generated `internal/api/{dynamodb,dynamodbstreams}`; `internal/protocol/awsjson`.
 - Watch out:
-  - `Change.New` can share bytes with the old item, so an observer must keep the packed strings.
+  - `Change.New` can share bytes with the old item, so an observer must keep the packed strings. A PutItem packed from the request's json (`WritePackedKeys`) has only key attributes in `New` (`NewKeys`).
   - A `Peek` string is overwritten by the next `Peek`.
   - Secondary indexes and ClientRequestTokens are not persisted. Indexes are rebuilt on Restore.
   - Putting an unchanged item emits no stream record.

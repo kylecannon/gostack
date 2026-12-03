@@ -1673,7 +1673,9 @@ func readPutItem(rc *request.Context) (*PutItemInput, *awserr.Error) {
 		if err != nil {
 			return nil, err
 		}
-		return decodeJSON[PutItemInput](rc, body)
+		return decodeJSONRaw(rc, body, func(in *PutItemInput) (*map[string]AttributeValue, *[]byte) {
+			return &in.Item, &in.ItemJSON
+		})
 	default:
 		return nil, errUnsupportedProtocol(rc)
 	}
@@ -2495,6 +2497,18 @@ func readBody(rc *request.Context) ([]byte, *awserr.Error) {
 // body over protocol.MaxBody: the cap does not set the budget.
 func decodeJSON[T any](rc *request.Context, body []byte) (*T, *awserr.Error) {
 	in, lenient, err := awsjson.DecodeWithin[T](body, rc.DecodeBudget(len(body)), rc)
+	if lenient {
+		rc.Request.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	return in, err
+}
+
+// decodeJSONRaw is decodeJSON for an input whose member pick returns is left as
+// json, in the field pick returns beside it (awsjson.DecodeRawWithin).
+func decodeJSONRaw[T, V any](
+	rc *request.Context, body []byte, pick func(*T) (*V, *[]byte),
+) (*T, *awserr.Error) {
+	in, lenient, err := awsjson.DecodeRawWithin(body, rc.DecodeBudget(len(body)), rc, pick)
 	if lenient {
 		rc.Request.Body = io.NopCloser(bytes.NewReader(body))
 	}
