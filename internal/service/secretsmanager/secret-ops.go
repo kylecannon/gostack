@@ -439,6 +439,11 @@ func (p *Provider) TagResource(ctx context.Context, in *api.TagResourceInput) (*
 // UntagResource removes the tags with the given keys. A secret whose last tag
 // goes keeps an empty list, which DescribeSecret shows.
 func (p *Provider) UntagResource(ctx context.Context, in *api.UntagResourceInput) (*api.UntagResourceOutput, error) {
+	cerr := checkRequired(secretIDMember(in.SecretId), member{"tagKeys", in.TagKeys != nil})
+	if cerr != nil {
+		return nil, cerr
+	}
+
 	err := p.withSecret(ctx, in.SecretId, func(_ *request.Context, secret *Secret) error {
 		if secret.deleted() {
 			return api.NewInvalidRequestException(msgMarkedDelete)

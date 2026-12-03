@@ -17,7 +17,7 @@ func (p *Provider) DeleteParameter(
 	}
 
 	if in.Name == nil {
-		return nil, missing("name")
+		return nil, missing(memberName)
 	}
 
 	s := c.state

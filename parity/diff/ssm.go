@@ -209,7 +209,10 @@ func ssmCreated(op string, out any) []createdID {
 // applies.
 var ssmRules = &serviceRules{
 	fields: []rule{
-		dateRule,
+		{
+			paths: []string{"**.LastModifiedDate", "**.CreatedDate", "**.ModifiedDate"}, apply: replace,
+			why: whyKMSDate,
+		},
 		nextTokenRule,
 		{
 			paths: []string{"Parameter.SourceResult", "Parameters.SourceResult"}, labelled: sourceResult,
@@ -222,11 +225,6 @@ var ssmRules = &serviceRules{
 			why: "LocalStack answers the found parameters in the order of a Python set, which changes from one " +
 				"LocalStack process to the next (docs/compat.md, \"GetParameters order\"); gostack's request " +
 				"order is pinned by its unit tests",
-		},
-		{
-			ops: []string{"ListTagsForResource"}, paths: []string{"TagList"}, apply: sortList,
-			why: "ListTagsForResource documents no order for a resource's tags, a set keyed by Key; gostack " +
-				"lists them by key and LocalStack in the order they were added",
 		},
 		{
 			paths: []string{"**"}, labelled: windowIDs,

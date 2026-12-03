@@ -20,6 +20,11 @@ const (
 	createSecret   = "CreateSecret"
 	listVersions   = "ListSecretVersionIds"
 	tagResource    = "TagResource"
+	untagResource  = "UntagResource"
+	updateStage    = "UpdateSecretVersionStage"
+
+	// onlyReq is a request that names the secret req and nothing else.
+	onlyReq = `{"SecretId":"req"}`
 )
 
 func asMap(t *testing.T, v any) map[string]any {
@@ -115,8 +120,8 @@ func Test_empty_requests_never_answer_500(t *testing.T) {
 
 	for _, operation := range []string{
 		createSecret, "GetSecretValue", "PutSecretValue", "UpdateSecret", describeSecret, "ListSecrets",
-		listVersions, "UpdateSecretVersionStage", "DeleteSecret", "RestoreSecret", tagResource,
-		"UntagResource", "GetRandomPassword", "BatchGetSecretValue", "ValidateResourcePolicy",
+		listVersions, updateStage, "DeleteSecret", "RestoreSecret", tagResource,
+		untagResource, "GetRandomPassword", "BatchGetSecretValue", "ValidateResourcePolicy",
 	} {
 		status, out := call(t, h, operation, `{}`)
 		require.NotEqual(t, http.StatusInternalServerError, status, "%s: %v", operation, out)
@@ -135,18 +140,18 @@ func Test_stage_moves(t *testing.T) {
 	require.Equal(t, "two",
 		mustCall(t, h, "GetSecretValue", `{"SecretId":"st","VersionStage":"custom"}`)["SecretString"])
 
-	mustCall(t, h, "UpdateSecretVersionStage", `{"SecretId":"st","VersionStage":"AWSCURRENT",`+
+	mustCall(t, h, updateStage, `{"SecretId":"st","VersionStage":"AWSCURRENT",`+
 		`"RemoveFromVersionId":"`+token1+`","MoveToVersionId":"`+token2+`"}`)
 	require.Equal(t, "two", mustCall(t, h, "GetSecretValue", `{"SecretId":"st"}`)["SecretString"])
 	require.Equal(t, "one",
 		mustCall(t, h, "GetSecretValue", `{"SecretId":"st","VersionStage":"AWSPREVIOUS"}`)["SecretString"])
 
-	requireError(t, h, "UpdateSecretVersionStage", `{"SecretId":"st","VersionStage":"AWSCURRENT",`+
+	requireError(t, h, updateStage, `{"SecretId":"st","VersionStage":"AWSCURRENT",`+
 		`"MoveToVersionId":"`+token1+`"}`, "InvalidParameterException")
 
 	// Adding a stage a version already has adds no duplicate.
 	for range 2 {
-		mustCall(t, h, "UpdateSecretVersionStage",
+		mustCall(t, h, updateStage,
 			`{"SecretId":"st","VersionStage":"extra","MoveToVersionId":"`+token2+`"}`)
 	}
 
@@ -157,7 +162,7 @@ func Test_stage_moves(t *testing.T) {
 
 	// AWSCURRENT taken off with no target: the secret is not stuck, the next
 	// put becomes current.
-	mustCall(t, h, "UpdateSecretVersionStage", `{"SecretId":"st","VersionStage":"AWSCURRENT",`+
+	mustCall(t, h, updateStage, `{"SecretId":"st","VersionStage":"AWSCURRENT",`+
 		`"RemoveFromVersionId":"`+token2+`"}`)
 	mustCall(t, h, "PutSecretValue", `{"SecretId":"st","SecretString":"three","ClientRequestToken":"`+token3+`"}`)
 	require.Equal(t, "three", mustCall(t, h, "GetSecretValue", `{"SecretId":"st"}`)["SecretString"])
@@ -210,7 +215,7 @@ func Test_tags_absent_until_first_tag(t *testing.T) {
 	mustCall(t, h, "TagResource", `{"SecretId":"tg","Tags":[{"Key":"k","Value":"v"}]}`)
 	require.Len(t, mustCall(t, h, describeSecret, `{"SecretId":"tg"}`)["Tags"], 1)
 
-	mustCall(t, h, "UntagResource", `{"SecretId":"tg","TagKeys":["k"]}`)
+	mustCall(t, h, untagResource, `{"SecretId":"tg","TagKeys":["k"]}`)
 
 	described := mustCall(t, h, describeSecret, `{"SecretId":"tg"}`)
 	require.Contains(t, described, "Tags")
@@ -257,10 +262,10 @@ func Test_snapshot_round_trip(t *testing.T) {
 
 // Test_requiredMembers checks that a request without a member the model
 // requires answers AWS's ValidationException naming each missing member, before
-// the secret is looked up, and changes nothing. UntagResource without TagKeys,
-// RemoveRegionsFromReplication without RemoveReplicaRegions and
-// UpdateSecretVersionStage without VersionStage answer as LocalStack does
-// instead (docs/compat.md).
+// the secret is looked up, and changes nothing. Each lists every member its
+// model requires, in the model's order. RotateSecret checks only that a
+// SecretId is there before its token, as LocalStack does, and the name after.
+// An empty list is sent, not missing.
 func Test_requiredMembers(t *testing.T) {
 	h := newHandler(t)
 
@@ -284,21 +289,37 @@ func Test_requiredMembers(t *testing.T) {
 		{listVersions, `{}`, noID},
 		{"GetResourcePolicy", `{}`, noID},
 		{"DeleteResourcePolicy", `{}`, noID},
-		{tagResource, `{"SecretId":"req"}`, one("tags")},
-		{"UntagResource", `{"TagKeys":["k"]}`, noID},
+		{tagResource, onlyReq, one("tags")},
+		{untagResource, `{"TagKeys":["k"]}`, noID},
+		{untagResource, onlyReq, one("tagKeys")},
 		{"PutResourcePolicy", `{"SecretId":"no-such"}`, one("resourcePolicy")},
-		{"ReplicateSecretToRegions", `{"SecretId":"req"}`, one("addReplicaRegions")},
+		{"ReplicateSecretToRegions", onlyReq, one("addReplicaRegions")},
 		{"RemoveRegionsFromReplication", `{"RemoveReplicaRegions":["eu-west-2"]}`, noID},
-		{"UpdateSecretVersionStage", `{"VersionStage":"s"}`, noID},
+		{"RemoveRegionsFromReplication", onlyReq, one("removeReplicaRegions")},
+		{updateStage, `{"VersionStage":"s"}`, noID},
+		{updateStage, `{"SecretId":"req","MoveToVersionId":"` + token1 + `"}`, one("versionStage")},
 		{tagResource, `{}`, "2 validation errors detected: Value null at 'secretId" + null +
 			"; Value null at 'tags" + null},
+		{untagResource, `{"SecretId":null}`, "2 validation errors detected: Value null at 'secretId" + null +
+			"; Value null at 'tagKeys" + null},
 	} {
 		out := requireError(t, h, c.operation, c.body, "ValidationException")
 		require.Equal(t, c.message, out["message"], "%s %s", c.operation, c.body)
 	}
 
-	described := mustCall(t, h, describeSecret, `{"SecretId":"req"}`)
+	// The token is checked before the name, so a bad name with no token is the
+	// missing token.
+	rotate := requireError(t, h, "RotateSecret", `{"SecretId":"bad name"}`, "InvalidParameterException")
+	require.Equal(t, "You must provide a ClientRequestToken value. We recommend a UUID-type value.", rotate["Message"])
+
+	described := mustCall(t, h, describeSecret, onlyReq)
 	require.NotContains(t, described, "Tags")
 	require.NotContains(t, described, "ReplicationStatus")
 	require.Equal(t, map[string]any{token1: []any{"AWSCURRENT"}}, described["VersionIdsToStages"])
+
+	// An empty list is sent: each call answers 200.
+	mustCall(t, h, tagResource, `{"SecretId":"req","Tags":[]}`)
+	mustCall(t, h, untagResource, `{"SecretId":"req","TagKeys":[]}`)
+	mustCall(t, h, "ReplicateSecretToRegions", `{"SecretId":"req","AddReplicaRegions":[]}`)
+	mustCall(t, h, "RemoveRegionsFromReplication", `{"SecretId":"req","RemoveReplicaRegions":[]}`)
 }

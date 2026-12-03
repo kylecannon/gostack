@@ -1,11 +1,16 @@
 package main
 
 import (
+	"regexp"
 	"testing"
+	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/kylecannon/gostack/internal/service"
 	gostacksecrets "github.com/kylecannon/gostack/internal/service/secretsmanager"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var _ = serveGostack(serviceSecrets, func() gostackServices {
@@ -24,4 +29,27 @@ func Test_secretsMessage(t *testing.T) {
 	assert.Equal(t, prefix+"sm-a-1", secretsMessage(nil, prefix+"sm-a-1"))
 	assert.Equal(t, prefix+"sm-a-1-AbCdEfG", secretsMessage(nil, prefix+"sm-a-1-AbCdEfG"))
 	assert.Equal(t, "<12 chars>", charCount("abcdefghijkl"))
+}
+
+// Test_secretDeletionFact checks that the delete case records that a seven
+// day recovery window puts the DeletionDate about seven days after the call,
+// and that a date outside a day of slack is told apart.
+func Test_secretDeletionFact(t *testing.T) {
+	sd := newSide("a", newServer(t, nil))
+	c := services[serviceSecrets].build(corpusOptions{}).filter(regexp.MustCompile("^secretsmanager/secret/delete$"))
+	require.Len(t, c.cases, 1)
+
+	facts := factsOf(newSession(sd, serviceSecrets).run(t.Context(), c.cases[0]))
+	assert.Equal(t, map[string]any{
+		"DeleteSecret RecoveryWindowInDays=7 deletes about 7 days after the call": "about 7 days",
+	}, facts)
+
+	at := time.Now()
+	in := func(d time.Duration) *secretsmanager.DeleteSecretOutput {
+		return &secretsmanager.DeleteSecretOutput{DeletionDate: aws.Time(at.Add(d))}
+	}
+
+	assert.Equal(t, "about 7 days", secretDeletionIn(in(7*day-time.Hour), at))
+	assert.Equal(t, "720h0m0s after the call", secretDeletionIn(in(30*day), at))
+	assert.Equal(t, "no DeletionDate", secretDeletionIn(nil, at))
 }

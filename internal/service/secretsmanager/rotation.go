@@ -38,9 +38,10 @@ type rotationRequest struct {
 // Lambda is a service GetFunction fails, so the call ends with
 // ResourceNotFoundException and the secret as it was.
 func (p *Provider) RotateSecret(ctx context.Context, in *api.RotateSecretInput) (*api.RotateSecretOutput, error) {
-	cerr := checkSecretIDOf(in.SecretId)
-	if cerr != nil {
-		return nil, cerr
+	// A missing SecretId is the model's check, which runs first; the name
+	// itself is checked by find, after the token, as LocalStack does.
+	if in.SecretId == nil {
+		return nil, checkRequired(secretIDMember(in.SecretId))
 	}
 
 	// The aws.validated snapshot answers InvalidParameterException where

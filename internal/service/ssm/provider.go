@@ -115,6 +115,9 @@ func (c *call) arn(name string) string {
 		strings.TrimPrefix(name, "/")
 }
 
+// memberName is the Name member, as a constraint text names it.
+const memberName = "name"
+
 // missing is the error for a required member the request left out.
 func missing(member string) error {
 	return ssmapi.NewValidationException("1 validation error detected: Value null at '" + member +

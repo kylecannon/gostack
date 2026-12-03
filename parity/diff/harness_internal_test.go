@@ -758,6 +758,7 @@ func Test_judgeMember(t *testing.T) {
 	_, _ = fmt.Fprintf(&yaml, entry, "Output.CC", "DeleteItem", absent, present)
 	_, _ = fmt.Fprintf(&yaml, entry, "Error.Code", "ExecuteStatement", "DupException", "Dup")
 	_, _ = fmt.Fprintf(&yaml, entry, "Output.T.Stamp", "CreateTable", absent, present)
+	_, _ = fmt.Fprintf(&yaml, entry, "Output.L.ARN", "ListTables", present, absent)
 
 	// Twelve members of UpdateTable that only b sends, each with its entry,
 	// fill the listed paths; a thirteenth difference, uncovered, is cut.
@@ -801,10 +802,16 @@ func Test_judgeMember(t *testing.T) {
 			diff("x/tab#1", "CreateTable", out(map[string]any{"T": map[string]any{}}),
 				out(map[string]any{"T": map[string]any{"Stamp": 1.0}})),
 			diff("x/tab#2", "UpdateTable", out(wideA), out(wideB)),
+			diff("x/lst#1", "ListTables", out(map[string]any{"L": []any{entryWith("1", "a1"), entryWith("2", "a2")}}),
+				out(map[string]any{"L": []any{entryWith("1", ""), entryWith("2", "")}})),
+			diff("x/lst#2", "ListTables", out(map[string]any{"L": []any{entryWith("1", "a1")}}),
+				out(map[string]any{"L": []any{entryWith("2", "")}})),
+			diff("x/lst#3", "ListTables", out(map[string]any{"L": []any{entryWith("1", "")}}),
+				out(map[string]any{"L": []any{entryWith("1", "b1")}})),
 		}
 	}
 
-	ran := map[string]bool{"x/del": true, "x/dup": true, "x/tab": true}
+	ran := map[string]bool{"x/del": true, "x/dup": true, "x/tab": true, "x/lst": true}
 	v := judge(diffs(), list, ran)
 
 	ids := func(ds []*Difference) []string {
@@ -816,9 +823,12 @@ func Test_judgeMember(t *testing.T) {
 		return out
 	}
 
-	assert.Equal(t, []string{"x/del#1", "x/dup#1", "x/tab#1"}, ids(v.Known),
-		"a member, decoded and on the wire; an error code and __type; a nested member")
-	assert.Equal(t, []string{"x/del#2", "x/del#3", "x/del#4", "x/dup#2", "x/tab#2"}, ids(v.New))
+	assert.Equal(t, []string{"x/del#1", "x/dup#1", "x/tab#1", "x/lst#1"}, ids(v.Known),
+		"a member, decoded and on the wire; an error code and __type; a nested member; a member in each element")
+	assert.Equal(t, []string{"x/del#2", "x/del#3", "x/del#4", "x/dup#2", "x/tab#2", "x/lst#2", "x/lst#3"}, ids(v.New))
+	assert.Equal(t, []string{".Output.L[0].N", ".Wire.Body.L[0].N"}, v.New[5].Paths,
+		"the member in each element is covered, and the element's other members are not")
+	assert.Len(t, v.New[6].Paths, 2, "an element whose sides hold other than the pins is not covered")
 	assert.Equal(t, []string{".Output.N", ".Wire.Body.N"}, v.New[0].Paths, "the member entry covers its member only")
 	assert.Len(t, v.New[1].Paths, 2, "another operation's member is not covered")
 	assert.Contains(t, v.New[2].Paths, ".Output.CC.CapacityUnits: only a has it", "a sent it, against the pin absent")
@@ -829,7 +839,17 @@ func Test_judgeMember(t *testing.T) {
 
 	// A full run where an operation answers alike leaves its entry stale.
 	v = judge(diffs()[4:5], list, ran)
-	assert.Len(t, v.Stale, 2+maxPaths, "every entry but the error code's")
+	assert.Len(t, v.Stale, 3+maxPaths, "every entry but the error code's")
+}
+
+// entryWith is a list element with the name n and, when arn is not "", an ARN.
+func entryWith(n, arn string) map[string]any {
+	e := map[string]any{"N": n}
+	if arn != "" {
+		e["ARN"] = arn
+	}
+
+	return e
 }
 
 // Test_sortedBody checks what the server receives: the same seed sends the

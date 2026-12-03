@@ -385,13 +385,14 @@ func text(v any) string {
 
 // Test_requiredMembers: a call without a member the model requires is AWS's
 // ValidationException, one failure for each missing member, and changes
-// nothing. GetParameters and DeleteParameters without Names answered 200 with
-// empty lists, LabelParameterVersion without Labels and the tag operations
-// without ResourceId, Tags or TagKeys answered 200, ListTagsForResource without
-// ResourceId answered InvalidResourceId with no message, and the window
-// operations without WindowId answered DoesNotExistException for the window
-// "". LocalStack crashes on most of them (differential case
-// ssm/param/required).
+// nothing; each lists every member the model requires, in the model's order.
+// GetParameters and DeleteParameters without Names answered 200 with empty
+// lists, LabelParameterVersion without Labels and the tag operations without
+// ResourceId, Tags or TagKeys answered 200, ListTagsForResource without
+// ResourceId answered InvalidResourceId with no message, a missing
+// ResourceType InvalidResourceType, and the window operations without WindowId
+// answered DoesNotExistException for the window "". LocalStack crashes on most
+// of them (differential case ssm/param/required).
 func Test_requiredMembers(t *testing.T) {
 	c := newClient(t, ssm.New())
 	c.ok(kPutParameter, obj{kName: "/q", kValue: "v", kType: kString, kTags: []obj{{fieldKey: "k", kValue: "v"}}})
@@ -420,24 +421,31 @@ func Test_requiredMembers(t *testing.T) {
 		{kDeleteParameters, obj{}, null("names")},
 		{kLabelParameterVersion, obj{kName: "/q"}, null("labels")},
 		{kLabelParameterVersion, obj{}, null("name", "labels")},
+		{kUnlabelParameterVersion, obj{kName: "/q"}, null("parameterVersion", "labels")},
+		{kUnlabelParameterVersion, obj{kName: "/none", fieldLabels: []string{"l"}}, null("parameterVersion")},
+		{kUnlabelParameterVersion, obj{}, null("name", "parameterVersion", "labels")},
+		{kPutParameter, obj{kName: "/q2", kType: kString}, null("value")},
+		{kPutParameter, obj{}, null("name", "value")},
 		{kAddTagsToResource, param, null("tags")},
 		{kAddTagsToResource, obj{kResourceType: resourceParameter}, null("resourceId", "tags")},
+		{kAddTagsToResource, obj{kTags: []obj{{fieldKey: "a", kValue: "b"}}}, null("resourceType", "resourceId")},
+		{kAddTagsToResource, obj{kResourceID: "/q", kTags: []obj{{fieldKey: "a", kValue: "b"}}}, null("resourceType")},
 		{kRemoveTagsFromResource, param, null("tagKeys")},
+		{kRemoveTagsFromResource, obj{kResourceType: resourceParameter, fieldTagKeys: []string{"k"}}, null("resourceId")},
+		{kRemoveTagsFromResource, obj{}, null("resourceType", "resourceId", "tagKeys")},
 		{kListTagsForResource, obj{kResourceType: resourceParameter}, null("resourceId")},
+		{kListTagsForResource, obj{kResourceID: "/q"}, null("resourceType")},
 		{kGetMaintenanceWindow, obj{}, null("windowId")},
 		{kDeleteMaintenanceWindow, obj{}, null("windowId")},
 	} {
 		require.Equal(t, tc.want, c.fails(tc.op, tc.body, kValidationException), "%s %v", tc.op, tc.body)
 	}
 
-	// A missing ResourceType stays InvalidResourceType, as LocalStack answers.
-	c.fails(kListTagsForResource, obj{kResourceID: "/q"}, "InvalidResourceType")
-	c.fails(kAddTagsToResource, obj{kResourceID: "/q", kTags: []obj{{fieldKey: "a", kValue: "b"}}}, "InvalidResourceType")
-
 	require.Equal(t, []any{obj{fieldKey: "k", kValue: "v"}}, list(c.ok(kListTagsForResource, param), kTagList))
 	require.Len(t, list(c.ok(kGetParameters, obj{fieldNames: []string{"/q"}}), kParameters), 1)
+	c.fails(kGetParameter, obj{kName: "/q2"}, "ParameterNotFound")
 
-	// An empty list is sent, not missing: none of these is "Value null".
+	// An empty list is sent, not missing: each of these answers 200.
 	for _, tc := range []struct {
 		op   string
 		body obj
@@ -445,10 +453,10 @@ func Test_requiredMembers(t *testing.T) {
 		{kGetParameters, obj{fieldNames: []string{}}},
 		{kDeleteParameters, obj{fieldNames: []string{}}},
 		{kLabelParameterVersion, obj{kName: "/q", fieldLabels: []string{}}},
+		{kUnlabelParameterVersion, obj{kName: "/q", fieldVersion: 1, fieldLabels: []string{}}},
 		{kAddTagsToResource, with(param, kTags, []obj{})},
-		{kRemoveTagsFromResource, with(param, "TagKeys", []string{})},
+		{kRemoveTagsFromResource, with(param, fieldTagKeys, []string{})},
 	} {
-		status, out := c.call(tc.op, tc.body)
-		require.NotContains(t, text(out["message"])+text(out["Message"]), "Value null", "%s %v: %d", tc.op, tc.body, status)
+		c.ok(tc.op, tc.body)
 	}
 }

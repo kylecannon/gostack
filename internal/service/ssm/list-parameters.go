@@ -61,7 +61,7 @@ func (p *Provider) GetParametersByPath(
 
 	listing := byPathListing(path, in.Recursive, in.ParameterFilters)
 	page, next := s.page(listing, offset, limit, func(key string, p *parameter) bool {
-		return underPath(key, path, in.Recursive) && matchFilters(p.latest(), p.tags, in.ParameterFilters)
+		return underPath(key, path, in.Recursive) && matchFilters(p.latest(), &p.tags, in.ParameterFilters)
 	})
 
 	out := &ssmapi.GetParametersByPathOutput{Parameters: make([]ssmapi.Parameter, 0, len(page)), NextToken: next}
@@ -256,7 +256,7 @@ func (p *Provider) DescribeParameters(
 	page, next := s.page(listing, offset, describePageSize, func(_ string, p *parameter) bool {
 		v := p.latest()
 
-		return matchFilters(v, p.tags, in.ParameterFilters) && matchLegacy(v, in.Filters)
+		return matchFilters(v, &p.tags, in.ParameterFilters) && matchLegacy(v, in.Filters)
 	})
 
 	out := &ssmapi.DescribeParametersOutput{Parameters: make([]ssmapi.ParameterMetadata, 0, len(page)), NextToken: next}
@@ -306,7 +306,7 @@ func (p *Provider) GetParameterHistory(
 	}
 
 	if in.Name == nil {
-		return nil, missing("name")
+		return nil, missing(memberName)
 	}
 
 	limit := maxHistoryResults

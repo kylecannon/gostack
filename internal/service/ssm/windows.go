@@ -37,9 +37,7 @@ func (p *Provider) CreateMaintenanceWindow(
 		StartDate: in.StartDate, EndDate: in.EndDate, AllowUnassociatedTargets: in.AllowUnassociatedTargets,
 		Created: p.now(),
 	}
-	if len(in.Tags) > 0 {
-		w.Tags = mergeTags(nil, in.Tags)
-	}
+	w.Tags.merge(in.Tags)
 
 	s := c.state
 	s.lock()

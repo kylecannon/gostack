@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 )
@@ -47,8 +46,8 @@ type stateData struct {
 // parameterData is a parameter: every kept version, oldest first, with the
 // SecureString values as stored, and its tags.
 type parameterData struct {
-	Versions []*version        `json:"versions"`
-	Tags     map[string]string `json:"tags,omitempty"`
+	Versions []*version `json:"versions"`
+	Tags     tagSet     `json:"tags,omitempty"`
 }
 
 // Snapshot writes the state of every account and region to w as json. It
@@ -99,12 +98,12 @@ func (s *State) save(account, region string) stateData {
 			versions[i] = &one
 		}
 
-		saved.Parameters = append(saved.Parameters, parameterData{Versions: versions, Tags: maps.Clone(param.tags)})
+		saved.Parameters = append(saved.Parameters, parameterData{Versions: versions, Tags: slices.Clone(param.tags)})
 	}
 
 	for _, id := range s.windowOrder {
 		one := *s.windows[id]
-		one.Tags = maps.Clone(one.Tags)
+		one.Tags = slices.Clone(one.Tags)
 		saved.Windows = append(saved.Windows, &one)
 	}
 

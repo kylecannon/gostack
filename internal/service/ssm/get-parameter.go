@@ -21,7 +21,7 @@ func (p *Provider) GetParameter(ctx context.Context, in *ssmapi.GetParameterInpu
 	}
 
 	if in.Name == nil {
-		return nil, missing("name")
+		return nil, missing(memberName)
 	}
 
 	name, err := normalizeReadName(*in.Name)

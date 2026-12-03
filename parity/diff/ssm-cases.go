@@ -523,6 +523,12 @@ func ssmTagsCase() *Case {
 		add(param, p1, ssmTag(strings.Repeat("k", 129), "v"))
 		add(param, p1)
 		list(param, p1)
+
+		// Keys added out of key order, and a key the parameter holds added
+		// again: the listing's order is compared.
+		add(param, p1, ssmTag("b", "1"), ssmTag("a", "1"))
+		add(param, p1, ssmTag("k2", "v2b"))
+		list(param, p1)
 	})
 }
 

@@ -18,64 +18,15 @@
     specs/botocore/ssm/2014-11-06/service-2.json, DeleteMaintenanceWindowResult.WindowId: "The ID of
     the deleted maintenance window."; docs/compat.md, the DeleteMaintenanceWindow row
   note: LocalStack answers {}
-- id: ssm/list/describe#4
+- member: Output.Parameters.ARN
   op: DescribeParameters
-  a: ok ca416edd4524
-  b: ok b71de94cdd52
+  a: present
+  b: absent
   reason: aws-documented
-  document: &describe-arn >-
+  document: >-
     specs/botocore/ssm/2014-11-06/service-2.json, ParameterMetadata.ARN: "The Amazon Resource Name
     (ARN) of the parameter."; docs/compat.md, "Entries of DescribeParameters"
-  note: &no-arn LocalStack's DescribeParameters entries have no ARN; the rest of each entry is equal
-- id: ssm/list/describe#5
-  op: DescribeParameters
-  a: ok ca416edd4524
-  b: ok b71de94cdd52
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#6
-  op: DescribeParameters
-  a: ok 79ae3e33fcb7
-  b: ok 41501d19dda8
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#7
-  op: DescribeParameters
-  a: ok dad42a7b9c93
-  b: ok dab7d93e9918
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#8
-  op: DescribeParameters
-  a: ok 79ae3e33fcb7
-  b: ok 41501d19dda8
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#9
-  op: DescribeParameters
-  a: ok 79ae3e33fcb7
-  b: ok 41501d19dda8
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#10
-  op: DescribeParameters
-  a: ok ca416edd4524
-  b: ok b71de94cdd52
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#11
-  op: DescribeParameters
-  a: ok ca416edd4524
-  b: ok b71de94cdd52
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
+  note: LocalStack's DescribeParameters entries have no ARN; the rest of each entry is compared
 - id: ssm/list/describe#13
   op: DescribeParameters
   a: ok ca416edd4524
@@ -87,47 +38,26 @@
   note: >-
     A Tier filter of Standard; LocalStack matches nothing (moto compares the parameter's tier, which
     it never sets, with the value), gostack lists the three Standard parameters
-- id: ssm/list/describe#16
-  op: DescribeParameters
-  a: ok 7b997eae1c2e
-  b: ok 2244efed0de2
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#17
-  op: DescribeParameters
-  a: ok 7b997eae1c2e
-  b: ok 2244efed0de2
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#18
-  op: DescribeParameters
-  a: ok dad42a7b9c93
-  b: ok dab7d93e9918
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#19
-  op: DescribeParameters
-  a: ok ca416edd4524
-  b: ok b71de94cdd52
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
-- id: ssm/list/describe#20
-  op: DescribeParameters
-  a: ok ca416edd4524
-  b: ok b71de94cdd52
-  reason: aws-documented
-  document: *describe-arn
-  note: *no-arn
 - id: ssm/param/required#2
   op: PutParameter
   a: ValidationException 4ea197d4fa35
   b: InternalError 63ea257dbcf9
   reason: localstack-crash
   note: PutParameter with no Name; LocalStack answers 500 InternalError ('NoneType' object has no attribute 'split')
+- id: ssm/param/required#3
+  op: PutParameter
+  a: ValidationException 8a745353ac86
+  b: ValidationException ae7cc9072e8b
+  reason: aws-documented
+  document: &required-doc >-
+    specs/botocore/ssm/2014-11-06/service-2.json, the operation's input shape lists the member as
+    required, and each missing one is a failure of its own, in the shape's order; a missing required
+    member is a ValidationException (SSM API reference, Common Errors; docs/compat.md, SSM, the
+    missing-member row)
+  note: >-
+    PutParameter with no Value; LocalStack reads it as the empty string and answers "Value '' at
+    'value' failed to satisfy constraint: Member must have length greater than or equal to 1.",
+    gostack "Value null at 'value' failed to satisfy constraint: Member must not be null"
 - id: ssm/param/required#4
   op: GetParameter
   a: ValidationException 4ea197d4fa35
@@ -145,9 +75,7 @@
   a: ValidationException 4ea197d4fa35
   b: ParameterNotFound 7de04d221032
   reason: aws-documented
-  document: &required-doc >-
-    specs/botocore/ssm/2014-11-06/service-2.json, the operation's input shape lists the member as
-    required; a missing required member is a ValidationException (SSM API reference, Common Errors)
+  document: *required-doc
   note: >-
     DeleteParameter with no Name; LocalStack looks up the name None and answers "Parameter None not
     found."
@@ -178,6 +106,16 @@
   b: InternalError 414eb577c9d4
   reason: localstack-crash
   note: LabelParameterVersion with no Labels; LocalStack answers 500 InternalError ('NoneType' object is not iterable)
+- id: ssm/param/required#11
+  op: UnlabelParameterVersion
+  a: ValidationException 469d59de23cc
+  b: ValidationException 2f3532ab63d7
+  reason: aws-documented
+  document: *required-doc
+  note: >-
+    UnlabelParameterVersion with neither ParameterVersion nor Labels; LocalStack names only
+    ParameterVersion, as "Value 'null'", once it has found the parameter, gostack names both before
+    any lookup
 - id: ssm/param/required#12
   op: AddTagsToResource
   a: ValidationException 641900ea9b4f
@@ -214,6 +152,22 @@
   reason: aws-documented
   document: *required-doc
   note: *no-window
+- id: ssm/param/required#18
+  op: AddTagsToResource
+  a: ValidationException 8808e029770f
+  b: InvalidResourceType 77683325c75b
+  reason: aws-documented
+  document: *required-doc
+  note: &no-type >-
+    No ResourceType; LocalStack answers 400 InvalidResourceType, gostack AWS's ValidationException
+    "Value null at 'resourceType'"
+- id: ssm/param/required#21
+  op: ListTagsForResource
+  a: ValidationException 8808e029770f
+  b: InvalidResourceType 77683325c75b
+  reason: aws-documented
+  document: *required-doc
+  note: *no-type
 - id: ssm/param/required#19
   op: AddTagsToResource
   a: ValidationException 31589925abd8

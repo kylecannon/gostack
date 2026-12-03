@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -418,7 +420,9 @@ func replicateSecretCase() *Case {
 }
 
 // deleteSecretCase schedules a deletion, reads the secret while it waits,
-// restores it, and deletes it at once.
+// restores it, and deletes it at once. The DeletionDate is normalized, so a
+// fact checks, on each side, that a window of seven days puts it about seven
+// days after the call.
 func deleteSecretCase() *Case {
 	const name = "secretsmanager/secret/delete"
 
@@ -434,16 +438,24 @@ func deleteSecretCase() *Case {
 			Name: id, SecretString: aws.String("v1"), ClientRequestToken: requestToken(name, 1),
 		})
 
+		week := &secretsmanager.DeleteSecretInput{SecretId: id, RecoveryWindowInDays: aws.Int64(recoveryDays)}
+		at := time.Now()
+
+		var scheduled *secretsmanager.DeleteSecretOutput
+
 		for _, in := range []*secretsmanager.DeleteSecretInput{
 			{SecretId: id, RecoveryWindowInDays: aws.Int64(6)},
 			{SecretId: id, RecoveryWindowInDays: aws.Int64(31)},
 			{SecretId: id, RecoveryWindowInDays: aws.Int64(7), ForceDeleteWithoutRecovery: aws.Bool(true)},
 			{SecretId: aws.String(noSecret)},
-			{SecretId: id, RecoveryWindowInDays: aws.Int64(7)},
+			week,
 			// Deleting a secret already scheduled for deletion.
 			{SecretId: id},
 		} {
-			_, _ = call(ctx, s, opDeleteSecret, in, del)
+			out, _ := call(ctx, s, opDeleteSecret, in, del)
+			if in == week {
+				scheduled = out
+			}
 		}
 
 		describeSecret(ctx, s, *id)
@@ -469,7 +481,28 @@ func deleteSecretCase() *Case {
 		}, del)
 		describeSecret(ctx, s, *id)
 		restore(*id)
+		s.fact("DeleteSecret RecoveryWindowInDays=7 deletes about 7 days after the call", secretDeletionIn(scheduled, at))
 	})
+}
+
+// recoveryDays is the shortest recovery window DeleteSecret takes.
+const recoveryDays = 7
+
+// secretDeletionIn answers whether a DeleteSecret answer's DeletionDate lies
+// recoveryDays after at, give or take a day: "about 7 days", or what it holds.
+func secretDeletionIn(out *secretsmanager.DeleteSecretOutput, at time.Time) string {
+	if out == nil || out.DeletionDate == nil {
+		return "no DeletionDate"
+	}
+
+	got := out.DeletionDate.Sub(at)
+	want := recoveryDays * day
+
+	if got >= want-day && got <= want+day {
+		return fmt.Sprintf("about %d days", recoveryDays)
+	}
+
+	return got.Round(time.Hour).String() + " after the call"
 }
 
 // secretTagsCase tags and untags a secret.

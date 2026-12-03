@@ -275,6 +275,11 @@ func (p *Provider) ReplicateSecretToRegions(
 func (p *Provider) RemoveRegionsFromReplication(
 	ctx context.Context, in *api.RemoveRegionsFromReplicationInput,
 ) (*api.RemoveRegionsFromReplicationOutput, error) {
+	cerr := checkRequired(secretIDMember(in.SecretId), member{"removeReplicaRegions", in.RemoveReplicaRegions != nil})
+	if cerr != nil {
+		return nil, cerr
+	}
+
 	primary, err := p.primaryFor(ctx, in.SecretId)
 	if err != nil {
 		return nil, err

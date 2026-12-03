@@ -230,16 +230,23 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
   normalized a call or fact of the run. An SNS rule names its operations and is anchored at the root
   of the request or decoded answer and at `<Op>Response.<Op>Result` in the
   XML body, so a user's attribute that happens to be named `NextToken` or
-  `EndpointArn` is compared. One rule is not member-anchored: KMS's key id
-  rule rewrites every key id in every string of a request, answer, wire body
-  or error message, since a key id sits inside ARNs, lists and messages. It
+  `EndpointArn` is compared. Three rules are not member-anchored, since the
+  value they rewrite sits inside ARNs, lists and messages; each rewrites every
+  string of a request, answer, wire body or error message. KMS's key id rule
   writes an id a CreateKey of the same case answered as that call's label,
   `<key@#N>` (`mrk-<key@#N>` for a multi-Region key), from a per-case table
   each side keeps (`Session.labels`), so an answer that names a case's other
-  key differs; an id no call of the case created is normalized. A normalized
-  value is checked for presence only, never for content, with these
-  exceptions that compare part of it. A KMS key id leaves the rest of its ARN
-  or string compared. KMS's random bytes from GenerateDataKey,
+  key differs; an id no call of the case created is normalized. SSM's window
+  rule writes a maintenance window id the same way, `<window@#N>`. Secrets
+  Manager's ARN rule replaces the six random characters that end a secret
+  ARN. A normalized value is checked for presence only, never for content,
+  with these exceptions that compare part of it. A KMS key id and a secret
+  ARN's suffix leave the rest of the ARN or string compared. A Secrets
+  Manager random password is compared by length (`<N chars>`), and a case
+  records as a fact which kinds of character it holds. A resource policy and
+  an SSM `SourceResult`, JSON in a string, are compared as their value, the
+  `SourceResult`'s `createdDate` normalized. A secret's `DeletionDate` is
+  checked by a fact that a seven-day window puts it about seven days out. KMS's random bytes from GenerateDataKey,
   GenerateRandom and GenerateMac are compared by length (`<N bytes>`), and a
   case checks on each side that each data key's ciphertext, the
   GenerateDataKeyWithoutPlaintext key and a ReEncrypt result decrypt to the
@@ -304,7 +311,9 @@ it. docs/standards.md, "Gates", says when it runs and when it fails.
     (`a`, `b`: `absent`, `present` for any value, or the value). It covers
     that member and what lies below it, decoded and in the wire body
     (`Wire.Body.__type` for the code), wherever both sides hold the pinned
-    values, and nothing else on the call. Members are named, never indexed.
+    values, and nothing else on the call. Members are named, never indexed:
+    a path through a list covers the member in each element, each element
+    checked against the pins.
     In an XML body the member is read under `<Op>Response.<Op>Result` and the
     code at `ErrorResponse.Error.Code`.
   - A pattern entry (`pattern`, `cases`, optional `op`, reason

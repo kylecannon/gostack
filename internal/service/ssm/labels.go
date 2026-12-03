@@ -31,7 +31,7 @@ func (p *Provider) LabelParameterVersion(
 		return nil, err
 	}
 
-	err = required(member{"name", in.Name != nil}, member{"labels", in.Labels != nil})
+	err = required(member{memberName, in.Name != nil}, member{"labels", in.Labels != nil})
 	if err != nil {
 		return nil, err
 	}
@@ -119,8 +119,10 @@ func (p *Provider) UnlabelParameterVersion(
 		return nil, err
 	}
 
-	if in.Name == nil {
-		return nil, missing("name")
+	err = required(member{memberName, in.Name != nil}, member{"parameterVersion", in.ParameterVersion != nil},
+		member{"labels", in.Labels != nil})
+	if err != nil {
+		return nil, err
 	}
 
 	s := c.state
@@ -130,11 +132,6 @@ func (p *Provider) UnlabelParameterVersion(
 	param := s.lookup(*in.Name)
 	if param == nil {
 		return nil, parameterNotFound(*in.Name)
-	}
-
-	if in.ParameterVersion == nil {
-		return nil, ssmapi.NewValidationException("1 validation error detected: Value 'null' at 'parameterVersion' " +
-			"failed to satisfy constraint: Member must not be null")
 	}
 
 	target := param.versionNumbered(*in.ParameterVersion)
