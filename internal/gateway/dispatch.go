@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -187,7 +186,10 @@ func (g *Gateway) refuseDetection(w http.ResponseWriter, r *http.Request, err er
 //
 // A call for a service that LocalStack has and gostack does not serve gets
 // ServiceLoader's answer (aws/handlers/service_plugin.py): 501 InternalFailure,
-// in the protocol of that service. An OPTIONS request that reaches this point
+// in the protocol of that service, with a message that says gostack does not
+// implement it (awserr.ServiceNotImplemented). So does a call signed for a
+// service neither knows, such as bedrock (route.Table.Unregistered). The first
+// such call for each service is logged. An OPTIONS request that reaches this point
 // with DISABLE_PREFLIGHT_PROCESSING set is answered 200 with no body: the
 // CorsEnforcer in aws/handlers/cors.py answers it with 204 only when the setting
 // is off, otherwise it goes down the handler chain and LocalStack's chain ends it
@@ -206,13 +208,8 @@ func (g *Gateway) refuseUnclaimed(w http.ResponseWriter, r *http.Request, form *
 	if match, ok := g.table.Unregistered(r); ok {
 		rc := &request.Context{Service: match.Service, Protocol: match.Protocol, RequestID: newRequestID(), Request: r}
 
-		writeAWSError(w, rc, &awserr.Error{
-			Code: "InternalFailure",
-			Message: fmt.Sprintf(
-				"Service '%s' is not enabled. Please check your 'SERVICES' configuration variable.", match.Service),
-			StatusCode: http.StatusNotImplemented,
-			Fault:      awserr.FaultReceiver,
-		})
+		g.unimplemented.note(r, match.Service)
+		writeAWSError(w, rc, awserr.ServiceNotImplemented(match.Service))
 
 		return
 	}

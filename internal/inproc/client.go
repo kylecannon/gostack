@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/request"
 )
 
@@ -109,9 +110,11 @@ func (r Response) OK() bool {
 }
 
 // NotEnabled reports whether the gateway answered that the service is not
-// enabled: a service that is not registered is a 501 whose message says so.
+// enabled: a service that is not registered is a 501 whose message says so
+// (awserr.ServiceNotImplemented).
 func (r Response) NotEnabled() bool {
-	return r.Status == http.StatusNotImplemented && bytes.Contains(r.Body, []byte("is not enabled"))
+	return r.Status == http.StatusNotImplemented &&
+		bytes.Contains(r.Body, []byte(awserr.ServiceNotImplementedPhrase))
 }
 
 func ok(status int) bool {
