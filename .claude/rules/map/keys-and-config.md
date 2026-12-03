@@ -4,7 +4,7 @@ paths:
   - "internal/service/secretsmanager/**"
   - "internal/service/ssm/**"
   - "internal/service/sts/**"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: ed4fd640cb20842751dc334d7bde0d3bde70539c
 ---
 # KMS, Secrets Manager, SSM and STS
 KMS keys and crypto, Secrets Manager secrets, the SSM Parameter Store, and STS credentials.

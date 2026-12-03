@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -80,7 +81,8 @@ const (
 // absent, present (sent, any value) or the value itself. It covers that
 // member, below it, and the same member on the wire (Wire.Body.<path>, or
 // Wire.Body.__type for Error.Code), each only where the side's value there
-// matches its pin.
+// matches its pin. A path through a list names no index and covers the member
+// in each element, pinned element by element.
 //
 // A pattern entry (Pattern), reason localstack-flaky, covers a call of a case
 // under Cases (and of Op, when set) whose only difference is its error
@@ -407,7 +409,8 @@ func (l *knownList) member(d *Difference, p string, trees *[2]any) *Known {
 		// The views follow the rules of the service the call went to, which
 		// in an SNS case may be SQS.
 		for _, view := range memberViews(rulesOf(cmp.Or(d.Service, k.service)), k.Op, k.Member) {
-			if !underPath(base, view) {
+			at, ok := indexedAt(base, view)
+			if !ok {
 				continue
 			}
 
@@ -415,13 +418,43 @@ func (l *knownList) member(d *Difference, p string, trees *[2]any) *Known {
 				trees[0], trees[1] = toTree(*d.A), toTree(*d.B)
 			}
 
-			if pinned(trees[0], view, k.A) && pinned(trees[1], view, k.B) {
+			if pinned(trees[0], at, k.A) && pinned(trees[1], at, k.B) {
 				return k
 			}
 		}
 	}
 
 	return nil
+}
+
+// indexedAt answers where in path, a difference's path with its list indices,
+// the member view names lies: the start of path whose member names, indices
+// dropped, are view's, with the indices of the lists on the way and none on
+// the member itself. A member entry names a member below a list without an
+// index, and covers it in every element. ok is false when path does not lie
+// at or below view.
+func indexedAt(path, view string) (string, bool) {
+	segments := strings.Split(strings.TrimPrefix(path, "."), ".")
+	names := strings.Split(strings.TrimPrefix(view, "."), ".")
+
+	if len(segments) < len(names) {
+		return "", false
+	}
+
+	for i, name := range names {
+		bare, _, _ := strings.Cut(segments[i], "[")
+		if bare != name {
+			return "", false
+		}
+	}
+
+	names[len(names)-1], _, _ = strings.Cut(segments[len(names)-1], "[")
+
+	for i := range len(names) - 1 {
+		names[i] = segments[i]
+	}
+
+	return "." + strings.Join(names, "."), true
 }
 
 // memberViews are the paths, as a difference names them, at which a member
@@ -438,13 +471,6 @@ func memberViews(sr *serviceRules, op, member string) []string {
 	return []string{"." + member, ".Wire.Body." + rest, ".Wire.Body." + resultPath(op) + "." + sr.wireName(op, rest)}
 }
 
-// underPath reports whether path is root or lies below it.
-func underPath(path, root string) bool {
-	rest, ok := strings.CutPrefix(path, root)
-
-	return ok && (rest == "" || rest[0] == '.' || rest[0] == '[')
-}
-
 // pinned reports whether the value at path in tree matches pin.
 func pinned(tree any, path, pin string) bool {
 	v, ok := lookup(tree, path)
@@ -459,18 +485,37 @@ func pinned(tree any, path, pin string) bool {
 	}
 }
 
-// lookup follows a dotted path of member names from tree. ok is false when a
-// member on the way is missing, null or not an object.
+// lookup follows a dotted path of member names from tree, each name followed
+// by the indices of any lists it holds ("Parameters[0]"). ok is false when a
+// member on the way is missing, null or not an object, or an index is not in
+// its list.
 func lookup(tree any, path string) (any, bool) {
 	v := tree
 
-	for name := range strings.SplitSeq(strings.TrimPrefix(path, "."), ".") {
+	for segment := range strings.SplitSeq(strings.TrimPrefix(path, "."), ".") {
+		name, indices, _ := strings.Cut(segment, "[")
+
 		m, isMap := v.(map[string]any)
 		if !isMap {
 			return nil, false
 		}
 
 		v = m[name]
+
+		for index := range strings.SplitSeq(indices, "[") {
+			if index == "" {
+				continue
+			}
+
+			list, isList := v.([]any)
+			i, err := strconv.Atoi(strings.TrimSuffix(index, "]"))
+
+			if !isList || err != nil || i < 0 || i >= len(list) {
+				return nil, false
+			}
+
+			v = list[i]
+		}
 	}
 
 	return v, v != nil
