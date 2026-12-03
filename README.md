@@ -11,13 +11,17 @@ AWS APIs on port 4566, reads the same environment variables, and keeps state
 under the same `PERSIST_*` contract as gresau/localstack-persist, so an
 existing compose file works after one line changes.
 
-Status: pre-alpha. Nine of LocalStack's services have code: DynamoDB,
-DynamoDB Streams, KMS, S3, Secrets Manager, SNS, SQS, SSM and STS. For each of
-them, every LocalStack test that LocalStack itself passes also passes against
-gostack, except the exclusions in `parity/exclusions/`. Some operations still
-answer 501. [docs/features.md](docs/features.md) lists each service's status
-and operations, and [docs/parity.md](docs/parity.md) has the test numbers. No
-other service exists yet.
+Status: pre-alpha. Ten of LocalStack's services have code: DynamoDB,
+DynamoDB Streams, IAM, KMS, S3, Secrets Manager, SNS, SQS, SSM and STS. For
+DynamoDB, DynamoDB Streams, KMS, Secrets Manager, SNS, SQS and SSM, every
+LocalStack test that LocalStack itself passes also passes against gostack,
+except the exclusions in `parity/exclusions/`. S3 and STS still fail a few of
+those tests, listed in [docs/parity.md](docs/parity.md). IAM stores the roles
+and policies that Lambda and Step Functions tests create, enforces none of
+them, and has no parity ledger yet. Some operations still answer 501.
+[docs/features.md](docs/features.md) lists each service's status and
+operations, and [docs/parity.md](docs/parity.md) has the test numbers. No other
+service exists yet.
 
 ## Drop-in usage
 

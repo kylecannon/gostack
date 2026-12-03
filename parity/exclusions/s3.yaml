@@ -34,11 +34,3 @@
 "tests/aws/services/s3/test_s3_notifications_eventbridge.py::TestS3NotificationsToEventBridge::test_restore_object": depends-on:eventbridge
 "tests/aws/services/s3/test_s3_notifications_eventbridge.py::TestS3NotificationsToEventBridge::test_object_created_put_in_different_region": depends-on:eventbridge
 "tests/aws/services/s3/test_s3_notifications_eventbridge.py::TestS3NotificationsToEventBridge::test_object_created_put_versioned": depends-on:eventbridge
-
-# --- depends-on:iam: s3 -------------------------------------
-# LocalStack gates these on TEST_S3_IMAGE ("IAM not enabled in S3 image") or they
-# need IAM fixtures. SQS-backed notification tests are not excluded.
-"tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_presigned_url_with_different_user_credentials": depends-on:iam
-"tests/aws/services/s3/test_s3.py::TestS3BucketReplication::test_replication_config_without_filter": depends-on:iam
-"tests/aws/services/s3/test_s3.py::TestS3BucketReplication::test_replication_config": depends-on:iam
-"tests/aws/services/s3/test_s3.py::TestS3PresignedPost::test_presigned_post_with_different_user_credentials": depends-on:iam

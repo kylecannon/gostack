@@ -205,6 +205,7 @@ var serviceTable = map[string]serviceOptions{
 		"MacAlgorithmSpec": {Values: []string{"HMAC_SHA_384", "HMAC_SHA_256", "HMAC_SHA_224", "HMAC_SHA_512"}},
 	}}},
 	"secretsmanager": {},
+	"iam":            {},
 	"ssm":            {Unions: true},
 	"s3": {
 		// LocalStack's S3 serializer writes <Error><Code/><Message/><RequestId/>
