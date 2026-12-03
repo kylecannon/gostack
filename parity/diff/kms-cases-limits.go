@@ -63,7 +63,14 @@ func listKeysPagingCase() *Case {
 		Body: func(ctx context.Context, s *Session) {
 			create := kmsIn(regionPaging, s.side.kms().CreateKey)
 			for range pagedItems {
-				s.setup(func() { _, _ = call(ctx, s, opCreateKey, &kms.CreateKeyInput{}, create) })
+				s.setup(func() string {
+					out, _ := call(ctx, s, opCreateKey, &kms.CreateKeyInput{}, create)
+					if out == nil || out.KeyMetadata == nil {
+						return ""
+					}
+
+					return aws.ToString(out.KeyMetadata.KeyId)
+				})
 			}
 
 			list := func(limit *int32, marker *string) *string {

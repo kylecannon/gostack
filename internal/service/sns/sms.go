@@ -69,6 +69,12 @@ func (p *Provider) SetSMSAttributes(
 		return nil, err
 	}
 
+	// The model marks attributes required; LocalStack answers a call without
+	// them 500, and AWS refuses a missing required member so.
+	if in.Attributes == nil {
+		return nil, nullMember("attributes")
+	}
+
 	err = checkSMSAttributes(in.Attributes)
 	if err != nil {
 		return nil, err
