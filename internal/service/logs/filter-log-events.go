@@ -105,9 +105,14 @@ func (p *Provider) FilterLogEvents(
 	return mergeSources(ctx, sources, compilePattern(deref(in.FilterPattern)), limit)
 }
 
-// ctxCheckEvery is how many events the merge scans between looks at the
-// request's context.
-const ctxCheckEvery = 256
+// The merge looks at the request's context once it has scanned ctxCheckBytes
+// of messages since the last look, each event counting at least ctxEventBytes,
+// so a run of small events is checked every 256 and a large one after itself.
+// One match is not interrupted: maxPatternInst bounds what it costs a byte.
+const (
+	ctxCheckBytes = 64 << 10
+	ctxEventBytes = 256
+)
 
 // mergeSources returns the first limit events of the sources that match, in
 // (timestamp, Seq) order, with the token of the next page when more match. It
@@ -138,9 +143,13 @@ func mergeSources(
 		siftDown(heads, i)
 	}
 
-	for scanned := 0; len(heads) > 0; scanned++ {
-		if scanned%ctxCheckEvery == 0 && ctx.Err() != nil {
-			return nil, fmt.Errorf("filter log events: %w", ctx.Err())
+	for sinceCheck := ctxCheckBytes; len(heads) > 0; {
+		if sinceCheck >= ctxCheckBytes {
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("filter log events: %w", ctx.Err())
+			}
+
+			sinceCheck = 0
 		}
 
 		top := heads[0]
@@ -152,6 +161,8 @@ func mergeSources(
 		}
 
 		siftDown(heads, 0)
+
+		sinceCheck += max(len(e.Message), ctxEventBytes)
 
 		if !match(e.Message) {
 			continue

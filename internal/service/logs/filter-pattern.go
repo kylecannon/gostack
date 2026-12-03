@@ -40,6 +40,8 @@ func compilePattern(pattern string) matcher {
 		ok    bool
 	)
 
+	budget := regexBudget(maxPatternInst)
+
 	switch {
 	case pattern == "":
 		return matchAll
@@ -48,14 +50,14 @@ func compilePattern(pattern string) matcher {
 			return matchAll
 		}
 
-		match, ok = compileJSONPattern(pattern[1 : len(pattern)-1])
+		match, ok = compileJSONPattern(pattern[1:len(pattern)-1], &budget)
 	case pattern[0] == '[':
 		return matchAll
 	case len(pattern) > 1 && pattern[0] == '%' && pattern[len(pattern)-1] == '%' &&
 		!strings.Contains(pattern[1:len(pattern)-1], "%"):
-		match, ok = compileRegexTerm(pattern[1 : len(pattern)-1])
+		match, ok = compileRegexTerm(pattern[1:len(pattern)-1], &budget)
 	default:
-		match, ok = compileTerms(pattern)
+		match, ok = compileTerms(pattern, &budget)
 	}
 
 	if !ok {
@@ -66,8 +68,8 @@ func compilePattern(pattern string) matcher {
 }
 
 // compileRegexTerm is the matcher of a %regex% pattern.
-func compileRegexTerm(expr string) (matcher, bool) {
-	re, ok := compileRegex(expr)
+func compileRegexTerm(expr string, budget *regexBudget) (matcher, bool) {
+	re, ok := budget.compile(expr)
 	if !ok {
 		return nil, false
 	}
@@ -75,30 +77,44 @@ func compileRegexTerm(expr string) (matcher, bool) {
 	return re.MatchString, true
 }
 
-// maxRegexInst bounds the program a pattern's regular expression compiles to.
-// The 1,024-character pattern bound does not bound it: a repeat such as
-// (.?.?…){1000} expands to about a million instructions, about 200 MB and
-// seconds per event. AWS's own regex subset (character classes, a few
-// quantifiers, at most two alternations) compiles to far fewer than this.
-const maxRegexInst = 2000
+// maxPatternInst bounds the programs all the regular expressions of one
+// pattern compile to, together. The 1,024-character pattern bound does not
+// bound them: a repeat such as (.?.?…){1000} expands to about a million
+// instructions, and 64 smaller ones fit in one pattern, each scanned per
+// event. Matching costs about 10 ns per live thread per byte, and a program
+// of n instructions keeps at most about n/2 threads live, so 500 holds an
+// event of 64 KiB under about 0.2 s. AWS's own regex subset (character
+// classes, a few quantifiers, at most two alternations) compiles to tens: a
+// UUID regex is about 38, an IPv4 one about 25.
+const maxPatternInst = 500
 
-// compileRegex compiles expr, or refuses it when it does not parse or its
-// program passes maxRegexInst. It counts the program before regexp.Compile
-// builds the matcher, so a refused expression costs only its parse.
-func compileRegex(expr string) (*regexp.Regexp, bool) {
+// regexBudget is the instructions a pattern's regular expressions may still
+// compile to.
+type regexBudget int
+
+// compile compiles expr and takes its program from the budget, or refuses it
+// when it does not parse or its program is larger than what is left. A
+// refused expression still costs its parse and its program, about 40 bytes
+// an instruction, but not regexp's matcher.
+func (b *regexBudget) compile(expr string) (*regexp.Regexp, bool) {
 	parsed, err := syntax.Parse(expr, syntax.Perl)
 	if err != nil {
 		return nil, false
 	}
 
 	prog, err := syntax.Compile(parsed.Simplify())
-	if err != nil || len(prog.Inst) > maxRegexInst {
+	if err != nil || len(prog.Inst) > int(*b) {
 		return nil, false
 	}
 
 	re, err := regexp.Compile(expr)
+	if err != nil {
+		return nil, false
+	}
 
-	return re, err == nil
+	*b -= regexBudget(len(prog.Inst))
+
+	return re, true
 }
 
 // blanks are the bytes that separate the terms of a pattern.
@@ -176,12 +192,12 @@ func (n *needle) in(message string) bool {
 
 // compile is the needle of one term: its text, or its regular expression when
 // it is written %regex%.
-func (t term) compile() (needle, bool) {
+func (t term) compile(budget *regexBudget) (needle, bool) {
 	if t.quoted || len(t.text) < 2 || t.text[0] != '%' || t.text[len(t.text)-1] != '%' {
 		return needle{text: t.text}, true
 	}
 
-	re, ok := compileRegex(t.text[1 : len(t.text)-1])
+	re, ok := budget.compile(t.text[1 : len(t.text)-1])
 
 	return needle{re: re}, ok
 }
@@ -198,7 +214,7 @@ func anyIn(needles []needle, message string) bool {
 }
 
 // compileTerms is the matcher of a pattern of terms.
-func compileTerms(pattern string) (matcher, bool) {
+func compileTerms(pattern string, budget *regexBudget) (matcher, bool) {
 	terms, ok := splitTerms(pattern)
 	if !ok {
 		return nil, false
@@ -213,7 +229,7 @@ func compileTerms(pattern string) (matcher, bool) {
 			continue
 		}
 
-		m, ok := t.compile()
+		m, ok := t.compile(budget)
 		if !ok {
 			return nil, false
 		}
@@ -245,8 +261,8 @@ func compileTerms(pattern string) (matcher, bool) {
 
 // compileJSONPattern is the matcher of the body of a { ... } pattern. ok is
 // false for a body outside the syntax json-pattern.go describes.
-func compileJSONPattern(body string) (matcher, bool) {
-	p := &jsonParser{text: body}
+func compileJSONPattern(body string, budget *regexBudget) (matcher, bool) {
+	p := &jsonParser{text: body, budget: budget}
 
 	root, ok := p.expr()
 	if !ok || !p.done() {

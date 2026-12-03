@@ -300,6 +300,8 @@ func compareNumbers(a float64, op string, b float64) bool {
 type jsonParser struct {
 	text string
 	at   int
+	// budget is what the pattern's regular expressions may still compile to.
+	budget *regexBudget
 }
 
 func (p *jsonParser) skipBlanks() {
@@ -546,18 +548,18 @@ func (p *jsonParser) value(c *jsonComparison) bool {
 
 	p.at += len(raw)
 
-	return c.setValue(raw)
+	return c.setValue(raw, p.budget)
 }
 
 // setValue reads raw, one value as written, into c.
-func (c *jsonComparison) setValue(raw string) bool {
+func (c *jsonComparison) setValue(raw string, budget *regexBudget) bool {
 	ordering := c.op != "=" && c.op != "!="
 
 	switch {
 	case raw == "":
 		return false
 	case raw[0] == '%':
-		re, ok := compileRegex(raw[1 : len(raw)-1])
+		re, ok := budget.compile(raw[1 : len(raw)-1])
 		if !ok || ordering {
 			return false
 		}

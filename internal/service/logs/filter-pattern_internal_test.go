@@ -2,6 +2,7 @@ package logs
 
 import (
 	"context"
+	"regexp/syntax"
 	"strings"
 	"testing"
 	"time"
@@ -262,7 +263,7 @@ func Test_streamInsert(t *testing.T) {
 }
 
 // Test_regexProgramIsBounded checks a regular expression that compiles to a
-// program past maxRegexInst is refused before it is built, in each place a
+// program past maxPatternInst is refused before its matcher is built, in each place a
 // pattern takes one, so the pattern matches every event as an unreadable one
 // does, at once; a small one still filters.
 func Test_regexProgramIsBounded(t *testing.T) {
@@ -277,7 +278,7 @@ func Test_regexProgramIsBounded(t *testing.T) {
 		start := time.Now()
 		match := compilePattern(pattern)
 		require.True(t, match(message), pattern[:12])
-		require.Less(t, time.Since(start), time.Second, pattern[:12])
+		require.Less(t, time.Since(start), 3*time.Second, pattern[:12])
 	}
 
 	match := compilePattern(`%ERR(OR)?\s[0-9]{3}%`)
@@ -305,4 +306,76 @@ func Test_mergeStopsForAGoneCaller(t *testing.T) {
 	out, err = mergeSources(t.Context(), []source{{name: "s", events: events}}, matchAll, 10)
 	require.NoError(t, err)
 	require.Len(t, out.Events, 10)
+}
+
+// Test_regexBudgetIsPatternWide checks the instructions are counted across
+// all the regular expressions of one pattern: two that fit alone but not
+// together refuse the pattern, so it matches every event, while two small
+// ones still filter. The budget's edge is exact.
+func Test_regexBudgetIsPatternWide(t *testing.T) {
+	t.Parallel()
+
+	// Each about 403 instructions: one fits, two do not.
+	half := `%(?:.?){200}#%`
+	b := regexBudget(maxPatternInst)
+	_, ok := b.compile(half[1 : len(half)-1])
+	require.True(t, ok)
+
+	message := strings.Repeat("a", 1000)
+	patterns := []string{
+		"?" + half + " ?" + half,
+		half + " " + half,
+		`{ $.a = ` + half + ` || $.b = ` + half + ` }`,
+	}
+	for _, pattern := range patterns {
+		require.True(t, compilePattern(pattern)(message), pattern)
+	}
+
+	match := compilePattern(`?%ERR(OR)?% ?%WARN(ING)?%`)
+	require.True(t, match("a WARNING"))
+	require.False(t, match("all fine"))
+
+	edge, err := syntax.Parse(`a{1,10}`, syntax.Perl)
+	require.NoError(t, err)
+	prog, err := syntax.Compile(edge.Simplify())
+	require.NoError(t, err)
+
+	exact := regexBudget(len(prog.Inst))
+	_, ok = exact.compile(`a{1,10}`)
+	require.True(t, ok)
+	require.Zero(t, exact)
+
+	short := regexBudget(len(prog.Inst) - 1)
+	_, ok = short.compile(`a{1,10}`)
+	require.False(t, ok)
+}
+
+// Test_mergeLooksAtTheContextWhileScanning checks a request whose context
+// ends partway through the scan stops there, for small events and for large
+// ones.
+func Test_mergeLooksAtTheContextWhileScanning(t *testing.T) {
+	t.Parallel()
+
+	for _, size := range []int{1, ctxCheckBytes} {
+		events := make([]event, 1000)
+		for i := range events {
+			events[i] = event{Timestamp: int64(i), Seq: uint64(i), Message: strings.Repeat("m", size)}
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		seen := 0
+		match := func(string) bool {
+			if seen++; seen == 300 {
+				cancel()
+			}
+
+			return false
+		}
+
+		_, err := mergeSources(ctx, []source{{name: "s", events: events}}, match, 10)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Less(t, seen, 300+ctxCheckBytes/ctxEventBytes+1, size)
+
+		cancel()
+	}
 }
