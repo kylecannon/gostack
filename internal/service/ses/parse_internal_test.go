@@ -232,6 +232,34 @@ func Test_renderMessage_size(t *testing.T) {
 	assert.Contains(t, aerr.Message, "10485760")
 }
 
+// Groups and comments nest by recursion, as in Python. Past maxAddrDepth the
+// parse finds no address instead of growing the stack until the process dies,
+// on both the raw recipients and a named address; at the limit it still
+// parses.
+func Test_addressDepthIsBounded(t *testing.T) {
+	t.Parallel()
+
+	deep := map[string]string{
+		"groups":   strings.Repeat(":", 6<<20),
+		"comments": strings.Repeat("(", 2<<20) + strings.Repeat(")", 2<<20),
+	}
+
+	for name, nest := range deep {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, rawRecipients("To: "+nest+"\n\nb"))
+			assert.False(t, validAddress(nest+"a@b.c"))
+		})
+	}
+
+	inside := strings.Repeat("(", maxAddrDepth-1) + "c" + strings.Repeat(")", maxAddrDepth-1)
+	assert.Equal(t, []string{"c <a@b.c>"}, rawRecipients("To: a@b.c "+inside))
+
+	over := strings.Repeat("(", maxAddrDepth+1) + "c" + strings.Repeat(")", maxAddrDepth+1)
+	assert.Empty(t, rawRecipients("To: a@b.c "+over))
+}
+
 // The raw parsers never panic; the source is one line, with every "From:"
 // taken out as LocalStack takes it out, and no recipient is empty.
 func FuzzRawMessage(f *testing.F) {
@@ -239,6 +267,8 @@ func FuzzRawMessage(f *testing.F) {
 	f.Add("To: \"Last, First\" <f@l.c>\r\n\r\n")
 	f.Add("From:\n\n")
 	f.Add("")
+	f.Add("To: " + strings.Repeat(":", 2*maxAddrDepth) + "\n\nb")
+	f.Add("To: " + strings.Repeat("(", 2*maxAddrDepth) + strings.Repeat(")", 2*maxAddrDepth) + "\n\nb")
 
 	f.Fuzz(func(t *testing.T, raw string) {
 		source := rawSource(raw)

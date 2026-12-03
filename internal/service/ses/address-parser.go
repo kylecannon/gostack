@@ -18,6 +18,11 @@ const (
 	addrAtomEnds = addrSpecials + addrFWS
 	// addrPhraseEnds is addrAtomEnds without '.', which a display name may hold.
 	addrPhraseEnds = "()<>@,:;\"[]" + addrFWS
+	// maxAddrDepth bounds how deep groups and nested comments go. Python
+	// recurses for both and raises RecursionError near its limit of 1,000
+	// frames; Go would grow the stack until the process dies, so past this
+	// depth the parse fails and finds no address.
+	maxAddrDepth = 1000
 )
 
 // addrPair is a (realname, address) tuple.
@@ -30,7 +35,28 @@ type addrList struct {
 	f        string
 	pos      int
 	comments []string
+	// depth counts the groups and comments open now; tooDeep is set once it
+	// passes maxAddrDepth, and ends the parse.
+	depth   int
+	tooDeep bool
 }
+
+// enter opens one level of nesting, or ends the parse when that passes
+// maxAddrDepth. The caller calls leave only when enter returned true.
+func (p *addrList) enter() bool {
+	if p.depth >= maxAddrDepth {
+		p.tooDeep = true
+		p.pos = len(p.f)
+
+		return false
+	}
+
+	p.depth++
+
+	return true
+}
+
+func (p *addrList) leave() { p.depth-- }
 
 func oneOf(c byte, set string) bool { return strings.IndexByte(set, c) >= 0 }
 
@@ -132,6 +158,11 @@ func (p *addrList) getaddress() []addrPair {
 
 // group parses the addresses of a group up to its ';'.
 func (p *addrList) group() []addrPair {
+	if !p.enter() {
+		return nil
+	}
+	defer p.leave()
+
 	var out []addrPair
 
 	for p.more() {
@@ -276,6 +307,11 @@ func (p *addrList) getdelimited(begin byte, ends string, comments bool) string {
 		return ""
 	}
 
+	if !p.enter() {
+		return ""
+	}
+	defer p.leave()
+
 	var b strings.Builder
 
 	quoted := false
@@ -350,7 +386,12 @@ func parseAddressList(field string) []addrPair {
 
 	p := addrList{f: field}
 
-	return p.getaddrlist()
+	got := p.getaddrlist()
+	if p.tooDeep {
+		return nil
+	}
+
+	return got
 }
 
 // getAddresses is the strict email.utils.getaddresses: one empty pair in place

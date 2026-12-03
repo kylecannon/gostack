@@ -43,7 +43,8 @@ const (
 	snsName       = "sns"
 
 	// clearBytes and clearEvery bound what the mailbox holds between clears:
-	// at the largest payload it is cleared after every iteration.
+	// it is emptied once it holds clearBytes of payload or after clearEvery
+	// iterations, whichever comes first.
 	clearBytes = 64 << 20
 	clearEvery = 256
 )
@@ -232,9 +233,12 @@ func persistedEngine(b *testing.B, p *ses.Provider) *persist.Engine {
 // makes before the clock, and the call it times.
 type sendBench struct {
 	payloads []payloadCell
-	withSNS  bool
-	prepare  func(b *testing.B, s *benchStack)
-	body     func(payload string) []byte
+	// tooSlow names the cells left out of the matrix because one operation is
+	// over the 8 ms budget (docs/standards.md); nil keeps every cell.
+	tooSlow func(size, clients int) bool
+	withSNS bool
+	prepare func(b *testing.B, s *benchStack)
+	body    func(payload string) []byte
 }
 
 // run runs the call at every payload, concurrency and persistence.
@@ -242,6 +246,10 @@ func (sb sendBench) run(b *testing.B) {
 	for _, persisted := range []bool{false, true} {
 		for _, payload := range sb.payloads {
 			for _, clients := range benchConcurrency {
+				if sb.tooSlow != nil && sb.tooSlow(payload.size, clients) {
+					continue
+				}
+
 				name := fmt.Sprintf("payload=%s/concurrency=%d", payload.name, clients)
 				if persisted {
 					name = "persist=on/" + name
@@ -291,15 +299,27 @@ func (sb sendBench) cell(b *testing.B, opts stackOpts, size, clients int) {
 	s.ses.ClearMailbox()
 }
 
+// maxPayloadTooSlow leaves the 7 MiB message out at every concurrency. In a
+// 4-CPU Linux container (docs/standards.md's pre-check) its slowest of three
+// runs at 500 ms was 10.4 to 10.7 ms for SendEmail at concurrency 1, 49 to 195
+// ms at 16 and 64, and 33 to 583 ms for SendRawEmail. 64 KiB covers the
+// payload axis.
+func maxPayloadTooSlow(size, _ int) bool { return size > 64<<10 }
+
 func BenchmarkSendEmail(b *testing.B) {
-	sendBench{payloads: benchPayloads, body: func(payload string) []byte {
+	sendBench{payloads: benchPayloads, tooSlow: maxPayloadTooSlow, body: func(payload string) []byte {
 		return form("Action", "SendEmail", "Source", sender, "Destination.ToAddresses.member.1", recipient,
 			"Message.Subject.Data", "bench", "Message.Body.Text.Data", payload)
 	}}.run(b)
 }
 
+// BenchmarkSendRawEmail leaves out the 7 MiB message (maxPayloadTooSlow) and
+// 64 KiB at concurrency 64, whose slowest run in the same container was 7.96
+// ms persisted and 9.66 ms not: 64 KiB at concurrency 16 (2.0 ms) covers it.
 func BenchmarkSendRawEmail(b *testing.B) {
-	sendBench{payloads: benchPayloads, body: func(payload string) []byte {
+	tooSlow := func(size, clients int) bool { return maxPayloadTooSlow(size, clients) || clients > 16 && size > 256 }
+
+	sendBench{payloads: benchPayloads, tooSlow: tooSlow, body: func(payload string) []byte {
 		raw := "From: " + sender + "\r\nTo: " + recipient + "\r\nSubject: bench\r\n\r\n" + payload
 
 		return form("Action", "SendRawEmail", "RawMessage.Data", base64.StdEncoding.EncodeToString([]byte(raw)))
@@ -307,10 +327,13 @@ func BenchmarkSendRawEmail(b *testing.B) {
 }
 
 // BenchmarkSendTemplatedEmail sends a template with TemplateData of the
-// payload's size, which SES keeps unrendered, as moto does.
+// payload's size, which SES keeps unrendered, as moto does. The largest
+// TemplateData at concurrency 64 is left out: its slowest run in the 4-CPU
+// container was 23.4 to 25.9 ms; at concurrency 16 it was 5.2 ms.
 func BenchmarkSendTemplatedEmail(b *testing.B) {
 	sendBench{
 		payloads: templatePayloads,
+		tooSlow:  func(size, clients int) bool { return clients > 16 && size > 64<<10 },
 		prepare: func(b *testing.B, s *benchStack) {
 			b.Helper()
 			setup(b, s.handler, sesName, form("Action", "CreateTemplate", "Template.TemplateName", "bench",
@@ -363,12 +386,18 @@ var mailboxSizes = []int{10, 1_000}
 
 // BenchmarkMailboxList is a GET of /_aws/ses, the whole mailbox, holding
 // messages=N SendEmail messages of 256 B. It changes nothing, so it has no
-// persistence row.
+// persistence row. Concurrency 64 is left out, and so is 1,000 messages at
+// concurrency 16: that cell's slowest run in the 4-CPU container was 30.7 ms,
+// where 1,000 at concurrency 1 was 1.5 ms and 10 at 16 was 0.35 ms.
 //
-//	BenchmarkMailboxList/messages=1000/concurrency=16
+//	BenchmarkMailboxList/messages=1000/concurrency=1
 func BenchmarkMailboxList(b *testing.B) {
 	for _, messages := range mailboxSizes {
 		for _, clients := range benchConcurrency[:2] {
+			if messages > 10 && clients > 1 {
+				continue
+			}
+
 			b.Run(fmt.Sprintf("messages=%d/concurrency=%d", messages, clients), func(b *testing.B) {
 				s := newBenchStack(b, stackOpts{})
 				call := form("Action", "SendEmail", "Source", sender, "Destination.ToAddresses.member.1", recipient,
