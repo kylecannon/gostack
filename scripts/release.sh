@@ -14,7 +14,9 @@
 #         tags_slim  the slim image's tags, space separated
 #   release.sh on-main <commit> [<main ref>]
 #       Prints yes when the commit is an ancestor of the main ref (default
-#       origin/main), no when it is not. Exit 2 when the commit does not resolve.
+#       refs/remotes/origin/main, spelled out so a tag named origin/main cannot
+#       stand in for it), no when it is not. Exit 2 when the commit does not
+#       resolve.
 #   release.sh ci <owner/repo> <commit>
 #       Prints the conclusion of the newest push run of ci.yml on main for the
 #       commit (success, failure, ...), its status while it has not finished
@@ -71,7 +73,7 @@ plan() {
 
 on_main() {
   [ $# -ge 1 ] || usage
-  local commit ref="${2:-origin/main}"
+  local commit ref="${2:-refs/remotes/origin/main}"
   commit="$(git rev-parse --verify --quiet --end-of-options "$1^{commit}")" || {
     echo "release: '$1' is not a commit here" >&2
     exit 2

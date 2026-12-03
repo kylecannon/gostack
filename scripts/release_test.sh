@@ -26,14 +26,32 @@ check() {
   fi
 }
 
+# exact: like check, but the whole output must be want_out, so an extra tag
+# printed after the wanted lines fails.
+exact() {
+  local name="$1" want_rc="$2" want_out="$3" out rc=0
+  shift 3
+  out="$("$@" 2>&1)" || rc=$?
+  if [ "$rc" -eq "$want_rc" ] && [ "$out" = "$want_out" ]; then
+    pass=$((pass + 1))
+    echo "ok   $name"
+  else
+    fail=$((fail + 1))
+    echo "FAIL $name: exit $rc (wanted $want_rc), wanted exactly:"
+    printf '%s\n' "$want_out" | sed 's/^/     /'
+    echo "     got:"
+    printf '%s\n' "$out" | sed 's/^/     /'
+  fi
+}
+
 # plan: the version, and which tags move.
-check "alpha with no tags moves latest" 0 $'version=0.0.1-alpha.1\nprerelease=true\nlatest=true\ntags_full=0.0.1-alpha.1 latest\ntags_slim=0.0.1-alpha.1-slim latest-slim slim' \
+exact "alpha with no tags moves latest" 0 $'version=0.0.1-alpha.1\nprerelease=true\nlatest=true\ntags_full=0.0.1-alpha.1 latest\ntags_slim=0.0.1-alpha.1-slim latest-slim slim' \
   "$release" plan v0.0.1-alpha.1
 check "alpha with only prerelease tags moves latest" 0 "latest=true" \
   "$release" plan v0.0.1-alpha.2 v0.0.1-alpha.1 v0.0.1-rc.1
-check "alpha after a stable tag leaves latest" 0 $'version=0.0.2-alpha.1\nprerelease=true\nlatest=false\ntags_full=0.0.2-alpha.1\ntags_slim=0.0.2-alpha.1-slim' \
+exact "alpha after a stable tag leaves latest" 0 $'version=0.0.2-alpha.1\nprerelease=true\nlatest=false\ntags_full=0.0.2-alpha.1\ntags_slim=0.0.2-alpha.1-slim' \
   "$release" plan v0.0.2-alpha.1 v0.0.1-alpha.1 v0.0.1
-check "stable moves latest" 0 $'version=0.0.1\nprerelease=false\nlatest=true\ntags_full=0.0.1 latest\ntags_slim=0.0.1-slim latest-slim slim' \
+exact "stable moves latest" 0 $'version=0.0.1\nprerelease=false\nlatest=true\ntags_full=0.0.1 latest\ntags_slim=0.0.1-slim latest-slim slim' \
   "$release" plan v0.0.1
 check "stable moves latest after a newer stable" 0 "latest=true" \
   "$release" plan v0.0.1 v0.1.0
@@ -56,6 +74,10 @@ git -C "$work" switch -q main
 check "commit on main" 0 yes env GIT_DIR="$work/.git" "$release" on-main "$on_main" main
 check "commit off main" 0 no env GIT_DIR="$work/.git" "$release" on-main "$off_main" main
 check "unknown commit" 2 "is not a commit here" env GIT_DIR="$work/.git" "$release" on-main deadbeef main
+git -C "$work" update-ref refs/remotes/origin/main "$on_main"
+git -C "$work" tag origin/main "$off_main"
+check "default ref is the remote main, not a tag named origin/main" 0 no env GIT_DIR="$work/.git" "$release" on-main "$off_main"
+check "default ref finds a commit on the remote main" 0 yes env GIT_DIR="$work/.git" "$release" on-main "$on_main"
 
 # gate: every reason is named, and only all three pass.
 check "gate passes" 0 "release: gate passed" "$release" gate v0.0.1-alpha.1 yes success
