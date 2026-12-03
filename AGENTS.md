@@ -38,6 +38,7 @@ make parity-prune        # drop ledger rows whose test left the pinned LocalStac
 make image               # docker/Dockerfile as IMAGE (gostack:dev)
 make image-slim          # docker/Dockerfile.slim as IMAGE_SLIM
 make smoke               # run IMAGE as the README does, check every service and a restart; SMOKE_VERSION=
+make release-check       # test the release tag, latest and gate rules (scripts/release.sh)
 make bench               # every Benchmark*, BENCH_COUNT runs into BENCH_OUT
 make bench-system        # system bench, full profile; builds both images, over an hour
 make bench-system-quick  # system bench, quick profile, gostack only; about 5 minutes
