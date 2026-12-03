@@ -20,9 +20,13 @@
 #     moto-ext version LocalStack pins (the sdist does not ship it), fetched by
 #     the tag's commit. parity/localstack_operations.py reads it to tell which
 #     operations moto answers for a provider that falls back to moto.
+#   - jsonata-js v2.3.0 tag tarball from GitHub, which must be commit
+#     d19d8d7cb (read from the tarball's own commit id): the language-neutral
+#     test suite test/test-suite/** and LICENSE, into specs/jsonata/. The
+#     suite test in internal/jsonata reads them.
 #
-# Idempotent: specs/botocore, specs/localstack and the fixture directory are
-# rebuilt from scratch on every run, so a re-run over unchanged sources leaves
+# Idempotent: specs/botocore, specs/localstack, specs/jsonata and the fixture
+# directory are rebuilt from scratch on every run, so a re-run over unchanged sources leaves
 # no git diff. Everything is staged in a temp directory first and the
 # destinations are replaced only after every step has succeeded, so a failure
 # partway leaves them untouched. Nothing from the downloaded wheel or tarball
@@ -39,6 +43,9 @@
 #   moto_ext_version <exact moto-ext version in LocalStack's requirements-runtime.txt>
 #   moto_repo <url>
 #   moto_commit <full 40-char commit sha the moto_ext_version tag points at>
+#   jsonata_version <jsonata-js release tag>
+#   jsonata_commit <full 40-char commit sha of that tag>
+#   jsonata_tarball_sha256 <sha256 of the downloaded tag tarball>
 #   file <sha256> <path relative to specs/>     (one per vendored file, sorted by path)
 #   fixture <sha256> <path relative to the repo root>   (one per fixture, sorted by path)
 set -euo pipefail
@@ -48,6 +55,9 @@ BOTOCORE_TARBALL_URL=https://github.com/boto/botocore/archive/refs/tags/$BOTOCOR
 LOCALSTACK_REPO=https://github.com/localstack/localstack.git
 LOCALSTACK_SHA_PREFIX=8b9a79f05
 MOTO_REPO=https://github.com/localstack/moto.git
+JSONATA_VERSION=v2.3.0
+JSONATA_COMMIT=d19d8d7cb1a63d33a4a2b06abd20f42c0693f764
+JSONATA_TARBALL_URL=https://github.com/jsonata-js/jsonata/archive/refs/tags/$JSONATA_VERSION.tar.gz
 
 # Fixtures taken from the tarball, relative to tests/unit/protocols/.
 FIXTURES=(
@@ -160,6 +170,22 @@ curl -fsSL --retry 3 -o "$STAGE/moto/IMPLEMENTATION_COVERAGE.md" \
   "https://raw.githubusercontent.com/localstack/moto/$MOTO_COMMIT/IMPLEMENTATION_COVERAGE.md"
 [ -s "$STAGE/moto/IMPLEMENTATION_COVERAGE.md" ] || { echo "moto IMPLEMENTATION_COVERAGE.md is empty" >&2; exit 1; }
 
+# Download the jsonata-js tag tarball; take its test suite and LICENSE by name.
+JSONATA_TARBALL="$TMP/jsonata-$JSONATA_VERSION.tar.gz"
+curl -fsSL --retry 3 -o "$JSONATA_TARBALL" "$JSONATA_TARBALL_URL"
+# Decompress to a file first: get-tar-commit-id stops reading after the first
+# header, which would kill a gzip writing into a pipe with SIGPIPE.
+gzip -dc "$JSONATA_TARBALL" >"$TMP/jsonata.tar"
+got=$(git get-tar-commit-id <"$TMP/jsonata.tar")
+[ "$got" = "$JSONATA_COMMIT" ] ||
+  { echo "jsonata-js $JSONATA_VERSION tarball is commit $got, expected $JSONATA_COMMIT" >&2; exit 1; }
+JSONATA_TOP="jsonata-${JSONATA_VERSION#v}"
+mkdir -p "$STAGE/jsonata"
+tar -xzf "$JSONATA_TARBALL" -C "$STAGE/jsonata" --strip-components=2 "$JSONATA_TOP/test/test-suite"
+tar -xzf "$JSONATA_TARBALL" -C "$STAGE/jsonata" --strip-components=1 "$JSONATA_TOP/LICENSE"
+{ [ -d "$STAGE/jsonata/test-suite/groups" ] && [ -d "$STAGE/jsonata/test-suite/datasets" ]; } ||
+  { echo "test/test-suite missing from the jsonata-js tarball" >&2; exit 1; }
+
 ls_show "$LS_SRC/aws/spec-patches.json" >"$STAGE/localstack/spec-patches.json"
 ls_show "$LS_SRC/aws/data/sqs-query/2012-11-05/service-2.json" >"$STAGE/localstack/sqs-query/2012-11-05/service-2.json"
 ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
@@ -175,7 +201,10 @@ ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
   echo "moto_ext_version $MOTO_EXT_VERSION"
   echo "moto_repo $MOTO_REPO"
   echo "moto_commit $MOTO_COMMIT"
-  (cd "$STAGE" && find botocore localstack moto -type f | LC_ALL=C sort) | while IFS= read -r f; do
+  echo "jsonata_version $JSONATA_VERSION"
+  echo "jsonata_commit $JSONATA_COMMIT"
+  echo "jsonata_tarball_sha256 $(sha256 "$JSONATA_TARBALL")"
+  (cd "$STAGE" && find botocore jsonata localstack moto -type f | LC_ALL=C sort) | while IFS= read -r f; do
     echo "file $(sha256 "$STAGE/$f") $f"
   done
   (cd "$FIXTURE_STAGE" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | while IFS= read -r f; do
@@ -185,8 +214,8 @@ ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
 
 # Every step succeeded: replace specs/ and the fixtures from the staged copies.
 mkdir -p "$SPECS" "$ROOT/$FIXTURE_DIR"
-rm -rf "$SPECS/botocore" "$SPECS/localstack" "$SPECS/moto" "$ROOT/$FIXTURE_DIR"
-cp -R "$STAGE/botocore" "$STAGE/localstack" "$STAGE/moto" "$STAGE/SOURCES.lock" "$SPECS/"
+rm -rf "$SPECS/botocore" "$SPECS/jsonata" "$SPECS/localstack" "$SPECS/moto" "$ROOT/$FIXTURE_DIR"
+cp -R "$STAGE/botocore" "$STAGE/jsonata" "$STAGE/localstack" "$STAGE/moto" "$STAGE/SOURCES.lock" "$SPECS/"
 cp -R "$FIXTURE_STAGE" "$ROOT/$FIXTURE_DIR"
 
 echo "vendored $(find "$SPECS" -type f | wc -l | tr -d ' ') files into $SPECS" \

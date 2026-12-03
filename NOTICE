@@ -3,7 +3,8 @@ Copyright (c) 2026 Kyle Cannon
 
 gostack is not affiliated with or endorsed by LocalStack. It is licensed as
 stated in LICENSE. The Apache License 2.0 text for the material below is in
-LICENSES/Apache-2.0.txt.
+LICENSES/Apache-2.0.txt; the MIT licence text for JSONata, with its copyright
+line, is in LICENSES/MIT-jsonata.txt.
 
 This repository and the images built from it contain or follow the work of
 the projects below.
@@ -96,6 +97,14 @@ localstack-persist (Apache-2.0, https://github.com/GreSau/localstack-persist)
   gostack's persistence follows its
   PERSIST_* settings and on-disk layout so that existing data folders keep
   working.
+
+JSONata (MIT, https://github.com/jsonata-js/jsonata)
+  © Copyright IBM Corp. 2016, 2017 All Rights Reserved
+  internal/jsonata is a Go port of jsonata-js 2.3.0 (parser, evaluator,
+  function library, signatures and date/time formatting). The language-neutral
+  test suite under specs/jsonata, which its tests run, is jsonata-js's
+  test/test-suite at the commit pinned in specs/SOURCES.lock, vendored by
+  scripts/vendor-specs.sh.
 
 The Go modules linked into the gostack binary carry their own licences. The
 images ship each one, with this file and LICENSE, in /usr/share/licenses/gostack.

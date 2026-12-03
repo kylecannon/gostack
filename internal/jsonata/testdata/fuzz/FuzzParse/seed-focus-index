@@ -1,0 +1,2 @@
+go test fuzz v1
+string("library.loans@$l.books@$b#$i[$l.isbn=$b.isbn]")
