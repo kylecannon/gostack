@@ -91,6 +91,15 @@ func (pol *policy) versionView(v *policyVersion) *api.PolicyVersion {
 
 // CreatePolicy stores a customer managed policy with its first version, v1.
 func (p *Provider) CreatePolicy(ctx context.Context, in *api.CreatePolicyInput) (*api.CreatePolicyOutput, error) {
+	err := validate(
+		text("PolicyName", in.PolicyName, &policyNameRule),
+		text("Path", in.Path, &policyPathRule),
+		text("Description", in.Description, &policyDescriptionRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -190,6 +199,14 @@ func (p *Provider) DeletePolicy(ctx context.Context, in *api.DeletePolicyInput) 
 // ordered by name as moto orders them. The scope AWS lists none, since gostack
 // holds no AWS managed policy.
 func (p *Provider) ListPolicies(ctx context.Context, in *api.ListPoliciesInput) (*api.ListPoliciesOutput, error) {
+	err := validate(
+		text("PathPrefix", in.PathPrefix, &policyPathRule),
+		number("MaxItems", in.MaxItems, &maxItemsRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -301,6 +318,11 @@ func (p *Provider) GetPolicyVersion(
 func (p *Provider) ListPolicyVersions(
 	ctx context.Context, in *api.ListPolicyVersionsInput,
 ) (*api.ListPolicyVersionsOutput, error) {
+	err := validate(number("MaxItems", in.MaxItems, &maxItemsRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err

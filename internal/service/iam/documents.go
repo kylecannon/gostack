@@ -62,18 +62,6 @@ func checkTrustPolicy(document string) error {
 	return nil
 }
 
-// checkPolicy refuses a permissions policy document that is not a json
-// object, with moto's message for one it cannot parse. moto checks the
-// statements further; gostack does not, since it enforces no policy.
-func checkPolicy(document string) error {
-	var object map[string]json.RawMessage
-	if json.Unmarshal([]byte(document), &object) != nil {
-		return api.NewMalformedPolicyDocumentException("Syntax errors in policy.")
-	}
-
-	return nil
-}
-
 // checkPolicyArn refuses an ARN that names no policy, as LocalStack's
 // attach_role_policy does, with its message.
 func checkPolicyArn(arn string) error {

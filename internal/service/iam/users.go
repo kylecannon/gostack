@@ -9,6 +9,7 @@ import (
 	"github.com/kylecannon/gostack/internal/account"
 	api "github.com/kylecannon/gostack/internal/api/iam"
 	"github.com/kylecannon/gostack/internal/protocol"
+	"github.com/kylecannon/gostack/internal/request"
 )
 
 const (
@@ -101,6 +102,14 @@ func noSuchKey(id string) error {
 
 // CreateUser stores a user. Nothing it is given is enforced.
 func (p *Provider) CreateUser(ctx context.Context, in *api.CreateUserInput) (*api.CreateUserOutput, error) {
+	err := validate(
+		text("Path", in.Path, &pathRule),
+		text("UserName", in.UserName, &userNameRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -137,6 +146,11 @@ func (p *Provider) CreateUser(ctx context.Context, in *api.CreateUserInput) (*ap
 // DeleteUser removes a user. A user that still has access keys is refused, as
 // AWS documents for DeleteUser; moto deletes it and leaves its keys behind.
 func (p *Provider) DeleteUser(ctx context.Context, in *api.DeleteUserInput) (*api.DeleteUserOutput, error) {
+	err := validate(text("UserName", in.UserName, &existingUserNameRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -165,6 +179,11 @@ func (p *Provider) DeleteUser(ctx context.Context, in *api.DeleteUserInput) (*ap
 func (p *Provider) CreateAccessKey(
 	ctx context.Context, in *api.CreateAccessKeyInput,
 ) (*api.CreateAccessKeyOutput, error) {
+	err := validate(text("UserName", in.UserName, &existingUserNameRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -185,7 +204,7 @@ func (p *Provider) CreateAccessKey(
 	c.state.mu.Lock()
 	defer c.state.mu.Unlock()
 
-	u, err := c.state.user(deref(in.UserName))
+	u, err := c.state.userOf(in.UserName, signingKey(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -207,11 +226,94 @@ func (p *Provider) CreateAccessKey(
 	}}, nil
 }
 
+// ListAccessKeys lists the access keys of the user named or, when none is, of
+// the user whose key signed the call, as moto's list_access_keys. A user has
+// at most two keys, so a page is never cut unless MaxItems is 1.
+func (p *Provider) ListAccessKeys(
+	ctx context.Context, in *api.ListAccessKeysInput,
+) (*api.ListAccessKeysOutput, error) {
+	err := validate(
+		text("UserName", in.UserName, &existingUserNameRule),
+		number("MaxItems", in.MaxItems, &maxItemsRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	c.state.mu.RLock()
+	defer c.state.mu.RUnlock()
+
+	u, err := c.state.userOf(in.UserName, signingKey(ctx))
+	if err != nil {
+		return nil, err
+	}
+
+	cut, next, err := page(u.Keys, in.Marker, in.MaxItems)
+	if err != nil {
+		return nil, err
+	}
+
+	keys := make([]api.AccessKeyMetadata, len(cut))
+	for i := range cut {
+		keys[i] = api.AccessKeyMetadata{
+			UserName:    new(u.Name),
+			AccessKeyId: new(cut[i].ID),
+			Status:      new(cut[i].Status),
+			CreateDate:  &protocol.Time{Time: cut[i].Created},
+		}
+	}
+
+	return &api.ListAccessKeysOutput{AccessKeyMetadata: keys, IsTruncated: new(next != nil), Marker: next}, nil
+}
+
+// userOf returns the user named or, when name is nil, the user that owns the
+// access key signer, as moto's create_access_key and list_access_keys find the
+// caller. A signer no user owns, the default test key among them, is
+// NoSuchEntity, moto's NotFoundException. The caller holds the lock.
+func (s *State) userOf(name *string, signer string) (*user, error) {
+	if name != nil {
+		return s.user(*name)
+	}
+
+	owner, found := s.keys[signer]
+	if !found {
+		return nil, noSuchKey(signer)
+	}
+
+	return s.users[owner], nil
+}
+
+// signingKey is the access key ID that signed the call, or "" when the call
+// carries none.
+func signingKey(ctx context.Context) string {
+	rc, ok := request.From(ctx)
+	if !ok || rc.Request == nil {
+		return ""
+	}
+
+	cred, _ := account.FromRequest(rc.Request)
+
+	return cred.AccessKey
+}
+
 // DeleteAccessKey removes an access key, of the user named or, when none is,
 // of whichever user of the account has it.
 func (p *Provider) DeleteAccessKey(
 	ctx context.Context, in *api.DeleteAccessKeyInput,
 ) (*api.DeleteAccessKeyOutput, error) {
+	err := validate(
+		text("UserName", in.UserName, &existingUserNameRule),
+		text("AccessKeyId", in.AccessKeyId, &accessKeyIDRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err

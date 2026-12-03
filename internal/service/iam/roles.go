@@ -87,6 +87,16 @@ func (r *role) view(v roleView) *api.Role {
 // CreateRole stores a role. Its trust policy has to be json, and nothing in it
 // is checked further or enforced.
 func (p *Provider) CreateRole(ctx context.Context, in *api.CreateRoleInput) (*api.CreateRoleOutput, error) {
+	err := validate(
+		text("Path", in.Path, &pathRule),
+		text("RoleName", in.RoleName, &roleNameRule),
+		text("Description", in.Description, &roleDescriptionRule),
+		number("MaxSessionDuration", in.MaxSessionDuration, &maxSessionDurationRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -141,6 +151,11 @@ func (p *Provider) CreateRole(ctx context.Context, in *api.CreateRoleInput) (*ap
 
 // GetRole returns a role.
 func (p *Provider) GetRole(ctx context.Context, in *api.GetRoleInput) (*api.GetRoleOutput, error) {
+	err := validate(text("RoleName", in.RoleName, &roleNameRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -164,6 +179,11 @@ func (p *Provider) GetRole(ctx context.Context, in *api.GetRoleInput) (*api.GetR
 
 // DeleteRole removes a role that has no policies left, as moto requires.
 func (p *Provider) DeleteRole(ctx context.Context, in *api.DeleteRoleInput) (*api.DeleteRoleOutput, error) {
+	err := validate(text("RoleName", in.RoleName, &roleNameRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -194,6 +214,14 @@ func (p *Provider) DeleteRole(ctx context.Context, in *api.DeleteRoleInput) (*ap
 // orders them. A listing leaves out each role's tags, permissions boundary and
 // RoleLastUsed, as AWS does.
 func (p *Provider) ListRoles(ctx context.Context, in *api.ListRolesInput) (*api.ListRolesOutput, error) {
+	err := validate(
+		text("PathPrefix", in.PathPrefix, &pathPrefixRule),
+		number("MaxItems", in.MaxItems, &maxItemsRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err

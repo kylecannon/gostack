@@ -166,6 +166,11 @@ func listTags(tags []tag, key tagKey, marker *string, maxItems *int32) ([]api.Ta
 
 // TagRole adds tags to a role, replacing any with the same key.
 func (p *Provider) TagRole(ctx context.Context, in *api.TagRoleInput) (*api.TagRoleOutput, error) {
+	err := validate(text("RoleName", in.RoleName, &roleNameRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -196,6 +201,11 @@ func (p *Provider) TagRole(ctx context.Context, in *api.TagRoleInput) (*api.TagR
 
 // UntagRole removes the tags with the given keys from a role.
 func (p *Provider) UntagRole(ctx context.Context, in *api.UntagRoleInput) (*api.UntagRoleOutput, error) {
+	err := validate(text("RoleName", in.RoleName, &roleNameRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -221,6 +231,14 @@ func (p *Provider) UntagRole(ctx context.Context, in *api.UntagRoleInput) (*api.
 
 // ListRoleTags lists a role's tags by key.
 func (p *Provider) ListRoleTags(ctx context.Context, in *api.ListRoleTagsInput) (*api.ListRoleTagsOutput, error) {
+	err := validate(
+		text("RoleName", in.RoleName, &roleNameRule),
+		number("MaxItems", in.MaxItems, &maxItemsRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -304,6 +322,11 @@ func (p *Provider) UntagPolicy(ctx context.Context, in *api.UntagPolicyInput) (*
 func (p *Provider) ListPolicyTags(
 	ctx context.Context, in *api.ListPolicyTagsInput,
 ) (*api.ListPolicyTagsOutput, error) {
+	err := validate(number("MaxItems", in.MaxItems, &maxItemsRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err

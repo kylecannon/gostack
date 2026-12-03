@@ -11,6 +11,14 @@ import (
 
 // PutRolePolicy embeds a policy in a role, or replaces the one of that name.
 func (p *Provider) PutRolePolicy(ctx context.Context, in *api.PutRolePolicyInput) (*api.PutRolePolicyOutput, error) {
+	err := validate(
+		text("RoleName", in.RoleName, &roleNameRule),
+		text("PolicyName", in.PolicyName, &policyNameRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -42,6 +50,14 @@ func (p *Provider) PutRolePolicy(ctx context.Context, in *api.PutRolePolicyInput
 
 // GetRolePolicy returns a policy embedded in a role.
 func (p *Provider) GetRolePolicy(ctx context.Context, in *api.GetRolePolicyInput) (*api.GetRolePolicyOutput, error) {
+	err := validate(
+		text("RoleName", in.RoleName, &roleNameRule),
+		text("PolicyName", in.PolicyName, &policyNameRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -75,6 +91,14 @@ func (p *Provider) GetRolePolicy(ctx context.Context, in *api.GetRolePolicyInput
 func (p *Provider) DeleteRolePolicy(
 	ctx context.Context, in *api.DeleteRolePolicyInput,
 ) (*api.DeleteRolePolicyOutput, error) {
+	err := validate(
+		text("RoleName", in.RoleName, &roleNameRule),
+		text("PolicyName", in.PolicyName, &policyNameRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -105,6 +129,14 @@ func (p *Provider) DeleteRolePolicy(
 func (p *Provider) ListRolePolicies(
 	ctx context.Context, in *api.ListRolePoliciesInput,
 ) (*api.ListRolePoliciesOutput, error) {
+	err := validate(
+		text("RoleName", in.RoleName, &roleNameRule),
+		number("MaxItems", in.MaxItems, &maxItemsRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -138,6 +170,11 @@ func (p *Provider) ListRolePolicies(
 func (p *Provider) AttachRolePolicy(
 	ctx context.Context, in *api.AttachRolePolicyInput,
 ) (*api.AttachRolePolicyOutput, error) {
+	err := validate(text("RoleName", in.RoleName, &roleNameRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -183,6 +220,11 @@ func (p *Provider) AttachRolePolicy(
 func (p *Provider) DetachRolePolicy(
 	ctx context.Context, in *api.DetachRolePolicyInput,
 ) (*api.DetachRolePolicyOutput, error) {
+	err := validate(text("RoleName", in.RoleName, &roleNameRule))
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -217,6 +259,15 @@ func (p *Provider) DetachRolePolicy(
 func (p *Provider) ListAttachedRolePolicies(
 	ctx context.Context, in *api.ListAttachedRolePoliciesInput,
 ) (*api.ListAttachedRolePoliciesOutput, error) {
+	err := validate(
+		text("RoleName", in.RoleName, &roleNameRule),
+		text("PathPrefix", in.PathPrefix, &policyPathRule),
+		number("MaxItems", in.MaxItems, &maxItemsRule),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err

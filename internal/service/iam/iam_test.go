@@ -32,7 +32,7 @@ func Test_implemented(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		"AttachRolePolicy", "CreateAccessKey", "CreatePolicy", "CreatePolicyVersion", "CreateRole", "CreateUser",
 		"DeleteAccessKey", "DeletePolicy", "DeletePolicyVersion", "DeleteRole", "DeleteRolePolicy", "DeleteUser",
-		"DetachRolePolicy", "GetPolicy",
+		"DetachRolePolicy", "GetPolicy", "ListAccessKeys",
 		"GetPolicyVersion", "GetRole", "GetRolePolicy", "ListAttachedRolePolicies", "ListPolicies",
 		"ListPolicyTags", "ListPolicyVersions", "ListRolePolicies", "ListRoleTags", "ListRoles",
 		"PutRolePolicy", "SetDefaultPolicyVersion", "TagPolicy", "TagRole", "UntagPolicy", "UntagRole",
@@ -223,7 +223,7 @@ func TestPolicyVersions(t *testing.T) {
 		ID        string `xml:"CreatePolicyVersionResult>PolicyVersion>VersionId"`
 		IsDefault bool   `xml:"CreatePolicyVersionResult>PolicyVersion>IsDefaultVersion"`
 		Document  string `xml:"CreatePolicyVersionResult>PolicyVersion>Document"`
-	}](t, c.ok("CreatePolicyVersion", arnParam, pol.Arn, docParam, trustPolicy, "SetAsDefault", "true"))
+	}](t, c.ok("CreatePolicyVersion", arnParam, pol.Arn, docParam, permissions, "SetAsDefault", "true"))
 	assert.Equal(t, "v2", created.ID)
 	assert.True(t, created.IsDefault)
 	assert.Empty(t, created.Document, "CreatePolicyVersion returns no document")
