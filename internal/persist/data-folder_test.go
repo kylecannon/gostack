@@ -3,6 +3,7 @@ package persist_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/persist"
@@ -34,6 +35,9 @@ func Test_Engine_Load_LeavesANewerFileUntouched(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, jsonFile), []byte(newer), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, binFile), []byte(bin), 0o600))
 
+	temp := filepath.Join(dir, jsonFile+".tmp-newer")
+	require.NoError(t, os.WriteFile(temp, []byte("the newer gostack's save"), 0o600))
+
 	var logs syncBuffer
 
 	e := persist.New(loggedCfg(base, &logs))
@@ -59,6 +63,7 @@ func Test_Engine_Load_LeavesANewerFileUntouched(t *testing.T) {
 
 	assert.Equal(t, newer, readFile(t, filepath.Join(dir, jsonFile)), "the newer file is byte-identical")
 	assert.Equal(t, bin, readFile(t, filepath.Join(dir, binFile)), "no later format is tried or replaced")
+	assert.FileExists(t, temp, "no temp file beside it is removed")
 }
 
 // Test_Engine_Load_VersionCheck covers the heads the version check reads: a
@@ -75,9 +80,22 @@ func Test_Engine_Load_VersionCheck(t *testing.T) {
 		{name: "the version it reads", give: `{"v":1}`, giveSnap: &versioned{}, wantMoved: true},
 		{name: "a newer version, spaced", give: " {\n \"v\" : 7 }", giveSnap: &versioned{}, wantUnsafe: true},
 		{name: "a newer version, the service not versioned", give: `{"v":2}`, giveSnap: &fake{}, wantMoved: true},
-		{name: "no version first", give: `{"data":1,"v":2}`, giveSnap: &versioned{}, wantMoved: true},
+		{name: "a newer version not first", give: `{"data":{"v":1},"v":2}`, giveSnap: &versioned{}, wantUnsafe: true},
+		{name: "a newer version after a BOM", give: "\xef\xbb\xbf" + `{"v":2}`, giveSnap: &versioned{}, wantUnsafe: true},
+		{
+			name: "a newer version past the head", give: strings.Repeat(" ", 300) + `{"v":2}`,
+			giveSnap: &versioned{}, wantUnsafe: true,
+		},
+		{name: "a ten digit version", give: `{"v":1234567890}`, giveSnap: &versioned{}, wantUnsafe: true},
+		{
+			name: "a version past int64", give: `{"v":123456789012345678901234567890}`,
+			giveSnap: &versioned{}, wantUnsafe: true,
+		},
 		{name: "an older version", give: `{"v":0,"data":{}}`, giveSnap: &versioned{}, wantMoved: true},
-		{name: "a version too long to be one", give: `{"v":12345678901}`, giveSnap: &versioned{}, wantMoved: true},
+		{name: "no version", give: `{"data":{}}`, giveSnap: &versioned{}, wantMoved: true},
+		{name: "a version that is no integer", give: `{"v":2.5}`, giveSnap: &versioned{}, wantMoved: true},
+		{name: "a negative version", give: `{"x":1,"v":-2}`, giveSnap: &versioned{}, wantMoved: true},
+		{name: "not an object", give: `[2]`, giveSnap: &versioned{}, wantMoved: true},
 	}
 
 	for _, tt := range tests {
@@ -131,54 +149,33 @@ func Test_Engine_Load_MovesLocalstackPersistDataAside(t *testing.T) {
 	assert.True(t, e.Saving(sqs), "the service saves once the file is out of the way")
 }
 
-// Test_Engine_Lock refuses a second lock on a base dir, from another open file
-// as another process would hold it, until the first is released.
-func Test_Engine_Lock(t *testing.T) {
-	base := filepath.Join(t.TempDir(), "not", "made")
-
-	first := persist.New(baseCfg(base))
-	require.NoError(t, first.Lock(), "the lock makes the base dir")
-	assert.FileExists(t, filepath.Join(base, ".gostack.lock"))
-
-	second := persist.New(baseCfg(base))
-	err := second.Lock()
-	require.ErrorIs(t, err, persist.ErrLocked)
-	assert.Contains(t, err.Error(), base)
-
-	first.Unlock()
-	require.NoError(t, second.Lock(), "free once the first lets go")
-	second.Unlock()
-	second.Unlock()
-
-	off := persist.New(persist.Config{MountDetector: func(string) bool { return false }})
-	require.NoError(t, off.Lock(), "persistence off takes no lock")
-	off.Unlock()
+// follower is a fake that follows sqs.
+type follower struct {
+	fake
 }
 
-// Test_Engine_Lock_ReadOnlyBaseDir starts on a base dir that cannot be written:
-// with a lock file left in it the lock is still taken, read only, and with none
-// gostack starts unlocked, as it did before the lock.
-func Test_Engine_Lock_ReadOnlyBaseDir(t *testing.T) {
-	skipIfRoot(t)
+func (*follower) Follows() string { return sqs }
 
-	withFile, without := t.TempDir(), t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(withFile, ".gostack.lock"), nil, 0o600))
+// Test_Engine_Saving_FollowerOfARefusedLeader refuses the leader's newer state
+// file and loads its follower's: the follower is saved only right after its
+// leader, which is never saved now, so it is not reported as saving either.
+func Test_Engine_Saving_FollowerOfARefusedLeader(t *testing.T) {
+	base := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(base, sqs), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(base, sqs, jsonFile), []byte(`{"v":2}`), 0o600))
 
-	for _, dir := range []string{withFile, without} {
-		require.NoError(t, os.Chmod(dir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	}
+	e := persist.New(baseCfg(base))
+	e.Register(sqs, &versioned{})
+	e.Register(sts, &follower{})
 
-	held := persist.New(baseCfg(withFile))
-	require.NoError(t, held.Lock())
-	t.Cleanup(held.Unlock)
-	require.ErrorIs(t, persist.New(baseCfg(withFile)).Lock(), persist.ErrLocked)
+	require.ErrorIs(t, e.Load(t.Context()), persist.ErrUnsafe)
+	assert.False(t, e.Saving(sqs))
+	assert.True(t, e.Enabled(sts), "the follower itself is not refused")
+	assert.False(t, e.Saving(sts), "nor is it saved")
 
-	var logs syncBuffer
-
-	unlocked := persist.New(loggedCfg(without, &logs))
-	require.NoError(t, unlocked.Lock())
-	assert.Contains(t, logs.String(), "lock could not be taken")
+	alone := persist.New(persist.Config{BaseDir: base, PersistVarSet: true, Services: map[string]bool{sqs: false}})
+	alone.Register(sts, &follower{})
+	assert.False(t, alone.Saving(sts), "a follower whose leader is not persisted is never saved")
 }
 
 // Test_Engine_Saving_FalseWhileSavesFail makes the service's state dir

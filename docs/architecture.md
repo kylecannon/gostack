@@ -2374,20 +2374,36 @@ a /persisted-data mount moved the base dir, ...`, with `dir` (the base
 directory), `other_dir` and the services whose state is left there. That state
 is neither loaded nor touched.
 
-**One process per base directory.** At start, before the services open their
-assets and before `Load`, gostack takes an exclusive `flock` on
-`<base>/.gostack.lock`, making the base directory and the file when they are
-missing, and holds it for the life of the process (`Engine.Lock`, called in
-`cmd/gostack/start.go`; the PID 1 supervisor takes none, its child does). A
-second gostack on the same base directory, another container on the same
-volume or the new one of a rolling update, finds it held and exits with status
-1 before it loads, sweeps or saves anything, logging `another gostack process is
-using the base dir: <base>/.gostack.lock is locked`. The kernel drops the lock
+**One process per data directory.** At start, after the services register
+and before they open their assets or `Load` runs, gostack takes an exclusive
+`flock` on `<base>/.gostack.lock`, then on `<base>/<service>/.gostack.lock` for
+each persisted service in name order, making the directories and files when
+they are missing, and holds them for the life of the process (`Engine.Lock`,
+called in `cmd/gostack/start.go`; the PID 1 supervisor takes none, its child
+does). A service's own lock is what keeps apart two containers that each mount
+one volume at `/persisted-data/s3` over base directories of their own. A second
+gostack on a held directory, another container on the same volume or the new
+one of a rolling update, releases what it took and exits with status 1 before
+it loads, sweeps or saves anything, logging `another gostack process is using
+the data dir: <dir>/.gostack.lock is locked`; it may leave empty lock files and
+directories for the services ahead in name order. The kernel drops the locks
 when the holder exits, `SIGKILL` included, and the supervisor's restart waits
-for the old child to exit before starting the new one. A base directory where
-the lock cannot be taken (read-only with no lock file in it, or a file system
-without `flock`) is logged and gostack starts unlocked there, as before. A
-lock file in a read-only base directory is still locked, opened to read.
+for the old child to exit before starting the new one.
+
+A directory where no lock can be taken is logged at `WARN` and gostack takes
+none there: one it cannot write to with no lock file in it (`EACCES`,
+`EROFS`), where it can neither sweep nor save, and a file system without
+`flock` (`ENOLCK`, `EOPNOTSUPP`, `ENOSYS`, or `EBADF` for a lock file opened
+read only, as NFS answers). A lock file in a directory it cannot write to is
+still locked, opened to read. Any other failure, such as a lock file it cannot
+open at all, which another user's gostack may hold, or a service directory that
+is a link leaving the base directory, turns saving and loading off for that
+service until restart, and for every service when it is the base directory's;
+`/_gostack/health` reports them `persisted: false`. A platform without `flock`
+takes no lock. Lock order: the flocks, base directory first, then the
+services' by name, before the engine's own `sem`, `openMu` and `mu`; `Lock`
+holds `mu` only to read the services and store the files, never across a
+`flock`, and nothing waits for a flock.
 
 **Configuration** is copied exactly from localstack-persist
 (`src/localstack_persist/config.py`, `state.py`); `internal/config/persist.go`
@@ -2446,7 +2462,9 @@ cites the lines.
 - From the first save of a service that fails until the next that succeeds,
   `/_gostack/health` reports `persisted: false` for it (`Engine.Saving`), so a
   full disk or a read-only state directory shows within one flush. A save that
-  gave way to a deadline or another flush is no failure.
+  gave way to a deadline or another flush is no failure. A follower,
+  `dynamodbstreams`, is saved only right after its leader, so it reports
+  `persisted: false` too while its leader is not persisted, refused or failing.
 - A failed save is retried until it succeeds. The first retry waits
   max(1 s, `PERSIST_FREQUENCY`) after the failure, and each failure in a row
   doubles the wait, up to max(30 s, `PERSIST_FREQUENCY`). A change does not
@@ -2488,8 +2506,11 @@ cites the lines.
   missing file is skipped.
 - A file a newer gostack wrote is refused and left untouched. Every service
   implements `persist.Versioned`; before `Restore` sees a file, the engine
-  reads its head, `{"v":N`, and when N is newer than the service reads it
-  neither moves nor reads the file, tries no later format, and turns saving and
+  reads its first 256 bytes, after a UTF-8 byte order mark, for `{"v":N`, and a
+  file that then fails to restore is read whole for a top-level `"v"` wherever
+  it is, before it is moved aside. When N is an integer newer than the service
+  reads, of any length, the engine neither moves nor reads the file, removes no
+  temp file beside it, tries no later format, and turns saving and
   loading off for the service until restart, as for a file it cannot move
   aside (below): the service answers from memory, `/_gostack/health` reports
   `persisted: false`, and S3 keeps its bodies in memory and its bodies on disk
@@ -2512,9 +2533,13 @@ cites the lines.
   `internal/service/dynamodb/testdata/snapshot-v1-streams.*`), a frozen file of
   snapshot version 1, and save it back to the same bytes. The file is never
   edited: a change that fails that test changes the format, so it raises the
-  service's `snapshotVersion` and adds a fixture of the new version.
-  `Test_registrations_persistVersioned` in `cmd/gostack` fails for a persisted
-  service with no `persist.Versioned` or no fixture.
+  service's `snapshotVersion` and adds a fixture of the new version. Each
+  service's `Test_snapshotV1_holdsEveryKey` fails when its fixture holds no
+  member for a field of a snapshot type of its own package
+  (`internal/persist/persisttest`), so every field is frozen, not only the ones
+  a state happened to fill. `Test_registrations_persistVersioned` in
+  `cmd/gostack` fails for a persisted service with no `persist.Versioned`, no
+  fixture or no such test.
 - If the rename fails (a read-only directory, `EACCES`), saving and loading are
   off for that service until the process restarts: the engine logs an error and
   never writes the file, and `/_gostack/health` reports `persisted: false` for

@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/config"
@@ -52,6 +53,8 @@ func Test_registrations_persistVersioned(t *testing.T) {
 		}
 
 		assert.FileExists(t, fixture, "%s has a version 1 fixture", name)
+		assert.FileExists(t, filepath.Join(filepath.Dir(filepath.Dir(fixture)), "snapshot-keys_internal_test.go"),
+			"%s checks that its fixture holds every member of its snapshot types", name)
 	}
 }
 

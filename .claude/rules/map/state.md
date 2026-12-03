@@ -3,7 +3,7 @@ paths:
   - "internal/persist/**"
   - "internal/store/**"
   - "internal/blob/**"
-verified-at: 22646f1be4d87af879a5c4d327ad68e7cdcd66c9
+verified-at: 938d9d26171db17ffcac6c476af1e3f1cc22a0e4
 ---
 # State and persistence
 Per-account and per-region state containers, the engine that saves service state to disk and loads it back, and the store for blob bodies.
@@ -22,7 +22,7 @@ Per-account and per-region state containers, the engine that saves service state
 
     Followers save right after their leader.
   - Blobs live under `<base>/<svc>/assets/.gostack/`. The sync method is chosen per OS (`assets-sync_{linux,darwin,other}.go`). The ephemeral store keeps bodies in memory and spills to an unlinked temp file.
-  - Each service versions its own snapshot (`{"v":1,...}`); the engine reads that head (`Versioned`) only to refuse a newer one.
+  - Each service versions its own snapshot (`{"v":1,...}`); the engine reads that version (`Versioned`) only to refuse a newer one.
 - Touches:
   - `cmd/gostack/start.go`, which builds the engine and loads state;
   - `internalapi` state routes;

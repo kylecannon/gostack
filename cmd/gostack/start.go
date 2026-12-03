@@ -106,18 +106,20 @@ func start(ctx context.Context, cfg *config.Config, stdout io.Writer) error {
 		shutdownSave{first: saver.saveFirst, rest: saver.save})
 }
 
-// newServices builds the providers and the persistence engine, and takes the
-// engine's lock on the base dir: one gostack per base dir, so the lock comes
-// before anything opens, loads, sweeps or saves there, and start releases it
-// after the last save, when the process ends anyway. The services report
-// changes to the engine, and the engine is configured from the services'
-// names. Nothing reports a change before the engine is set: constructors do
-// not, and the state loads later.
+// newServices builds the providers and the persistence engine, registers the
+// persisted services, and takes the engine's locks on the base dir and on each
+// of their dirs: one gostack per data dir, so the locks come before anything
+// opens, loads, sweeps or saves there, and start releases them after the last
+// save, when the process ends anyway. The services report changes to the
+// engine, and the engine is configured from the services' names. Nothing
+// reports a change before the engine is set: constructors do not, and the
+// state loads later.
 func newServices(cfg *config.Config) (*providers, *persist.Engine, error) {
 	var eng *persist.Engine
 
 	services := newProviders(cfg, func(name string) { eng.MarkDirty(name) })
 	eng = persist.New(cfg.PersistConfig(serviceNames(services.regs)...))
+	services.register(eng)
 
 	err := eng.Lock()
 	if err != nil {
@@ -137,7 +139,7 @@ func setRequestLimits(s *config.Settings) {
 	protocol.SetBodyIdle(s.RequestBodyIdleTimeout)
 }
 
-// loadState hands eng the persisted services and loads their state. A service
+// loadState opens S3's assets and loads the registered services' state. A service
 // whose state file is unsafe to touch has been logged and runs without saving;
 // the state routes and the health endpoint say so. It does not stop the others
 // from starting. S3 takes its assets only once the load has accepted it.

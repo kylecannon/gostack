@@ -117,10 +117,11 @@ type Engine struct {
 	slow       slowWatch
 	watchAfter time.Duration
 
-	// lock is the base dir's lock file while Lock holds it, guarded by mu. The
-	// flock is taken before any of the engine's own locks are, and nothing waits
-	// for it: it orders before sem, openMu and mu.
-	lock *os.File
+	// locks are the lock files of the base dir and the services' dirs while Lock
+	// holds them, guarded by mu. The flocks are taken base dir first, then the
+	// services' in name order, before any of the engine's own locks are, and
+	// nothing waits for one: they order before sem, openMu and mu.
+	locks []*os.File
 }
 
 // outcome is what one flush did to one service's run of failed saves.
@@ -236,7 +237,9 @@ func (e *Engine) Enabled(service string) bool {
 // Saving reports whether the state of the service named by name is persisted,
 // as Enabled does, and its last save did not fail: a full disk or a read-only
 // state dir turns it false from the first save that fails until one succeeds.
-// A save that gave way to a deadline or to another flush is no failure.
+// A save that gave way to a deadline or to another flush is no failure. A
+// [Follower] is saved only right after its leader, so it is false for one
+// whose leader is not persisted, is unsafe, or is failing too.
 func (e *Engine) Saving(service string) bool {
 	if !e.Enabled(service) {
 		return false
@@ -246,8 +249,18 @@ func (e *Engine) Saving(service string) bool {
 	defer e.mu.Unlock()
 
 	t, registered := e.services[service]
+	if !registered {
+		return true
+	}
 
-	return !registered || t.failures == 0
+	if leader := follows(t.snap); leader != "" {
+		l, ok := e.services[leader]
+		if !ok || l.unsafe != nil || l.failures > 0 {
+			return false
+		}
+	}
+
+	return t.failures == 0
 }
 
 // Register adds a service to the Engine. A service whose persistence is off is
@@ -2306,11 +2319,9 @@ func (e *Engine) loadService(root *os.Root, name string, t *tracked) {
 		}
 	}
 
-	e.removeStateTemps(root, name)
-
 	ref, keepsAssets := t.snap.(Referencer)
 	if !keepsAssets {
-		e.restore(root, name, t.snap)
+		e.removeTempsUnlessRefused(root, name, e.restore(root, name, t.snap))
 
 		return
 	}
@@ -2324,6 +2335,7 @@ func (e *Engine) loadService(root *os.Root, name string, t *tracked) {
 	}
 
 	result := e.restore(root, name, t.snap)
+	e.removeTempsUnlessRefused(root, name, result)
 
 	onDisk := make(map[string]struct{})
 	for id := range ref.Restored() {
@@ -2337,6 +2349,16 @@ func (e *Engine) loadService(root *os.Root, name string, t *tracked) {
 	}
 
 	e.sweepAssets(root, name, ref, assets, result, onDisk)
+}
+
+// removeTempsUnlessRefused removes the temp files of the service's state files
+// after its restore, unless the restore turned the service off: a file left
+// for a newer gostack, or one that could not be moved aside, keeps every file
+// beside it as it is.
+func (e *Engine) removeTempsUnlessRefused(root *os.Root, name string, result loaded) {
+	if !result.unsafe {
+		e.removeStateTemps(root, name)
+	}
 }
 
 // removeStateTemps deletes the temp files of the service's state files, in
@@ -2394,6 +2416,15 @@ func (e *Engine) restore(root *os.Root, name string, s Snapshotter) loaded {
 			result.restored = true
 
 			return result
+		}
+
+		// A newer file the head did not tell of fails Restore; the whole file is
+		// read for its version before it is moved aside.
+		if _, newer := errors.AsType[*newerError](err); !newer && !errors.Is(err, errLocalstackPersist) {
+			found := scanNewer(root, file, s)
+			if found != nil {
+				err = found
+			}
 		}
 
 		if newer, ok := errors.AsType[*newerError](err); ok {
