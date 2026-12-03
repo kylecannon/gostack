@@ -22,6 +22,15 @@ mkdir -p "$out/modules"
 cp LICENSE NOTICE "$out/"
 cp -R LICENSES "$out/LICENSES"
 
+# Read the build info first so a failing `go version -m` stops the run, and an
+# empty list of modules is an error rather than "0 modules".
+info=$(go version -m "$binary")
+deps=$(printf '%s\n' "$info" | awk '$1 == "dep" { print $2 }')
+if [ -z "$deps" ]; then
+  echo "collect-licenses: no modules in the build info of $binary" >&2
+  exit 1
+fi
+
 count=0
 while read -r path; do
   dir=$(go list -m -f '{{.Dir}}' "$path")
@@ -30,14 +39,17 @@ while read -r path; do
     [ -f "$file" ] || continue
     mkdir -p "$out/modules/$path"
     cp "$file" "$out/modules/$path/"
-    found=1
+    case $(basename "$file") in
+      NOTICE*) ;;
+      *) found=1 ;;
+    esac
   done
   if [ "$found" = 0 ]; then
-    echo "collect-licenses: no licence file in $path ($dir)" >&2
+    echo "collect-licenses: no LICENSE, LICENCE or COPYING file in $path ($dir)" >&2
     exit 1
   fi
   count=$((count + 1))
-done < <(go version -m "$binary" | awk '$1 == "dep" { print $2 }')
+done <<<"$deps"
 
 mkdir -p "$out/modules/go"
 cp "$(go env GOROOT)/LICENSE" "$out/modules/go/LICENSE"

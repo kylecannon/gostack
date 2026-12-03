@@ -15,10 +15,15 @@ func Test_gostack_startup_line(t *testing.T) {
 	tests := []struct {
 		name string
 		env  []string
+		// quiet means the process must not print the startup line.
+		quiet bool
 	}{
 		{name: "no token"},
 		{name: "auth token", env: []string{"LOCALSTACK_AUTH_TOKEN=token"}},
 		{name: "api key", env: []string{"LOCALSTACK_API_KEY=key"}},
+		// The supervisor runs its child with SUPERVISOR_PID set. The child
+		// stays quiet so the line appears once per container.
+		{name: "supervised child", env: []string{"SUPERVISOR_PID=1"}, quiet: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -30,11 +35,16 @@ func Test_gostack_startup_line(t *testing.T) {
 
 			out := g.stdout.String()
 
-			assert.True(t, strings.HasPrefix(out, "gostack "+smokeVersion+"\n"), "stdout: %q", out)
-			assert.Equal(t, 1, strings.Count(out, "gostack "+smokeVersion+"\n"))
+			want := "gostack " + smokeVersion + "\nReady.\n"
+			if tt.quiet {
+				want = "Ready.\n"
+			}
 
-			for _, banned := range []string{"WARNING", "Community", "localstack.cloud", "localstack-pro", "LocalStack Pro"} {
+			assert.Equal(t, want, out)
+
+			for _, banned := range []string{"WARNING", "Community", "localstack.cloud", "localstack-pro", "LocalStack"} {
 				assert.NotContains(t, out, banned)
+				assert.NotContains(t, g.stderr.String(), banned)
 			}
 		})
 	}

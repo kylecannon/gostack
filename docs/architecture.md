@@ -320,7 +320,7 @@ internal/
   store/                     Bundle[State] (account x region), cross-region and cross-account attributes
   persist/                   dirty tracking, on-demand flush timer, atomic write, load, formats, assets
   blob/                      body store contract and the ephemeral store (memory, then unlinked temp files)
-  lifecycle/                 lifecycle, init hooks (boot/start/ready/shutdown .d, .sh/.py as subprocesses), startup warnings, "Ready." marker, signals
+  lifecycle/                 lifecycle, init hooks (boot/start/ready/shutdown .d, .sh/.py as subprocesses), the startup line, "Ready." marker, signals
   internalapi/               /_gostack/* canonical handlers, /_localstack/* and /_aws/* developer aliases, always-on protocol paths
   dns/                       DNS server for *.localhost.localstack.cloud (DNS_ADDRESS=0 disables it)
   container/                 Lambda container lifecycle on the moby client

@@ -30,15 +30,19 @@ for file in LICENSE NOTICE LICENSES/Apache-2.0.txt; do
   fi
 done
 
+info=$(go version -m "$work/gostack")
+deps=$(printf '%s\n' "$info" | awk '$1 == "dep" { print $2 }')
+
 count=0
 while read -r path; do
+  [ -n "$path" ] || continue
   count=$((count + 1))
   if [ -z "$(find "$work/$root/modules/$path" -maxdepth 1 -type f \
       \( -name 'LICENSE*' -o -name 'LICENCE*' -o -name 'COPYING*' \) 2>/dev/null)" ]; then
     echo "check-licenses: $image has no licence file for $path" >&2
     fail=1
   fi
-done < <(go version -m "$work/gostack" | awk '$1 == "dep" { print $2 }')
+done <<<"$deps"
 
 if [ "$count" = 0 ]; then
   echo "check-licenses: no modules in the build info of $image" >&2

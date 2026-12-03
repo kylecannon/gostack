@@ -78,9 +78,11 @@ one at http://mozilla.org/MPL/2.0/.
 ----- botocore NOTICE ends -----
 
 LocalStack (Apache-2.0, https://github.com/localstack/localstack)
-  Copyright (c) 2017+ LocalStack contributors. The patches to the botocore
-  definitions and the SQS query definition under specs/localstack are taken
-  from the LocalStack commit pinned in specs/SOURCES.lock. The parity tests
+  Copyright (c) 2017+ LocalStack contributors
+  Copyright (c) 2016 Atlassian Pty Ltd
+  The patches to the botocore definitions, the SQS query definition and
+  specs/localstack/openapi.yaml are taken from the LocalStack commit pinned in
+  specs/SOURCES.lock. The parity tests
   run LocalStack's own test suite against gostack, and the behaviour of the
   services follows LocalStack Community.
 
