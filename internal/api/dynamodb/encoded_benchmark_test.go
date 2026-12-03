@@ -131,7 +131,7 @@ func benchEncode(b *testing.B, out encodeOutput, form string, n, size int) {
 				b.Fatal(err)
 			}
 
-			encoded[i] = raw
+			encoded[i] = awsjson.Encoded(raw)
 		}
 	}
 

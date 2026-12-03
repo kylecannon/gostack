@@ -353,7 +353,7 @@ func Test_Pack_noItem(t *testing.T) {
 	t.Parallel()
 
 	p, err := value.Pack(nil)
-	if err != nil || p != "" || value.Unpack(p) != nil || p.Encoded() != nil || p.Size() != 0 {
+	if err != nil || p != "" || value.Unpack(p) != nil || p.Encoded() != "" || p.Size() != 0 {
 		t.Fatalf("Pack(nil) = %q, %v", p, err)
 	}
 }

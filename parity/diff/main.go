@@ -476,12 +476,7 @@ func (r *runner) runCase(ctx context.Context, c *Case) []Difference {
 
 	sa, sb := newSession(r.a, r.service), newSession(r.b, r.service)
 
-	var a, b []Call
-
-	var wg sync.WaitGroup
-	wg.Go(func() { a = sa.run(ctx, c) })
-	wg.Go(func() { b = sb.run(ctx, c) })
-	wg.Wait()
+	a, b := runPair(ctx, c, sa, sb)
 
 	err := errors.Join(sa.fatal, sb.fatal)
 	if err == nil {

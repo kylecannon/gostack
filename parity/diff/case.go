@@ -30,13 +30,16 @@ var errNoAnswer = errors.New("a call got no answer from the service")
 // Case is a named sequence of calls for one service. Setup and Teardown may be
 // nil. Teardown runs even when an earlier call failed. Seed is nonzero for a
 // generated case and reproduces it. SetupMayFail lets a setup call fail on
-// both sides, for a case whose setup is under test.
+// both sides, for a case whose setup is under test. Cross, when set, runs on
+// each side after both bodies, with the other side's session as peer, before
+// teardown (cross.go).
 type Case struct {
 	Name         string
 	Seed         uint64
 	SetupMayFail bool
 	Setup        func(ctx context.Context, s *Session)
 	Body         func(ctx context.Context, s *Session)
+	Cross        func(ctx context.Context, s, peer *Session)
 	Teardown     func(ctx context.Context, s *Session)
 }
 
@@ -104,6 +107,8 @@ type Session struct {
 	// applied holds each service whose rules normalized something the
 	// session recorded, which the report lists the rules of.
 	applied map[string]bool
+	// kept holds what the body kept for the peer's Cross (cross.go).
+	kept map[string][]byte
 }
 
 // label records each resource a successful call to svc created, when the

@@ -3,7 +3,6 @@ package value
 import (
 	"slices"
 	"strings"
-	"unsafe"
 )
 
 // Splice returns stored with the top-level attributes names lists written
@@ -100,7 +99,7 @@ func spliceAdded(bp *[]byte, values Item, size int, shape packShape) (string, er
 
 	json := packed[headerLen(size, shape.scalars, len(values)):]
 
-	return unsafe.String(unsafe.SliceData(json[1:]), len(json)-len("{}")), nil //nolint:gosec // G103: see above
+	return string(json[1 : len(json)-1]), nil
 }
 
 // span is the bytes of a string at from and up to, not including, to.

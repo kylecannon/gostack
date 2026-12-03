@@ -66,6 +66,12 @@ func (p *Provider) ListKeyPolicies(
 		return nil, err
 	}
 
+	// One policy fits any page: only the range is checked.
+	_, err = pageSize(in.Limit, 0)
+	if err != nil {
+		return nil, err
+	}
+
 	_, err = p.localKey(rc, in.KeyId, allowAny)
 	if err != nil {
 		return nil, err
