@@ -3,7 +3,6 @@ package ssm
 import (
 	"context"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
 	"slices"
 	"strconv"
@@ -27,25 +26,28 @@ type tag struct{ key, value string }
 type tagSet []tag
 
 // MarshalJSONTo writes the set as a json object, its members in the set's
-// order.
+// order. Each token is written as it is made: a snapshot writes the tags of
+// every parameter, most of them none.
 func (t *tagSet) MarshalJSONTo(enc *jsontext.Encoder) error {
-	// Each tag is a name and a value, between the object's braces.
-	const perTag, braces = 2, 2
-
-	tokens := make([]jsontext.Token, 0, perTag*len(*t)+braces)
-	tokens = append(tokens, jsontext.BeginObject)
+	err := enc.WriteToken(jsontext.BeginObject)
 
 	for _, one := range *t {
-		tokens = append(tokens, jsontext.String(one.key), jsontext.String(one.value))
+		if err != nil {
+			break
+		}
+
+		err = enc.WriteToken(jsontext.String(one.key))
+		if err == nil {
+			err = enc.WriteToken(jsontext.String(one.value))
+		}
 	}
 
-	tokens = append(tokens, jsontext.EndObject)
+	if err == nil {
+		err = enc.WriteToken(jsontext.EndObject)
+	}
 
-	for _, tok := range tokens {
-		err := enc.WriteToken(tok)
-		if err != nil {
-			return fmt.Errorf("write tags: %w", err)
-		}
+	if err != nil {
+		return fmt.Errorf("write tags: %w", err)
 	}
 
 	return nil
@@ -80,14 +82,16 @@ func (t *tagSet) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 
 		key := name.String()
 
-		var value string
-
-		rerr = json.UnmarshalDecode(dec, &value)
+		value, rerr := dec.ReadToken()
 		if rerr != nil {
 			return fmt.Errorf("read tag %q: %w", key, rerr)
 		}
 
-		set = append(set, tag{key, value})
+		if value.Kind() != '"' {
+			return fmt.Errorf("%w: tag %q is a json %v, not a string", errSnapshot, key, value.Kind())
+		}
+
+		set = append(set, tag{key, value.String()})
 	}
 
 	_, err = dec.ReadToken()
