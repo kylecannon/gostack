@@ -89,4 +89,13 @@ func Test_DeveloperAPI_matchesSpecs(t *testing.T) {
 	_, body = s.mail("/_gostack/services/ses/messages")
 	require.Contains(t, body, `"html_part":null`)
 	gostack.valid(t, "/_gostack/services/ses/messages", body)
+
+	// The other two paths the routes answer at, each documented.
+	_, body = s.mail("/_gostack/services/ses")
+	gostack.valid(t, "/_gostack/services/ses", body)
+
+	// LocalStack serves no /_aws/ses/messages; gostack.yaml names it as an alias
+	// of the canonical listing.
+	_, body = s.mail("/_aws/ses/messages")
+	gostack.valid(t, "/_gostack/services/ses/messages", body)
 }

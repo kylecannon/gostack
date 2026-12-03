@@ -29,6 +29,8 @@ const (
 
 	sender    = "sender@example.com"
 	recipient = "recipient@example.com"
+
+	paramVersion = "Version"
 )
 
 // stack is SES, SNS and SQS behind one gateway, each calling the others
@@ -85,7 +87,7 @@ func (r reply) field(name string) string {
 func (s *stack) query(svc, action, version string, params ...string) reply {
 	s.t.Helper()
 
-	form := url.Values{"Action": {action}, "Version": {version}}
+	form := url.Values{"Action": {action}, paramVersion: {version}}
 	for i := 0; i+1 < len(params); i += 2 {
 		form.Add(params[i], params[i+1])
 	}

@@ -1675,7 +1675,8 @@ It is code outside the list, so parity selection reads a change to that line,
 and any other like it, as a change to every service. The selection tables in
 `parity/ledger.py` are seeded for `dynamodb`, `dynamodbstreams`, `sns`, `kms`,
 `secretsmanager` and `ssm`: their source and API paths follow from the service
-name, and `DEPENDS_ON` already holds the calls between them (`sns` calls `sqs`,
+name, and `DEPENDS_ON` already holds the calls between them (`sns` calls `ses`
+and `sqs`, `ses` calls `sns` and its tests read through `sqs`,
 `ssm` calls `secretsmanager`, `dynamodb` and `dynamodbstreams` run together, and
 `s3` calls `kms`, `sns` and `sqs`), so no service branch edits a table, not even
 for the first commit of a service that calls nothing yet (`DECLARED_AHEAD`
@@ -1913,6 +1914,15 @@ queue.
   for a queue and `lanes.posted` for an HTTP endpoint. `inflight` counts only
   the in-process client's calls, since a refused head parks or is cut by it;
   an HTTP head never touches `inflight` or the parked list.
+- **Email.** An `email` or `email-json` subscription's lane is keyed
+  `email:<endpoint>` (`email-delivery.go`), apart from any queue's or URL's.
+  Each delivery is three in-process query calls to SES on that lane, in the
+  default account and `us-east-1` as LocalStack makes them:
+  `VerifyEmailAddress` of the endpoint, `VerifyEmailAddress` of the sender
+  (`SNS_SES_SENDER_ADDRESS`), then `SendEmail`, whose message lands in the
+  `/_aws/ses` mailbox. They are held and drained as queue deliveries are.
+  An `email-json` subscription gets the
+  envelope, or the message alone with `RawMessageDelivery`.
 
 ### SNS delivery to HTTP and HTTPS (`internal/service/sns/http-delivery.go`)
 
@@ -3575,6 +3585,40 @@ The lanes, the in-process calls to SQS, the dead-letter path and the drain at
 shutdown are under "SNS delivery"; the outbound HTTP client under "SNS delivery
 to HTTP and HTTPS". The system bench loads this path through `sns/publish`
 (`bench/doc.go`, "The SNS matrix").
+
+### SES (`internal/service/ses`)
+
+LocalStack serves SES v1 from moto, with its provider (`services/ses/provider.py`
+at 8b9a79f) adding the mailbox, event destinations and a few checks; gostack
+ports both. SES v2 is not served, and an SES v1 operation gostack does not
+build answers 501. What it answers differently is in `docs/compat.md`, "SES".
+
+**State.** A `State` per account and region in a `store.Bundle` holds the
+identities, their notification topics and MAIL FROM settings, the templates,
+the configuration sets with their event destinations, the receipt rule sets
+and the active one, and the send and reject counters. Persistence writes all of
+it to `<PERSIST_BASE_DIR>/ses/`; it never writes the mailbox, which LocalStack's
+persistence leaves out too.
+
+**The mailbox.** No mail leaves the process. Every message `SendEmail`,
+`SendTemplatedEmail` and `SendRawEmail` accept is kept, as the JSON object the
+listing answers with, in one mailbox for the whole process, in the order sent
+(LocalStack's `EMAILS`). A templated send keeps the template name and data
+unrendered, as moto does. The mailbox answers `GET` (filtered by `id` and
+`email`) and `DELETE` (one `id`, or all) at `/_gostack/services/ses` and
+`/_gostack/services/ses/messages`, and, unless `GOSTACK_COMPAT_PATHS=0`, at
+LocalStack's `/_aws/ses` and at `/_aws/ses/messages`
+(`developer-mailbox.go`). SNS's `email` and `email-json` subscriptions reach it
+through `SendEmail` ("SNS delivery", Email).
+
+**Event destinations.** A send whose configuration set has SNS event
+destinations publishes its `Send`, then `Delivery`, event to each enabled
+destination's topic, through the in-process client as the topic's owner
+(`events.go`). The publish runs with no SES lock held, since SNS delivering to
+an email subscription calls back into SES.
+
+**Templates.** `TestRenderTemplate` renders moto's Handlebars subset
+(`render.go`), bounded to 10 MB of output and 100 levels of nested blocks.
 
 ### Secrets Manager (`internal/service/secretsmanager`)
 

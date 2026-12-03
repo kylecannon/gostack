@@ -27,24 +27,81 @@ const (
 	tagIf      = "#if"
 	tagIfEnd   = "/if"
 	tagElse    = "else"
+
+	// maxRenderedBytes bounds what one message's render writes, its subject,
+	// text and HTML together: 10 MB, the largest message the SES v1 API sends
+	// ("Maximum message size", Service quotas in the SES developer guide).
+	maxRenderedBytes = 10 << 20
+	// maxRenderDepth bounds how deep #each and #if blocks nest. SES documents
+	// no limit; no real template nests a hundred blocks.
+	maxRenderDepth = 100
 )
 
 // renderer walks one template.
 type renderer struct {
-	s string
-	i int
+	s     string
+	i     int
+	depth int
+	// left is what the render may still write, shared by the parts of one
+	// message.
+	left *int
 }
 
-// renderTemplate renders s with data.
-func renderTemplate(s string, data map[string]any) (string, error) {
-	r := renderer{s: s}
+// errRenderTooLarge is the answer to a render past maxRenderedBytes.
+func errRenderTooLarge() error {
+	return api.NewInvalidRenderingParameterException("Rendered template exceeds the maximum message size of " +
+		strconv.Itoa(maxRenderedBytes) + " bytes")
+}
+
+// errRenderTooDeep is the answer to blocks nested past maxRenderDepth.
+func errRenderTooDeep() error {
+	return api.NewInvalidRenderingParameterException("Template blocks nest deeper than " +
+		strconv.Itoa(maxRenderDepth) + " levels")
+}
+
+// renderTemplate renders s with data, writing at most what left holds and
+// taking what it wrote from it.
+func renderTemplate(s string, data map[string]any, left *int) (string, error) {
+	r := renderer{s: s, left: left}
 
 	var b strings.Builder
 
 	// A closing tag with nothing open ends the template, as in moto.
 	_, err := r.block(&b, data)
+	if err != nil {
+		return "", err
+	}
 
-	return b.String(), err
+	return b.String(), nil
+}
+
+// write appends s to b, unless b is nil, within what the render may still
+// write.
+func (r *renderer) write(b *strings.Builder, s string) error {
+	if b == nil {
+		return nil
+	}
+
+	if len(s) > *r.left {
+		return errRenderTooLarge()
+	}
+
+	*r.left -= len(s)
+	b.WriteString(s)
+
+	return nil
+}
+
+// enter counts one more level of nesting, refused past maxRenderDepth; the
+// caller leaves it with r.depth--.
+func (r *renderer) enter() error {
+	if r.depth >= maxRenderDepth {
+		return errRenderTooDeep()
+	}
+
+	r.depth++
+
+	return nil
 }
 
 // block renders up to the next closing tag (/each, /if or else) or the end of
@@ -54,48 +111,65 @@ func (r *renderer) block(b *strings.Builder, data map[string]any) (string, error
 	for r.i < len(r.s) {
 		open := strings.Index(r.s[r.i:], tagOpen)
 		if open < 0 {
-			if b != nil {
-				b.WriteString(r.s[r.i:])
-			}
-
+			err := r.write(b, r.s[r.i:])
 			r.i = len(r.s)
 
-			break
+			return "", err
 		}
 
-		if b != nil {
-			b.WriteString(r.s[r.i : r.i+open])
+		err := r.write(b, r.s[r.i:r.i+open])
+		if err != nil {
+			return "", err
 		}
 
 		r.i += open + len(tagOpen)
-		tag := r.tag()
 
-		switch {
-		case tag == tagEachEnd, tag == tagIfEnd, tag == tagElse:
-			return tag, nil
-		case strings.HasPrefix(tag, tagEach):
-			err := r.each(b, data, strings.TrimSpace(strings.TrimPrefix(tag, tagEach)))
-			if err != nil {
-				return "", err
-			}
-		case strings.HasPrefix(tag, tagIf):
-			err := r.cond(b, data, strings.TrimSpace(strings.TrimPrefix(tag, tagIf)))
-			if err != nil {
-				return "", err
-			}
-		case b == nil:
-		default:
-			v, ok := data[tag]
-			if !ok || v == nil {
-				return "", api.NewMissingRenderingAttributeException("Attribute '" + tag +
-					"' is not present in the rendering data.")
-			}
-
-			b.WriteString(valueText(v))
+		closer, err := r.element(b, data, r.tag())
+		if err != nil || closer != "" {
+			return closer, err
 		}
 	}
 
 	return "", nil
+}
+
+// element renders the tag just read: a closing tag is returned for block to
+// stop at, a block is rendered whole, and a name writes its value.
+func (r *renderer) element(b *strings.Builder, data map[string]any, tag string) (string, error) {
+	switch {
+	case tag == tagEachEnd, tag == tagIfEnd, tag == tagElse:
+		return tag, nil
+	case strings.HasPrefix(tag, tagEach):
+		return "", r.nested(func() error {
+			return r.each(b, data, strings.TrimSpace(strings.TrimPrefix(tag, tagEach)))
+		})
+	case strings.HasPrefix(tag, tagIf):
+		return "", r.nested(func() error {
+			return r.cond(b, data, strings.TrimSpace(strings.TrimPrefix(tag, tagIf)))
+		})
+	case b == nil:
+		return "", nil
+	}
+
+	v, ok := data[tag]
+	if !ok || v == nil {
+		return "", api.NewMissingRenderingAttributeException("Attribute '" + tag +
+			"' is not present in the rendering data.")
+	}
+
+	return "", r.write(b, valueText(v))
+}
+
+// nested runs render one level deeper.
+func (r *renderer) nested(render func() error) error {
+	err := r.enter()
+	if err != nil {
+		return err
+	}
+
+	defer func() { r.depth-- }()
+
+	return render()
 }
 
 // tag reads the text of a tag up to its "}}", trimmed, and moves past it. A
@@ -210,9 +284,11 @@ func renderMessage(t *template, data string, now time.Time) (string, error) {
 		return "", api.NewInvalidRenderingParameterException("Template rendering data is invalid")
 	}
 
+	left := maxRenderedBytes
+
 	parts := [3]string{t.Subject, t.Text, t.HTML}
 	for i, part := range parts {
-		rendered, err := renderTemplate(part, values)
+		rendered, err := renderTemplate(part, values, &left)
 		if err != nil {
 			return "", err
 		}

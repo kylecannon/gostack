@@ -32,12 +32,14 @@ const (
 
 // appendEmailDeliveries appends the deliveries of m to the email subscriber s:
 // an email subscription gets the message as published, an email-json one the
-// JSON a queue gets. The calls go to the default account and region, where
-// LocalStack's land: it reads them from the endpoint, which is no ARN.
+// JSON a queue gets, or the message as published when it has raw delivery, as
+// LocalStack's create_sns_message_body does. The calls go to the default
+// account and region, where LocalStack's land: it reads them from the
+// endpoint, which is no ARN.
 func (p *Provider) appendEmailDeliveries(deliveries []delivery, s *subscriber, m *outgoing, version string) []delivery {
 	body := m.content(s.protocol)
 
-	if s.protocol == protocolEmailJSON {
+	if s.protocol == protocolEmailJSON && !s.raw {
 		signed, err := p.envelopeFor(m, version, s.protocol)
 		if err != nil {
 			slog.Error("SNS delivery skipped: cannot sign the message", "subscription", s.arn, "error", err)

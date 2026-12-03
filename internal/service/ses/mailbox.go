@@ -38,8 +38,8 @@ func newMailbox() *mailbox {
 // add keeps a message. v is its JSON shape, whose Id and Source are id and
 // source.
 func (m *mailbox) add(id, source string, v any) {
-	// A string that is not valid UTF-8 goes through as it is, as Python's
-	// json.dumps writes what it was given.
+	// A string that is not valid UTF-8 is written with each invalid byte as
+	// U+FFFD, so the message is listed and not dropped.
 	body, err := json.Marshal(v, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		// The shapes are plain strings and slices, which always encode.

@@ -518,15 +518,16 @@ paths:
               schema:
                 $ref: '#/components/schemas/SnsSubscriptionTokenError'
   /_gostack/services/ses/messages:
-    get:
+    get: &listSesMessages
       operationId: listSesMessages
       summary: List the messages SES kept instead of sending.
       description: >-
         Every SendEmail, SendRawEmail and SendTemplatedEmail since the start, in
         the order sent, from every account and region, and the email SNS sends to
         email and email-json subscriptions. An id or email parameter that is empty
-        filters nothing. The mailbox is not persisted. LocalStack serves the same
-        call at /_aws/ses, unless GOSTACK_COMPAT_PATHS=0.
+        filters nothing. The mailbox is not persisted. The same call answers at
+        /_gostack/services/ses, and, unless GOSTACK_COMPAT_PATHS=0, at
+        LocalStack's /_aws/ses and at /_aws/ses/messages.
       tags: [gostack]
       parameters:
         - $ref: '#/components/parameters/SesId'
@@ -538,16 +539,25 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SesMessagesResponse'
-    delete:
+    delete: &deleteSesMessages
       operationId: deleteSesMessages
       summary: Discard the messages SES kept.
-      description: The one message the id parameter names, or every message without one.
+      description: >-
+        The one message the id parameter names, or every message without one.
+        It answers at the same paths as the listing.
       tags: [gostack]
       parameters:
         - $ref: '#/components/parameters/SesId'
       responses:
         '204':
           description: The messages were discarded, or no message has the id.
+  /_gostack/services/ses:
+    get:
+      <<: *listSesMessages
+      operationId: listSesMessagesAtRoot
+    delete:
+      <<: *deleteSesMessages
+      operationId: deleteSesMessagesAtRoot
 components:
   parameters:
     SqsQueueUrl:

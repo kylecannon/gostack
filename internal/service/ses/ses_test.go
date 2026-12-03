@@ -274,6 +274,33 @@ func Test_eventDestination_publishes(t *testing.T) {
 	s.sesErr("ConfigurationSetDoesNotExist", "DeleteConfigurationSet", "ConfigurationSetName", "cs")
 }
 
+// Test_eventDestination_orderAndRepeats checks that a destination publishes
+// Send, then Delivery, once each, whatever the order or repeats of its
+// MatchingEventTypes, as LocalStack's notify_event_destinations does.
+func Test_eventDestination_orderAndRepeats(t *testing.T) {
+	t.Parallel()
+
+	s := newStack(t)
+	topic, queue := s.topicWithQueue("events")
+
+	s.sesOK("CreateConfigurationSet", "ConfigurationSet.Name", "cs")
+	s.sesOK("CreateConfigurationSetEventDestination", "ConfigurationSetName", "cs",
+		"EventDestination.Name", "dest", "EventDestination.Enabled", "true",
+		"EventDestination.MatchingEventTypes.member.1", "delivery",
+		"EventDestination.MatchingEventTypes.member.2", "send",
+		"EventDestination.MatchingEventTypes.member.3", "delivery",
+		"EventDestination.SNSDestination.TopicARN", topic)
+
+	s.sendEmail("ConfigurationSetName", "cs")
+	// A marker after the events: anything published twice lands before it.
+	s.snsOK("Publish", "TopicArn", topic, "Message", "end")
+
+	bodies := s.receive(queue, 4)
+	assert.True(t, strings.HasPrefix(bodies[1], `{"eventType":"Send",`), bodies[1])
+	assert.True(t, strings.HasPrefix(bodies[2], `{"eventType":"Delivery",`), bodies[2])
+	assert.Equal(t, "end", bodies[3])
+}
+
 // sesEvent is an event SES publishes to an event destination's topic.
 type sesEvent struct {
 	EventType string         `json:"eventType"`
@@ -336,6 +363,10 @@ func Test_snsEmailSubscriptions_deliverToMailbox(t *testing.T) {
 
 	s.snsOK("Subscribe", "TopicArn", topic, "Protocol", "email", "Endpoint", "plain@example.com")
 	s.snsOK("Subscribe", "TopicArn", topic, "Protocol", "email-json", "Endpoint", "json@example.com")
+	// Raw delivery on an email-json subscription sends the message as
+	// published, as LocalStack's create_sns_message_body does.
+	s.snsOK("Subscribe", "TopicArn", topic, "Protocol", "email-json", "Endpoint", "raw@example.com",
+		"Attributes.entry.1.key", "RawMessageDelivery", "Attributes.entry.1.value", "true")
 	s.snsOK("Publish", "TopicArn", topic, "Message", "hello subscribers")
 
 	var box mailbox
@@ -343,7 +374,7 @@ func Test_snsEmailSubscriptions_deliverToMailbox(t *testing.T) {
 	require.Eventually(t, func() bool {
 		box, _ = s.mail("/_aws/ses?email=admin@localstack.com")
 
-		return len(box.Messages) == 2
+		return len(box.Messages) == 3
 	}, waitFor, pollEvery)
 
 	byRecipient := map[string]map[string]any{}
@@ -361,6 +392,9 @@ func Test_snsEmailSubscriptions_deliverToMailbox(t *testing.T) {
 
 	plain, _ := byRecipient["plain@example.com"]["Body"].(map[string]any)
 	assert.Equal(t, "hello subscribers", plain["text_part"])
+
+	raw, _ := byRecipient["raw@example.com"]["Body"].(map[string]any)
+	assert.Equal(t, "hello subscribers", raw["text_part"])
 
 	jsonBody, _ := byRecipient["json@example.com"]["Body"].(map[string]any)
 	text, _ := jsonBody["text_part"].(string)
@@ -401,6 +435,12 @@ func Test_templates(t *testing.T) {
 	assert.Equal(t, "Attribute 'name' is not present in the rendering data.", unescape(r.field("Message")))
 	s.sesErr("InvalidRenderingParameter", "TestRenderTemplate", "TemplateName", "t1",
 		"TemplateData", `not json`)
+
+	// Blocks nested past the renderer's bound answer a 400, not a crash.
+	s.sesOK("CreateTemplate", "Template.TemplateName", "deep", "Template.SubjectPart",
+		strings.Repeat("{{#if a}}", 101)+"x"+strings.Repeat("{{/if}}", 101))
+	s.sesErr("InvalidRenderingParameter", "TestRenderTemplate", "TemplateName", "deep", "TemplateData", `{"a":1}`)
+	s.sesOK("DeleteTemplate", "TemplateName", "deep")
 
 	s.sesOK("UpdateTemplate", "Template.TemplateName", "t1", "Template.SubjectPart", "new")
 	assert.Equal(t, "new", s.sesOK("GetTemplate", "TemplateName", "t1").field("SubjectPart"))

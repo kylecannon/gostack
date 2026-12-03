@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,8 +126,10 @@ type sendEvent struct {
 }
 
 // notify publishes the events of a send to the SNS destinations that match
-// them: a Send event to each enabled one that matches "send", a Delivery event
-// to each that matches "delivery". A publish that fails is logged and
+// them: to each enabled one, a Send event when it matches "send", then a
+// Delivery event when it matches "delivery", once each whatever the order or
+// repeats of its MatchingEventTypes, as LocalStack's notify_event_destinations
+// does. A publish that fails is logged and
 // dropped, as in LocalStack, so a topic deleted after its destination was made
 // loses the events and the send still succeeds. The caller holds no SES lock.
 func (p *Provider) notify(ctx context.Context, destinations []api.EventDestination, ev *sendEvent) {
@@ -143,16 +146,14 @@ func (p *Provider) notify(ctx context.Context, destinations []api.EventDestinati
 
 		arn := deref(d.SNSDestination.TopicARN)
 
-		for _, kind := range d.MatchingEventTypes {
-			var body []byte
-
-			switch kind {
-			case eventSend:
-				body = ev.appendSend(nil, now)
-			case eventDelivery:
-				body = ev.appendDelivery(nil, now)
-			default:
+		for _, kind := range [...]string{eventSend, eventDelivery} {
+			if !slices.Contains(d.MatchingEventTypes, kind) {
 				continue
+			}
+
+			body := ev.appendSend(nil, now)
+			if kind == eventDelivery {
+				body = ev.appendDelivery(nil, now)
 			}
 
 			err := p.publish(ctx, arn, string(body), eventSubject)

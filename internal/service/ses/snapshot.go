@@ -18,7 +18,8 @@ const snapshotVersion = 1
 
 // snapshotOptions are the json settings of a snapshot, on both sides of it. A
 // map is written in key order, so the same state gives the same bytes, and a
-// string that is not valid UTF-8 goes through as it is.
+// string that is not valid UTF-8 is written with each invalid byte as U+FFFD,
+// so a restore reads back the replaced text.
 var snapshotOptions = json.JoinOptions(
 	json.Deterministic(true),
 	jsontext.AllowInvalidUTF8(true),
