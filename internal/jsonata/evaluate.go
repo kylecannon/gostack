@@ -1360,27 +1360,67 @@ func mergeSort(arr []any, swap func(a, b any) (bool, error)) ([]any, error) {
 // objectsWithin is every object and array reachable from v.
 func objectsWithin(v any) map[any]bool {
 	seen := map[any]bool{}
-	pending := []any{v}
+	_, _ = walkContainers(nil, v, func(any) bool { return false }, seen)
+	return seen
+}
+
+// reaches reports whether target is v or is reachable from v. It ticks st
+// for every member it looks at, so a large value stored many times by a
+// transform still times out.
+func reaches(st *evalState, v any, target *Object) (bool, error) {
+	return walkContainers(st, v, func(c any) bool { return c == target }, map[any]bool{})
+}
+
+// walkContainers visits each object and array reachable from v once,
+// recording it in seen, and stops early when stop returns true for one. A
+// non-nil st is ticked for every member looked at.
+func walkContainers(st *evalState, v any, stop func(any) bool, seen map[any]bool) (bool, error) {
+	var pending []any
+	visit := func(c any) bool {
+		switch c.(type) {
+		case *Object, *Array:
+		default:
+			return false
+		}
+		if seen[c] {
+			return false
+		}
+		seen[c] = true
+		if stop(c) {
+			return true
+		}
+		pending = append(pending, c)
+		return false
+	}
+	if visit(v) {
+		return true, nil
+	}
 	for len(pending) > 0 {
 		item := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
+		var members []any
 		switch t := item.(type) {
 		case *Object:
-			if !seen[t] {
-				seen[t] = true
-				for _, k := range t.keys {
-					pending = append(pending, t.vals[k])
-				}
+			for _, k := range t.keys {
+				members = append(members, t.vals[k])
 			}
 		case *Array:
-			if !seen[t] {
-				seen[t] = true
-				pending = append(pending, t.Items...)
-			}
+			members = t.Items
 		default:
 		}
+		for _, m := range members {
+			if st != nil {
+				err := st.tick()
+				if err != nil {
+					return false, err
+				}
+			}
+			if visit(m) {
+				return true, nil
+			}
+		}
 	}
-	return seen
+	return false, nil
 }
 
 var transformerSig = mustSignature("<(oa):o>")
@@ -1453,15 +1493,15 @@ func evaluateTransformExpression(expr *node, env *frame) any {
 				if target, ok := m.(*Object); ok {
 					for _, k := range u.keys {
 						v := u.vals[k]
-						switch v.(type) {
-						case *Object, *Array:
-							// Storing a value that reaches target would make
-							// target contain itself, which no JSON can hold
-							// and every value walker would follow forever.
-							if objectsWithin(v)[target] {
-								return nil, posError("D1015", expr.update, nil)
-							}
-						default:
+						// Storing a value that reaches target would make
+						// target contain itself, which no JSON can hold and
+						// every value walker would follow forever.
+						cycle, err := reaches(env.state, v, target)
+						if err != nil {
+							return nil, err
+						}
+						if cycle {
+							return nil, posError("D1015", expr.update, nil)
 						}
 						target.Set(k, v)
 					}

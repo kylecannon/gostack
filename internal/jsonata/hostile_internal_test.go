@@ -3,6 +3,7 @@ package jsonata
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -37,11 +38,49 @@ type hostileCase struct {
 	maxLength int
 	// compile marks a case whose error comes from Compile.
 	compile bool
+	// each, when set, replaces expr: every expression in it must end in a
+	// result or a JSONata error, and the case's result is "ok".
+	each []string
+}
+
+// edgeNumbers are the numbers that break a float-to-int conversion or a
+// loop that steps by one.
+var edgeNumbers = []string{"0/0", "1/0", "-1/0", "1e300", "-1e300", "-0.5", "4294967297", "9007199254740993"}
+
+// edgeCalls are the builtins that take a number from the expression, with
+// X where the number goes.
+var edgeCalls = []string{
+	`$substring("abcdef", X)`, `$substring("abcdef", 1, X)`, `$pad("a", X)`, `$pad("a", X, "xy")`,
+	`$formatBase(X)`, `$formatBase(5, X)`, `$formatInteger(X, '#0')`, `$formatInteger(X, 'w')`,
+	`$formatInteger(X, 'a')`, `$formatInteger(X, 'I')`, `$formatInteger(X, 'W;o')`,
+	`$formatNumber(X, '#,##0.00')`, `$formatNumber(X, '0.0e0')`, `$formatNumber(X, '00%')`,
+	`$fromMillis(X)`, `$fromMillis(X, '[Y][M][D][H][m][s][f][Z][z][F][x]')`, `$fromMillis(X, '[Y,2][MNn,3-5][f001]')`,
+	`$round(1.5, X)`, `$round(X, 2)`, `$power(X, 0.5)`, `$sqrt(X)`, `$floor(X)`, `$ceil(X)`, `$abs(X)`,
+	`$split("a,b,c", ",", X)`, `$split("a,b,c", /,/, X)`, `$match("aaa", /a/, X)`,
+	`$replace("aaa", "a", "b", X)`, `$replace("aaa", /a/, "b", X)`, `[1, 2, 3][X]`, `[1, 2, 3][$x]`,
+	`$string(X)`, `$number($string(X))`, `[X..3]`, `$sort([X, 1])`, `$sum([X, 1])`, `$max([X, 1])`,
+	`$average([X])`, `$toMillis("2020-01-01", "[Y]") + X`, `$formatInteger(5, '#' & $string(X))`,
+	`$sift({"a": 1}, function($v, $k){ X })`, `$zip([1], [X])`, `$single([X])`, `$string([X])`,
+	`{"a": X} ~> |$|{"b": X}|`, `$eval("X")`, `$base64encode($string(X))`, `$encodeUrl($string(X))`,
+}
+
+func edgeExpressions() []string {
+	out := make([]string, 0, len(edgeNumbers)*len(edgeCalls))
+	for _, call := range edgeCalls {
+		for _, n := range edgeNumbers {
+			out = append(out, "($x := "+n+"; "+strings.ReplaceAll(call, "X", "("+n+")")+")")
+		}
+	}
+	return out
 }
 
 // dag nests 48 objects that each hold the one before twice, so the value
 // takes 48 allocations and 2^48 values written out.
 const dag = `$reduce([1..48], function($acc, $v){ {"a": $acc, "b": $acc} }, 1)`
+
+// transformMany stores one array of ten million numbers into each of 100000
+// matched objects, so the cycle check walks 10^12 members unless it ticks.
+const transformMany = `($v := [1..10000000]; {"m": [1..100000].{"n": $}} ~> |m|{"x": $v}|)`
 
 // slow is a case that must finish with a result, given 30s since the race
 // detector slows it several times.
@@ -92,6 +131,8 @@ func hostileCases() []hostileCase {
 		slow("replace over non-ASCII to the end", `$length($replace($pad("", 400000, "é "), /é/, "e"))`, "=400000"),
 		slow("many comments", strings.Repeat("/**/", 2000000)+"1", "=1"),
 		{name: "nested elvis", expr: elvis, want: "D1011", compile: true},
+		{name: "edge numbers in every numeric builtin", each: edgeExpressions(), want: "ok", timeout: 5 * time.Second},
+		{name: "transform storing a large value many times", expr: transformMany, want: "D1012"},
 	}
 }
 
@@ -135,6 +176,21 @@ func Test_hostileChild(t *testing.T) {
 	timeout := tc.timeout
 	if timeout == 0 {
 		timeout = 2 * time.Second
+	}
+	if tc.each != nil {
+		for _, expr := range tc.each {
+			e, cerr := Compile(expr, Options{Timeout: timeout})
+			if cerr == nil {
+				_, cerr = e.Evaluate(context.Background(), nil, nil)
+			}
+			var je *Error
+			if cerr != nil && !errors.As(cerr, &je) {
+				t.Logf("HOSTILE-RESULT %s: %v", expr, cerr)
+				return
+			}
+		}
+		t.Log("HOSTILE-RESULT ok")
+		return
 	}
 	e, err := Compile(tc.expr, Options{Timeout: timeout, MaxLength: tc.maxLength})
 	if tc.compile {
