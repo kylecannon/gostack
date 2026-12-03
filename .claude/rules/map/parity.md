@@ -3,7 +3,7 @@ paths:
   - "parity/**"
   - "docs/features.md"
   - "docs/parity.md"
-verified-at: 87b58605c0bb3e6fbd2d97e34f63e2e0c7ec09a4
+verified-at: b62dabcfd916abd81c2d2ce8b9aded930e437d99
 ---
 # Parity oracle and differential harness
 Runs LocalStack's pytest suite against a gostack container into a per-test ledger, and the Go differential harness, which sends the same SDK calls to both and compares answers.

@@ -86,9 +86,25 @@ func Test_signV2(t *testing.T) {
 func Test_secretOf(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, presignSecret, secretOf("AKIAIOSFODNN7EXAMPLE"))
-	require.Equal(t, internalSecret, secretOf("949334387222"))
-	require.Equal(t, internalSecret, secretOf(internalSecret))
+	p := &Provider{}
+
+	require.Equal(t, presignSecret, p.secretOf("AKIAIOSFODNN7EXAMPLE"))
+	require.Equal(t, internalSecret, p.secretOf("949334387222"))
+	require.Equal(t, internalSecret, p.secretOf(internalSecret))
+
+	t.Run("a key a lookup knows has its secret, the first lookup that knows it wins", func(t *testing.T) {
+		t.Parallel()
+
+		issued := &Provider{}
+		issued.UseSecrets(
+			func(key string) (string, bool) { return "first", key == "LSIAQAAAAAAAKZODM2EF" },
+			func(key string) (string, bool) { return "second", key != "" },
+		)
+
+		require.Equal(t, "first", issued.secretOf("LSIAQAAAAAAAKZODM2EF"))
+		require.Equal(t, "second", issued.secretOf("LKIAQAAAAAAAKZODM2EF"))
+		require.Equal(t, internalSecret, issued.secretOf(internalSecret), "an internal key never reaches a lookup")
+	})
 }
 
 func Test_hostPermutations(t *testing.T) {

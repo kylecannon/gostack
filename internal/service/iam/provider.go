@@ -19,21 +19,30 @@ import (
 // global, so every region of an account reaches the same one.
 const stateRegion = "global"
 
-// Provider implements the role and policy operations of IAM. Every other
-// operation answers 501, because it embeds api.Unimplemented.
+// Provider implements the role, policy, user and access key operations of IAM.
+// Every other operation answers 501, because it embeds api.Unimplemented.
 type Provider struct {
 	api.Unimplemented
 
 	states *store.Bundle[State]
 	// now is the clock, replaced in tests.
 	now func() time.Time
+	// parity reports PARITY_AWS_ACCESS_KEY_ID, which picks the prefix of the
+	// access keys CreateAccessKey issues and how a key decodes to its account.
+	parity func() bool
 }
 
 var _ api.Handler = (*Provider)(nil)
 
-// New returns a Provider with no roles and no policies.
-func New() *Provider {
-	return &Provider{states: store.NewBundle(newState, (*State).reset), now: time.Now}
+// New returns a Provider with nothing stored. parity reports the
+// PARITY_AWS_ACCESS_KEY_ID setting each time it is called, so an update
+// through /_localstack/config takes effect; nil means false.
+func New(parity func() bool) *Provider {
+	if parity == nil {
+		parity = func() bool { return false }
+	}
+
+	return &Provider{states: store.NewBundle(newState, (*State).reset), now: time.Now, parity: parity}
 }
 
 // Registration describes IAM to the gateway: the generated dispatcher in front
@@ -67,6 +76,10 @@ var mutatingOperations = map[string]bool{
 	"SetDefaultPolicyVersion": true,
 	"TagPolicy":               true,
 	"UntagPolicy":             true,
+	"CreateUser":              true,
+	"DeleteUser":              true,
+	"CreateAccessKey":         true,
+	"DeleteAccessKey":         true,
 }
 
 // mutating is the persistence rule of IAM: only the operations it implements

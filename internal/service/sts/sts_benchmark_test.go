@@ -40,8 +40,8 @@ func (s *sink) Write(p []byte) (int, error) {
 // state, so it has no persistence cell.
 func BenchmarkGetCallerIdentity(b *testing.B) {
 	g, err := gateway.New(
-		func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} },
-		[]service.Registration{sts.Registration(nil)}, nil, nil,
+		func() gateway.Settings { return gateway.Settings{Listen: []string{listenAddress}} },
+		[]service.Registration{sts.New(nil).Registration()}, nil, nil,
 	)
 	if err != nil {
 		b.Fatal(err)

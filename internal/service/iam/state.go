@@ -108,10 +108,16 @@ type State struct {
 	roles map[string]*role
 	// policies holds each customer managed policy under its ARN.
 	policies map[string]*policy
+	// users holds each user under its name.
+	users map[string]*user
+	// keys holds the name of the user that owns each access key, by key ID.
+	keys map[string]string
 }
 
 func newState(string, string) *State {
-	return &State{roles: map[string]*role{}, policies: map[string]*policy{}}
+	return &State{
+		roles: map[string]*role{}, policies: map[string]*policy{}, users: map[string]*user{}, keys: map[string]string{},
+	}
 }
 
 // reset empties the State in place.
@@ -121,6 +127,8 @@ func (s *State) reset() {
 
 	s.roles = map[string]*role{}
 	s.policies = map[string]*policy{}
+	s.users = map[string]*user{}
+	s.keys = map[string]string{}
 }
 
 // awsPolicyAccount follows the partition in the ARN of every AWS managed

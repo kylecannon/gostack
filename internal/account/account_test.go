@@ -49,6 +49,38 @@ func sign(key, region string) string {
 		"/sqs/aws4_request, SignedHeaders=host, Signature=abc"
 }
 
+func Test_NewAccessKeyID(t *testing.T) {
+	tests := []struct {
+		name       string
+		giveID     string
+		givePrefix string
+		giveParity bool
+	}{
+		{name: "zero", giveID: zeroAccount, givePrefix: account.PrefixLocalTemporary},
+		{name: "one, the first odd account", giveID: "000000000001", givePrefix: account.PrefixLocalTemporary},
+		{name: "even", giveID: "123456789012", givePrefix: account.PrefixLocalUser},
+		{name: "odd", giveID: "123456789013", givePrefix: account.PrefixLocalUser},
+		{name: "the largest", giveID: "999999999999", givePrefix: account.PrefixLocalTemporary},
+		{name: "even under parity", giveID: "000000000002", givePrefix: account.PrefixTemporary, giveParity: true},
+		{name: "odd under parity", giveID: "000000000003", givePrefix: account.PrefixUser, giveParity: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The tail and the marker character are random, so go round many times.
+			for range 200 {
+				key := account.NewAccessKeyID(tt.giveID, tt.givePrefix)
+
+				assert.Len(t, key, 20)
+				assert.Equal(t, tt.givePrefix, key[:4])
+				assert.Equal(t, tt.giveID, account.FromAccessKey(key, tt.giveParity), key)
+				// With the other parity the key must not decode.
+				assert.Equal(t, account.Default, account.FromAccessKey(key, !tt.giveParity), key)
+			}
+		})
+	}
+}
+
 func Test_FromAccessKey(t *testing.T) {
 	tests := []struct {
 		name       string

@@ -59,7 +59,7 @@ type client struct {
 func newClient(t *testing.T) *client {
 	t.Helper()
 
-	return clientWith(t, iam.New(), nil)
+	return clientWith(t, iam.New(nil), nil)
 }
 
 func clientWith(t *testing.T, p *iam.Provider, eng gateway.Dirtier) *client {

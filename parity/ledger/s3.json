@@ -316,7 +316,7 @@
 "tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_presigned_url_signature_authentication_multi_part[s3v4-True]": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_presigned_url_v4_signed_headers_in_qs": {"gostack": "excluded", "localstack": "excluded", "reason": "depends-on:lambda"},
 "tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_presigned_url_v4_x_amz_in_qs": {"gostack": "excluded", "localstack": "excluded", "reason": "depends-on:lambda"},
-"tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_presigned_url_with_different_user_credentials": {"gostack": "fail", "localstack": "pass", "reason": ""},
+"tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_presigned_url_with_different_user_credentials": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_presigned_url_with_session_token": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_put_object": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/s3/test_s3.py::TestS3PresignedUrl::test_put_object_with_md5_and_chunk_signature_bad_headers[s3-False]": {"gostack": "pass", "localstack": "pass", "reason": ""},

@@ -4,7 +4,7 @@ paths:
   - "internal/service/secretsmanager/**"
   - "internal/service/ssm/**"
   - "internal/service/sts/**"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: b62dabcfd916abd81c2d2ce8b9aded930e437d99
 ---
 # KMS, Secrets Manager, SSM and STS
 KMS keys and crypto, Secrets Manager secrets, the SSM Parameter Store, and STS credentials.
@@ -19,16 +19,16 @@ KMS keys and crypto, Secrets Manager secrets, the SSM Parameter Store, and STS c
     - Staging labels (AWSCURRENT, AWSPREVIOUS) move in `version-ops.go`.
     - Replicas: `replication.go`. Lambda rotation: `rotation.go`. Generated passwords: `password.go`.
   - **SSM:**
-    - Only the Parameter Store and maintenance-window records are implemented; the rest answers 501.
-    - A name under `/aws/reference/secretsmanager/` is resolved with an in-process GetSecretValue call (`secret-reference.go`). SSM imports no Secrets Manager package.
+    - Only the Parameter Store and maintenance-window records are built; the rest is 501.
+    - A name under `/aws/reference/secretsmanager/` resolves by in-process GetSecretValue (`secret-reference.go`). SSM imports no Secrets Manager package.
     - A SecureString is stored as `kms:<keyid>:<value>`, and nothing calls KMS.
-  - **STS:** issues access keys that carry the account (`credentials.go`). Sessions live per account in region `global` (`sessions.go`). Answers in XML, or JSON through `json-accept.go`.
+  - **STS:** issues access keys that carry the account (`credentials.go`). Sessions live per account in region `global` (`sessions.go`). Answers in XML, or JSON through `json-accept.go`. AssumeRole reads the RoleId by in-process IAM GetRole (`role-id.go`).
   - **Persistence:** KMS, Secrets Manager and SSM each have a `snapshot.go` with a `{"v":1}` envelope. STS persists nothing.
-- Touches: `internal/inproc` (SSM to Secrets Manager); DynamoDB and S3 call KMS; state; `internal/protocol/awsjson`; `internal/protocol/query` (STS).
+- Touches: `internal/inproc` (SSM to Secrets Manager, STS to IAM); DynamoDB and S3 call KMS; state; `internal/protocol/awsjson`; `internal/protocol/query` (STS).
 - Watch out:
-  - The KMS snapshot holds key material in plaintext. The engine writes it with mode 0600.
+  - The KMS snapshot holds key material in plaintext. It is written mode 0600.
   - No KMS timer is restored: nothing acts on DeletionDate or NextRotationDate.
-  - Grants are stored in the caller's account and region, not the key's, and are not enforced.
-  - Some KMS reads change state (reserved aliases).
-  - The STS session sweep is lazy, and resetting one region leaves the `global` sessions in place.
+  - Grants live in the caller's account and region, not the key's, and are not enforced.
+  - Some KMS reads write (reserved aliases).
+  - The STS session sweep is lazy; a one-region reset keeps the `global` sessions.
   - `ssm` splitSelector tells an ARN from a name by counting colons.

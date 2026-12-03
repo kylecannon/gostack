@@ -19,7 +19,7 @@ gostack is a single Go binary that replaces the LocalStack Community container: 
 ## Key flows
 
 - AWS request: `internal/gateway` middleware -> `internal/route` Detect -> generated `internal/api/<svc>` dispatch and codec -> `internal/service/<svc>` provider -> MarkDirty -> `internal/persist` flush.
-- Cross-service call (SNS to SQS, S3 to SNS/SQS, S3 and DynamoDB to KMS, SSM to Secrets Manager): `internal/inproc` client -> the same gateway handler chain.
+- Cross-service call (SNS to SQS, S3 to SNS/SQS, S3 and DynamoDB to KMS, SSM to Secrets Manager, STS to IAM): `internal/inproc` client -> the same gateway handler chain.
 - Startup: `cmd/gostack/start.go` providers -> `persist.New` -> Load -> bind -> listen -> start and ready hooks -> `Ready.`.
 - New operation: botocore spec in `specs/` -> `make gen` -> generated interface in `internal/api/<svc>` -> handler in `internal/service/<svc>`.
 - Parity: `make image` -> `make parity GOSTACK_IMAGE=gostack:dev` (LocalStack's pytest against the container) -> `parity/ledger` -> `make features` -> `docs/features.md`.

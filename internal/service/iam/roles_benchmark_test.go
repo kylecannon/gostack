@@ -112,7 +112,7 @@ func roleName(i int) string { return "role-" + strconv.Itoa(i) }
 func filledRoles(b *testing.B, n int) (*iam.Provider, http.Handler) {
 	b.Helper()
 
-	p := iam.New()
+	p := iam.New(nil)
 	h := handlerFor(b, p, nil)
 	w := newSink()
 
@@ -190,7 +190,7 @@ func BenchmarkCreateRole(b *testing.B) {
 					}
 
 					b.Run(name, func(b *testing.B) {
-						p := iam.New()
+						p := iam.New(nil)
 
 						var eng gateway.Dirtier
 						if persisted {
@@ -291,7 +291,7 @@ func BenchmarkRestore(b *testing.B) {
 			require.NoError(b, p.Snapshot(&file))
 
 			raw := file.Bytes()
-			target := iam.New()
+			target := iam.New(nil)
 
 			b.SetBytes(int64(len(raw)))
 			b.ReportAllocs()

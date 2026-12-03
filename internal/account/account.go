@@ -1,6 +1,7 @@
 package account
 
 import (
+	"crypto/rand"
 	"encoding/base32"
 	"strconv"
 	"strings"
@@ -32,6 +33,21 @@ const (
 	// the character after the part picks one of the two.
 	accountsPerStep = 2
 	bitsPerByte     = 8
+	// encodedBytes is the length of the account part before base32.
+	encodedBytes = 5
+	// keyTailLength is the length of the random tail after the account part and
+	// the character that holds its lowest bit.
+	keyTailLength = 7
+)
+
+// The prefixes of the access key IDs that carry an account. LocalStack issues
+// the L ones; PARITY_AWS_ACCESS_KEY_ID makes it issue the A ones a real AWS key
+// has. An ...SIA key is temporary, from STS; an ...KIA key is an IAM user's.
+const (
+	PrefixLocalTemporary = "LSIA"
+	PrefixLocalUser      = "LKIA"
+	PrefixTemporary      = "ASIA"
+	PrefixUser           = "AKIA"
 )
 
 // FromAccessKey returns the account that an access key ID stands for.
@@ -58,14 +74,46 @@ func FromAccessKey(accessKeyID string, parity bool) string {
 
 	prefix := accessKeyID[:encodedStart]
 
-	local := prefix == "LSIA" || prefix == "LKIA"
-	production := prefix == "ASIA" || prefix == "AKIA"
+	local := prefix == PrefixLocalTemporary || prefix == PrefixLocalUser
+	production := prefix == PrefixTemporary || prefix == PrefixUser
 
 	if local && !parity || production && parity {
 		return decode(accessKeyID)
 	}
 
 	return Default
+}
+
+// NewAccessKeyID returns an access key ID of 20 characters that starts with
+// prefix and that FromAccessKey decodes back to accountID, which must be 12
+// digits: moto's generate_access_key_id_from_account_id. The account part is
+// accountID/2 plus accountOffset in base32; the character after it is random
+// within the half of the alphabet that holds the account's lowest bit, and the
+// tail is random.
+func NewAccessKeyID(accountID, prefix string) string {
+	number, err := strconv.ParseInt(accountID, 10, 64)
+	if err != nil || number < 0 {
+		number = 0
+	}
+
+	half := uint64(number/accountsPerStep) + accountOffset //nolint:gosec // number is a non-negative account.
+
+	var raw [encodedBytes]byte
+	for i := range raw {
+		raw[encodedBytes-1-i] = byte(half >> (bitsPerByte * i)) //nolint:gosec // takes the low byte on purpose.
+	}
+
+	var pick [1]byte
+
+	_, _ = rand.Read(pick[:]) // crypto/rand.Read never returns an error.
+
+	index := int(pick[0]) % oddAccountFrom
+	if number%accountsPerStep == 1 {
+		index += oddAccountFrom
+	}
+
+	return prefix + base32.StdEncoding.EncodeToString(raw[:]) + string(base32Alphabet[index]) +
+		rand.Text()[:keyTailLength]
 }
 
 func isAccountID(s string) bool {

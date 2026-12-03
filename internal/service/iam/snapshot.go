@@ -35,21 +35,23 @@ type snapshotData struct {
 	Accounts []accountData `json:"accounts"`
 }
 
-// accountData is one account: its roles by name and its policies by ARN.
+// accountData is one account: its roles and users by name and its policies by
+// ARN. A user carries its access keys, secrets included.
 type accountData struct {
 	Account  string    `json:"account"`
 	Roles    []*role   `json:"roles"`
 	Policies []*policy `json:"policies"`
+	Users    []*user   `json:"users,omitempty"`
 }
 
-// Snapshot writes every account's roles and policies to w as json. It
+// Snapshot writes every account's roles, policies and users to w as json. It
 // implements persist.Snapshotter. Each State is copied under its own read
 // lock, then encoded with no lock held.
 func (p *Provider) Snapshot(w io.Writer) error {
 	file := snapshotFile{Version: snapshotVersion, Data: snapshotData{Accounts: []accountData{}}}
 
 	p.states.Range(func(accountID, _ string, s *State) bool {
-		if saved := s.save(accountID); len(saved.Roles) > 0 || len(saved.Policies) > 0 {
+		if saved := s.save(accountID); len(saved.Roles) > 0 || len(saved.Policies) > 0 || len(saved.Users) > 0 {
 			file.Data.Accounts = append(file.Data.Accounts, saved)
 		}
 
@@ -66,7 +68,7 @@ func (p *Provider) Snapshot(w io.Writer) error {
 	return nil
 }
 
-// save copies one State, roles by name and policies by ARN.
+// save copies one State, roles and users by name and policies by ARN.
 func (s *State) save(accountID string) accountData {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -75,6 +77,7 @@ func (s *State) save(accountID string) accountData {
 		Account:  accountID,
 		Roles:    make([]*role, 0, len(s.roles)),
 		Policies: make([]*policy, 0, len(s.policies)),
+		Users:    make([]*user, 0, len(s.users)),
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(s.roles)) {
@@ -89,10 +92,16 @@ func (s *State) save(accountID string) accountData {
 		saved.Policies = append(saved.Policies, &pol)
 	}
 
+	for _, name := range slices.Sorted(maps.Keys(s.users)) {
+		u := *s.users[name]
+		u.Tags, u.Keys = slices.Clone(u.Tags), slices.Clone(u.Keys)
+		saved.Users = append(saved.Users, &u)
+	}
+
 	return saved
 }
 
-// Restore replaces every account's roles and policies with what r holds. It
+// Restore replaces every account's roles, policies and users with what r holds. It
 // implements persist.Snapshotter. The snapshot is read and checked whole
 // before anything changes; one that is not valid leaves IAM empty.
 func (p *Provider) Restore(r io.Reader) error {
@@ -107,7 +116,7 @@ func (p *Provider) Restore(r io.Reader) error {
 	for _, b := range built {
 		s := p.states.Get(b.account, stateRegion)
 		s.mu.Lock()
-		s.roles, s.policies = b.roles, b.policies
+		s.roles, s.policies, s.users, s.keys = b.roles, b.policies, b.users, b.keys
 		s.mu.Unlock()
 	}
 
@@ -119,6 +128,8 @@ type builtState struct {
 	account  string
 	roles    map[string]*role
 	policies map[string]*policy
+	users    map[string]*user
+	keys     map[string]string
 }
 
 // readSnapshot decodes a snapshot and checks it.
@@ -156,13 +167,17 @@ func readSnapshot(r io.Reader) ([]builtState, error) {
 	return built, nil
 }
 
-// buildState checks one saved account: every role and policy named, none
-// twice, every policy with its default version among at most five.
+// buildState checks one saved account: every role, policy and user named, none
+// twice, every policy with its default version among at most five, every
+// access key with an ID and a secret, held by one user only, and no user with
+// more than two.
 func buildState(saved *accountData) (builtState, error) {
 	b := builtState{
 		account:  saved.Account,
 		roles:    make(map[string]*role, len(saved.Roles)),
 		policies: make(map[string]*policy, len(saved.Policies)),
+		users:    make(map[string]*user, len(saved.Users)),
+		keys:     map[string]string{},
 	}
 
 	for _, r := range saved.Roles {
@@ -187,5 +202,39 @@ func buildState(saved *accountData) (builtState, error) {
 		b.policies[pol.Arn] = pol
 	}
 
+	err := b.addUsers(saved.Users)
+	if err != nil {
+		return builtState{}, err
+	}
+
 	return b, nil
+}
+
+// addUsers checks the saved users and indexes their access keys.
+func (b *builtState) addUsers(users []*user) error {
+	for _, u := range users {
+		if u == nil || u.Name == "" || b.users[u.Name] != nil {
+			return errors.New("a user has no name, or one that appears twice")
+		}
+
+		if len(u.Keys) > maxAccessKeys {
+			return fmt.Errorf("user %q has %d access keys", u.Name, len(u.Keys))
+		}
+
+		for _, key := range u.Keys {
+			if key.ID == "" || key.Secret == "" {
+				return fmt.Errorf("user %q has an access key with no ID or no secret", u.Name)
+			}
+
+			if _, taken := b.keys[key.ID]; taken {
+				return fmt.Errorf("access key %q appears twice", key.ID)
+			}
+
+			b.keys[key.ID] = u.Name
+		}
+
+		b.users[u.Name] = u
+	}
+
+	return nil
 }

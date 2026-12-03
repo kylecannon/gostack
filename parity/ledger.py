@@ -294,6 +294,8 @@ DEPENDS_ON = {
     "secretsmanager": ("kms",),
     "sns": ("sqs",),
     "ssm": ("secretsmanager",),
+    # sts reads a role's RoleId from iam through inproc (AssumeRole).
+    "sts": ("iam",),
     EVERY_SERVICE: ("sts",),
 }
 

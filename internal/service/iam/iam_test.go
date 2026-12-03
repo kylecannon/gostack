@@ -24,14 +24,15 @@ const (
 // operations LocalStack's Lambda and Step Functions tests call, and the 150
 // others that answer 501 through the generated Unimplemented.
 func Test_implemented(t *testing.T) {
-	reg := iam.New().Registration()
+	reg := iam.New(nil).Registration()
 
 	implemented, ok := service.Implemented(reg.Handler, iamapi.Operations, iamapi.OperationMethod)
 	require.True(t, ok, "the registration must hand GET /_gostack/services its handler")
 	require.Len(t, iamapi.Operations, 176)
 	assert.ElementsMatch(t, []string{
-		"AttachRolePolicy", "CreatePolicy", "CreatePolicyVersion", "CreateRole", "DeletePolicy",
-		"DeletePolicyVersion", "DeleteRole", "DeleteRolePolicy", "DetachRolePolicy", "GetPolicy",
+		"AttachRolePolicy", "CreateAccessKey", "CreatePolicy", "CreatePolicyVersion", "CreateRole", "CreateUser",
+		"DeleteAccessKey", "DeletePolicy", "DeletePolicyVersion", "DeleteRole", "DeleteRolePolicy", "DeleteUser",
+		"DetachRolePolicy", "GetPolicy",
 		"GetPolicyVersion", "GetRole", "GetRolePolicy", "ListAttachedRolePolicies", "ListPolicies",
 		"ListPolicyTags", "ListPolicyVersions", "ListRolePolicies", "ListRoleTags", "ListRoles",
 		"PutRolePolicy", "SetDefaultPolicyVersion", "TagPolicy", "TagRole", "UntagPolicy", "UntagRole",
@@ -161,7 +162,7 @@ func TestRequiredParameters(t *testing.T) {
 func TestUnimplementedAnswers501(t *testing.T) {
 	c := newClient(t)
 
-	r := c.call("CreateUser", "UserName", "u")
+	r := c.call("CreateGroup", "GroupName", "g")
 	assert.Equal(t, http.StatusNotImplemented, r.status, r.body)
 }
 

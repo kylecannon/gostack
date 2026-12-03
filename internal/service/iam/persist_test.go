@@ -27,12 +27,18 @@ const iamName = "iam"
 func startEngine(t *testing.T, dir string, format persist.Format) (*persist.Engine, *client) {
 	t.Helper()
 
+	return startEngineWith(t, dir, format, iam.New(nil))
+}
+
+// startEngineWith is startEngine with p as the provider loaded.
+func startEngineWith(t *testing.T, dir string, format persist.Format, p *iam.Provider) (*persist.Engine, *client) {
+	t.Helper()
+
 	eng := persist.New(persist.Config{
 		PersistVarSet: true, BaseDir: dir, Frequency: time.Hour, Formats: []persist.Format{format},
 		MountDetector: func(string) bool { return false },
 	})
 
-	p := iam.New()
 	eng.Register(iamName, p.Registration().Persist)
 	require.NoError(t, eng.Load(t.Context()))
 
@@ -88,9 +94,38 @@ func TestPersistedIAMSurvivesARestart(t *testing.T) {
 	}
 }
 
+// TestPersistedAccessKeysSurviveARestart checks a user and its access key are
+// saved, secret and all, and that the restored key is found by the lookups
+// STS and S3 are wired to.
+func TestPersistedAccessKeysSurviveARestart(t *testing.T) {
+	dir := t.TempDir()
+	eng, c := startEngine(t, dir, persist.FormatJSON)
+
+	user := decode[createUserResult](t, c.as(userAccount).ok("CreateUser", userParam, "dev")).User
+	key := decode[createAccessKeyResult](t, c.as(userAccount).ok("CreateAccessKey", userParam, "dev")).Key
+
+	require.NoError(t, eng.Flush(t.Context()))
+
+	p := iam.New(nil)
+	_, r := startEngineWith(t, dir, persist.FormatJSON, p)
+
+	secret, found := p.SecretOf(key.AccessKeyID)
+	require.True(t, found)
+	assert.Equal(t, key.SecretAccessKey, secret)
+
+	userID, arn, found := p.UserOfAccessKey(userAccount, key.AccessKeyID)
+	require.True(t, found)
+	assert.Equal(t, user.UserID, userID)
+	assert.Equal(t, user.Arn, arn)
+
+	r.as(userAccount).fails(http.StatusConflict, codeDeleteConflict, "DeleteUser", userParam, "dev")
+	r.as(userAccount).ok("DeleteAccessKey", keyIDParam, key.AccessKeyID)
+	r.as(userAccount).ok("DeleteUser", userParam, "dev")
+}
+
 // TestSnapshotIsDeterministic checks the same state writes the same bytes.
 func TestSnapshotIsDeterministic(t *testing.T) {
-	p := iam.New()
+	p := iam.New(nil)
 	c := clientWith(t, p, nil)
 
 	for _, name := range []string{"c", "a", "b"} {
@@ -122,11 +157,24 @@ func TestRestoreRefusesABadSnapshot(t *testing.T) {
 			name:     "a policy with no version",
 			snapshot: `{"v":1,"data":{"accounts":[{"account":"1","policies":[{"arn":"a"}]}]}}`,
 		},
+		{
+			name:     "a user twice",
+			snapshot: `{"v":1,"data":{"accounts":[{"account":"1","users":[{"name":"u"},{"name":"u"}]}]}}`,
+		},
+		{
+			name: "an access key held twice",
+			snapshot: `{"v":1,"data":{"accounts":[{"account":"1","users":[` +
+				`{"name":"a","keys":[{"id":"K","secret":"s"}]},{"name":"b","keys":[{"id":"K","secret":"s"}]}]}]}}`,
+		},
+		{
+			name:     "an access key with no secret",
+			snapshot: `{"v":1,"data":{"accounts":[{"account":"1","users":[{"name":"a","keys":[{"id":"K"}]}]}]}}`,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := iam.New()
+			p := iam.New(nil)
 			c := clientWith(t, p, nil)
 			c.createRole("before")
 
@@ -160,7 +208,7 @@ func (m *marks) count() int {
 // change marks it.
 func TestOnlyChangesMarkIAMDirty(t *testing.T) {
 	m := &marks{}
-	c := clientWith(t, iam.New(), m)
+	c := clientWith(t, iam.New(nil), m)
 
 	c.createRole("r")
 	require.Equal(t, 1, m.count())
@@ -180,7 +228,7 @@ func TestOnlyChangesMarkIAMDirty(t *testing.T) {
 // State has one lock and no call holds two, so there is no lock order to get
 // wrong; this checks every path takes it.
 func TestConcurrentChangesAndSnapshots(t *testing.T) {
-	p := iam.New()
+	p := iam.New(nil)
 	h := handlerFor(t, p, nil)
 	c := clientWith(t, p, nil)
 	pol := c.createPolicy("shared")

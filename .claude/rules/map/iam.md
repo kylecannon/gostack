@@ -1,14 +1,15 @@
 ---
 paths:
   - "internal/service/iam/**"
-verified-at: 8d70e41abb08abd41e7c64539b4292cc89fff5c5
+verified-at: b62dabcfd916abd81c2d2ce8b9aded930e437d99
 ---
 # IAM
-Roles, their inline and attached policies, customer managed policies with versions, and tags. Stored and returned, never enforced.
-- Entry points: `iam/provider.go` (`Registration`, `callOf`, `page`), `state.go`, `roles.go`, `role-policies.go`, `policies.go`, `tags.go`, `documents.go`, `snapshot.go`.
+Roles, their inline and attached policies, customer managed policies with versions, tags, and users with access keys. Stored and returned, never enforced.
+- Entry points: `iam/provider.go` (`Registration`, `callOf`, `page`), `state.go`, `roles.go`, `role-policies.go`, `policies.go`, `tags.go`, `users.go`, `documents.go`, `snapshot.go`.
 - How it works:
   - One `State` per account, kept in the bundle under region `global`, as STS keeps its sessions. An ARN's partition comes from the region of the call that made it.
-  - The 26 operations are the ones LocalStack's Lambda and Step Functions tests and fixtures call; the other 150 answer 501 through the generated `Unimplemented`. Users, groups, access keys and instance profiles are among them.
+  - 26 operations are the ones LocalStack's Lambda and Step Functions tests and fixtures call; CreateUser, DeleteUser, CreateAccessKey and DeleteAccessKey are the ones STS's tests call. The other 146 answer 501 through the generated `Unimplemented`.
+  - `users.go`: access keys carry their account like STS's (`account.NewAccessKeyID`, LKIA, or AKIA under parity). `SecretOf` and `UserOfAccessKey` are wired in `cmd/gostack/services.go` into S3's presign check and STS GetCallerIdentity.
   - Documents are kept as sent and returned URL-encoded (`encodeDocument`, Python's quote), which boto3 decodes. Trust policies must be json, permission policies a json object; nothing more is checked.
   - An AWS managed policy ARN (`arn:aws:iam::aws:policy/...`) attaches by ARN alone; `GetPolicy` on one is NoSuchEntity.
   - Lists page by an integer Marker; empty lists are non-nil so the query codec writes an empty element.
@@ -17,4 +18,5 @@ Roles, their inline and attached policies, customer managed policies with versio
 - Watch out:
   - `Reset` of a single region leaves IAM's `global` state in place.
   - `DeletePolicy` does not check attachments, and a role keeps its attachment to a deleted policy until it detaches it; fixture teardown depends on that order.
-  - `DeleteRole` refuses a role that still has inline or attached policies.
+  - `DeleteRole` refuses a role that still has inline or attached policies; `DeleteUser` one that still has access keys.
+  - The snapshot holds access key secrets in plaintext.

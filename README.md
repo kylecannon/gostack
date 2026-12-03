@@ -13,12 +13,12 @@ existing compose file works after one line changes.
 
 Status: pre-alpha. Ten of LocalStack's services have code: DynamoDB,
 DynamoDB Streams, IAM, KMS, S3, Secrets Manager, SNS, SQS, SSM and STS. For
-DynamoDB, DynamoDB Streams, KMS, Secrets Manager, SNS, SQS and SSM, every
-LocalStack test that LocalStack itself passes also passes against gostack,
-except the exclusions in `parity/exclusions/`. S3 and STS still fail a few of
-those tests, listed in [docs/parity.md](docs/parity.md). IAM stores the roles
-and policies that Lambda and Step Functions tests create, enforces none of
-them, and has no parity ledger yet. Some operations still answer 501.
+every one but IAM, every LocalStack test that LocalStack itself passes also
+passes against gostack, except the exclusions in `parity/exclusions/`. IAM
+stores the roles and policies that Lambda and Step Functions tests create, and
+the users and access keys STS's tests create, and enforces none of them; it
+passes 10 of the 180 IAM tests LocalStack passes. Some operations still answer
+501.
 [docs/features.md](docs/features.md) lists each service's status and
 operations, and [docs/parity.md](docs/parity.md) has the test numbers. No other
 service exists yet.

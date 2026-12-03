@@ -98,6 +98,10 @@ type Provider struct {
 	// taken counts the responses written through a hijacked connection, which
 	// http.Server.Shutdown does not wait for (rawheader.go). Close does.
 	taken inflight
+
+	// secrets return the secret of an access key another service issued, for
+	// the check of a presigned URL (secretOf). UseSecrets sets them.
+	secrets []func(accessKeyID string) (string, bool)
 }
 
 var _ s3api.Handler = (*Provider)(nil)
@@ -120,6 +124,13 @@ func New(settings func() Settings, blobs blob.Store) *Provider {
 // can refuse the state file.
 func (p *Provider) UseBlobs(blobs blob.Store) {
 	p.blobs = blobs
+}
+
+// UseSecrets gives S3 the lookups of the secrets of the access keys STS and IAM
+// issue, tried in order, so a URL presigned with such a key is checked with its
+// own secret rather than "test". It is called once, before S3 serves.
+func (p *Provider) UseSecrets(lookups ...func(accessKeyID string) (string, bool)) {
+	p.secrets = lookups
 }
 
 // Registration describes S3 to the gateway: the generated dispatcher in front

@@ -17,7 +17,7 @@ import (
 //  2. a tag with the key of an inherited transitive tag is refused, as AWS
 //     refuses it;
 //  3. a transitive key that no passed tag carries is refused.
-func (p *provider) sessionTags(rc *request.Context, in *api.AssumeRoleInput) ([]sessionTag, *awserr.Error) {
+func (p *Provider) sessionTags(rc *request.Context, in *api.AssumeRoleInput) ([]sessionTag, *awserr.Error) {
 	caller, _ := p.sessionOf(rc, accessKeyOf(rc))
 
 	inherited := make(map[string]struct{})

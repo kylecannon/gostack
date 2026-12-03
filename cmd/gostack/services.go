@@ -42,6 +42,11 @@ type providers struct {
 	// Signer's certificate, a protocol path the gateway mounts without it
 	// (MountProtocol), so it is built once and shared.
 	sns *sns.Provider
+	// sts and iam issue access keys whose secrets S3 checks presigned URLs
+	// with, and STS answers GetCallerIdentity for an IAM user's key, so both
+	// are built here and wired to each other (wire).
+	sts *sts.Provider
+	iam *iam.Provider
 }
 
 // newProviders builds the services. changed is how a service reports a change
@@ -50,10 +55,24 @@ func newProviders(cfg *config.Config, changed func(name string)) *providers {
 	p := &providers{
 		s3:  s3.New(liveSettings(cfg, s3Settings), blob.NewEphemeral(blob.DefaultSpillDir)),
 		sns: sns.New(liveSettings(cfg, snsSettings), changed),
+		sts: sts.New(liveSettings(cfg, stsSettings)),
+		iam: iam.New(liveSettings(cfg, iamSettings)),
 	}
-	p.regs = registrations(cfg, changed, p.s3, p.sns)
+	p.wire()
+	p.regs = registrations(cfg, changed, p)
 
 	return p
+}
+
+// wire hands the services that read what another one issued the functions to
+// read it with. No AWS operation returns the secret of an access key, or the
+// user that owns one, so these go straight to the providers rather than
+// through the gateway: S3 checks a presigned URL with the secret STS or IAM
+// issued for its key, as LocalStack's S3 reads it from moto's IAM, and STS
+// answers GetCallerIdentity for an IAM user's key, as moto's STS does.
+func (p *providers) wire() {
+	p.s3.UseSecrets(p.sts.SecretOf, p.iam.SecretOf)
+	p.sts.UseUsers(p.iam.UserOfAccessKey)
 }
 
 // registrations lists the services the gateway serves. Adding a service is one
@@ -65,23 +84,21 @@ func newProviders(cfg *config.Config, changed func(name string)) *providers {
 // reads a change to settings-<svc>.go as a change to that service alone. Keep one
 // service to a line: parity selection reads a changed line of this file as a
 // change to the services it names.
-func registrations(
-	cfg *config.Config, changed func(name string), s3Provider *s3.Provider, snsProvider *sns.Provider,
-) []service.Registration {
+func registrations(cfg *config.Config, changed func(name string), built *providers) []service.Registration {
 	// DynamoDB Streams reads the streams of this DynamoDB provider.
 	ddb := dynamodb.New(liveSettings(cfg, dynamodbSettings), changed)
 
 	return []service.Registration{
 		sqs.New(liveSettings(cfg, sqsSettings), changed).Registration(),
-		sts.Registration(liveSettings(cfg, stsSettings)),
-		s3Provider.Registration(),
+		built.sts.Registration(),
+		built.s3.Registration(),
 		ddb.Registration(),
 		dynamodbstreams.New(ddb).Registration(),
 		kms.New(changed).Registration(),
-		snsProvider.Registration(),
+		built.sns.Registration(),
 		secretsmanager.New(changed).Registration(),
 		ssm.New().Registration(),
-		iam.New().Registration(),
+		built.iam.Registration(),
 	}
 }
 
