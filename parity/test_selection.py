@@ -212,6 +212,24 @@ class AffectedServicesTest(ServedTestCase):
         # Every known service, plus a service selected beside it that has no row yet.
         self.assertEqual(ledger.affected_services(["internal/service/sts/a.go", "internal/service/lambda/a.go"], known), known | {"lambda"})
 
+    def test_a_change_to_iam_selects_sts_and_so_every_service(self) -> None:
+        # sts asks iam for a role's RoleId (GetRole through inproc) and, through
+        # cmd/gostack's wire, for the user of an access key; s3 reads the
+        # secrets of both services' keys the same way. Every test session calls
+        # sts, so an iam change reaches every suite through the sts edge.
+        self.assertEqual(ledger.DEPENDS_ON["sts"], ("iam",))
+        built = {"dynamodb", "dynamodbstreams", "iam", "kms", "s3", "secretsmanager", "sns", "sqs", "ssm", "sts"}
+        with mock.patch.object(ledger, "service_dirs", return_value=built):
+            for path in ("internal/service/iam/users.go", "internal/api/iam/types.go"):
+                with self.subTest(path=path):
+                    self.assertEqual(ledger.affected_services([path], built), built)
+        # Without the edge, an iam change would select iam alone.
+        with (
+            mock.patch.object(ledger, "DEPENDS_ON", {**ledger.DEPENDS_ON, "sts": ()}),
+            mock.patch.object(ledger, "service_dirs", return_value=built),
+        ):
+            self.assertEqual(ledger.affected_services(["internal/service/iam/users.go"], built), {"iam"})
+
     def test_a_services_own_ledger_file_selects_only_it_not_its_dependents(self) -> None:
         self.assertEqual(ledger.affected_services(["parity/ledger/sqs.json"], KNOWN), {"sqs"})
         self.assertEqual(ledger.affected_services(["parity/ledger/sts.json", "parity/exclusions/sts.yaml"], KNOWN), {"sts"})

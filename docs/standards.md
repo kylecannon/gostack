@@ -51,7 +51,10 @@ specific to gostack.
   everything) go through an in-process client that dispatches through the same
   handler chain, so behavior is identical to an external call, as with
   LocalStack's `connect_to`. A service never reaches into another service's
-  state.
+  state, with the exceptions `architecture.md` names under "In-process client",
+  each for data no AWS call returns: dynamodbstreams reads DynamoDB's stream
+  records; S3 reads the secrets of the keys STS and IAM issued; STS reads the
+  IAM user that owns a key.
 - **No idle work.** No background goroutine runs while idle. Timers (SQS
   visibility, delays, TTL, persistence flush) are armed on demand from one
   per-service timer heap and stop when it is empty.

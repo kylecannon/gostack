@@ -48,7 +48,7 @@ Only tests LocalStack passes count toward Parity done and Complete. Excluded tes
 | [es](#services-with-no-code) | Not started | n/a | n/a | no ledger | engine deferred |
 | [events](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
 | [firehose](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
-| [iam](#iam) | In progress | 30 of 176 | [23](parity.md#iam) | [row](parity.md#iam) |  |
+| [iam](#iam) | In progress | 31 of 176 | [23](parity.md#iam) | [row](parity.md#iam) |  |
 | [kinesis](#services-with-no-code) | Not started | n/a | n/a | no ledger |  |
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | [0](parity.md#kms) | [row](parity.md#kms) |  |
@@ -144,7 +144,7 @@ None.
 
 ### iam
 
-Status: In progress. Operations implemented: 30 of 176.
+Status: In progress. Operations implemented: 31 of 176.
 
 In progress because 170 of the 180 tests LocalStack passes do not pass on gostack.
 
@@ -152,22 +152,24 @@ Parity: [iam in parity.md](parity.md#iam), which counts its excluded tests.
 
 Persistence: state saved when `PERSIST_IAM` is on.
 
-Other headings of compat.md with a table row under them that names iam: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Headings of [compat.md](compat.md) that name iam: [IAM](compat.md#iam).
 
-**Implemented (30)**
+Other headings of compat.md with a table row under them that names iam: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+
+**Implemented (31)**
 
 - Attach (1): `AttachRolePolicy`
 - Create (5): `CreateAccessKey`, `CreatePolicy`, `CreatePolicyVersion`, `CreateRole`, `CreateUser`
 - Delete (6): `DeleteAccessKey`, `DeletePolicy`, `DeletePolicyVersion`, `DeleteRole`, `DeleteRolePolicy`, `DeleteUser`
 - Detach (1): `DetachRolePolicy`
 - Get (4): `GetPolicy`, `GetPolicyVersion`, `GetRole`, `GetRolePolicy`
-- List (7): `ListAttachedRolePolicies`, `ListPolicies`, `ListPolicyTags`, `ListPolicyVersions`, `ListRolePolicies`, `ListRoleTags`, `ListRoles`
+- List (8): `ListAccessKeys`, `ListAttachedRolePolicies`, `ListPolicies`, `ListPolicyTags`, `ListPolicyVersions`, `ListRolePolicies`, `ListRoleTags`, `ListRoles`
 - Put (1): `PutRolePolicy`
 - Set (1): `SetDefaultPolicyVersion`
 - Tag (2): `TagPolicy`, `TagRole`
 - Untag (2): `UntagPolicy`, `UntagRole`
 
-**Not implemented, answered 501 (146)**
+**Not implemented, answered 501 (145)**
 
 - Accept (1): `AcceptDelegationRequest`
 - Add (3): `AddClientIDToOpenIDConnectProvider`, `AddRoleToInstanceProfile`, `AddUserToGroup`
@@ -182,7 +184,7 @@ Other headings of compat.md with a table row under them that names iam: [Gateway
 - Enable (4): `EnableMFADevice`, `EnableOrganizationsRootCredentialsManagement`, `EnableOrganizationsRootSessions`, `EnableOutboundWebIdentityFederation`
 - Generate (3): `GenerateCredentialReport`, `GenerateOrganizationsAccessReport`, `GenerateServiceLastAccessedDetails`
 - Get (25): `GetAccessKeyLastUsed`, `GetAccountAuthorizationDetails`, `GetAccountPasswordPolicy`, `GetAccountSummary`, `GetContextKeysForCustomPolicy`, `GetContextKeysForPrincipalPolicy`, `GetCredentialReport`, `GetDelegationRequest`, `GetGroup`, `GetGroupPolicy`, `GetHumanReadableSummary`, `GetInstanceProfile`, `GetLoginProfile`, `GetMFADevice`, `GetOpenIDConnectProvider`, `GetOrganizationsAccessReport`, `GetOutboundWebIdentityFederationInfo`, `GetSAMLProvider`, `GetSSHPublicKey`, `GetServerCertificate`, `GetServiceLastAccessedDetails`, `GetServiceLastAccessedDetailsWithEntities`, `GetServiceLinkedRoleDeletionStatus`, `GetUser`, `GetUserPolicy`
-- List (29): `ListAccessKeys`, `ListAccountAliases`, `ListAttachedGroupPolicies`, `ListAttachedUserPolicies`, `ListDelegationRequests`, `ListEntitiesForPolicy`, `ListGroupPolicies`, `ListGroups`, `ListGroupsForUser`, `ListInstanceProfileTags`, `ListInstanceProfiles`, `ListInstanceProfilesForRole`, `ListMFADeviceTags`, `ListMFADevices`, `ListOpenIDConnectProviderTags`, `ListOpenIDConnectProviders`, `ListOrganizationsFeatures`, `ListPoliciesGrantingServiceAccess`, `ListSAMLProviderTags`, `ListSAMLProviders`, `ListSSHPublicKeys`, `ListServerCertificateTags`, `ListServerCertificates`, `ListServiceSpecificCredentials`, `ListSigningCertificates`, `ListUserPolicies`, `ListUserTags`, `ListUsers`, `ListVirtualMFADevices`
+- List (28): `ListAccountAliases`, `ListAttachedGroupPolicies`, `ListAttachedUserPolicies`, `ListDelegationRequests`, `ListEntitiesForPolicy`, `ListGroupPolicies`, `ListGroups`, `ListGroupsForUser`, `ListInstanceProfileTags`, `ListInstanceProfiles`, `ListInstanceProfilesForRole`, `ListMFADeviceTags`, `ListMFADevices`, `ListOpenIDConnectProviderTags`, `ListOpenIDConnectProviders`, `ListOrganizationsFeatures`, `ListPoliciesGrantingServiceAccess`, `ListSAMLProviderTags`, `ListSAMLProviders`, `ListSSHPublicKeys`, `ListServerCertificateTags`, `ListServerCertificates`, `ListServiceSpecificCredentials`, `ListSigningCertificates`, `ListUserPolicies`, `ListUserTags`, `ListUsers`, `ListVirtualMFADevices`
 - Put (4): `PutGroupPolicy`, `PutRolePermissionsBoundary`, `PutUserPermissionsBoundary`, `PutUserPolicy`
 - Reject (1): `RejectDelegationRequest`
 - Remove (3): `RemoveClientIDFromOpenIDConnectProvider`, `RemoveRoleFromInstanceProfile`, `RemoveUserFromGroup`
@@ -256,7 +258,7 @@ Persistence: state saved when `PERSIST_S3` is on.
 
 Headings of [compat.md](compat.md) that name s3: [S3](compat.md#s3), [S3 versioning and Object Lock](compat.md#s3-versioning-and-object-lock), [S3 default encryption](compat.md#s3-default-encryption), [S3 where AWS is unverified](compat.md#s3-where-aws-is-unverified), [S3 limits](compat.md#s3-limits), [S3 wire details](compat.md#s3-wire-details).
 
-Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [IAM](compat.md#iam), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (90)**
 
@@ -448,7 +450,7 @@ Parity: [sts in parity.md](parity.md#sts), which counts its excluded tests.
 
 Persistence: no snapshotter is registered, so `PERSIST_STS` saves nothing.
 
-Other headings of compat.md with a table row under them that names sts: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [SSM Parameter Store](compat.md#ssm-parameter-store), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names sts: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [SSM Parameter Store](compat.md#ssm-parameter-store), [IAM](compat.md#iam), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (7)**
 

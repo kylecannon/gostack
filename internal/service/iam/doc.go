@@ -1,6 +1,7 @@
 // Package iam implements the part of IAM that Lambda and Step Functions
 // callers use: roles with their inline and attached policies, customer managed
-// policies with their versions, and the tags of both. Nothing is enforced, as
+// policies with their versions, the tags of both, and users with their access
+// keys, whose secrets persist in plaintext. Nothing is enforced, as
 // in LocalStack Community: a policy is stored and returned, never evaluated.
 // Every other IAM operation answers 501 through the generated Unimplemented.
 //
