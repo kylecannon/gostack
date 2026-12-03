@@ -18,6 +18,9 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 # product's pinned toolchain, so a toolchain bump needs a golangci-lint release
 # that supports that Go version.
 LINT := go tool -modfile=tools/go.mod golangci-lint
+# govulncheck is a tool in the same module. It reports only vulnerabilities the
+# code can reach and exits non-zero on one.
+VULNCHECK := go tool -modfile=tools/go.mod govulncheck
 
 # The pre-commit gate narrows these to the staged files:
 #   make fmt FMT_ARGS="--diff <files>"   make lint PKGS="<./dir ...>"
@@ -157,7 +160,7 @@ BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
 
 
-.PHONY: fmt lint fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint vulncheck fix fix-check test build tidy-check toolchain packages gen gen-check features features-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -171,6 +174,10 @@ fmt:
 # golangci-lint fmt takes no lock.
 lint:
 	$(LINT) run --allow-parallel-runners $(PKGS)
+
+# Fails when a vulnerability in the module graph is reachable from the code.
+vulncheck:
+	$(VULNCHECK) ./...
 
 # go fix applies the analyzers that ship with the pinned toolchain, so the code
 # follows the Go release and not the linter's release cycle. It skips generated

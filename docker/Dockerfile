@@ -1,4 +1,10 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+#
+# Every base image below is pinned by the digest of its multi-arch index, and
+# the Python packages by docker/requirements.txt (exact versions and hashes), so
+# one commit builds the same image. To move a pin, resolve the new digest with
+# `docker buildx imagetools inspect <tag>` and regenerate the requirements with
+# the pip-compile line at the top of docker/requirements.txt.
 #
 # The full image: gostack plus bash, curl, python3, awscli and awslocal, so
 # boot.d/ready.d shell and python hooks run, as in LocalStack's own image.
@@ -11,7 +17,7 @@
 
 # The build stage always runs on the builder's own architecture and
 # cross-compiles, so a multi-arch build never emulates the Go compiler.
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 
 ARG GOTOOLCHAIN=go1.27.4
 ARG VERSION=dev
@@ -37,7 +43,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 RUN --mount=type=cache,target=/go/pkg/mod \
     bash scripts/collect-licenses.sh /out/gostack /out/licenses
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -47,6 +53,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # awscli and awscli-local in a venv on PATH, as LocalStack's Dockerfile installs
 # them (lines 91-93), without touching the system python.
+COPY docker/requirements.txt /tmp/requirements.txt
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean && \
@@ -54,7 +61,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get install -y --no-install-recommends \
       bash ca-certificates curl python3 python3-venv && \
     python3 -m venv /opt/venv && \
-    pip install awscli awscli-local
+    pip install --require-hashes -r /tmp/requirements.txt && \
+    rm /tmp/requirements.txt
 
 # The state directory and the marker files LocalStack's Dockerfile creates
 # (lines 74 and 179). internal/config reads them to decide it runs in a

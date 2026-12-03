@@ -17,6 +17,7 @@ golangci-lint runs from its own module, `tools/go.mod`.
 ```
 make fmt                 # golangci-lint fmt; FMT_ARGS=--diff only reports
 make lint                # golangci-lint run; PKGS narrows it
+make vulncheck           # govulncheck ./...; fail on a reachable vulnerability
 make fix                 # go fix: apply the toolchain's analyzers
 make fix-check           # go fix -diff: fail on any diff
 make test                # go test -race ./...
