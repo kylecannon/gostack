@@ -2184,10 +2184,18 @@ Tests split along the same line:
   create the marker files LocalStack's Dockerfile creates (lines 74 and 179):
   `/tmp/localstack/.marker` and `/usr/lib/localstack/.community-version`.
   A merge to `main` publishes `:edge`, `:edge-slim`, `:sha-<7 hex>` and
-  `:sha-<7 hex>-slim`; `gostack --version` there prints `main-<7 hex>`. A `v*`
-  tag publishes `:<version>`, `:latest`, `:<version>-slim`, `:latest-slim` and
-  `:slim`. `:latest` and `:slim` move only on a tag. Pull requests build both
-  images and publish nothing.
+  `:sha-<7 hex>-slim`; `gostack --version` there prints `main-<7 hex>`. A
+  release tag is `v<major>.<minor>.<patch>` or
+  `v<major>.<minor>.<patch>-<alpha|beta|rc>.<n>`; `<version>` is the tag without
+  its `v`, and `gostack --version` and `/_gostack/health` report it. It publishes
+  `:<version>` and `:<version>-slim`, and moves `:latest`, `:latest-slim` and
+  `:slim` for a stable tag, and for a prerelease tag while no stable tag exists.
+  Nothing is pushed until the tagged commit is on `main` with a green `ci` run
+  and both images, built for amd64, pass `make smoke`; after the push both are
+  smoked again on arm64. Published images carry provenance (`mode=max`) and SBOM
+  attestations. `scripts/release.sh` holds these rules; a manual run of
+  `release.yml` with a `tag` input is a dry run that pushes nothing. Pull
+  requests build both images and publish nothing.
 - **Container detection.** `internal/config` mirrors LocalStack's `in_docker()`
   (`config.py`), in the same order. The first check that answers decides:
   1. `OVERRIDE_IN_DOCKER`, when set, wins.
