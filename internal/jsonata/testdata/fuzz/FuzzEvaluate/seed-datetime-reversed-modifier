@@ -1,0 +1,2 @@
+go test fuzz v1
+string("$fromMillis(0,'[,0000000000000]')")

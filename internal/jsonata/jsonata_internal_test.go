@@ -1,0 +1,176 @@
+package jsonata
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func mustDecode(t *testing.T, s string) any {
+	t.Helper()
+	v, err := DecodeJSON([]byte(s))
+	require.NoError(t, err)
+	return v
+}
+
+func evalString(t *testing.T, expr string, input any, bindings map[string]any) (any, error) {
+	t.Helper()
+	e, err := Compile(expr, Options{})
+	require.NoError(t, err)
+	return e.Evaluate(context.Background(), input, bindings)
+}
+
+// requireCode asserts that err is a JSONata error with code.
+func requireCode(t *testing.T, err error, code string) {
+	t.Helper()
+	var e *Error
+	require.ErrorAs(t, err, &e)
+	require.Equal(t, code, e.Code, e.Message)
+}
+
+func Test_Compile_syntaxError(t *testing.T) {
+	_, err := Compile("a.(b", Options{})
+	requireCode(t, err, "S0203")
+	require.Equal(t, `Expected ")" before end of expression`, asError(err).Message)
+}
+
+func Test_Expression_Evaluate(t *testing.T) {
+	tests := []struct {
+		name     string
+		expr     string
+		input    string
+		bindings map[string]any
+		want     string
+	}{
+		{name: "path", expr: "a.b", input: `{"a":{"b":[1,2]}}`, want: `[1,2]`},
+		{name: "binding", expr: "$x + a", input: `{"a":1}`, bindings: map[string]any{"x": 2.0}, want: `3`},
+		{name: "array input is one value", expr: "$count($)", input: `[1,2,3]`, want: `3`},
+		{name: "key order is kept", expr: "$keys($)", input: `{"z":1,"a":2}`, want: `["z","a"]`},
+		{name: "null", expr: "a", input: `{"a":null}`, want: `null`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := evalString(t, tt.expr, mustDecode(t, tt.input), tt.bindings)
+			require.NoError(t, err)
+			require.True(t, sameJSON(got, mustDecode(t, tt.want)), "got %s", show(got))
+		})
+	}
+}
+
+func Test_Expression_EvaluateUndefined(t *testing.T) {
+	got, err := evalString(t, "missing", mustDecode(t, `{"a":1}`), nil)
+	require.NoError(t, err)
+	require.Nil(t, got)
+}
+
+func Test_Expression_AssignAndRegisterFunction(t *testing.T) {
+	e, err := Compile("$double($base)", Options{})
+	require.NoError(t, err)
+	e.Assign("base", 21.0)
+	require.NoError(t, e.RegisterFunction("double", "<n:n>", func(args []any) (any, error) {
+		n, _ := args[0].(float64)
+		return n * 2, nil
+	}))
+	got, err := e.Evaluate(context.Background(), nil, nil)
+	require.NoError(t, err)
+	require.InDelta(t, 42.0, got, 0)
+
+	_, err = e.Evaluate(context.Background(), nil, map[string]any{"base": "x"})
+	requireCode(t, err, "T0410")
+
+	requireCode(t, e.RegisterFunction("bad", "<(s<n>)>", nil), "S0402")
+}
+
+func Test_Expression_guardrails(t *testing.T) {
+	loop := "($f := function($n){ $n + $f($n) }; $f(1))"
+	e, err := Compile(loop, Options{MaxDepth: 50})
+	require.NoError(t, err)
+	_, err = e.Evaluate(context.Background(), nil, nil)
+	requireCode(t, err, "D1011")
+	require.InDelta(t, 50.0, asError(err).Value, 0)
+
+	_, err = evalString(t, loop, nil, nil)
+	requireCode(t, err, "D1011")
+
+	spin := "($f := function($n){ $f($n + 1) }; $f(0))"
+	e, err = Compile(spin, Options{Timeout: 50 * time.Millisecond})
+	require.NoError(t, err)
+	_, err = e.Evaluate(context.Background(), nil, nil)
+	requireCode(t, err, "D1012")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e, err = Compile(spin, Options{})
+	require.NoError(t, err)
+	_, err = e.Evaluate(ctx, nil, nil)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func Test_now_isFixedPerEvaluation(t *testing.T) {
+	got, err := evalString(t, "[$millis(), $millis(), $toMillis($now())]", nil, nil)
+	require.NoError(t, err)
+	arr, ok := got.(*Array)
+	require.True(t, ok, "got %s", show(got))
+	items := arr.Items
+	require.Equal(t, items[0], items[1])
+	require.Equal(t, items[0], items[2])
+	require.InDelta(t, float64(time.Now().UnixMilli()), items[0], float64(time.Minute.Milliseconds()))
+}
+
+func Test_loneSurrogate(t *testing.T) {
+	_, err := evalString(t, `$encodeUrlComponent("\ud800")`, nil, nil)
+	requireCode(t, err, "D3140")
+
+	got, err := evalString(t, `$length("a\ud800b")`, nil, nil)
+	require.NoError(t, err)
+	require.InDelta(t, 3.0, got, 0)
+
+	v := mustDecode(t, `"\ud800x"`)
+	s, err := stringify(v, false, DefaultMaxLength)
+	require.NoError(t, err)
+	require.Equal(t, `"\ud800x"`, s)
+}
+
+func Test_regex_unsupportedSyntax(t *testing.T) {
+	for _, expr := range []string{`/(?=a)/`, `/(?<!a)b/`, `/(a)\1/`, `/(?<n>a)\k<n>/`} {
+		_, err := Compile(expr, Options{})
+		requireCode(t, err, "S0303")
+	}
+}
+
+func Test_regex_matchesLikeJavaScript(t *testing.T) {
+	tests := []struct {
+		expr string
+		want string
+	}{
+		{`$match("a1 b22", /[a-z](\d+)/).groups[0]`, `["1","22"]`},
+		{`$replace("x.y", /./, "-")`, `"---"`},
+		{`$split("a\u00a0b c", /\s/)`, `["a","b","c"]`},
+		{`$match("ab\nab", /^a/m).index`, `[0,3]`},
+		{`$replace("😀a😀a", /a/, "b")`, `"😀b😀b"`},
+		{`$match("😀a", /a/).index`, `2`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.expr, func(t *testing.T) {
+			got, err := evalString(t, tt.expr, nil, nil)
+			require.NoError(t, err)
+			require.True(t, sameJSON(got, mustDecode(t, tt.want)), "got %s", show(got))
+		})
+	}
+}
+
+func Test_DecodeJSON_rejects(t *testing.T) {
+	for _, in := range []string{``, `{`, `[1,]`, `{"a" 1}`, `01`, `1.`, `"\x"`, `"a`, `nul`, `1 2`, "\"\xff\""} {
+		_, err := DecodeJSON([]byte(in))
+		require.Error(t, err, in)
+	}
+}
+
+func Test_ToGo_FromGo(t *testing.T) {
+	in := map[string]any{"b": []any{1, "x", nil, true}, "a": map[string]any{"c": 2.5}}
+	got, err := evalString(t, "$", FromGo(in), nil)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"b": []any{1.0, "x", nil, true}, "a": map[string]any{"c": 2.5}}, ToGo(got))
+}
