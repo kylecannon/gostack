@@ -47,7 +47,7 @@ jobs:
       - name: Fuzz every target
         id: fuzz
         shell: bash
-        run: make fuzz FUZZTIME="$FUZZTIME" FUZZ_SHARDS=4 FUZZ_SHARD=${{ matrix.shard }} 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
+        run: make fuzz FUZZ_SHARDS=4 FUZZ_SHARD=${{ matrix.shard }} 2>&1 | tee "$RUNNER_TEMP/fuzz.log"
       - name: Collect the failing inputs
         if: ${{ always() && steps.fuzz.outcome != 'success' }}
         run: |

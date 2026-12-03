@@ -247,12 +247,16 @@ benchmarks-check:
 FUZZ_SHARDS ?= 1
 FUZZ_SHARD ?= 0
 # The recipe reads these from the environment and checks them first, so a value
-# never reaches the shell as text.
+# never reaches the shell as text. Make itself expands a $(...) in a value given
+# on its command line before the recipe runs; CI sets FUZZTIME in the
+# environment instead.
 export FUZZTIME FUZZ_SHARDS FUZZ_SHARD
 
 fuzz:
 	@case "$$FUZZTIME" in ''|*[!0-9a-z.]*|[!0-9]*) echo "FUZZTIME must be a duration such as 60s or 5m, or a count such as 1000x: got '$$FUZZTIME'" >&2; exit 2;; esac; \
-	case "$$FUZZ_SHARDS$$FUZZ_SHARD" in ''|*[!0-9]*) echo "FUZZ_SHARDS and FUZZ_SHARD must be whole numbers" >&2; exit 2;; esac; \
+	for v in "$$FUZZ_SHARDS" "$$FUZZ_SHARD"; do \
+		case "$$v" in ''|*[!0-9]*|0?*|????*) echo "FUZZ_SHARDS and FUZZ_SHARD must be whole numbers below 1000, with no leading zero: got '$$v'" >&2; exit 2;; esac; \
+	done; \
 	if [ "$$FUZZ_SHARDS" -lt 1 ] || [ "$$FUZZ_SHARD" -ge "$$FUZZ_SHARDS" ]; then \
 		echo "FUZZ_SHARD must be below FUZZ_SHARDS, and FUZZ_SHARDS at least 1: got $$FUZZ_SHARD of $$FUZZ_SHARDS" >&2; exit 2; \
 	fi; \
