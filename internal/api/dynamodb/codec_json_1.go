@@ -243,7 +243,7 @@ func decodeListTagsOfResourceJSON(body []byte) (*ListTagsOfResourceInput, *awser
 }
 
 // decodePutItemJSON reads the json body of a PutItem request, for a caller that has
-// the body alone. A call's own reader goes through decodeJSON.
+// the body alone, Item decoded. A call's own reader goes through decodeJSONRaw.
 func decodePutItemJSON(body []byte) (*PutItemInput, *awserr.Error) {
 	return awsjson.Decode[PutItemInput](body)
 }
