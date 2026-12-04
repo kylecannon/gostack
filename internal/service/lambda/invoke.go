@@ -210,12 +210,7 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 
 	p.writeLogs(ctx, e, res.logs)
 
-	keepAlive := p.settings().KeepAlive
-	if keepAlive <= 0 {
-		keepAlive = defaultKeepAlive
-	}
-
-	p.release(ctx, r.eng, e, keepAlive)
+	p.release(ctx, r.eng, e, p.settings().KeepAlive)
 
 	return res, nil
 }

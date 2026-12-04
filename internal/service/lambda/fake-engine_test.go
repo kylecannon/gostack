@@ -30,6 +30,9 @@ type fakeEngine struct {
 	hold chan struct{}
 	// started receives the name of each container once it is started.
 	started chan string
+	// failRemoves is how many of the next removals fail, leaving their
+	// container.
+	failRemoves int
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -135,6 +138,14 @@ func (f *fakeEngine) Inspect(_ context.Context, idOrName, _ string) (container.E
 
 func (f *fakeEngine) Remove(_ context.Context, idOrName string) error {
 	f.mu.Lock()
+
+	if f.failRemoves > 0 {
+		f.failRemoves--
+		f.mu.Unlock()
+
+		return errors.New("the daemon refused the removal")
+	}
+
 	c := f.containers[idOrName]
 	delete(f.containers, idOrName)
 	f.mu.Unlock()

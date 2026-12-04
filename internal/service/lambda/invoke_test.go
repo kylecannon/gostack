@@ -289,6 +289,87 @@ func TestInvokeRetire(t *testing.T) {
 		"DeleteFunction removes the container")
 }
 
+// TestInvokeKeepAliveZero: LAMBDA_KEEPALIVE_MS=0 removes the container right
+// after each invocation, so the next one starts another.
+func TestInvokeKeepAliveZero(t *testing.T) {
+	fake := newFakeEngine()
+	_, c := newInvoker(t, fake, 0)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	for range 2 {
+		got := c.invoke("fn", `{}`)
+		require.Equal(t, http.StatusOK, got.status, got.body)
+		require.Eventually(t, func() bool { return fake.live() == 0 }, 5*time.Second, 5*time.Millisecond,
+			"the container goes right after its invocation")
+	}
+
+	assert.Equal(t, 2, fake.createdCount(), "each invocation starts a container")
+}
+
+// TestInvokeFailedRemovalRetriedAtClose: a container whose removal failed
+// after its invocation is removed by Close.
+func TestInvokeFailedRemovalRetriedAtClose(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, 0)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	fake.mu.Lock()
+	fake.failRemoves = 1
+	fake.mu.Unlock()
+
+	require.Equal(t, http.StatusOK, c.invoke("fn", `{}`).status)
+	lambda.WaitWork(p)
+	require.Equal(t, 1, fake.live(), "the failed removal leaves the container")
+
+	p.Close(context.Background())
+	assert.Zero(t, fake.live(), "Close removes it")
+}
+
+// TestInvokeRacesDeleteFunction: a cold start whose version is read before
+// DeleteFunction of that version and whose environment is made after it,
+// when the delete found nothing to retire, removes its container once its
+// invocation ends. The version's code is $LATEST's too, so the invocation
+// still runs. Run it with -race -count=20.
+func TestInvokeRacesDeleteFunction(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+
+	entered, proceed := make(chan struct{}), make(chan struct{})
+
+	var once sync.Once
+
+	lambda.SetConnect(p, func(context.Context) (lambda.Engine, error) {
+		once.Do(func() { close(entered) })
+		<-proceed
+
+		return fake, nil
+	})
+
+	c.create("gone", zipOf(t, "x"), nil)
+	c.active("gone")
+	c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/gone/versions", nil)
+	lambda.SettleAll(p)
+
+	res := make(chan invoked, 1)
+
+	go func() { res <- c.invoke("gone:1", `{"n":1}`) }()
+
+	// The invocation has read the version and waits for the engine.
+	<-entered
+	c.ok(http.StatusNoContent, http.MethodDelete, functionsPath+"/gone?Qualifier=1", nil)
+	close(proceed)
+
+	got := <-res
+	require.Equal(t, http.StatusOK, got.status, got.body)
+	assert.JSONEq(t, `{"n":1}`, got.body)
+	require.Eventually(t, func() bool { return fake.live() == 0 }, 5*time.Second, 5*time.Millisecond,
+		"the deleted function's container is removed")
+}
+
 // lambdaGoroutines are the goroutines running code of the lambda package
 // outside the tests.
 func lambdaGoroutines() []string {

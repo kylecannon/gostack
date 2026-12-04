@@ -49,7 +49,8 @@ type Settings struct {
 	// gostack by, in place of gostack's address on the main network.
 	HostnameFromLambda string
 	// KeepAlive is LAMBDA_KEEPALIVE_MS: how long a function's container waits
-	// idle for its next invocation before it is removed.
+	// idle for its next invocation before it is removed. Zero removes it
+	// right after each invocation; the configuration sets the default.
 	KeepAlive time.Duration
 	// StartupTimeout is LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT: how long a new
 	// container has to report ready.

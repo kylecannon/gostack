@@ -45,8 +45,6 @@ const (
 	DefaultInitPath = "/usr/lib/gostack/lambda-runtime-init/init"
 	// defaultStartupTimeout is LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT's default.
 	defaultStartupTimeout = 20 * time.Second
-	// defaultKeepAlive is LAMBDA_KEEPALIVE_MS's default.
-	defaultKeepAlive = 600 * time.Second
 
 	// The architectures a function runs on.
 	archX86 = "x86_64"
@@ -69,8 +67,14 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 	platform := platformOf(spec.arch)
 
 	// The pull is outside the startup timeout, as LocalStack pulls before it
-	// starts the clock.
-	err = eng.EnsureImage(ctx, image, platform)
+	// starts the clock. Shutdown ends the wait for it.
+	pullCtx, cancelPull := context.WithCancel(ctx)
+	unhook := p.envs.onShutdown(cancelPull)
+	err = eng.EnsureImage(pullCtx, image, platform)
+
+	unhook()
+	cancelPull()
+
 	if err != nil {
 		return fmt.Errorf("pull %s: %w", image, err)
 	}
@@ -92,7 +96,7 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 		return nil
 	case <-startCtx.Done():
 		return timedOut(startCtx, startCtx.Err())
-	case <-p.envs.stopping:
+	case <-p.envs.stopping.Done():
 		return errShutdown
 	}
 }
@@ -284,7 +288,7 @@ func (p *Provider) send(ctx context.Context, e *environment, req invokeRequest, 
 		return result{}, errors.New("lambda-runtime-init did not answer the invocation")
 	case <-ctx.Done():
 		return result{}, fmt.Errorf("wait for the invocation: %w", ctx.Err())
-	case <-p.envs.stopping:
+	case <-p.envs.stopping.Done():
 		return result{}, errShutdown
 	}
 }

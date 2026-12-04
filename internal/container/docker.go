@@ -13,6 +13,7 @@ import (
 	containerapi "github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
@@ -24,10 +25,19 @@ var ErrUnavailable = errors.New("docker is not available")
 type Docker struct {
 	cli *client.Client
 
+	// life ends at Close. A pull runs on it rather than on the call that
+	// asked first, so a caller that goes away ends no other caller's wait.
+	life context.Context //nolint:containedctx // the client's lifetime, which Close ends
+	stop context.CancelFunc
+	// pulling counts the pulls in flight, which Close waits for. It is added
+	// to only under mu, while closed is false.
+	pulling sync.WaitGroup
+
 	// pulls is the pull in flight or done of each image and platform, so
 	// concurrent first uses of an image pull it once.
-	mu    sync.Mutex
-	pulls map[string]*pull
+	mu     sync.Mutex
+	closed bool
+	pulls  map[string]*pull
 }
 
 // pull is one image pull: done closes when it ends, with err its outcome.
@@ -36,11 +46,23 @@ type pull struct {
 	err  error
 }
 
+// errClosed is a pull asked for after Close.
+var errClosed = errors.New("the docker client is closed")
+
+// platformInspectAPI is the first Engine API version whose image inspect
+// takes a platform.
+const platformInspectAPI = "1.49"
+
 // Connect returns a client of the daemon DOCKER_HOST names, or of the socket
 // at /var/run/docker.sock. It answers ErrUnavailable when the daemon does not
 // answer a ping.
 func Connect(ctx context.Context) (*Docker, error) {
-	cli, err := client.New(client.FromEnv)
+	return dial(ctx, client.FromEnv)
+}
+
+// dial is Connect with the client's options.
+func dial(ctx context.Context, opts ...client.Opt) (*Docker, error) {
+	cli, err := client.New(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -52,11 +74,21 @@ func Connect(ctx context.Context) (*Docker, error) {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 
-	return &Docker{cli: cli, pulls: map[string]*pull{}}, nil
+	life, stop := context.WithCancel(context.Background())
+
+	return &Docker{cli: cli, life: life, stop: stop, pulls: map[string]*pull{}}, nil
 }
 
-// Close lets go of the client's connections.
+// Close ends the pulls in flight, waits for them and lets go of the client's
+// connections.
 func (d *Docker) Close() {
+	d.mu.Lock()
+	d.closed = true
+	d.mu.Unlock()
+
+	d.stop()
+	d.pulling.Wait()
+
 	_ = d.cli.Close()
 }
 
@@ -79,29 +111,33 @@ func (p Platform) oci() *ocispec.Platform {
 }
 
 // EnsureImage pulls image for platform unless the daemon has it. Concurrent
-// calls for one image and platform share one pull; a failed pull is tried
-// again by the next call.
+// calls for one image and platform share one pull, which runs apart from any
+// one caller: each waits for it until its own ctx ends. A failed pull is
+// tried again by the next call.
 func (d *Docker) EnsureImage(ctx context.Context, image string, platform Platform) error {
-	key := image + "|" + platform.String()
+	key := pullKey(image, platform)
 
 	d.mu.Lock()
+
+	if d.closed {
+		d.mu.Unlock()
+
+		return errClosed
+	}
 
 	p := d.pulls[key]
 	if p == nil {
 		p = &pull{done: make(chan struct{})}
 		d.pulls[key] = p
-		d.mu.Unlock()
 
-		p.err = d.pull(ctx, image, platform)
-		if p.err != nil {
-			d.mu.Lock()
-			delete(d.pulls, key)
-			d.mu.Unlock()
-		}
+		d.pulling.Go(func() {
+			p.err = d.pull(d.life, image, platform)
+			if p.err != nil {
+				d.forget(key, p)
+			}
 
-		close(p.done)
-
-		return p.err
+			close(p.done)
+		})
 	}
 
 	d.mu.Unlock()
@@ -112,6 +148,11 @@ func (d *Docker) EnsureImage(ctx context.Context, image string, platform Platfor
 	case <-ctx.Done():
 		return fmt.Errorf("wait for the pull of %s: %w", image, ctx.Err())
 	}
+}
+
+// pullKey names the pull of image for platform.
+func pullKey(image string, platform Platform) string {
+	return image + "|" + platform.String()
 }
 
 // Spec is a container to create.
@@ -139,6 +180,17 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 	}
 
 	res, err := d.cli.ContainerCreate(ctx, opts)
+	if cerrdefs.IsNotFound(err) {
+		// The image went after it was pulled, by docker rmi for one: pull it
+		// again and create once more, as LocalStack does.
+		d.forgetDone(spec.Image, spec.Platform)
+
+		err = d.EnsureImage(ctx, spec.Image, spec.Platform)
+		if err == nil {
+			res, err = d.cli.ContainerCreate(ctx, opts)
+		}
+	}
+
 	if err != nil {
 		return "", fmt.Errorf("create %s: %w", spec.Name, err)
 	}
@@ -222,10 +274,41 @@ func (d *Docker) Inspect(ctx context.Context, idOrName, networkName string) (End
 	return out, nil
 }
 
-// pull pulls image unless the daemon has it for platform.
+// forget drops p as the pull of key, so the next EnsureImage asks the daemon
+// again.
+func (d *Docker) forget(key string, p *pull) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.pulls[key] == p {
+		delete(d.pulls, key)
+	}
+}
+
+// forgetDone drops the finished pull of image for platform; one in flight is
+// kept.
+func (d *Docker) forgetDone(image string, platform Platform) {
+	key := pullKey(image, platform)
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if p := d.pulls[key]; p != nil {
+		select {
+		case <-p.done:
+			delete(d.pulls, key)
+		default:
+		}
+	}
+}
+
+// pull pulls image unless the daemon has it for platform. A daemon older
+// than API 1.49 inspects an image without a platform, so there an image of
+// another platform counts as present; the pull itself takes the platform on
+// every version.
 func (d *Docker) pull(ctx context.Context, image string, platform Platform) error {
 	var opts []client.ImageInspectOption
-	if p := platform.oci(); p != nil {
+	if p := platform.oci(); p != nil && !versions.LessThan(d.cli.ClientVersion(), platformInspectAPI) {
 		opts = append(opts, client.ImageInspectWithPlatform(p))
 	}
 

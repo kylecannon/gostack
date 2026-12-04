@@ -4007,9 +4007,15 @@ container's name or `MAIN_CONTAINER_NAME`, and it joins the network gostack is
 on (`LAMBDA_DOCKER_NETWORK` names another). The output goes to
 `/aws/lambda/<name>` through the in-process Logs client. A container runs one
 invocation at a time and then waits idle on a timer for `LAMBDA_KEEPALIVE_MS`,
-with no goroutine; one whose version changed is replaced at the next invoke,
-`DeleteFunction`, reset and restore remove theirs, and `Close` removes every
-container at once and waits for the starts and `Event` invocations in flight.
+with no goroutine, or is removed at once when it is `0`. One whose version
+changed is replaced at the next invoke; `DeleteFunction`, reset and restore
+remove theirs, and a start that read its version before such a retire finds
+it gone once the environment is listed and removes its container after the
+invocation. `Close` removes every container at once, with those whose removal
+failed before, and waits for the starts and `Event` invocations in flight. An
+image is pulled once for all its first invocations, on a goroutine of the
+Docker client that no one caller's cancellation ends and `Close` does; a
+create that finds the image removed pulls it again and creates once more.
 Without a Docker socket, `Invoke` answers LocalStack's `409` "Failed" state
 error.
 

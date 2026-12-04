@@ -83,14 +83,16 @@ type host struct {
 // invocation at a time. A container that finishes an invocation waits idle
 // for the next one of its version, on a timer, without a goroutine.
 //
-// Lock order: Provider.engineMu, then a State's lock, then environments.mu,
-// then an environment's mu. engineMu is held across the first ping and
-// inspect of Docker and taken with no other lock held. DeleteFunction retires
-// a function's environments under its State's lock; nothing here takes a
-// State's lock. Neither environments.mu nor an environment's mu is held
-// across a Docker call, an HTTP call or a wait for a container, and Invoke
-// copies what it needs of the version (runSpec) under the State's lock and
-// releases it before it takes an environment.
+// Lock order: a State's lock, then environments.mu, then an environment's
+// mu; and a State's lock, then Provider.engineMu. DeleteFunction retires a
+// function's environments under its State's lock, and retire takes engineMu
+// after it lets go of environments.mu, so engineMu and environments.mu are
+// never held together. engineMu is held across the first ping and inspect of
+// Docker and no lock is taken under it. Neither environments.mu nor an
+// environment's mu is held across a Docker call, an HTTP call or a wait for a
+// container. Invoke copies what it needs of the version (runSpec) under the
+// State's lock and lets go of it before it takes an environment; a new
+// environment reads the State again once it is in byID (current).
 type environments struct {
 	mu     sync.Mutex
 	closed bool
@@ -99,17 +101,23 @@ type environments struct {
 	byID map[string]*environment
 	// idle is the environments waiting for an invocation, by version key.
 	idle map[string][]*environment
+	// leftover is the containers whose removal failed after their environment
+	// left byID; Close tries them again.
+	leftover []string
 	// work counts the starts, removals and Event invocations in flight, which
 	// Close waits for. It is added to only under mu, while closed is false.
 	work sync.WaitGroup
-	// stopping closes at shutdown and ends every wait for a container.
-	stopping chan struct{}
-	stopOnce sync.Once
+	// stopping ends at shutdown, and with it every wait for a container or
+	// an image.
+	stopping context.Context //nolint:containedctx // the pool's lifetime, which shutdown ends
+	stop     context.CancelFunc
 }
 
 func newEnvironments() *environments {
+	stopping, stop := context.WithCancel(context.Background())
+
 	return &environments{
-		byID: map[string]*environment{}, idle: map[string][]*environment{}, stopping: make(chan struct{}),
+		byID: map[string]*environment{}, idle: map[string][]*environment{}, stopping: stopping, stop: stop,
 	}
 }
 
@@ -222,6 +230,7 @@ func (p *Provider) acquire(ctx context.Context, eng Engine, spec *runSpec, h hos
 
 	defer envs.work.Done()
 
+	p.retireIfGone(spec, e)
 	envs.removeAll(ctx, eng, stale)
 
 	err := p.startContainer(ctx, eng, spec, h, e)
@@ -243,9 +252,41 @@ func containerName(prefix, function, id string) string {
 	return strings.ReplaceAll(prefix+"-lambda-"+strings.ToLower(function), "_", "-") + "-" + id
 }
 
+// retireIfGone retires e, new in byID, when its version changed or went
+// after spec was read: a retire in between found nothing to retire, while
+// one after the insert finds e.
+func (p *Provider) retireIfGone(spec *runSpec, e *environment) {
+	if p.current(spec) {
+		return
+	}
+
+	e.mu.Lock()
+	e.retired = true
+	e.mu.Unlock()
+}
+
+// current reports whether spec's version is still the one its function has:
+// the function and version are there, at spec's revision.
+func (p *Provider) current(spec *runSpec) bool {
+	s := p.stateAt(spec.account, spec.region)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	fn := s.functions[spec.name]
+	if fn == nil {
+		return false
+	}
+
+	v := fn.Versions[spec.qualifier]
+
+	return v != nil && v.RevisionID == spec.revision
+}
+
 // release hands an environment back after an invocation that ended in a
-// result: it waits idle for keepAlive, unless it was retired or Close has
-// run.
+// result: it waits idle for keepAlive, unless it was retired, Close has run,
+// or keepAlive is not positive, which removes it at once, as LocalStack's
+// LAMBDA_KEEPALIVE_MS=0 does.
 func (p *Provider) release(ctx context.Context, eng Engine, e *environment, keepAlive time.Duration) {
 	envs := p.envs
 
@@ -255,7 +296,7 @@ func (p *Provider) release(ctx context.Context, eng Engine, e *environment, keep
 	retired := e.retired
 	e.mu.Unlock()
 
-	if envs.closed || retired {
+	if envs.closed || retired || keepAlive <= 0 {
 		envs.mu.Unlock()
 		p.discard(ctx, eng, e)
 
@@ -405,8 +446,9 @@ func (envs *environments) removeAll(ctx context.Context, eng Engine, gone []*env
 }
 
 // remove removes a container by name, apart from ctx's cancellation: the
-// call that started it may have ended.
-func (*environments) remove(ctx context.Context, eng Engine, name string) {
+// call that started it may have ended. A removal that fails is kept for
+// Close to try again.
+func (envs *environments) remove(ctx context.Context, eng Engine, name string) {
 	if eng == nil {
 		return
 	}
@@ -414,7 +456,13 @@ func (*environments) remove(ctx context.Context, eng Engine, name string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
 	defer cancel()
 
-	_ = eng.Remove(ctx, name)
+	if eng.Remove(ctx, name) == nil {
+		return
+	}
+
+	envs.mu.Lock()
+	envs.leftover = append(envs.leftover, name)
+	envs.mu.Unlock()
 }
 
 // goTracked runs fn on a goroutine that Close waits for, unless Close has
@@ -435,19 +483,29 @@ func (envs *environments) goTracked(fn func()) bool {
 // shutdown ends every wait for a container: an invocation waiting for its
 // result answers at once instead of holding the gateway's drain.
 func (envs *environments) shutdown() {
-	envs.stopOnce.Do(func() { close(envs.stopping) })
+	envs.stop()
 }
 
-// close removes every container, all at once, and waits, until ctx ends, for
-// the starts, removals and Event invocations in flight. Nothing starts after
-// it: a start whose create answers after close removes its own container.
+// onShutdown runs f at shutdown, on a goroutine of its own, unless the
+// returned function is called first.
+func (envs *environments) onShutdown(f func()) func() bool {
+	return context.AfterFunc(envs.stopping, f)
+}
+
+// close removes every container, all at once, with those whose removal
+// failed before, and waits, until ctx ends, for the starts, removals and
+// Event invocations in flight, then tries once more the removals that failed
+// meanwhile. Nothing starts after it: a start whose create answers after
+// close removes its own container.
 func (envs *environments) close(ctx context.Context, eng Engine) {
 	envs.shutdown()
 
 	envs.mu.Lock()
 	envs.closed = true
 
-	all := make([]*environment, 0, len(envs.byID))
+	names := envs.leftover
+	envs.leftover = nil
+
 	for _, e := range envs.byID {
 		e.mu.Lock()
 		if e.timer != nil {
@@ -455,26 +513,25 @@ func (envs *environments) close(ctx context.Context, eng Engine) {
 		}
 		e.mu.Unlock()
 
-		all = append(all, e)
+		names = append(names, e.name)
 	}
 
 	envs.byID = map[string]*environment{}
 	envs.idle = map[string][]*environment{}
 	envs.mu.Unlock()
 
-	var removing sync.WaitGroup
-
-	if eng != nil {
-		for _, e := range all {
-			removing.Go(func() { _ = eng.Remove(ctx, e.name) })
-		}
-	}
-
 	done := make(chan struct{})
 
 	go func() {
-		removing.Wait()
+		removeNow(ctx, eng, names)
 		envs.work.Wait()
+
+		envs.mu.Lock()
+		late := envs.leftover
+		envs.leftover = nil
+		envs.mu.Unlock()
+
+		removeNow(ctx, eng, late)
 		close(done)
 	}()
 
@@ -482,4 +539,19 @@ func (envs *environments) close(ctx context.Context, eng Engine) {
 	case <-done:
 	case <-ctx.Done():
 	}
+}
+
+// removeNow removes the containers names, all at once, within ctx.
+func removeNow(ctx context.Context, eng Engine, names []string) {
+	if eng == nil {
+		return
+	}
+
+	var removing sync.WaitGroup
+
+	for _, name := range names {
+		removing.Go(func() { _ = eng.Remove(ctx, name) })
+	}
+
+	removing.Wait()
 }

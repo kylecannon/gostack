@@ -26,6 +26,11 @@ func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
 	p.connect = connect
 }
 
+// WaitWork waits for p's starts, removals and Event invocations in flight.
+func WaitWork(p *Provider) {
+	p.envs.work.Wait()
+}
+
 // RemoveIdle removes every idle container of p and waits until they are
 // gone, so the next invocation of each version starts a container.
 func RemoveIdle(p *Provider) {
