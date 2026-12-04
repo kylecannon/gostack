@@ -495,13 +495,15 @@ func (p *Provider) SetReceiptRulePosition(
 	rest := &ruleSet{Rules: slices.Delete(slices.Clone(set.Rules), i, i+1)}
 	at := 0
 
-	if after != "" {
+	if after != "" && after != ruleName {
 		j, ok := rest.rule(after)
 		if !ok {
 			return nil, errNoRule(after)
 		}
 
 		at = j + 1
+	} else if after == ruleName {
+		at = i
 	}
 
 	set.Rules = slices.Insert(rest.Rules, at, rule)

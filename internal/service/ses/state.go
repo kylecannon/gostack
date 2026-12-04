@@ -166,6 +166,19 @@ func (s *State) removeIdentity(name string) {
 	delete(s.policies, name)
 	delete(s.dkim, name)
 	s.identityOrder = slices.DeleteFunc(s.identityOrder, func(n string) bool { return n == name })
+
+	// What an address kept only because its domain was verified goes with it.
+	for key := range s.policies {
+		if !s.verified(key) {
+			delete(s.policies, key)
+		}
+	}
+
+	for key := range s.dkim {
+		if !s.verified(key) {
+			delete(s.dkim, key)
+		}
+	}
 }
 
 // verified reports whether address may send: moto's _is_verified_address, the

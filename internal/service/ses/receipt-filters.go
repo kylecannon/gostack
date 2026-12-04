@@ -3,6 +3,7 @@ package ses
 import (
 	"context"
 	"net/netip"
+	"regexp"
 	"slices"
 
 	api "github.com/kylecannon/gostack/internal/api/ses"
@@ -25,6 +26,8 @@ func validCIDR(s string) bool {
 	return err == nil && addr.Is4()
 }
 
+var filterNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
 // CreateReceiptFilter adds an IP address filter. A filter's name is unique,
 // its policy Block or Allow and its CIDR an IPv4 address or range.
 func (p *Provider) CreateReceiptFilter(
@@ -42,9 +45,9 @@ func (p *Provider) CreateReceiptFilter(
 	filter := *in.Filter
 	name := deref(filter.Name)
 
-	err = checkRuleName("filter.name", name)
-	if err != nil {
-		return nil, err
+	if !filterNamePattern.MatchString(name) || len(name) > maxRuleName {
+		return nil, invalidParameter("Invalid filter name: " + name +
+			". Names are 1 to 64 characters of letters, digits, '_' and '-'.")
 	}
 
 	policy := deref(filter.IpFilter.Policy)

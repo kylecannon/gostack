@@ -98,7 +98,54 @@ func Test_identityPolicies(t *testing.T) {
 	assert.Equal(t, []string{"b"}, members(s.sesOK("ListIdentityPolicies", "Identity", sender).body))
 
 	s.sesOK("DeleteIdentity", "Identity", sender)
-	assert.NotContains(t, s.sesOK("ListIdentityPolicies", "Identity", sender).body, "<member>")
+	s.sesErr("InvalidParameterValue", "ListIdentityPolicies", "Identity", sender)
+}
+
+// The policy operations refuse an identity that is not verified, and accept
+// an identity ARN for the identity.
+func Test_identityPolicies_identityForms(t *testing.T) {
+	t.Parallel()
+
+	s := newStack(t)
+
+	s.sesErr("InvalidParameterValue", "ListIdentityPolicies", "Identity", sender)
+	s.sesErr("InvalidParameterValue", "GetIdentityPolicies", "Identity", sender, "PolicyNames.member.1", "p")
+	s.sesErr("InvalidParameterValue", "DeleteIdentityPolicy", "Identity", sender, "PolicyName", "p")
+
+	s.sesOK("VerifyEmailIdentity", "EmailAddress", sender)
+
+	arn := "arn:aws:ses:us-east-1:000000000000:identity/" + sender
+	s.sesOK("PutIdentityPolicy", "Identity", arn, "PolicyName", "p", "Policy", policyDoc)
+	assert.Equal(t, []string{"p"}, members(s.sesOK("ListIdentityPolicies", "Identity", sender).body))
+	assert.Equal(t, []string{"p"}, members(s.sesOK("ListIdentityPolicies", "Identity", arn).body))
+	s.sesOK("DeleteIdentityPolicy", "Identity", arn, "PolicyName", "p")
+	assert.Empty(t, members(s.sesOK("ListIdentityPolicies", "Identity", sender).body))
+}
+
+// Deleting a domain drops the policies and DKIM settings kept under an
+// address that was sending only on that domain's verification; an address
+// verified itself keeps them.
+func Test_deleteIdentity_dropsDomainAddresses(t *testing.T) {
+	t.Parallel()
+
+	s := newStack(t)
+	s.sesOK("VerifyDomainIdentity", "Domain", "example.com")
+	s.sesOK("VerifyEmailIdentity", "EmailAddress", "own@example.com")
+
+	for _, who := range []string{"riding@example.com", "own@example.com"} {
+		s.sesOK("PutIdentityPolicy", "Identity", who, "PolicyName", "p", "Policy", policyDoc)
+		s.sesOK("SetIdentityDkimEnabled", "Identity", who, "DkimEnabled", "false")
+	}
+
+	s.sesOK("DeleteIdentity", "Identity", "example.com")
+
+	s.sesErr("InvalidParameterValue", "ListIdentityPolicies", "Identity", "riding@example.com")
+	assert.Equal(t, []string{"p"}, members(s.sesOK("ListIdentityPolicies", "Identity", "own@example.com").body))
+	assert.Equal(t, "false", dkimEnabled(s, "own@example.com"))
+
+	s.sesOK("VerifyDomainIdentity", "Domain", "example.com")
+	assert.Empty(t, members(s.sesOK("ListIdentityPolicies", "Identity", "riding@example.com").body))
+	assert.Equal(t, "true", dkimEnabled(s, "riding@example.com"))
 }
 
 // An identity holds at most 20 policies.
@@ -203,6 +250,7 @@ func Test_receiptRules_order(t *testing.T) {
 
 	s.sesErr("RuleDoesNotExist", "SetReceiptRulePosition", "RuleSetName", "rs", "RuleName", "x")
 	s.sesErr("RuleDoesNotExist", "SetReceiptRulePosition", "RuleSetName", "rs", "RuleName", "a", "After", "x")
+	s.sesOK("SetReceiptRulePosition", "RuleSetName", "rs", "RuleName", "a", "After", "a")
 	s.sesErr("RuleSetDoesNotExist", "SetReceiptRulePosition", "RuleSetName", "none", "RuleName", "a")
 }
 
@@ -230,6 +278,9 @@ func Test_receiptFilters(t *testing.T) {
 		"Filter.IpFilter.Cidr", "10.0.0.0/33")
 	s.sesErr("InvalidParameterValue", "CreateReceiptFilter", "Filter.Name", "x", "Filter.IpFilter.Policy", "Block",
 		"Filter.IpFilter.Cidr", "not-an-ip")
+
+	s.sesErr("InvalidParameterValue", "CreateReceiptFilter", "Filter.Name", "a.b", "Filter.IpFilter.Policy", "Block",
+		"Filter.IpFilter.Cidr", "10.0.0.0/8")
 
 	s.sesOK("DeleteReceiptFilter", "FilterName", "block")
 	s.sesOK("DeleteReceiptFilter", "FilterName", "block")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strings"
 
 	api "github.com/kylecannon/gostack/internal/api/ses"
 )
@@ -21,6 +22,18 @@ var policyNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 // errSendingPaused is what a send answers while the account's sending is off.
 func errSendingPaused() error {
 	return api.NewAccountSendingPausedException("Sending paused for this account.")
+}
+
+// identityName is the identity an operation names: the identity itself, or the
+// identity part of its ARN, arn:aws:ses:region:account:identity/name.
+func identityName(s string) string {
+	if strings.HasPrefix(s, "arn:") {
+		if _, name, ok := strings.Cut(s, ":identity/"); ok {
+			return name
+		}
+	}
+
+	return s
 }
 
 // requireIdentity refuses an identity that is not verified, nor its domain.
@@ -55,7 +68,7 @@ func (p *Provider) PutIdentityPolicy(
 		return nil, api.NewInvalidPolicyException("Invalid policy document.")
 	}
 
-	identity := deref(in.Identity)
+	identity := identityName(deref(in.Identity))
 	s := c.state
 
 	s.mu.Lock()
@@ -96,15 +109,21 @@ func (p *Provider) GetIdentityPolicies(
 			"constraint: Member must have length less than or equal to 20")
 	}
 
+	identity := identityName(deref(in.Identity))
 	s := c.state
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	err = s.requireIdentity(identity)
+	if err != nil {
+		return nil, err
+	}
+
 	out := map[string]string{}
 
 	for _, name := range in.PolicyNames {
-		if policy, ok := s.policies[deref(in.Identity)][name]; ok {
+		if policy, ok := s.policies[identity][name]; ok {
 			out[name] = policy
 		}
 	}
@@ -121,13 +140,19 @@ func (p *Provider) ListIdentityPolicies(
 		return nil, err
 	}
 
+	identity := identityName(deref(in.Identity))
 	s := c.state
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	names := make([]string, 0, len(s.policies[deref(in.Identity)]))
-	for name := range s.policies[deref(in.Identity)] {
+	err = s.requireIdentity(identity)
+	if err != nil {
+		return nil, err
+	}
+
+	names := make([]string, 0, len(s.policies[identity]))
+	for name := range s.policies[identity] {
 		names = append(names, name)
 	}
 
@@ -136,7 +161,7 @@ func (p *Provider) ListIdentityPolicies(
 	return &api.ListIdentityPoliciesOutput{PolicyNames: names}, nil
 }
 
-// DeleteIdentityPolicy removes a policy. One that does not exist is no error.
+// DeleteIdentityPolicy removes a policy of a verified identity. One that does not exist is no error.
 func (p *Provider) DeleteIdentityPolicy(
 	ctx context.Context, in *api.DeleteIdentityPolicyInput,
 ) (*api.DeleteIdentityPolicyOutput, error) {
@@ -145,11 +170,16 @@ func (p *Provider) DeleteIdentityPolicy(
 		return nil, err
 	}
 
-	identity := deref(in.Identity)
+	identity := identityName(deref(in.Identity))
 	s := c.state
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	err = s.requireIdentity(identity)
+	if err != nil {
+		return nil, err
+	}
 
 	delete(s.policies[identity], deref(in.PolicyName))
 
@@ -169,7 +199,7 @@ func (p *Provider) SetIdentityDkimEnabled(
 		return nil, err
 	}
 
-	name := deref(in.Identity)
+	name := identityName(deref(in.Identity))
 	s := c.state
 
 	s.mu.Lock()
