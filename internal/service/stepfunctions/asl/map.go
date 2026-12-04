@@ -1,0 +1,368 @@
+package asl
+
+import (
+	"strconv"
+	"strings"
+
+	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
+)
+
+// mapRun is one attempt of a Map state: its items handed out to workers, each
+// a frame that runs one item at a time. rec is the record of a distributed
+// Map state's run, nil for an inline one.
+type mapRun struct {
+	x       *Execution
+	f       *frame
+	st      *State
+	tf      *histCtx
+	input   any
+	items   []any
+	results []any
+	next    int
+	closed  int
+	jobs    map[*frame]struct{}
+	over    bool
+	rec     *MapRun
+	done    func(any, error)
+}
+
+type mapWorker struct {
+	hist histCtx
+}
+
+func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
+	maxConcurrency, err := f.maxConcurrency(st, tf, input)
+	if err != nil {
+		done(nil, err)
+
+		return
+	}
+
+	// LocalStack reads the tolerated failures after MapStateStarted, in a
+	// frame opened before it, so a failure there follows the entered event.
+	tol := tf.child()
+
+	var items []any
+
+	if st.ItemReader == nil {
+		items, err = f.mapItems(st, tf, input)
+		if err != nil {
+			done(nil, err)
+
+			return
+		}
+	}
+
+	x.addEvent(tf, "MapStateStarted", func(ev *sfnapi.HistoryEvent) {
+		//nolint:gosec // G115: the items came from a state input under 256 KiB.
+		ev.MapStateStartedEventDetails = &sfnapi.MapStateStartedEventDetails{Length: new(int32(len(items)))}
+	}, false)
+
+	count, percentage, err := f.tolerance(st, &tol, input)
+	if err != nil {
+		done(nil, err)
+
+		return
+	}
+
+	m := &mapRun{
+		x: x, f: f, st: st, tf: tf, input: input, items: items, jobs: map[*frame]struct{}{}, done: done,
+	}
+
+	switch {
+	case st.Distributed:
+		m.distribute(maxConcurrency, count, percentage)
+	case st.ItemReader != nil:
+		done(nil, typeError("object of type 'NoneType' has no len()"))
+	default:
+		m.start(maxConcurrency)
+	}
+}
+
+// start hands m's items out to its workers.
+func (m *mapRun) start(maxConcurrency int64) {
+	m.results = make([]any, len(m.items))
+
+	if len(m.items) == 0 {
+		m.finish(nil)
+
+		return
+	}
+
+	workers := len(m.items)
+	if maxConcurrency > 0 {
+		workers = int(maxConcurrency)
+	}
+
+	for range workers {
+		if m.over {
+			break
+		}
+
+		w := &mapWorker{hist: m.tf.child()}
+		w.hist.mute = m.rec != nil
+		m.work(w)
+	}
+}
+
+// mapItems is the array a Map state iterates: its input, or what ItemsPath
+// finds in it.
+func (f *frame) mapItems(st *State, tf *histCtx, input any) ([]any, error) {
+	v := input
+
+	if expr, ok := st.ItemsPath.expression(); ok && expr != "$" {
+		found, err := f.scope(input).sample(expr)
+		if err != nil {
+			return nil, err
+		}
+
+		v = found
+	}
+
+	items, ok := v.([]any)
+	if !ok {
+		return nil, f.newFailure(tf, "EvaluationFailed", statesQueryEvalError,
+			"Map state input must be an array but was: "+pyTypeName(v))
+	}
+
+	return items, nil
+}
+
+// maxConcurrency is the MaxConcurrency of a Map state, read from its path
+// when it has one.
+func (f *frame) maxConcurrency(st *State, tf *histCtx, input any) (int64, error) {
+	if st.MaxConcurrencyPath == "" {
+		return st.MaxConcurrency, nil
+	}
+
+	v, err := f.scope(input).sample(st.MaxConcurrencyPath)
+	if err != nil {
+		return 0, err
+	}
+
+	n, ok := asInteger(v)
+
+	switch {
+	case !ok:
+		text, isStr := v.(string)
+		if !isStr {
+			text = Compact(v)
+		}
+
+		return 0, f.newFailure(tf, evExecutionFailed, statesRuntime, "The MaxConcurrencyPath field refers to value \""+
+			text+"\" which is not a valid integer: "+st.MaxConcurrencyPath)
+	case n < 0:
+		return 0, f.newFailure(tf, evExecutionFailed, statesRuntime,
+			"Expected non-negative integer for MaxConcurrency, got '"+itoa(n)+"' instead.")
+	}
+
+	return n, nil
+}
+
+// asInteger reads v as an integer the way LocalStack's int() does for a
+// MaxConcurrencyPath value: a number, or a string of digits.
+func asInteger(v any) (int64, bool) {
+	switch t := v.(type) {
+	case int64:
+		return t, true
+	case float64:
+		return int64(t), true
+	case string:
+		n, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64)
+
+		return n, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// work runs items on worker w until none is left, the run has failed or a
+// job parks; a parked job carries on when it ends.
+func (m *mapRun) work(w *mapWorker) {
+	x := m.x
+
+	for !m.over {
+		if m.next >= len(m.items) {
+			m.tf.integrate(w.hist)
+
+			return
+		}
+
+		if x.steps >= stepBudget {
+			x.schedule(func() { m.work(w) })
+
+			return
+		}
+
+		idx := m.next
+		m.next++
+
+		job, err := m.open(w, idx)
+		if err != nil {
+			m.end(w, job, idx, err)
+
+			return
+		}
+
+		var (
+			ended  bool
+			inside = true
+		)
+
+		x.run(job, func() {
+			if inside {
+				ended = true
+
+				return
+			}
+
+			if m.end(w, job, idx, nil) {
+				m.work(w)
+			}
+		})
+
+		inside = false
+
+		if !ended {
+			return
+		}
+
+		if !m.end(w, job, idx, nil) {
+			return
+		}
+	}
+}
+
+// open starts the job of item idx on worker w: its frame, its started event
+// and its input.
+func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
+	item := clone(m.items[idx])
+	job := m.f.child(m.st.Processor, &w.hist, item)
+	m.jobs[job] = struct{}{}
+
+	m.x.addEvent(&job.hist, "MapIterationStarted", mapIterationDetails("MapIterationStarted", m.st.Name, idx), false)
+
+	if r := m.rec; r != nil {
+		r.Items.Total++
+		r.Items.Running++
+		r.Executions.Total++
+		r.Executions.Running++
+	}
+
+	job.ctx.Set("Map", obj("Item", obj("Index", int64(idx), "Value", clone(item))))
+
+	selector := m.st.ItemSelector
+	if selector == nil {
+		selector = m.st.Parameters
+	}
+
+	if selector != nil {
+		v, err := job.scope(m.input).template(selector)
+		if err != nil {
+			return job, err
+		}
+
+		job.input = v
+	}
+
+	return job, nil
+}
+
+// end closes the job of item idx and reports whether worker w goes on.
+func (m *mapRun) end(w *mapWorker, job *frame, idx int, err error) bool {
+	x := m.x
+	delete(m.jobs, job)
+
+	if m.over {
+		return false
+	}
+
+	if m.rec != nil {
+		return m.itemEnded(job, idx, err)
+	}
+
+	failure := m.failureOf(job, err)
+
+	typ := "MapIterationSucceeded"
+
+	switch {
+	case failure == nil:
+		m.results[idx] = job.input
+	case x.halt == haltStopped:
+		typ = evMapIterationAborted
+	default:
+		typ = evMapIterationFailed
+	}
+
+	x.addEvent(&job.hist, typ, mapIterationDetails(typ, m.st.Name, idx), true)
+	w.hist.integrate(job.hist)
+
+	if failure != nil {
+		m.tf.integrate(w.hist)
+		m.finish(failure)
+
+		return false
+	}
+
+	m.closed++
+
+	if m.next >= len(m.items) {
+		w.hist.source = job.hist.last
+		m.tf.integrate(w.hist)
+
+		if m.closed == len(m.items) {
+			m.finish(nil)
+		}
+
+		return false
+	}
+
+	return true
+}
+
+// failureOf is what ends the run when job closes: err, the job's failure or
+// the stop of the execution. It is nil when the job succeeded.
+func (m *mapRun) failureOf(job *frame, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case job.status == frameFailed:
+		return customFailure(evMapIterationFailed, job, m.st.Name, job.hist.source)
+	case m.x.halt == haltStopped:
+		return &Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name}
+	default:
+		return nil
+	}
+}
+
+// finish ends the attempt with the results, or with err.
+func (m *mapRun) finish(err error) {
+	if m.over {
+		return
+	}
+
+	m.over = true
+
+	for job := range m.jobs {
+		job.cancel()
+	}
+
+	out := any(m.results)
+
+	if m.rec != nil {
+		m.runEnded(err)
+
+		if err == nil && m.st.ResultWriter != nil {
+			out, err = m.writeResults()
+		}
+	}
+
+	if err != nil {
+		m.done(nil, err)
+
+		return
+	}
+
+	m.x.addEvent(m.tf, "MapStateSucceeded", nil, true)
+	m.done(out, nil)
+}

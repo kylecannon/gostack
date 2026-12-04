@@ -109,7 +109,7 @@ func send(h http.Handler, w *sink, op string, body []byte) error {
 
 	req.Header = http.Header{
 		"Authorization": {benchAuth},
-		"Content-Type":  {"application/x-amz-json-1.0"},
+		"Content-Type":  {amzJSON10},
 		"X-Amz-Target":  {"AWSStepFunctions." + op},
 	}
 	w.status = http.StatusOK

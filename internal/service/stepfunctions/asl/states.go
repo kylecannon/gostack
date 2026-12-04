@@ -1,0 +1,856 @@
+package asl
+
+import (
+	"errors"
+	"math/rand/v2"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
+)
+
+// stateResult is what the body of a state ends with: its output before
+// OutputPath, a Catch's output, or an error.
+type stateResult struct {
+	out    any
+	caught bool
+	next   string
+	err    error
+}
+
+// maxStateBytes is the size a state's output stays under.
+const maxStateBytes = 256 * 1024
+
+// evalState runs the state f is at and reports whether it parked.
+func (x *Execution) evalState(f *frame) bool {
+	st := f.prog.States[f.next]
+	if st == nil {
+		f.fail(runtimeFailure(&pyError{kind: "ValueError", msg: "No such state None."}))
+
+		return false
+	}
+
+	x.steps++
+	f.retries = nil
+
+	entered, _ := stateEvents(st.Type)
+	x.addEvent(&f.hist, entered, enteredDetails(st.Name, f.input), false)
+	f.ctx.Set("State", obj("EnteredTime", isoNow(x.host.Now()), "Name", st.Name))
+
+	input, err := f.stateInput(st)
+	if err != nil {
+		f.fail(f.commonFailure(&f.hist, err, "InputPath"))
+
+		return false
+	}
+
+	var (
+		res    stateResult
+		called bool
+		inside = true
+	)
+
+	x.body(f, st, input, func(r stateResult) {
+		if inside {
+			res, called = r, true
+
+			return
+		}
+
+		x.endState(f, st, r)
+		x.resume(f)
+	})
+
+	inside = false
+
+	if !called {
+		return true
+	}
+
+	x.endState(f, st, res)
+
+	return false
+}
+
+func isoNow(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05.000000") + "+00:00"
+}
+
+// stateInput applies InputPath to the input of the state.
+func (f *frame) stateInput(st *State) (any, error) {
+	expr, ok := st.InputPath.expression()
+	if !ok {
+		return NewObject(), nil
+	}
+
+	if expr == "$" {
+		return f.input, nil
+	}
+
+	v, err := f.scope(f.input).sample(expr)
+	if err != nil {
+		return nil, f.invalidPath(err)
+	}
+
+	return v, nil
+}
+
+// invalidPath is the failure of an InputPath or OutputPath that found
+// nothing, or err as it is.
+func (f *frame) invalidPath(err error) error {
+	np, ok := errors.AsType[*noPathError](err)
+	if !ok {
+		return err
+	}
+
+	// Python's p[2:]: the path without its "$.".
+	rest := ""
+	if len(np.path) > len("$.") {
+		rest = np.path[len("$."):]
+	}
+
+	return f.taskFailure(&f.hist, "Invalid path '"+np.path+"' : No results for path: $['"+rest+"']")
+}
+
+// scope is what an expression of f reads, with input as $.
+func (f *frame) scope(input any) *scope {
+	return &scope{input: input, ctx: f.ctx, vars: f.vars}
+}
+
+// body runs what a state of the given type does.
+func (x *Execution) body(f *frame, st *State, input any, k func(stateResult)) {
+	switch st.Type {
+	case typePass:
+		out, err := f.pass(st, input)
+		k(stateResult{out: out, err: err})
+	case typeSucceed:
+		k(stateResult{out: input})
+	case typeFail:
+		k(stateResult{err: f.failState(st, input)})
+	case typeChoice:
+		f.choice(st, input, k)
+	case typeWait:
+		x.wait(f, st, input, k)
+	case typeTask, typeParallel, typeMap:
+		x.execution(f, st, input, k)
+	default:
+		k(stateResult{err: valueError("Unknown state type '" + st.Type + "'.")})
+	}
+}
+
+// endState applies OutputPath, picks the next state and records the exited
+// event.
+func (x *Execution) endState(f *frame, st *State, r stateResult) {
+	if r.err != nil {
+		f.fail(f.commonFailure(&f.hist, r.err, ""))
+
+		return
+	}
+
+	if !f.running() {
+		return
+	}
+
+	output := r.out
+
+	if !r.caught {
+		expr, ok := st.OutputPath.expression()
+
+		switch {
+		case !ok:
+			output = NewObject()
+		case expr != "$":
+			v, err := f.scope(r.out).sample(expr)
+			if err != nil {
+				f.fail(f.commonFailure(&f.hist, f.invalidPath(err), "OutputPath"))
+
+				return
+			}
+
+			output = v
+		default:
+		}
+	}
+
+	f.input = output
+	text := Compact(output)
+
+	if spacedLen(text) >= maxStateBytes {
+		fl := f.newFailure(&f.hist, evTaskFailed, statesDataLimit,
+			"The state/task '"+st.Name+"' returned a result with a size exceeding the maximum number of bytes "+
+				"service limit.")
+		fl.States = true
+		f.fail(fl)
+
+		return
+	}
+
+	switch {
+	case st.Type == typeChoice || r.caught:
+		f.next = r.next
+	case st.Type == typeSucceed || st.End:
+		f.status = frameEnded
+	default:
+		f.next = st.Next
+	}
+
+	if _, exited := stateEvents(st.Type); exited != "" {
+		x.addEvent(&f.hist, exited, exitedDetails(st.Name, text, f.vars.assigned()), false)
+	}
+}
+
+// newFailure is a failure raised in the state f is at, following the event h
+// is at.
+func (f *frame) newFailure(h *histCtx, event, errName, cause string) *Failure {
+	return &Failure{
+		Event: event, Name: new(errName), Cause: new(cause), States: strings.HasPrefix(errName, "States."),
+		state: f.next, source: h.source,
+	}
+}
+
+// taskFailure is a TaskFailed failure with error States.Runtime.
+func (f *frame) taskFailure(h *histCtx, cause string) *Failure {
+	return f.newFailure(h, evTaskFailed, statesRuntime, cause)
+}
+
+func runtimeFailure(err error) *Failure {
+	kind, msg := pyException(err)
+
+	return &Failure{
+		Event: evExecutionFailed, Name: new(statesRuntime), Cause: new(kind + "(" + msg + ")"),
+		States: true, runtime: true,
+	}
+}
+
+// commonFailure is the failure an error of a state's evaluation outside a
+// retry loop ends the program with. field names the field an expression that
+// names none was evaluated for.
+func (f *frame) commonFailure(h *histCtx, err error, field string) *Failure {
+	if fl, ok := errors.AsType[*Failure](err); ok {
+		return fl
+	}
+
+	fl := f.pathFailure(h, err, field)
+	if fl != nil {
+		return fl
+	}
+
+	return runtimeFailure(err)
+}
+
+// pathFailure is the failure of a path that found nothing, naming the field
+// it was evaluated for, or nil when err is something else.
+func (f *frame) pathFailure(h *histCtx, err error, field string) *Failure {
+	if fe, ok := errors.AsType[*fieldError](err); ok {
+		field = fe.field
+	}
+
+	if cp, ok := errors.AsType[*contextPathError](err); ok {
+		return f.taskFailure(h, "The JSONPath '"+cp.path+"' specified for the field '"+field+
+			"' could not be found in the input '"+Spaced(cp.ctx)+"'")
+	}
+
+	if np, ok := errors.AsType[*noPathError](err); ok {
+		return f.taskFailure(h, "The JSONPath '"+np.path+"' specified for the field '"+field+
+			"' could not be found in the input '"+Spaced(np.data)+"'")
+	}
+
+	return nil
+}
+
+// retryFailure is LocalStack's ExecutionState._from_error: the failure an
+// error inside a retry loop is handled as, and whether it was raised as one.
+func (f *frame) retryFailure(h *histCtx, err error) (*Failure, bool) {
+	if fl, ok := errors.AsType[*Failure](err); ok {
+		return fl, true
+	}
+
+	if _, ok := errors.AsType[*contextPathError](err); ok {
+		return f.pathFailure(h, err, ""), true
+	}
+
+	_, msg := pyException(err)
+
+	return f.taskFailure(h, msg), false
+}
+
+// resultPath places result into the raw input of the state as ResultPath
+// says.
+func (f *frame) resultPath(st *State, result any) any {
+	expr, ok := st.ResultPath.expression()
+
+	switch {
+	case !ok:
+		return f.input
+	case expr == "$":
+		return result
+	default:
+		out, err := updateOrCreate(expr, clone(f.input), clone(result))
+		if err != nil {
+			return result
+		}
+
+		return out
+	}
+}
+
+// assign evaluates an Assign object with $ as input and sets the variables.
+func (f *frame) assign(a *Object, input any) error {
+	if a == nil {
+		return nil
+	}
+
+	bindings, err := f.scope(input).assign(a)
+	if err != nil {
+		return err
+	}
+
+	return f.vars.set(bindings)
+}
+
+func (f *frame) pass(st *State, input any) (any, error) {
+	v := input
+
+	if st.Parameters != nil {
+		p, err := f.scope(input).template(st.Parameters)
+		if err != nil {
+			return nil, err
+		}
+
+		v = p
+	}
+
+	if st.HasResult {
+		v = clone(st.Result)
+	}
+
+	err := f.assign(st.Assign, v)
+	if err != nil {
+		return nil, err
+	}
+
+	return f.resultPath(st, v), nil
+}
+
+func (f *frame) failState(st *State, input any) error {
+	fl := &Failure{Event: evTaskFailed, state: f.next, source: f.hist.source}
+	s := f.scope(input)
+
+	name, ok, err := s.text(st.Error, st.ErrorPath, "ErrorPath")
+	if err != nil {
+		return err
+	}
+
+	if ok && name != "" {
+		fl.Name = &name
+	}
+
+	cause, ok, err := s.text(st.Cause, st.CausePath, "CausePath")
+	if err != nil {
+		return err
+	}
+
+	if ok {
+		fl.Cause = &cause
+	}
+
+	return fl
+}
+
+// text is a Fail state's error or cause: the literal, or the value its path
+// finds as text. ok is false when the state names neither.
+func (s *scope) text(lit, path *string, field string) (string, bool, error) {
+	switch {
+	case lit != nil:
+		return *lit, true, nil
+	case path != nil:
+		v, err := s.sample(*path)
+		if err != nil {
+			return "", false, &fieldError{field: field, err: err}
+		}
+
+		text, ok := v.(string)
+		if !ok {
+			text = Spaced(v)
+		}
+
+		return text, true, nil
+	default:
+		return "", false, nil
+	}
+}
+
+func (f *frame) choice(st *State, input any, k func(stateResult)) {
+	s := f.scope(input)
+
+	for _, rule := range st.Choices {
+		ok, err := s.evalRule(rule)
+		if err != nil {
+			k(stateResult{err: &fieldError{field: "ComparisonFuncValue", err: err}})
+
+			return
+		}
+
+		if ok {
+			err = f.assign(rule.assign, input)
+			k(stateResult{out: input, next: rule.next, err: err})
+
+			return
+		}
+	}
+
+	if st.Default == "" {
+		k(stateResult{err: &pyError{kind: "RuntimeError", msg: "('No branching option reached in state %s', '" +
+			st.Name + "')"}})
+
+		return
+	}
+
+	err := f.assign(st.Assign, input)
+	k(stateResult{out: input, next: st.Default, err: err})
+}
+
+var waitTimestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`)
+
+func (x *Execution) wait(f *frame, st *State, input any, k func(stateResult)) {
+	seconds, err := x.waitSeconds(f, st, input)
+	if err != nil {
+		k(stateResult{err: err})
+
+		return
+	}
+
+	after := func() {
+		if !f.running() {
+			k(stateResult{out: input})
+
+			return
+		}
+
+		err := f.assign(st.Assign, input)
+		k(stateResult{out: input, err: err})
+	}
+
+	if seconds <= 0 {
+		after()
+
+		return
+	}
+
+	x.park(f, time.Duration(seconds)*time.Second, after)
+}
+
+func (x *Execution) waitSeconds(f *frame, st *State, input any) (int64, error) {
+	s := f.scope(input)
+	runtime := func(cause string) error {
+		return f.newFailure(&f.hist, evExecutionFailed, statesRuntime, cause)
+	}
+
+	switch {
+	case st.Seconds != nil:
+		return *st.Seconds, nil
+	case st.SecondsPath != "":
+		v, err := s.sample(st.SecondsPath)
+		if np, ok := errors.AsType[*noPathError](err); ok {
+			return 0, runtime("The SecondsPath parameter does not reference an input value: " + np.path)
+		}
+
+		if err != nil {
+			return 0, err
+		}
+
+		n, ok := v.(int64)
+
+		switch {
+		case !ok:
+			return 0, runtime("The SecondsPath parameter cannot be parsed as a long value: " + st.SecondsPath +
+				" == " + pyStr(v))
+		case n < 0:
+			return 0, runtime("The SecondsPath parameter references a negative value: " + st.SecondsPath +
+				" == " + pyStr(v))
+		}
+
+		return n, nil
+	case st.Timestamp != "" || st.TimestampPath != "":
+		literal, field, text := st.Timestamp, "Timestamp", st.Timestamp
+
+		if st.TimestampPath != "" {
+			literal, field = st.TimestampPath, "TimestampPath"
+
+			v, err := s.sample(st.TimestampPath)
+			if err != nil {
+				return 0, &fieldError{field: field, err: err}
+			}
+
+			text, _ = v.(string)
+			if _, ok := v.(string); !ok {
+				text = pyStr(v)
+			}
+		}
+
+		at, ok := waitUntil(text)
+		if !ok {
+			return 0, runtime("The " + field + " parameter does not reference a valid ISO-8601 extended offset " +
+				"date-time format string: " + literal + " == " + text)
+		}
+
+		return int64(at.Sub(x.host.Now()) / time.Second), nil
+	}
+
+	return 0, nil
+}
+
+// waitUntil reads a Wait state's timestamp as LocalStack does: to the second,
+// in UTC.
+func waitUntil(text string) (time.Time, bool) {
+	if !waitTimestamp.MatchString(text) {
+		return time.Time{}, false
+	}
+
+	whole := text
+	if before, _, ok := strings.Cut(text, "."); ok {
+		whole = before + "Z"
+	}
+
+	return parseTimestamp(whole)
+}
+
+// Execution states: Task, Parallel and Map, which retry and catch.
+
+// execution runs a Task, Parallel or Map state: attempts until one succeeds,
+// a Catch takes the failure or the retries run out.
+func (x *Execution) execution(f *frame, st *State, input any, k func(stateResult)) {
+	retryCount := int64(0)
+	f.retries = map[*retrier]*retryState{}
+
+	setRetryCount := func() {
+		if s, ok := f.ctx.Get("State"); ok {
+			if so, ok := s.(*Object); ok {
+				so.Set("RetryCount", retryCount)
+			}
+		}
+	}
+	setRetryCount()
+
+	attemptInput := input
+
+	if st.Type == typeParallel && st.Parameters != nil {
+		p, err := f.scope(input).template(st.Parameters)
+		if err != nil {
+			k(stateResult{err: err})
+
+			return
+		}
+
+		attemptInput = p
+	}
+
+	var attempt func()
+
+	attempt = func() {
+		tf := f.hist.child()
+
+		x.attempt(f, st, &tf, clone(attemptInput), func(result any, err error) {
+			f.hist.integrate(tf)
+
+			if !f.running() {
+				k(stateResult{out: input})
+
+				return
+			}
+
+			if err == nil {
+				out, aerr := f.afterExecution(st, result)
+				if aerr == nil {
+					k(stateResult{out: out})
+
+					return
+				}
+
+				err = aerr
+			}
+
+			x.handleFailure(f, st, err, &retryCount, setRetryCount, attempt, k)
+		})
+	}
+
+	attempt()
+}
+
+// afterExecution applies Assign, ResultSelector and ResultPath to the result
+// of an attempt.
+func (f *frame) afterExecution(st *State, result any) (any, error) {
+	err := f.assign(st.Assign, result)
+	if err != nil {
+		return nil, err
+	}
+
+	if st.ResultSelector != nil {
+		v, err := f.scope(result).template(st.ResultSelector)
+		if err != nil {
+			return nil, err
+		}
+
+		result = v
+	}
+
+	return f.resultPath(st, result), nil
+}
+
+// handleFailure runs the Retry and Catch of a state for a failed attempt.
+func (x *Execution) handleFailure(f *frame, st *State, err error, retryCount *int64, setRetryCount func(),
+	attempt func(), k func(stateResult),
+) {
+	fl, isEvent := f.retryFailure(&f.hist, err)
+
+	if st.Type == typeParallel && !isEvent {
+		k(stateResult{err: err})
+
+		return
+	}
+
+	if st.Type == typeTask {
+		x.addEvent(&f.hist, fl.Event, fl.setEvent, false)
+	}
+
+	if delay, ok := f.retry(st, fl); ok {
+		*retryCount++
+		setRetryCount()
+
+		if delay <= 0 {
+			x.schedule(attempt)
+
+			return
+		}
+
+		x.park(f, delay, attempt)
+
+		return
+	}
+
+	x.stateFailed(f, st, fl, isEvent)
+	k(f.catch(st, fl))
+}
+
+// stateFailed records the failed event of a Parallel or Map state whose
+// retries are spent.
+//
+//nolint:revive // flag-parameter: whether the failure was raised as an event, which LocalStack records apart.
+func (x *Execution) stateFailed(f *frame, st *State, fl *Failure, isEvent bool) {
+	switch {
+	case st.Type == typeParallel:
+		x.addEvent(&f.hist, "ParallelStateFailed", nil, false)
+	case st.Type != typeMap || fl.Event == evExecutionFailed:
+	default:
+		if isEvent && fl.Event == "EvaluationFailed" && fl.errorName() == statesQueryEvalError {
+			x.addEvent(&f.hist, "EvaluationFailed", func(ev *sfnapi.HistoryEvent) {
+				ev.EvaluationFailedEventDetails = &sfnapi.EvaluationFailedEventDetails{
+					Error: fl.Name, Cause: fl.decorated(), Location: fl.Location, State: new(fl.state),
+				}
+			}, false)
+		}
+
+		x.addEvent(&f.hist, "MapStateFailed", nil, false)
+	}
+}
+
+// catch is the result of the first catcher of st that takes fl, or fl when
+// none does.
+func (f *frame) catch(st *State, fl *Failure) stateResult {
+	for _, c := range st.Catch {
+		if !fl.matches(c.errors) {
+			continue
+		}
+
+		errOut := fl.errorOutput()
+
+		err := f.assign(c.assign, errOut)
+		if err != nil {
+			return stateResult{err: err}
+		}
+
+		out := any(errOut)
+
+		expr, ok := c.resultPath.expression()
+
+		switch {
+		case !ok:
+			out = f.input
+		case expr != "$":
+			v, uerr := updateOrCreate(expr, clone(f.input), errOut)
+			if uerr == nil {
+				out = v
+			}
+		default:
+		}
+
+		return stateResult{out: out, caught: true, next: c.next}
+	}
+
+	return stateResult{err: fl}
+}
+
+// retry reports whether a retrier of st takes fl, and the delay before the
+// next attempt.
+func (f *frame) retry(st *State, fl *Failure) (time.Duration, bool) {
+	for _, r := range st.Retry {
+		if !fl.matches(r.errors) {
+			continue
+		}
+
+		s := f.retries[r]
+		if s == nil {
+			s = &retryState{attempt: -1, multiplier: 1}
+			f.retries[r] = s
+		}
+
+		s.attempt++
+		if s.attempt >= r.maxAttempts {
+			return 0, false
+		}
+
+		interval := float64(r.interval) * s.multiplier
+		s.multiplier *= r.backoff
+		interval = min(interval, float64(r.maxDelay))
+
+		if r.jitter {
+			interval *= randFloat()
+		}
+
+		return time.Duration(interval * float64(time.Second)), true
+	}
+
+	return 0, false
+}
+
+// attempt runs one attempt of an execution state in the frame history tf,
+// and calls done with its result.
+func (x *Execution) attempt(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
+	switch st.Type {
+	case typeTask:
+		x.task(f, st, tf, input, done)
+	case typeParallel:
+		x.parallel(f, st, tf, input, done)
+	case typeMap:
+		x.mapState(f, st, tf, input, done)
+	default:
+	}
+}
+
+func (x *Execution) task(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
+	params := input
+
+	if st.Parameters != nil {
+		p, err := f.scope(input).template(st.Parameters)
+		if err != nil {
+			done(nil, err)
+
+			return
+		}
+
+		params = p
+	}
+
+	out, fl := x.host.Task(&TaskCall{Resource: st.Resource, Parameters: params, State: st.Name})
+	if fl != nil {
+		fl.state, fl.source = st.Name, tf.source
+		done(nil, fl)
+
+		return
+	}
+
+	done(out, nil)
+}
+
+func (x *Execution) parallel(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
+	x.addEvent(tf, "ParallelStateStarted", nil, false)
+
+	branches := make([]*frame, len(st.Branches))
+	for i, b := range st.Branches {
+		branches[i] = f.child(b, tf, clone(input))
+	}
+
+	pending := len(branches)
+	failed := false
+
+	onEnd := func(b *frame) {
+		if failed {
+			return
+		}
+
+		if b.status == frameFailed {
+			failed = true
+
+			done(nil, branchFailure(tf, branches, b, st.Name))
+
+			return
+		}
+
+		pending--
+		if pending == 0 {
+			done(x.branchResults(tf, branches), nil)
+		}
+	}
+
+	if len(branches) == 0 {
+		done(x.branchResults(tf, branches), nil)
+
+		return
+	}
+
+	for _, b := range branches {
+		if failed {
+			break
+		}
+
+		x.run(b, func() { onEnd(b) })
+	}
+}
+
+// branchResults takes back the history of every branch of a Parallel state
+// that succeeded, records ParallelStateSucceeded and returns their outputs.
+func (x *Execution) branchResults(tf *histCtx, branches []*frame) []any {
+	results := make([]any, len(branches))
+
+	for i, b := range branches {
+		tf.integrate(b.hist)
+		results[i] = b.input
+	}
+
+	x.addEvent(tf, "ParallelStateSucceeded", nil, true)
+
+	return results
+}
+
+// branchFailure cancels the branches of a Parallel state the failed branch
+// leaves running and is the state's failure.
+func branchFailure(tf *histCtx, branches []*frame, failed *frame, state string) error {
+	for _, o := range branches {
+		if o != failed {
+			o.cancel()
+		}
+
+		tf.integrate(o.hist)
+	}
+
+	return customFailure(evExecutionFailed, failed, state, tf.source)
+}
+
+// customFailure is the failure of a Parallel branch or Map iteration that
+// failed with job's error, following the event source, LocalStack's
+// CustomErrorName: a name in the States family is itself an error.
+func customFailure(event string, job *frame, state string, source int64) error {
+	if job.errName != nil && strings.HasPrefix(*job.errName, "States.") {
+		return valueError("Custom Error Names MUST NOT begin with the prefix 'States.', got '" + *job.errName + "'.")
+	}
+
+	return &Failure{Event: event, Name: job.errName, Cause: job.cause, state: state, source: source}
+}
+
+// randFloat is a uniform draw from [0, 1), for a retrier's full jitter.
+var randFloat = rand.Float64
+
+// itoa formats n for messages.
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }

@@ -19,8 +19,9 @@ import (
 	"github.com/kylecannon/gostack/internal/store"
 )
 
-// Provider implements state machines, their versions and aliases, and tags.
-// Every other operation answers 501, because it embeds sfnapi.Unimplemented.
+// Provider implements state machines, their versions and aliases, tags, and
+// executions of JSONPath machines. Every other operation answers 501, because
+// it embeds sfnapi.Unimplemented.
 type Provider struct {
 	sfnapi.Unimplemented
 
@@ -31,6 +32,8 @@ type Provider struct {
 	now func() time.Time
 	// newRevisionID makes the id of a revision, replaced in tests.
 	newRevisionID func() string
+	// timers wake the executions waiting on a Wait state or a retry.
+	timers *timers
 }
 
 var _ sfnapi.Handler = (*Provider)(nil)
@@ -43,6 +46,7 @@ func New() *Provider {
 		logs:          inproc.New(),
 		now:           time.Now,
 		newRevisionID: newUUID,
+		timers:        &timers{},
 	}
 }
 

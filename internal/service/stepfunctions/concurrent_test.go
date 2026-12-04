@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/kylecannon/gostack/internal/service/stepfunctions"
 	"github.com/stretchr/testify/require"
@@ -84,6 +86,82 @@ func TestConcurrentChanges(t *testing.T) {
 	for n := 1; n <= writers*rounds; n++ {
 		require.True(t, seen[fmt.Sprintf("%sshared:%d", arnPrefix, n)], "version %d missing", n)
 	}
+}
+
+// TestConcurrentExecutions starts, stops and reads STANDARD and EXPRESS
+// executions while Reset empties the State and snapshots read it. The lock
+// order is the State's lock, then an execution's own: StartExecution reads a
+// run's status under the State's lock, and a run never takes the State's lock
+// while it holds its own, since an EXPRESS run's drop goes through OnEnd once
+// the run has released it. Reset collects the runs under the State's lock and
+// stops them after releasing it. Run it under -race with -count.
+//
+// synctest.Test returning is the leak and shutdown proof: it fails while a
+// goroutine of the bubble is still blocked, so no run, timer or Wait outlives
+// the final Reset.
+func TestConcurrentExecutions(t *testing.T) {
+	const (
+		workers = 4
+		rounds  = 8
+		waiting = `{"StartAt":"W","States":{"W":{"Type":"Wait","Seconds":1,"End":true}}}`
+	)
+
+	synctest.Test(t, func(t *testing.T) {
+		p := stepfunctions.New()
+		l := &local{t: t, h: handlerFor(t, p, nil)}
+		standard := l.machine("std", allStates, nil)
+		fast := l.machine("fast", passResult, obj{kType: express})
+		slow := l.machine("slow", waiting, obj{kType: express})
+
+		// answered fails a call that answered other than 200 or 400: after a
+		// Reset, a machine or an execution may be gone.
+		answered := func(op string, body obj) map[string]any {
+			status, out := l.call(targetSFN, op, body)
+			require.Contains(t, []int{http.StatusOK, http.StatusBadRequest}, status, "%s: %v", op, out)
+
+			return out
+		}
+
+		var wg sync.WaitGroup
+
+		for w := range workers {
+			wg.Go(func() {
+				for r := range rounds {
+					out := answered(opStart, obj{kStateMachineArn: standard, kInput: `{"items":[1,2],"go":true}`})
+					answered(opStart, obj{kStateMachineArn: slow, kInput: `{}`})
+					answered(opStartSync, obj{kStateMachineArn: fast, kInput: `{}`})
+
+					time.Sleep(time.Duration(100*(w+r)) * time.Millisecond)
+
+					exec, _ := out[kExecutionArn].(string)
+					if exec == "" {
+						continue
+					}
+
+					if (w+r)%2 == 0 {
+						answered(opStop, obj{kExecutionArn: exec})
+					}
+
+					answered(opDescribeExec, obj{kExecutionArn: exec})
+					answered(opHistory, obj{kExecutionArn: exec})
+					answered(opListExec, obj{kStateMachineArn: standard})
+				}
+			})
+		}
+
+		wg.Go(func() {
+			for range 3 {
+				time.Sleep(700 * time.Millisecond)
+				p.Reset("", "")
+
+				var buf bytes.Buffer
+				require.NoError(t, p.Snapshot(&buf))
+			}
+		})
+
+		wg.Wait()
+		p.Reset("", "")
+	})
 }
 
 // TestConcurrentUpdateAndRecreate updates one machine to a definition only a

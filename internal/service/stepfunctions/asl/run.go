@@ -1,0 +1,685 @@
+package asl
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
+)
+
+// Execution statuses.
+const (
+	StatusRunning   = "RUNNING"
+	StatusSucceeded = "SUCCEEDED"
+	StatusFailed    = "FAILED"
+	StatusAborted   = "ABORTED"
+	StatusTimedOut  = "TIMED_OUT"
+)
+
+// Host is what an execution needs from the service that runs it.
+type Host interface {
+	// Now is the current time.
+	Now() time.Time
+	// After calls fn once d has passed, on a goroutine of its own, unless the
+	// returned function is called first.
+	After(d time.Duration, fn func()) (cancel func())
+	// Task runs the resource of a Task state and returns its output or its
+	// failure.
+	Task(call *TaskCall) (any, *Failure)
+	// S3 calls the S3 API action of a Map state's ItemReader or ResultWriter,
+	// getObject, listObjectsV2 or putObject, with its parameters. It returns
+	// the object's body as a string, the Contents of the listing, or nil.
+	S3(action string, parameters any) (any, error)
+}
+
+// TaskCall is a Task state's resource and the parameters it is called with.
+type TaskCall struct {
+	Resource   string
+	Parameters any
+	State      string
+}
+
+// Config describes an execution to start.
+type Config struct {
+	Program     *Program
+	Host        Host
+	ARN         string
+	Name        string
+	RoleARN     string
+	MachineARN  string
+	MachineName string
+	Input       any
+	Start       time.Time
+	// OnEvents receives the events the execution records, in order, outside
+	// the execution's lock.
+	OnEvents func([]*sfnapi.HistoryEvent)
+	// OnEnd runs once when the execution stops running, outside its lock.
+	OnEnd func()
+}
+
+// halt is why an execution stopped before its program did.
+type halt int
+
+const (
+	haltNone halt = iota
+	haltStopped
+	haltTimedOut
+)
+
+// stepBudget is how many states one turn of an execution runs before it lets
+// the next queued work, a stop or a read of its state, in.
+const stepBudget = 64
+
+// Execution is one run of a state machine. Its program runs as queued work
+// under its lock: a turn runs until every frame has parked on a timer, a
+// child frame or a task, and no goroutine is left behind while it waits.
+type Execution struct {
+	cfg  Config
+	host Host
+
+	mu       sync.Mutex
+	queue    []func()
+	events   []*sfnapi.HistoryEvent
+	steps    int
+	root     *frame
+	halt     halt
+	stopErr  *string
+	stopWhy  *string
+	stopDate time.Time
+	timers   map[*timer]struct{}
+	timeout  func()
+	mapRuns  []*MapRun
+
+	status   string
+	output   any
+	errName  *string
+	cause    *string
+	finished bool
+	done     chan struct{}
+
+	logMu   sync.Mutex
+	logged  int
+	endOnce sync.Once
+}
+
+// timer is a parked continuation.
+type timer struct {
+	cancel func()
+	fn     func()
+	owner  *frame
+}
+
+// Start begins an execution on a goroutine of its own, which ends once the
+// execution parks or stops.
+func Start(cfg Config) *Execution {
+	x := newExecution(cfg)
+
+	go x.turn(x.begin)
+
+	return x
+}
+
+// StartSync runs an execution on the calling goroutine until it parks, and
+// returns it. Done is closed once it has stopped.
+func StartSync(cfg Config) *Execution {
+	x := newExecution(cfg)
+	x.turn(x.begin)
+
+	return x
+}
+
+func newExecution(cfg Config) *Execution {
+	return &Execution{
+		cfg:    cfg,
+		host:   cfg.Host,
+		status: StatusRunning,
+		timers: map[*timer]struct{}{},
+		done:   make(chan struct{}),
+	}
+}
+
+// Done is closed when the execution has stopped running.
+func (x *Execution) Done() <-chan struct{} { return x.done }
+
+// Result is what an execution has come to.
+type Result struct {
+	Status   string
+	Output   any
+	Error    *string
+	Cause    *string
+	StopDate time.Time
+}
+
+// Result returns the status of the execution and, once it has stopped, its
+// output or error.
+func (x *Execution) Result() Result {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+
+	return Result{Status: x.status, Output: x.output, Error: x.errName, Cause: x.cause, StopDate: x.stopDate}
+}
+
+// History returns the events recorded so far.
+func (x *Execution) History() []*sfnapi.HistoryEvent {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+
+	return slices.Clone(x.events)
+}
+
+// Stop aborts a running execution with the error and cause given, and
+// reports whether it was running.
+func (x *Execution) Stop(errName, cause *string, at time.Time) bool {
+	stopped := false
+
+	x.turn(func() {
+		if x.finished || x.halt != haltNone {
+			return
+		}
+
+		stopped = true
+		x.halt = haltStopped
+		x.stopErr, x.stopWhy = errName, cause
+		x.stopDate = at
+		x.wakeAll()
+	})
+
+	return stopped
+}
+
+// turn runs fn and then the queued work under the lock, a budget of states
+// at a time, then delivers the events recorded.
+func (x *Execution) turn(fn func()) {
+	x.mu.Lock()
+	x.steps = 0
+	x.contain(fn)
+
+	for len(x.queue) > 0 {
+		next := x.queue[0]
+		x.queue[0] = nil
+		x.queue = x.queue[1:]
+
+		if x.steps >= stepBudget {
+			x.mu.Unlock()
+			x.deliver()
+			x.mu.Lock()
+			x.steps = 0
+		}
+
+		x.contain(next)
+	}
+
+	finished := x.finished
+	x.mu.Unlock()
+	x.deliver()
+
+	if finished {
+		x.endOnce.Do(func() {
+			if x.cfg.OnEnd != nil {
+				x.cfg.OnEnd()
+			}
+
+			close(x.done)
+		})
+	}
+}
+
+// contain runs fn and ends the execution as failed when fn panics, so that a
+// fault of the interpreter fails one execution and never the process: a turn
+// may run on a timer's goroutine, where nothing else recovers.
+func (x *Execution) contain(fn func()) {
+	defer func() {
+		r := recover()
+		if r == nil || x.finished {
+			return
+		}
+
+		x.queue = nil
+
+		if x.root == nil {
+			x.root = &frame{x: x, vars: newVarStore(nil)}
+		}
+
+		x.root.fail(&Failure{
+			Event: evExecutionFailed, Name: new(statesRuntime), Cause: new(fmt.Sprint("internal error: ", r)),
+			States: true, runtime: true,
+		})
+		x.end()
+	}()
+
+	fn()
+}
+
+// deliver hands the events not yet delivered to OnEvents.
+func (x *Execution) deliver() {
+	if x.cfg.OnEvents == nil {
+		return
+	}
+
+	x.logMu.Lock()
+	defer x.logMu.Unlock()
+
+	x.mu.Lock()
+	fresh := slices.Clone(x.events[x.logged:])
+	x.logged = len(x.events)
+	x.mu.Unlock()
+
+	if len(fresh) > 0 {
+		x.cfg.OnEvents(fresh)
+	}
+}
+
+func (x *Execution) schedule(fn func()) {
+	x.queue = append(x.queue, fn)
+}
+
+// park runs fn once d has passed, or at once when the execution halts. It
+// returns the timer so that a frame cancelled before then can drop it.
+func (x *Execution) park(f *frame, d time.Duration, fn func()) {
+	t := &timer{fn: fn, owner: f}
+	x.timers[t] = struct{}{}
+
+	if x.halt != haltNone {
+		x.wake(t)
+
+		return
+	}
+
+	t.cancel = x.host.After(d, func() {
+		x.turn(func() {
+			if _, ok := x.timers[t]; ok {
+				delete(x.timers, t)
+				t.fn()
+			}
+		})
+	})
+}
+
+func (x *Execution) wake(t *timer) {
+	delete(x.timers, t)
+
+	if t.cancel != nil {
+		t.cancel()
+	}
+
+	x.schedule(t.fn)
+}
+
+// wakeAll runs every parked continuation now: the execution has halted.
+func (x *Execution) wakeAll() {
+	for t := range x.timers {
+		x.wake(t)
+	}
+
+	if x.timeout != nil {
+		x.timeout()
+		x.timeout = nil
+	}
+}
+
+// begin records ExecutionStarted and runs the program.
+func (x *Execution) begin() {
+	cfg := x.cfg
+	f := &frame{
+		x:    x,
+		prog: cfg.Program,
+		next: cfg.Program.StartAt,
+		vars: newVarStore(nil),
+	}
+
+	f.input = clone(cfg.Input)
+	f.ctx = obj(
+		"Execution", obj(
+			"Id", cfg.ARN, "Input", clone(cfg.Input), "Name", cfg.Name, "RoleArn", cfg.RoleARN,
+			"StartTime", cfg.Start.UTC().Format("2006-01-02T15:04:05.000")+"Z",
+		),
+		"StateMachine", obj("Id", cfg.MachineARN, "Name", cfg.MachineName),
+	)
+	x.root = f
+	f.onDone = x.end
+
+	x.addEvent(&f.hist, "ExecutionStarted", func(ev *sfnapi.HistoryEvent) {
+		ev.ExecutionStartedEventDetails = &sfnapi.ExecutionStartedEventDetails{
+			Input: new(Spaced(cfg.Input)), InputDetails: untruncated(), RoleArn: new(cfg.RoleARN),
+		}
+	}, true)
+
+	if cfg.Program.Timeout > 0 {
+		x.timeout = x.host.After(time.Duration(cfg.Program.Timeout)*time.Second, func() {
+			x.turn(func() {
+				if x.finished || x.halt != haltNone {
+					return
+				}
+
+				x.halt = haltTimedOut
+				x.timeout = nil
+				x.wakeAll()
+			})
+		})
+	}
+
+	if cfg.Program.UsesJSONata {
+		f.fail(&Failure{
+			Event: evExecutionFailed, Name: new(statesRuntime),
+			Cause: new("JSONata state machines are not supported by this emulator."), States: true, runtime: true,
+		})
+		x.end()
+
+		return
+	}
+
+	x.resume(f)
+}
+
+// end records the event an execution ends with.
+func (x *Execution) end() {
+	f := x.root
+
+	if x.timeout != nil {
+		x.timeout()
+		x.timeout = nil
+	}
+
+	now := x.host.Now()
+
+	switch {
+	case x.halt == haltStopped:
+		f.hist.source = 0
+		x.addEvent(&f.hist, "ExecutionAborted", func(ev *sfnapi.HistoryEvent) {
+			ev.ExecutionAbortedEventDetails = &sfnapi.ExecutionAbortedEventDetails{Error: x.stopErr, Cause: x.stopWhy}
+		}, false)
+		x.status, x.errName, x.cause = StatusAborted, x.stopErr, x.stopWhy
+	case x.halt == haltTimedOut:
+		x.addEvent(&f.hist, "ExecutionTimedOut", func(ev *sfnapi.HistoryEvent) {
+			ev.ExecutionTimedOutEventDetails = &sfnapi.ExecutionTimedOutEventDetails{}
+		}, false)
+		x.status, x.stopDate = StatusTimedOut, now
+	case f.status == frameFailed:
+		x.addEvent(&f.hist, evExecutionFailed, func(ev *sfnapi.HistoryEvent) {
+			ev.ExecutionFailedEventDetails = &sfnapi.ExecutionFailedEventDetails{Error: f.errName, Cause: f.cause}
+		}, false)
+		x.status, x.errName, x.cause, x.stopDate = StatusFailed, f.errName, f.cause, now
+	default:
+		x.addEvent(&f.hist, "ExecutionSucceeded", func(ev *sfnapi.HistoryEvent) {
+			ev.ExecutionSucceededEventDetails = &sfnapi.ExecutionSucceededEventDetails{
+				Output: new(Compact(f.input)), OutputDetails: untruncated(),
+			}
+		}, false)
+		x.status, x.output, x.stopDate = StatusSucceeded, f.input, now
+	}
+
+	for t := range x.timers {
+		if t.cancel != nil {
+			t.cancel()
+		}
+
+		delete(x.timers, t)
+	}
+
+	x.finished = true
+}
+
+// frameStatus is where a frame's program is.
+type frameStatus int
+
+const (
+	frameRunning frameStatus = iota
+	frameEnded
+	frameFailed
+)
+
+// frame is LocalStack's Environment frame: a program running with its own
+// event history context, input and variables. The root frame runs the state
+// machine, and Parallel branches and Map iterations run in frames of their
+// own.
+type frame struct {
+	x      *Execution
+	parent *frame
+	prog   *Program
+	next   string
+	hist   histCtx
+	vars   *varStore
+	input  any
+	ctx    *Object
+	status frameStatus
+
+	errName *string
+	cause   *string
+
+	// parked is set once the frame has waited, so that its end is reported
+	// through onDone rather than to the caller that drove it.
+	parked    bool
+	onDone    func()
+	cancelled bool
+	children  []*frame
+
+	// retries counts the attempts and keeps the backoff of each retrier of
+	// the state the frame is in.
+	retries map[*retrier]*retryState
+}
+
+type retryState struct {
+	attempt    int64
+	multiplier float64
+}
+
+// running reports whether f's program goes on.
+func (f *frame) running() bool {
+	return f.status == frameRunning && !f.cancelled && f.x.halt == haltNone
+}
+
+// fail ends f's program with the error and cause fl gives.
+func (f *frame) fail(fl *Failure) {
+	f.status = frameFailed
+	f.errName, f.cause = fl.executionDetails()
+}
+
+// child opens a frame for prog under f, starting from the history context h,
+// with a variable scope of its own.
+func (f *frame) child(prog *Program, h *histCtx, input any) *frame {
+	c := &frame{x: f.x, parent: f, prog: prog, hist: h.child(), vars: newVarStore(f.vars), input: input}
+	if prog != nil {
+		c.next = prog.StartAt
+	}
+
+	c.ctx = obj("Execution", f.ctx.vals["Execution"], "StateMachine", f.ctx.vals["StateMachine"])
+	if t, ok := f.ctx.Get("Task"); ok {
+		c.ctx.Set("Task", t)
+	}
+
+	if s, ok := f.ctx.Get("State"); ok {
+		c.ctx.Set("State", clone(s))
+	}
+
+	f.children = append(f.children, c)
+
+	return c
+}
+
+// cancel ends f and the frames under it without another event: the state
+// that opened them has moved on.
+func (f *frame) cancel() {
+	f.cancelled = true
+	f.onDone = nil
+
+	for t := range f.x.timers {
+		if t.owner == f {
+			if t.cancel != nil {
+				t.cancel()
+			}
+
+			delete(f.x.timers, t)
+		}
+	}
+
+	for _, c := range f.children {
+		c.cancel()
+	}
+}
+
+// drive runs f's program until it parks or ends. It reports whether the
+// program ended; when it parked, onDone runs once it ends.
+func (x *Execution) drive(f *frame) bool {
+	for f.running() {
+		if x.steps >= stepBudget {
+			f.parked = true
+			x.schedule(func() { x.resume(f) })
+
+			return false
+		}
+
+		if x.evalState(f) {
+			f.parked = true
+
+			return false
+		}
+	}
+
+	return true
+}
+
+// resume drives f on and reports its end through onDone.
+func (x *Execution) resume(f *frame) {
+	if f.cancelled {
+		return
+	}
+
+	if x.drive(f) && f.onDone != nil {
+		done := f.onDone
+		f.onDone = nil
+		done()
+	}
+}
+
+// run drives f, and calls done once its program has ended: before returning
+// when it never parks.
+func (x *Execution) run(f *frame, done func()) {
+	f.onDone = func() {
+		f.detach()
+		done()
+	}
+
+	if x.drive(f) && f.onDone != nil {
+		end := f.onDone
+		f.onDone = nil
+		end()
+	}
+}
+
+// detach removes f from its parent's frames once it has ended.
+func (f *frame) detach() {
+	if p := f.parent; p != nil {
+		if i := slices.Index(p.children, f); i >= 0 {
+			p.children = slices.Delete(p.children, i, i+1)
+		}
+	}
+}
+
+// varStore is LocalStack's VariableStore: the variables a frame assigns, and
+// read only, those of the scopes it is nested in.
+type varStore struct {
+	outer map[string]any
+	inner *Object
+	trace []string
+}
+
+func newVarStore(parent *varStore) *varStore {
+	v := &varStore{outer: map[string]any{}, inner: NewObject()}
+
+	if parent != nil {
+		maps.Copy(v.outer, parent.outer)
+
+		for _, k := range parent.inner.keys {
+			v.outer[k] = parent.inner.vals[k]
+		}
+	}
+
+	return v
+}
+
+func (v *varStore) get(name string) (any, bool) {
+	if x, ok := v.inner.Get(name); ok {
+		return x, true
+	}
+
+	x, ok := v.outer[name]
+
+	return x, ok
+}
+
+// outerWriteError is an assignment to a variable of an enclosing scope.
+type outerWriteError struct {
+	name  string
+	value any
+}
+
+func (e *outerWriteError) Error() string {
+	return "IllegalOuterScopeWrite Cannot bind value '" + pyStr(e.value) + "' to variable '" + e.name +
+		"' as it belongs to an outer scope."
+}
+
+func (v *varStore) set(bindings []binding) error {
+	for _, b := range bindings {
+		if _, ok := v.outer[b.name]; ok {
+			return &outerWriteError{name: b.name, value: b.value}
+		}
+
+		if !slices.Contains(v.trace, b.name) {
+			v.trace = append(v.trace, b.name)
+		}
+
+		v.inner.Set(b.name, b.value)
+	}
+
+	return nil
+}
+
+// assigned is the variables the state assigned, as its exited event shows
+// them, and resets the trace.
+func (v *varStore) assigned() map[string]string {
+	if len(v.trace) == 0 {
+		return nil
+	}
+
+	out := make(map[string]string, len(v.trace))
+
+	for _, name := range v.trace {
+		x, _ := v.get(name)
+		out[name] = Compact(x)
+	}
+
+	v.trace = nil
+
+	return out
+}
+
+// pyException is the Python exception an error stands for: its type name and
+// its str().
+func pyException(err error) (string, string) {
+	var (
+		pe  *pyError
+		nv  *noVariableError
+		ow  *outerWriteError
+		np  *noPathError
+		fld *fieldError
+	)
+
+	switch {
+	case errors.As(err, &fld):
+		return pyException(fld.err)
+	case errors.As(err, &pe):
+		return pe.kind, pe.msg
+	case errors.As(err, &nv):
+		return "NoSuchVariable", nv.Error()
+	case errors.As(err, &ow):
+		return "IllegalOuterScopeWrite", ow.Error()
+	case errors.As(err, &np):
+		return "NoSuchJsonPathError", np.Error()
+	default:
+		return "RuntimeError", err.Error()
+	}
+}
