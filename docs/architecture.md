@@ -3737,6 +3737,29 @@ readable from another account. The call is declared on the registration
 system bench loads this path through `ssm/reference` (`bench/doc.go`, "The
 Secrets Manager and SSM matrix").
 
+### CloudWatch Logs (`internal/service/logs`)
+
+LocalStack's Logs is moto's with a few patches (`services/logs/provider.py` at
+8b9a79f). gostack builds the part Lambda and Step Functions write to and their
+tests read: groups, streams, `PutLogEvents`, `GetLogEvents`,
+`FilterLogEvents`, retention and tags. The rest answers 501 through the
+generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
+"CloudWatch Logs".
+
+**State.** A `State` per account and region in a `store.Bundle` holds the
+groups by name, each with its streams. A stream keeps its events ordered by
+timestamp and then by a sequence number the group hands out, which is also the
+event's `eventId`. The lock order is the `State`'s, then the stream's: a put
+holds the first for reading and its stream's for writing, so puts to different
+streams run together. A batch older than the stream's newest event is merged
+into a new slice, and a reader keeps the slice it took under the lock.
+
+**Writes from other services.** A service that logs (Lambda's function output,
+when it exists) calls `PutLogEvents` through the in-process client, as an
+outside client would: `internal/logsink` sends the call and, on
+`ResourceNotFoundException`, creates the group and the stream and sends it
+again. It imports nothing of the logs package.
+
 ## Dependencies
 
 A dependency enters `go.mod` with the code that uses it. Nothing else without a

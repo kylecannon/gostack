@@ -23,6 +23,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 - [dynamodb](#dynamodb)
 - [dynamodbstreams](#dynamodbstreams)
 - [kms](#kms)
+- [logs](#logs)
 - [s3](#s3)
 - [secretsmanager](#secretsmanager)
 - [ses](#ses)
@@ -55,7 +56,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
 | [lambda_](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [logs](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [logs](#logs) | In progress | 18 of 107 | 52 | 18 of 52 | [0](parity.md#logs) | [row](parity.md#logs) |  |
 | [opensearch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
 | [redshift](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [resource_groups](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -81,6 +82,7 @@ Operations LocalStack implements that gostack does not:
 - [dynamodb](#dynamodb) (0): none; the 23 LocalStack forwards to another server‡ are not counted.
 - [dynamodbstreams](#dynamodbstreams) (0): none.
 - [kms](#kms) (0): none.
+- [logs](#logs) (34): `CancelExportTask`, `CreateDelivery`, `CreateExportTask`, `DeleteDelivery`, `DeleteDeliveryDestination`, `DeleteDeliveryDestinationPolicy`, `DeleteDeliverySource`, `DeleteDestination`, `DeleteMetricFilter`, `DeleteResourcePolicy`, `DeleteSubscriptionFilter`, `DescribeDeliveries`, `DescribeDeliveryDestinations`, `DescribeDeliverySources`, `DescribeDestinations`, `DescribeExportTasks`, `DescribeMetricFilters`, `DescribeQueries`, `DescribeResourcePolicies`, `DescribeSubscriptionFilters`, `GetDelivery`, `GetDeliveryDestination`, `GetDeliveryDestinationPolicy`, `GetDeliverySource`, `GetQueryResults`, `PutDeliveryDestination`, `PutDeliveryDestinationPolicy`, `PutDeliverySource`, `PutDestination`, `PutDestinationPolicy`, `PutMetricFilter`, `PutResourcePolicy`, `PutSubscriptionFilter`, `StartQuery`.
 - [s3](#s3) (0): none.
 - [secretsmanager](#secretsmanager) (0): none.
 - [ses](#ses) (0): none.
@@ -213,6 +215,50 @@ Other headings of compat.md with a table row under them that names kms: [Gateway
 - Disconnect (1): `DisconnectCustomKeyStore`
 - List (1): `ListKeyRotations`
 - Update (2): `UpdateCustomKeyStore`, `UpdatePrimaryRegion`
+
+### logs
+
+Status: In progress. Operations implemented: 18 of 107.
+
+LocalStack implements 52 of the 107 operations; gostack implements 18 of those.
+
+In progress because 64 of the 99 tests LocalStack passes do not pass on gostack.
+
+Parity: [logs in parity.md](parity.md#logs), which counts its excluded tests.
+
+Persistence: state saved when `PERSIST_LOGS` is on.
+
+Headings of [compat.md](compat.md) that name logs: [CloudWatch Logs](compat.md#cloudwatch-logs).
+
+Other headings of compat.md with a table row under them that names logs: [Gateway and process](compat.md#gateway-and-process), [S3 limits](compat.md#s3-limits), [SNS delivery](compat.md#sns-delivery).
+
+**Implemented (18)**
+
+- Create (2): `CreateLogGroup`†, `CreateLogStream`†
+- Delete (3): `DeleteLogGroup`†, `DeleteLogStream`†, `DeleteRetentionPolicy`†
+- Describe (2): `DescribeLogGroups`†, `DescribeLogStreams`†
+- Filter (1): `FilterLogEvents`†
+- Get (1): `GetLogEvents`†
+- List (3): `ListLogGroups`†, `ListTagsForResource`†, `ListTagsLogGroup`†
+- Put (2): `PutLogEvents`†, `PutRetentionPolicy`†
+- Tag (2): `TagLogGroup`†, `TagResource`†
+- Untag (2): `UntagLogGroup`†, `UntagResource`†
+
+**Not implemented, answered 501 (89)**
+
+- Associate (2): `AssociateKmsKey`, `AssociateSourceToS3TableIntegration`
+- Cancel (2): `CancelExportTask`†, `CancelImportTask`
+- Create (5): `CreateDelivery`†, `CreateExportTask`†, `CreateImportTask`, `CreateLogAnomalyDetector`, `CreateScheduledQuery`
+- Delete (16): `DeleteAccountPolicy`, `DeleteDataProtectionPolicy`, `DeleteDelivery`†, `DeleteDeliveryDestination`†, `DeleteDeliveryDestinationPolicy`†, `DeleteDeliverySource`†, `DeleteDestination`†, `DeleteIndexPolicy`, `DeleteIntegration`, `DeleteLogAnomalyDetector`, `DeleteMetricFilter`†, `DeleteQueryDefinition`, `DeleteResourcePolicy`†, `DeleteScheduledQuery`, `DeleteSubscriptionFilter`†, `DeleteTransformer`
+- Describe (16): `DescribeAccountPolicies`, `DescribeConfigurationTemplates`, `DescribeDeliveries`†, `DescribeDeliveryDestinations`†, `DescribeDeliverySources`†, `DescribeDestinations`†, `DescribeExportTasks`†, `DescribeFieldIndexes`, `DescribeImportTaskBatches`, `DescribeImportTasks`, `DescribeIndexPolicies`, `DescribeMetricFilters`†, `DescribeQueries`†, `DescribeQueryDefinitions`, `DescribeResourcePolicies`†, `DescribeSubscriptionFilters`†
+- Disassociate (2): `DisassociateKmsKey`, `DisassociateSourceFromS3TableIntegration`
+- Get (15): `GetDataProtectionPolicy`, `GetDelivery`†, `GetDeliveryDestination`†, `GetDeliveryDestinationPolicy`†, `GetDeliverySource`†, `GetIntegration`, `GetLogAnomalyDetector`, `GetLogFields`, `GetLogGroupFields`, `GetLogObject`, `GetLogRecord`, `GetQueryResults`†, `GetScheduledQuery`, `GetScheduledQueryHistory`, `GetTransformer`
+- List (7): `ListAggregateLogGroupSummaries`, `ListAnomalies`, `ListIntegrations`, `ListLogAnomalyDetectors`, `ListLogGroupsForQuery`, `ListScheduledQueries`, `ListSourcesForS3TableIntegration`
+- Put (15): `PutAccountPolicy`, `PutDataProtectionPolicy`, `PutDeliveryDestination`†, `PutDeliveryDestinationPolicy`†, `PutDeliverySource`†, `PutDestination`†, `PutDestinationPolicy`†, `PutIndexPolicy`, `PutIntegration`, `PutLogGroupDeletionProtection`, `PutMetricFilter`†, `PutQueryDefinition`, `PutResourcePolicy`†, `PutSubscriptionFilter`†, `PutTransformer`
+- Start (2): `StartLiveTail`, `StartQuery`†
+- Stop (1): `StopQuery`
+- Test (2): `TestMetricFilter`, `TestTransformer`
+- Update (4): `UpdateAnomaly`, `UpdateDeliveryConfiguration`, `UpdateLogAnomalyDetector`, `UpdateScheduledQuery`
 
 ### s3
 
@@ -500,7 +546,6 @@ Other headings of compat.md with a table row under them that names sts: [Gateway
 - kinesis: No code yet.
 - kinesisfirehose: CloudFormation resource providers only.
 - lambda_: No code yet.
-- logs: No code yet.
 - opensearch: No code yet. The control-plane API is in scope and the real engine is deferred (docs/architecture.md, Scope).
 - redshift: No code yet.
 - resource_groups: No code yet.

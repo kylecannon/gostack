@@ -96,6 +96,12 @@ benchstat:
   - package: internal/service/ses
     benchmark: SendRawEmail/payload=256B/concurrency=16
 
+  # CloudWatch Logs PutLogEvents, one small event to the caller's own stream.
+  - package: internal/service/logs
+    benchmark: PutLogEvents/payload=128B/batch=1/stream=own/concurrency=1
+  - package: internal/service/logs
+    benchmark: PutLogEvents/payload=128B/batch=1/stream=own/concurrency=16
+
   # STS GetCallerIdentity, query protocol with the XML answer.
   - package: internal/service/sts
     benchmark: GetCallerIdentity/proto=query/accept=xml
