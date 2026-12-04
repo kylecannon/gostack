@@ -272,3 +272,9 @@ func buildStream(data *streamData, nextSeq uint64, seen map[uint64]bool) (*strea
 
 	return st, nil
 }
+
+// SnapshotVersion implements persist.Versioned: Load leaves a file of a later
+// version where it is, and never gives it to Restore.
+func (*Provider) SnapshotVersion() int {
+	return snapshotVersion
+}
