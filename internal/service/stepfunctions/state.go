@@ -1,11 +1,12 @@
 package stepfunctions
 
 import (
-	"crypto/rand"
-	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
 )
 
 // Machine types.
@@ -60,6 +61,36 @@ type body struct {
 	Encryption *encryption `json:"encryption,omitzero"`
 	// RevisionID is "" until UpdateStateMachine first changes the machine.
 	RevisionID string `json:"revisionId,omitzero"`
+	// refs holds the variable references of Definition, read on the first
+	// describe and kept, so neither a create nor a restore parses the
+	// definition for them and a describe parses it once. A copy of the body
+	// shares it with the definition it belongs to; withDefinition and
+	// buildState give a body a new one.
+	refs *references
+}
+
+// references is asl.VariableReferences of one definition, read once.
+type references struct {
+	once sync.Once
+	refs map[string][]string
+}
+
+// withDefinition sets b's definition, with references not read yet.
+func (b *body) withDefinition(definition string) {
+	b.Definition = definition
+	b.refs = new(references)
+}
+
+// variableReferences is asl.VariableReferences of b's definition, read on the
+// first call. Safe for concurrent use: the result is never written once read.
+func (b *body) variableReferences() map[string][]string {
+	if b.refs == nil {
+		return asl.VariableReferences(b.Definition)
+	}
+
+	b.refs.once.Do(func() { b.refs.refs = asl.VariableReferences(b.Definition) })
+
+	return b.refs.refs
 }
 
 // machine is a state machine: its current revision, the versions published from
@@ -132,6 +163,11 @@ type State struct {
 	machines map[string]*machine
 	versions map[string]*version
 	aliases  map[string]*alias
+	// executions are the runs started here by ARN, and order holds them in
+	// the order they started. Neither is persisted: a run does not outlive
+	// the process.
+	executions map[string]*execution
+	order      []*execution
 }
 
 func newState(string, string) *State {
@@ -146,33 +182,22 @@ func (s *State) clear() {
 	s.machines = map[string]*machine{}
 	s.versions = map[string]*version{}
 	s.aliases = map[string]*alias{}
+	s.executions = map[string]*execution{}
+	s.order = nil
 }
 
 // reset empties the State in place.
 func (s *State) reset() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	runs := slices.Collect(maps.Values(s.executions))
 	s.clear()
-}
+	s.mu.Unlock()
 
-// The bits a version 4 UUID sets in its version and variant bytes.
-const (
-	uuidVersionKeep = 0x0f
-	uuidVersion4    = 0x40
-	uuidVariantKeep = 0x3f
-	uuidVariant     = 0x80
-)
+	// A run still going stops here rather than running on unreachable.
+	for _, e := range runs {
+		e.run.Stop(nil, nil, time.Now())
+	}
+}
 
 // newUUID is a random version 4 UUID, the form of a revision id.
-func newUUID() string {
-	var b [16]byte
-
-	// crypto/rand.Read never returns an error.
-	_, _ = rand.Read(b[:])
-
-	b[6] = b[6]&uuidVersionKeep | uuidVersion4
-	b[8] = b[8]&uuidVariantKeep | uuidVariant
-
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
+func newUUID() string { return asl.NewUUID() }
