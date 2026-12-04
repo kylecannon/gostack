@@ -135,7 +135,8 @@ func decodeRawMember[T, W any](
 // memberSpan finds the json of the member name of body, a json object, as
 // body[start:end], and reports false when it cannot tell it without decoding
 // the body: body is not an object, a name of it holds an escape, which could
-// spell name, the member is absent, given twice or not an object. It reads
+// spell name, the member is absent, given twice or not an object, or a value
+// is nested deeper than the decoder reads, which decoding refuses. It reads
 // only where the values end, not whether they are valid: the decoder reads
 // the rest of the body, and the caller the member's json.
 //
@@ -174,7 +175,8 @@ func memberSpan(body []byte, name string) (start, end int, ok bool) {
 
 		i = skipSpace(body, i+1)
 
-		valueEnd, valid := skipValue(body, i)
+		// The body's own object is a level the decoder counts.
+		valueEnd, valid := skipValue(body, i, maxDepth-1)
 		if !valid {
 			return 0, 0, false
 		}
@@ -214,10 +216,17 @@ func skipSpace(b []byte, i int) int {
 	return i
 }
 
+// maxDepth is the deepest the decoder reads json nested, counting the body's
+// own object: jsontext refuses a value nested past 10000 levels.
+const maxDepth = 10000
+
 // skipValue returns the offset past the json value that starts at b[i], and
-// false when it does not end: a string, an object or array whose brackets
-// balance, or the bytes of a literal or number up to the next delimiter.
-func skipValue(b []byte, i int) (int, bool) {
+// false when it does not end or opens more than levels objects and arrays
+// nested: a string, an object or array whose brackets balance, or the bytes of
+// a literal or number up to the next delimiter. A value the decoder would
+// refuse as nested too deep is refused here, so the null left in its place
+// does not hide its depth.
+func skipValue(b []byte, i, levels int) (int, bool) {
 	if i == len(b) {
 		return 0, false
 	}
@@ -241,6 +250,9 @@ func skipValue(b []byte, i int) (int, bool) {
 				continue
 			case '{', '[':
 				depth++
+				if depth > levels {
+					return 0, false
+				}
 			case '}', ']':
 				depth--
 				if depth == 0 {

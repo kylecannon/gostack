@@ -126,6 +126,34 @@ func Test_DecodeRawWithin_refusesBadJSON(t *testing.T) {
 	}
 }
 
+// A member nested past the decoder's 10000 levels, counting the body's own
+// object, is refused as decoding the whole body refuses it, and one at the
+// limit is left as json: the null in its place does not hide its depth.
+func Test_DecodeRawWithin_depthCountsFromTheBody(t *testing.T) {
+	t.Parallel()
+
+	const limit = 10000
+
+	nested := func(levels int) string {
+		return `{"Name":"n","Item":` + strings.Repeat(`{"a":`, levels) + `"b"` + strings.Repeat("}", levels) + "}"
+	}
+
+	in, _, err := decodeRawIn(nested(limit - 1))
+	require.Nil(t, err)
+	assert.Len(t, in.ItemJS, (limit-1)*len(`{"a":}`)+len(`"b"`))
+
+	arrays := `{"Item":{"a":` + strings.Repeat("[", limit-1) + strings.Repeat("]", limit-1) + "}}"
+
+	for _, body := range []string{nested(limit), arrays} {
+		_, _, err = decodeRawIn(body)
+		require.NotNil(t, err)
+		assert.Equal(t, "SerializationException", err.Code)
+
+		_, derr := awsjson.Decode[rawIn]([]byte(body))
+		require.NotNil(t, derr, "decoding the whole body refuses it too")
+	}
+}
+
 // The member's json, where the body gives it once as an object, is found and
 // not read: the decoder reads the rest of the body, and the caller the member,
 // which DecodeMember answers as a body that does not decode when it is not
