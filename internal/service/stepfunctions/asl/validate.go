@@ -323,9 +323,9 @@ func (v *validator) state(state, states map[string]any, location, language strin
 	}
 
 	switch kind {
-	case "Choice":
+	case typeChoice:
 		v.choice(state, states, location)
-	case "Fail", "Succeed":
+	case typeFail, typeSucceed:
 	default:
 		v.transition(state, states, location)
 	}
@@ -341,13 +341,13 @@ func (v *validator) state(state, states map[string]any, location, language strin
 	}
 
 	switch kind {
-	case "Wait":
+	case typeWait:
 		v.wait(state, location, language)
-	case "Task":
+	case typeTask:
 		v.task(state, location, language)
-	case "Parallel":
+	case typeParallel:
 		v.parallel(state, location)
-	case "Map":
+	case typeMap:
 		v.mapState(state, location)
 	default:
 	}

@@ -1,0 +1,681 @@
+package stepfunctions
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
+	"github.com/kylecannon/gostack/internal/awserr"
+	"github.com/kylecannon/gostack/internal/protocol"
+	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
+)
+
+// execution is one run of a state machine, with the machine as it was when
+// the run started. The State's lock guards the map that holds it; the run
+// guards itself.
+type execution struct {
+	arn  string
+	name string
+	// machineARN is the machine's ARN, the one a version was published from
+	// for a run of a version; versionARN and aliasARN are "" when the run did
+	// not go through one.
+	machineARN string
+	versionARN string
+	aliasARN   string
+	// instanceARN is the ARN of what ran: the version's for a version.
+	instanceARN string
+	machineName string
+	created     time.Time
+	body        body
+	input       any
+	traceHeader *string
+	start       time.Time
+	run         *asl.Execution
+}
+
+func (e *execution) express() bool { return e.body.Type == typeExpress }
+
+// add stores e. An express execution is kept only while it runs, as nothing
+// reads one back, so it never joins the order executions are listed in. The
+// caller holds the lock.
+func (s *State) add(e *execution) {
+	s.executions[e.arn] = e
+
+	if !e.express() {
+		s.order = append(s.order, e)
+	}
+}
+
+// drop forgets the express execution e once it has ended.
+func (s *State) drop(e *execution) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.executions[e.arn] == e {
+		delete(s.executions, e.arn)
+	}
+}
+
+// executionARNPattern is LocalStack's _STATE_MACHINE_EXECUTION_ARN_REGEX.
+var executionARNPattern = regexp.MustCompile(`^arn:` + partitions +
+	`:states:[a-z0-9-]+:[0-9]{12}:(stateMachine|execution|express):[a-zA-Z0-9-_.]+(:\d+)?(:[a-zA-Z0-9-_.]+)*$`)
+
+func checkExecutionARN(arn string) error {
+	if !executionARNPattern.MatchString(arn) {
+		return invalidARN(arn)
+	}
+
+	return nil
+}
+
+// errNotSupported is the error of an operation on a machine of the wrong type.
+var errNotSupported = sfnapi.NewStateMachineTypeNotSupported(
+	"This operation is not supported by this type of state machine")
+
+// notInContext is the error of an operation on an execution of the wrong type.
+func notInContext(kind string) error {
+	return sfnapi.NewInvalidArn("Invalid Arn: 'Resource type not valid in this context: " + strings.ToLower(kind) + "'")
+}
+
+func executionMissing(arn string) error {
+	return sfnapi.NewExecutionDoesNotExist("Execution Does Not Exist: '" + arn + "'")
+}
+
+// executionOf returns the execution arn names.
+func (c call) executionOf(arn string) (*execution, error) {
+	err := checkExecutionARN(arn)
+	if err != nil {
+		return nil, err
+	}
+
+	s := c.state
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	e := s.executions[arn]
+	if e == nil {
+		return nil, executionMissing(arn)
+	}
+
+	return e, nil
+}
+
+// standardOf returns the execution arn names, refused when it is an express
+// one, whose history is not kept. An express ARN is refused before it is
+// looked up, as an express execution is forgotten once it ends.
+func (c call) standardOf(arn string) (*execution, error) {
+	if parts := strings.Split(arn, ":"); len(parts) > arnResourceType && parts[arnResourceType] == "express" &&
+		checkExecutionARN(arn) == nil {
+		return nil, notInContext(typeExpress)
+	}
+
+	e, err := c.executionOf(arn)
+	if err != nil {
+		return nil, err
+	}
+
+	if e.express() {
+		return nil, notInContext(e.body.Type)
+	}
+
+	return e, nil
+}
+
+// target is what a start runs: a machine or a version, and the alias that
+// chose it.
+type target struct {
+	machineARN, versionARN, aliasARN, instanceARN, name string
+	created                                             time.Time
+	body                                                body
+}
+
+// targetOf looks up what arn runs. An alias picks one of its versions by
+// weight. The caller holds the State's lock.
+//
+//nolint:revive // flag-parameter: whether the operation accepts an alias, which StartExecution alone does.
+func (s *State) targetOf(arn string, aliases bool) (target, bool) {
+	var t target
+
+	if a := s.aliases[arn]; aliases && a != nil {
+		t.aliasARN = a.ARN
+		arn = pickRoute(a.Routing)
+	}
+
+	if m := s.machines[arn]; m != nil {
+		t.machineARN, t.instanceARN, t.name, t.created, t.body = m.ARN, m.ARN, m.Name, m.Created, m.clone()
+
+		return t, true
+	}
+
+	if v := s.versions[arn]; v != nil {
+		t.machineARN, t.versionARN, t.instanceARN = v.MachineARN, v.ARN, v.ARN
+		t.name, t.created, t.body = v.Name, v.Created, v.clone()
+
+		return t, true
+	}
+
+	return target{}, false
+}
+
+// pickRoute picks a version of an alias's routing, each as often as its
+// weight says.
+func pickRoute(routes []route) string {
+	if len(routes) == 0 {
+		return ""
+	}
+
+	var total int32
+	for _, r := range routes {
+		total += r.Weight
+	}
+
+	if total <= 0 {
+		return routes[0].VersionARN
+	}
+
+	n := rand.Int32N(total) //nolint:gosec // Routing weights need no secure randomness.
+	for _, r := range routes {
+		if n < r.Weight {
+			return r.VersionARN
+		}
+
+		n -= r.Weight
+	}
+
+	return routes[len(routes)-1].VersionARN
+}
+
+// inputOf parses an execution's input: an empty object when there is none.
+func inputOf(text *string) (any, error) {
+	if text == nil {
+		return asl.NewObject(), nil
+	}
+
+	v, err := asl.ParseJSON(*text)
+	if err != nil {
+		return nil, sfnapi.NewInvalidExecutionInput("Invalid State Machine Execution Input: '" + err.Error() + "'")
+	}
+
+	return v, nil
+}
+
+// executionARN is the ARN of the run name of the machine machineARN, of type
+// typ.
+func executionARN(machineARN, name, typ string) string {
+	parts := strings.SplitN(machineARN, ":", arnFields)
+	if len(parts) < arnFields {
+		return machineARN + ":" + name
+	}
+
+	_, machineName, _ := strings.Cut(parts[5], ":")
+	machineName = strings.ReplaceAll(machineName, ":", "")
+	prefix := strings.Join(parts[:5], ":")
+
+	if typ == typeExpress {
+		return prefix + ":express:" + machineName + ":" + name + ":" + asl.NewUUID()
+	}
+
+	return prefix + ":execution:" + machineName + ":" + name
+}
+
+// StartExecution starts a run of a state machine, a version or an alias. A
+// repeated request for a standard machine with the same name and input as a
+// run still going answers with that run.
+func (p *Provider) StartExecution(
+	ctx context.Context, in *sfnapi.StartExecutionInput,
+) (*sfnapi.StartExecutionOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	arn := deref(in.StateMachineArn)
+
+	err = checkMachineARN(arn)
+	if err != nil {
+		return nil, err
+	}
+
+	base, _, _ := strings.Cut(arn, "#")
+
+	s := c.state
+	s.mu.Lock()
+	t, ok := s.targetOf(base, true)
+	s.mu.Unlock()
+
+	if !ok {
+		return nil, machineMissing(base)
+	}
+
+	e, prog, err := p.newExecution(t, in.Name, in.Input, in.TraceHeader)
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if old := s.executions[e.arn]; old != nil {
+		if in.Name != nil && old.name == e.name && asl.Equal(old.input, e.input) && !old.express() &&
+			old.run.Result().Status == asl.StatusRunning {
+			return &sfnapi.StartExecutionOutput{ExecutionArn: new(old.arn), StartDate: &protocol.Time{Time: old.start}}, nil
+		}
+
+		return nil, sfnapi.NewExecutionAlreadyExists("Execution Already Exists: '" + old.arn + "'")
+	}
+
+	s.add(e)
+	e.run = asl.Start(p.config(s, e, prog))
+
+	return &sfnapi.StartExecutionOutput{ExecutionArn: new(e.arn), StartDate: &protocol.Time{Time: e.start}}, nil
+}
+
+// newExecution is a run of t, named name or a fresh UUID, with its input and
+// program read.
+func (p *Provider) newExecution(t target, name, input, traceHeader *string) (*execution, *asl.Program, error) {
+	in, err := inputOf(input)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	n := deref(name)
+	if n == "" {
+		n = asl.NewUUID()
+	}
+
+	e := &execution{
+		arn: executionARN(t.machineARN, n, t.body.Type), name: n, machineARN: t.machineARN, versionARN: t.versionARN,
+		aliasARN: t.aliasARN, instanceARN: t.instanceARN, machineName: t.name, created: t.created, body: t.body,
+		input: in, traceHeader: traceHeader, start: p.now().UTC(),
+	}
+
+	prog, err := asl.ParseProgram(e.body.Definition)
+	if err != nil {
+		return nil, nil, awserr.Internal("parse the definition: " + err.Error())
+	}
+
+	return e, prog, nil
+}
+
+// config is how the interpreter runs e, which s holds.
+func (p *Provider) config(s *State, e *execution, prog *asl.Program) asl.Config {
+	cfg := asl.Config{
+		Program: prog, Host: host{p: p}, ARN: e.arn, Name: e.name, RoleARN: e.body.RoleARN,
+		MachineARN: e.instanceARN, MachineName: e.machineName, Input: e.input, Start: e.start,
+	}
+
+	if l, ok := p.executionLog(e); ok {
+		cfg.OnEvents = l.publish
+	}
+
+	if e.express() {
+		cfg.OnEnd = func() { s.drop(e) }
+	}
+
+	return cfg
+}
+
+// host is what the interpreter calls the provider for.
+type host struct{ p *Provider }
+
+func (h host) Now() time.Time { return h.p.now().UTC() }
+
+func (h host) After(d time.Duration, fn func()) func() { return h.p.timers.After(d, fn) }
+
+// Task fails every Task state: no service integration is implemented.
+func (host) Task(call *asl.TaskCall) (any, *asl.Failure) {
+	return nil, &asl.Failure{
+		Event: "TaskFailed", Name: new("States.Runtime"), States: true,
+		Cause: new("The resource '" + call.Resource + "' of state '" + call.State +
+			"' is not supported by this emulator."),
+	}
+}
+
+// StartSyncExecution runs an express machine to its end and answers with its
+// outcome.
+func (p *Provider) StartSyncExecution(
+	ctx context.Context, in *sfnapi.StartSyncExecutionInput,
+) (*sfnapi.StartSyncExecutionOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	arn := deref(in.StateMachineArn)
+
+	err = checkMachineARN(arn)
+	if err != nil {
+		return nil, err
+	}
+
+	base, _, _ := strings.Cut(arn, "#")
+
+	s := c.state
+	s.mu.Lock()
+	t, ok := s.targetOf(base, false)
+	s.mu.Unlock()
+
+	switch {
+	case !ok:
+		return nil, machineMissing(base)
+	case t.body.Type == typeStandard:
+		return nil, errNotSupported
+	}
+
+	e, prog, err := p.newExecution(t, in.Name, in.Input, in.TraceHeader)
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	if s.executions[e.arn] != nil {
+		s.mu.Unlock()
+
+		return nil, sfnapi.NewInvalidName("")
+	}
+
+	s.add(e)
+	e.run = asl.Start(p.config(s, e, prog))
+	s.mu.Unlock()
+
+	select {
+	case <-e.run.Done():
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for the execution: %w", ctx.Err())
+	}
+
+	return e.syncOutput(), nil
+}
+
+// The outcomes a synchronous run answers with.
+const (
+	syncSucceeded = "SUCCEEDED"
+	syncFailed    = "FAILED"
+	syncTimedOut  = "TIMED_OUT"
+)
+
+func (e *execution) syncOutput() *sfnapi.StartSyncExecutionOutput {
+	r := e.run.Result()
+	out := &sfnapi.StartSyncExecutionOutput{
+		ExecutionArn: new(e.arn), StateMachineArn: new(e.instanceARN), Name: new(e.name),
+		StartDate: &protocol.Time{Time: e.start}, StopDate: &protocol.Time{Time: r.StopDate},
+		Input: new(asl.Compact(e.input)), InputDetails: included(), OutputDetails: included(),
+		TraceHeader: e.traceHeader,
+	}
+
+	switch r.Status {
+	case asl.StatusSucceeded:
+		out.Status = new(syncSucceeded)
+		out.Output = new(asl.Compact(r.Output))
+	case asl.StatusTimedOut:
+		out.Status = new(syncTimedOut)
+	default:
+		out.Status = new(syncFailed)
+	}
+
+	if r.Status == asl.StatusFailed {
+		out.Error, out.Cause = r.Error, r.Cause
+	}
+
+	return out
+}
+
+func included() *sfnapi.CloudWatchEventsExecutionDataDetails {
+	return &sfnapi.CloudWatchEventsExecutionDataDetails{Included: new(true)}
+}
+
+// DescribeExecution answers with a standard execution.
+func (p *Provider) DescribeExecution(
+	ctx context.Context, in *sfnapi.DescribeExecutionInput,
+) (*sfnapi.DescribeExecutionOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	e, err := c.standardOf(deref(in.ExecutionArn))
+	if err != nil {
+		return nil, err
+	}
+
+	r := e.run.Result()
+	out := &sfnapi.DescribeExecutionOutput{
+		ExecutionArn: new(e.arn), StateMachineArn: new(e.machineARN), Name: new(e.name), Status: new(r.Status),
+		StartDate: &protocol.Time{Time: e.start}, Input: new(asl.Compact(e.input)), InputDetails: included(),
+		TraceHeader: e.traceHeader,
+	}
+
+	if r.Status != asl.StatusRunning {
+		out.StopDate = &protocol.Time{Time: r.StopDate}
+	}
+
+	switch r.Status {
+	case asl.StatusSucceeded:
+		out.Output = new(asl.Compact(r.Output))
+		out.OutputDetails = included()
+	case asl.StatusFailed:
+		out.Error, out.Cause = r.Error, r.Cause
+	default:
+	}
+
+	if e.versionARN != "" {
+		out.StateMachineVersionArn = new(e.versionARN)
+	}
+
+	if e.aliasARN != "" {
+		out.StateMachineAliasArn = new(e.aliasARN)
+	}
+
+	return out, nil
+}
+
+// GetExecutionHistory answers with every event of a standard execution, in
+// one page.
+func (p *Provider) GetExecutionHistory(
+	ctx context.Context, in *sfnapi.GetExecutionHistoryInput,
+) (*sfnapi.GetExecutionHistoryOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	e, err := c.standardOf(deref(in.ExecutionArn))
+	if err != nil {
+		return nil, err
+	}
+
+	history := e.run.History()
+	events := make([]sfnapi.HistoryEvent, len(history))
+
+	for i, ev := range history {
+		events[i] = *ev
+	}
+
+	if in.ReverseOrder != nil && *in.ReverseOrder {
+		slices.Reverse(events)
+	}
+
+	return &sfnapi.GetExecutionHistoryOutput{Events: events}, nil
+}
+
+// StopExecution aborts a standard execution. One that has ended already is
+// left as it is.
+func (p *Provider) StopExecution(
+	ctx context.Context, in *sfnapi.StopExecutionInput,
+) (*sfnapi.StopExecutionOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	e, err := c.standardOf(deref(in.ExecutionArn))
+	if err != nil {
+		return nil, err
+	}
+
+	at := p.now().UTC()
+	e.run.Stop(in.Error, in.Cause, at)
+
+	return &sfnapi.StopExecutionOutput{StopDate: &protocol.Time{Time: at}}, nil
+}
+
+// executionStatuses are the statuses ListExecutions filters by, in the order
+// its error lists them.
+var executionStatuses = []string{
+	asl.StatusSucceeded, asl.StatusTimedOut, "PENDING_REDRIVE", asl.StatusAborted, asl.StatusFailed,
+	asl.StatusRunning,
+}
+
+// maxExecutionTokenLength is the longest page token ListExecutions takes.
+const maxExecutionTokenLength = 3096
+
+// ListExecutions answers with the executions of a standard machine or
+// version, newest first, a page at a time.
+func (p *Provider) ListExecutions(
+	ctx context.Context, in *sfnapi.ListExecutionsInput,
+) (*sfnapi.ListExecutionsOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	arn := deref(in.StateMachineArn)
+
+	err = checkMachineARN(arn)
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkExecutionPaging(in.MaxResults, in.NextToken)
+	if err != nil {
+		return nil, err
+	}
+
+	t, ok, all := c.state.executionsOf(arn)
+
+	switch {
+	case !ok:
+		return nil, machineMissing(arn)
+	case t.body.Type != typeStandard:
+		return nil, errNotSupported
+	}
+
+	filter := deref(in.StatusFilter)
+	if filter != "" && !slices.Contains(executionStatuses, filter) {
+		return nil, sfnapi.NewValidationException("1 validation error detected: Value '" + filter +
+			"' at 'statusFilter' failed to satisfy constraint: Member must satisfy enum value set: [" +
+			strings.Join(executionStatuses, ", ") + "]")
+	}
+
+	items := make([]sfnapi.ExecutionListItem, 0, len(all))
+
+	for _, e := range all {
+		item := e.listItem()
+		if filter == "" || *item.Status == filter {
+			items = append(items, item)
+		}
+	}
+
+	slices.SortStableFunc(items, func(a, b sfnapi.ExecutionListItem) int {
+		return cmp.Compare(b.StartDate.UnixNano(), a.StartDate.UnixNano())
+	})
+
+	pageItems, next := page(items, func(i sfnapi.ExecutionListItem) string { return *i.ExecutionArn }, in.NextToken,
+		pageSize(in.MaxResults))
+
+	return &sfnapi.ListExecutionsOutput{Executions: pageItems, NextToken: next}, nil
+}
+
+// executionsOf looks up the machine or version arn and the executions of it,
+// oldest first.
+func (s *State) executionsOf(arn string) (target, bool, []*execution) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	t, ok := s.targetOf(arn, false)
+
+	var all []*execution
+
+	for _, e := range s.order {
+		if e.machineARN == arn || e.versionARN == arn {
+			all = append(all, e)
+		}
+	}
+
+	return t, ok, all
+}
+
+// listItem is e as ListExecutions lists it.
+func (e *execution) listItem() sfnapi.ExecutionListItem {
+	r := e.run.Result()
+	item := sfnapi.ExecutionListItem{
+		ExecutionArn: new(e.arn), StateMachineArn: new(e.machineARN), Name: new(e.name), Status: new(r.Status),
+		StartDate: &protocol.Time{Time: e.start},
+	}
+
+	if r.Status != asl.StatusRunning {
+		item.StopDate = &protocol.Time{Time: r.StopDate}
+	}
+
+	if e.versionARN != "" {
+		item.StateMachineVersionArn = new(e.versionARN)
+	}
+
+	if e.aliasARN != "" {
+		item.StateMachineAliasArn = new(e.aliasARN)
+	}
+
+	return item
+}
+
+// checkExecutionPaging is checkPaging with ListExecutions' longer token.
+func checkExecutionPaging(maxResults *int32, nextToken *string) error {
+	if nextToken != nil && len(*nextToken) > maxExecutionTokenLength {
+		problem := "Value '" + *nextToken + "' at 'nextToken' failed to satisfy constraint: " +
+			"Member must have length less than or equal to " + strconv.Itoa(maxExecutionTokenLength)
+		if maxResults != nil && *maxResults > maxPageSize {
+			return sfnapi.NewValidationException("2 validation errors detected: Value '" +
+				strconv.Itoa(int(*maxResults)) + "' at 'maxResults' failed to satisfy constraint: " +
+				"Member must have value less than or equal to " + strconv.Itoa(maxPageSize) + "; " + problem)
+		}
+
+		return sfnapi.NewValidationException("1 validation error detected: " + problem)
+	}
+
+	return checkPaging(maxResults, nil)
+}
+
+// DescribeStateMachineForExecution answers with the machine an execution ran,
+// as it was when the execution started.
+func (p *Provider) DescribeStateMachineForExecution(
+	ctx context.Context, in *sfnapi.DescribeStateMachineForExecutionInput,
+) (*sfnapi.DescribeStateMachineForExecutionOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	e, err := c.executionOf(deref(in.ExecutionArn))
+	if err != nil {
+		return nil, err
+	}
+
+	out := &sfnapi.DescribeStateMachineForExecutionOutput{
+		StateMachineArn: new(e.machineARN), Name: new(e.machineName), Definition: new(e.body.Definition),
+		RoleArn: new(e.body.RoleARN), UpdateDate: &protocol.Time{Time: e.created},
+		LoggingConfiguration: e.body.Logging.output(),
+	}
+
+	if e.body.RevisionID != "" {
+		out.RevisionId = new(e.body.RevisionID)
+	}
+
+	return out, nil
+}

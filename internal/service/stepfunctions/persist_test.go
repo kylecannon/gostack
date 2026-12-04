@@ -142,7 +142,9 @@ func TestSnapshotIsStable(t *testing.T) {
 }
 
 // TestEveryMutatingOperationMarksDirty checks the persistence rule covers the
-// operations that change state and nothing else the provider implements.
+// operations that change state and nothing else the provider implements. The
+// operations on executions change nothing persisted: a run does not outlive
+// the process.
 func TestEveryMutatingOperationMarksDirty(t *testing.T) {
 	reg := stepfunctions.New().Registration()
 
@@ -151,11 +153,12 @@ func TestEveryMutatingOperationMarksDirty(t *testing.T) {
 
 	for _, operation := range implemented {
 		read := strings.HasPrefix(operation, "Describe") || strings.HasPrefix(operation, "List") ||
+			strings.HasPrefix(operation, "Get") || strings.HasSuffix(operation, "Execution") ||
 			operation == "ValidateStateMachineDefinition"
 		require.Equal(t, !read, reg.Mutating(operation), operation)
 	}
 
-	require.False(t, reg.Mutating("StartExecution"), "a 501 changes nothing")
+	require.False(t, reg.Mutating("RedriveExecution"), "a 501 changes nothing")
 }
 
 // TestRestoreRefusesABrokenSnapshot leaves Step Functions empty for a snapshot

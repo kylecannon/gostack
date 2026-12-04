@@ -24,6 +24,8 @@ const sfnName = "stepfunctions"
 
 // Strings the tests repeat.
 const (
+	amzJSON10               = "application/x-amz-json-1.0"
+	runName                 = "run"
 	kName                   = "name"
 	kDefinition             = "definition"
 	kRoleArn                = "roleArn"
@@ -159,7 +161,7 @@ func (c *client) call(target, op string, body any) (int, map[string]any) {
 	req, err := http.NewRequestWithContext(c.t.Context(), http.MethodPost, c.url+"/", bytes.NewReader(payload))
 	require.NoError(c.t, err)
 
-	signing, contentType := "states", "application/x-amz-json-1.0"
+	signing, contentType := "states", amzJSON10
 	if target == "Logs_20140328" {
 		signing, contentType = "logs", "application/x-amz-json-1.1"
 	}
