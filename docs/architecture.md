@@ -1582,8 +1582,9 @@ written by hand.
   is decoded, so such a body is decoded whole instead, and the input is the
   typed one. Where the body is an object that gives the member once, as an
   object, and no top-level name holds an escape, the decoder does not read the
-  member's json at all: `DecodeRawWithin` finds where it ends, a word at a time
-  through its strings, and decodes the rest of the body with `null` in its
+  member's json at all: `DecodeRawWithin` finds where it ends, reading its
+  strings a word at a time and searching each long or escaped one once for
+  its closing quote, and decodes the rest of the body with `null` in its
   place, so the json is not checked to be valid and the member is read once,
   by its handler. The codegen passes the member's json name for this. The json
   is a view of the body, so a handler uses it before it returns and keeps no

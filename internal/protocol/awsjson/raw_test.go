@@ -162,6 +162,13 @@ func FuzzDecodeRawWithin(f *testing.F) {
 		strings.ReplaceAll(`{"Item":{"a":"b"},"It~u0065m":{"a":"c"}}`, "~", `\`), `{"Name":"\"Item\":{","Item":{}}`,
 		`{"Item":{"a":"b\"}"},"Name":"x"}`, `{"Item":{"a":"b"}}x`, `{"Item":{"a":"b"},}`, `{"Item":{"a":`, `[]`,
 		"{\"Item\":{\"a\":\"\xff\"}}", `{"Item":{"a":"\q"}}`, `{"Count":1e3,"Item":{"a":"b"}}`, `{"Count":tru,"Item":{}}`,
+		// Long text, to reach the search for the closing quote, with an
+		// escaped quote and runs of backslashes before a quote.
+		`{"Name":"abcdefghijklmnopqrstuvwxyz0123456789\"},\"Item\":{\"x\":\"y\"}","Item":{"a":"b"}}`,
+		`{"Item":{"a":"abcdefghijklmnopqrstuvwxyz0123456789\\\\","b":"c"},"Name":"\\\"\\"}`,
+		`{"Item":{"a":"\\\"abcdefghijklmnopqrstuvwxyz0123456789\\"},"Name":"éè \\\\\" x"}`,
+		strings.ReplaceAll(`{"Item":{"a":"~u65e5~u672c~u8a9e~ud83d~ude00 ~u65e5~u672c~u8a9e"},"Name":"n"}`, "~", `\`),
+		`{"Item":{"a":"abcdefghijklmnopqrstuvwxyz0123456789\u`, `{"Name":"abcdefghijklmnopqrstuvwxyz0123456789\\`,
 	} {
 		f.Add(seed)
 	}

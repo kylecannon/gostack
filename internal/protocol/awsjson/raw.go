@@ -275,14 +275,26 @@ func delimiter(c byte) bool {
 }
 
 // skipString returns the offset past the json string that opens at b[i], a
-// '"', and false when it does not end. It reads a word at a time up to a quote
-// or a backslash, then a byte at a time, passing the byte after a backslash,
-// until two words' worth of bytes hold no escape: text dense with escapes is
-// read in the byte loop, which costs no call and no word per escape.
+// '"', and false when it does not end. In json that is valid a string ends at
+// its first quote not escaped, one after an even run of backslashes.
+//
+// It reads a word at a time up to a quote or a backslash, then a byte at a
+// time, passing the byte after a backslash, until two words' worth of bytes
+// hold no escape: text dense with escapes is read in the byte loop, which
+// costs no call and no word per escape. At the first escape or long run of
+// plain words, whichever comes first, it searches for the next quote with
+// bytes.IndexByte, and that is the end when it is not escaped: text with no
+// quote in it, plain or escaped as boto3 escapes non-ASCII, is passed at the
+// search's speed. The search is tried once, so text with many quotes in it is
+// not searched again for each.
 func skipString(b []byte, i int) (int, bool) {
-	const plainRun = 2 * wordBytes
+	const (
+		plainRun = 2 * wordBytes
+		longRun  = 4
+	)
 
 	i++
+	text, words, tried := i, 0, false
 
 	for {
 		for len(b)-i >= wordBytes {
@@ -296,6 +308,23 @@ func skipString(b []byte, i int) (int, bool) {
 			}
 
 			i += wordBytes
+
+			words++
+			if words == longRun && !tried {
+				tried = true
+
+				if end, ok := quoteEnd(b, text, i); ok {
+					return end, true
+				}
+			}
+		}
+
+		if !tried && i < len(b) && b[i] == '\\' {
+			tried = true
+
+			if end, ok := quoteEnd(b, text, i); ok {
+				return end, true
+			}
 		}
 
 		for plain := 0; i < len(b) && plain < plainRun; {
@@ -315,6 +344,25 @@ func skipString(b []byte, i int) (int, bool) {
 			return 0, false
 		}
 	}
+}
+
+// quoteEnd returns the offset past the first quote of b from i, when a quote
+// follows and is not escaped: the backslashes before it, back to text, the
+// start of the string's text, are an even run. i is not inside an escape.
+func quoteEnd(b []byte, text, i int) (int, bool) {
+	q := bytes.IndexByte(b[i:], '"')
+	if q < 0 {
+		return 0, false
+	}
+
+	q += i
+
+	run := 0
+	for j := q - 1; j >= text && b[j] == '\\'; j-- {
+		run++
+	}
+
+	return q + 1, run%2 == 0
 }
 
 // DecodeMember reads the json of a member DecodeRawWithin left, into a V, as
