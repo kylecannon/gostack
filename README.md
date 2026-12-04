@@ -21,15 +21,14 @@ read it.
 gostack serves twelve services: DynamoDB, DynamoDB Streams, IAM, KMS, CloudWatch
 Logs, S3, Secrets Manager, SES, SNS, SQS, SSM and STS. No other LocalStack
 service exists yet, and a call to one answers 501. [docs/features.md](docs/features.md)
-lists each service's status and operations, and [docs/parity.md](docs/parity.md)
-has the test numbers.
+lists each service's status and operations.
 
 Status: pre-alpha. For most services, every LocalStack test that LocalStack
 itself passes also passes against gostack, except the exclusions in
 `parity/exclusions/`. IAM and CloudWatch Logs are the exceptions: both store
-what other services' tests create and enforce little or nothing, and pass 10 of
-180 and 35 of 99 of the tests LocalStack passes. Some operations still answer
-501. The variables gostack reads are listed in
+what other services' tests create and enforce little or nothing, so their
+share is lower. [docs/parity.md](docs/parity.md) has the numbers per service.
+Some operations still answer 501. The variables gostack reads are listed in
 [docs/compat.md](docs/compat.md); a variable that is not there is ignored.
 
 ## Drop-in usage
@@ -46,9 +45,11 @@ gostack has no authentication: it accepts any credentials. Keep it on a trusted
 network, as the compose example does by publishing the port on 127.0.0.1 only.
 See [SECURITY.md](SECURITY.md).
 
-Testcontainers users: use the tag `latest` (or `latest-slim` where the client
-runs the image's own entrypoint). Another tag reads as an old LocalStack
-version. See [docs/compat.md](docs/compat.md#testcontainers).
+Testcontainers users: use the full image with the tag `latest`. A version or
+build tag reads as an old LocalStack version to Testcontainers for Java. The
+slim image (`latest-slim`) has no shell, so that module cannot start it; use it
+only from clients that run the image's own entrypoint. See
+[docs/compat.md](docs/compat.md#testcontainers).
 
 `GET /_gostack/health` is the liveness probe. `GET /_gostack/ready` is the
 readiness probe and waits for the `ready.d` hooks to finish.

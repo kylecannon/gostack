@@ -45,7 +45,7 @@ from LocalStack's.
   the lookup order `GOSTACK_<NAME>`, then `LOCALSTACK_<NAME>`, then `<NAME>`. A
   variable that is not in that list is ignored: gostack does not read all of
   LocalStack's. `LOCALSTACK_AUTH_TOKEN` and `LOCALSTACK_API_KEY` are never used.
-- **Init hooks.** Executable scripts in `/etc/localstack/init/boot.d`,
+- **Init hooks.** `.sh` and `.py` scripts in `/etc/localstack/init/boot.d`,
   `start.d`, `ready.d` and `shutdown.d` run at the same stages, with the same
   environment. `GET /_gostack/init` shows each script's status.
 - **`awslocal`.** The full image has it. It points at port 4566 as before.
@@ -73,8 +73,9 @@ from LocalStack's.
   is no `localstack` package to import. A `.py` hook that only calls boto3 or
   the AWS CLI works in the full image.
 - **The slim image has no shell and no python3.** Every `.py` hook, and every
-  `.sh` hook whose shebang names a missing interpreter, fails there. Only
-  executable binaries run as hooks.
+  `.sh` hook, whose shebang names an interpreter the image lacks, fails there.
+  Hooks are only `.sh` and `.py` files: gostack does not run any other file in
+  the hook directories, so a binary is not a hook either.
 - **The `localstack` command.** Inside the container it answers `status` and
   `--version` only. Other subcommands print a usage line and exit 2.
 - **Services gostack lacks.** Lambda, Kinesis, EventBridge, CloudFormation and
@@ -82,7 +83,7 @@ from LocalStack's.
 - **Health.** `/_localstack/health` lists the services gostack has, not every
   LocalStack service. gostack's `/_gostack/health` adds a `persisted` flag per
   service, `false` when a service's state is not being saved.
-- **Testcontainers.** Use `:latest`. Testcontainers for Java reads any other tag
+- **Testcontainers.** Use the full image with `:latest`. Testcontainers for Java reads any other tag
   as a LocalStack version before 0.11, which switches the module to legacy mode
   with one port per service; in that case construct
   `new LocalStackContainer(image, false)` and name the services with

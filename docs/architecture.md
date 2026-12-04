@@ -9,7 +9,8 @@ gresau/localstack-persist README and source. Code and test rules are in
 
 Surfaces with no code yet are marked planned: Lambda, Kinesis, the DNS server,
 LocalStack's certificate download, `/_gostack/debug/pprof/*` and the
-`/_aws/execute-api` and `/_aws/lambda` paths. The services`registrations()` lists are built; `docs/features.md` says how far each goes.
+`/_aws/execute-api` and `/_aws/lambda` paths. The services that
+`registrations()` lists are built; `docs/features.md` says how far each goes.
 
 - **Parity target:** the LocalStack Community checkout at 8b9a79f, which has 39
   service directories and 3,313 `tests/aws` test functions (4,793 collected
@@ -58,8 +59,8 @@ is decided case by case.
 
 ### Baseline
 
-Build the LocalStack image from `the LocalStack checkout at 8b9a79f`, then run the same
-external-mode runner against it. Its pass set is the target.
+Build the LocalStack image from the LocalStack checkout at `8b9a79f`, then run
+the same external-mode runner against it. Its pass set is the target.
 
 ### Runner image (`parity/runner/Dockerfile`)
 
@@ -402,7 +403,8 @@ AGENTS.md, Makefile, .golangci.yml
 ```
 
 This is the target state. A directory is added only when it holds code. Package
-names follow docs/standards.md: no `util`, no `types`, kebab-case file names.
+names are short and say what the package holds: no `util`, no `types`, and
+file names are kebab-case.
 
 ## HTTP server and middleware
 
@@ -431,9 +433,9 @@ with no Action does.
 
 ### How chi is used
 
-- **Root router.** chi routes the fixed paths: `/_gostack/*`, `/_localstack/*`,
-  `/_aws/*` and `/_localstack_lambda/*`. A catch-all `/*` mounts the AWS
-  gateway.
+- **Root router.** chi routes the fixed paths: `/_gostack/*`, `/_localstack/*`
+  and `/_aws/*`. `/_localstack_lambda/*` is planned with Lambda and is not
+  routed. A catch-all `/*` mounts the AWS gateway.
 - **Middleware placement.** Two layers, matching the handler order in
   LocalStack's `aws/app.py`. The root router carries these steps for every
   path, internal or AWS, in this order:
@@ -718,7 +720,7 @@ How each piece is bounded, and why this way:
   24 MiB and 24 MiB free, a stated 1 MiB body behind it is admitted at once,
   and the first step comes once one of them ends
   (`Test_BodyPool_UnsafeFirstStepLetsNewBodiesPass`; the maintainer's ruling of
-  2026-11-25 on seam review finding 3). A first step that passes the
+  2026-11-25). A first step that passes the
   check and does not fit stops the new bodies behind it. A step takes only
   the decode room past what the request's decode hold holds, which a decoding
   that charges as the body arrives may have raised between two steps
@@ -1240,9 +1242,9 @@ lane, or reservations it could fit without). The third waits
   arrival is not refused for a later one's bytes, outside that window, and is
   never admitted while they are still reserved. Before, a waiter's bytes were
   live and reserved by nobody: the holder's final reservation found no other
-  request's reservation and answered a body that fits alone too large; and the head's check before the lane counted the bodies behind it, so a
-  head that fits alone waited out its deadline behind them (round 2
-  F1).
+  request's reservation and answered a body that fits alone too large. The
+  head's check before the lane also counted the bodies behind it, so a head
+  that fits alone waited out its deadline behind them.
 - **The throttles, the complete list:** the deadline; a body whose bytes do
   not fit beside what is reserved, at joining; a body that would pass requests
   waiting for the in-flight bound (`protocol.BodiesWait`, above), checked
@@ -1350,7 +1352,7 @@ memory.
   step and the new bodies behind it stay stopped
   (`Test_DecodeHold_AFittingDecodingPassesAShortStep`,
   `Test_DecodeHold_AFittingRegrowKeepsItsRoom`; the maintainer's ruling of
-  2026-11-26 on the second seam review). Decode room a body of unknown
+  2026-11-26). Decode room a body of unknown
   length's request holds counts as that body's in the safe check, whether its
   steps or a `Cover` took it, since it is given back only when the body ends
   (`Test_DecodeHold_CoverRoomCountsToItsGrowingBody`). A
@@ -1411,8 +1413,7 @@ memory.
   wake a handler that waits on the pool, so it waits out its 5 s body wait:
   a chunked body holding 6 MiB whose next step waits at a 300 ms drain gets
   its connection reset with no answer as `Serve` returns at 0.30 s, and gives
-  its 6 MiB back at 5.0 s, after `Serve` has returned. Main does the same
-  (seam review, finding 4).
+  its 6 MiB back at 5.0 s, after `Serve` has returned. Main does the same.
   `Test_BodyPool_StopEndsOnlyTheQueuedWaits`,
   `Test_DecodeHold_StopEndsADecodingThatHoldsNothing`,
   `Test_Gateway_ShutdownAnswersQueuedBodies`,
@@ -1440,9 +1441,10 @@ container's: 435 MiB under `--memory 512m` and 217.6 MiB under
 room at 512 MiB and 105 MiB at 256 MiB, less whatever is already live.
 
 Measured in Docker (image built from b017d36 against `main` at
-efb006b): 19 bodies, the shapes (lists of one-entry and empty maps,
-chains of maps and lists 31 deep, 2,400 attributes an item, string, number
-and binary sets) and the (25 items of 42,000 and 64,000 numbers, a Scan
+efb006b): 19 bodies in two groups. The first group was lists of one-entry and
+empty maps, chains of maps and lists 31 deep, 2,400 attributes an item, and
+string, number and binary sets. The second was 25 items of 42,000 and
+64,000 numbers, a Scan
 of 330,000 strings, of 1,600,000 numbers and of a 900,000-entry map), each
 sent 1, 2, 8 and 64 at once to a missing table and each round sent twice;
 the `BatchWriteItem` bodies also once each, twice, to an existing table.
@@ -1514,8 +1516,7 @@ written by hand.
   structs with non-epoch timestamps stay on v2 per value. Strings are quoted
   by scanning eight bytes at a time and copying each clean run whole: v2's
   per-byte quoting loop keeps three values on the stack, and on AMD Zen 3 and
-  4 its cost moved up to 38% with a 16-byte change in a caller's frame
- . rest-json and error bodies still go through v2.
+  4 its cost moved up to 38% with a 16-byte change in a caller's frame. rest-json and error bodies still go through v2.
 - **X-Amz-Crc32:** DynamoDB answers each request on a writer marked by
   `awsjson.MarkCRC32`, so `WriteResponse` and `WriteError` send
   `X-Amz-Crc32`, the CRC32 (IEEE) of the body in decimal, which the AWS SDKs'
@@ -2343,7 +2344,7 @@ Tests split along the same line:
   a goroutine of their own, without waiting for them, and drains meanwhile;
   the runtime then waits for them, and runs the hooks, under the same `Work`.
   (A function Serve ran inline held Serve until the supervisor's SIGKILL, with
-  no save,.) The functions run one after another in that goroutine, and a
+  no save.) The functions run one after another in that goroutine, and a
   function that panics is logged with the service's name and the next one runs.
   `SHUTDOWN_TIMEOUT=0` has no `Work`: a function that never returns holds the
   hooks and the save until it does, as before.
@@ -2867,7 +2868,7 @@ is untouched.
   `fcntl(F_FULLFSYNC)` on macOS, which asks the drive to flush its whole write
   cache, so a per-file sync paid one drive flush per pending asset and per
   directory, 1 to 7 ms each on an Apple SSD, more the more the disk is busy
-  with other writers (measured it). A shutdown save with
+  with other writers (measured on a busy disk). A shutdown save with
   1,000 to 1,500 pending S3 objects ran past its save deadline (about 4.5 s
   with the default `SHUTDOWN_TIMEOUT`) and was abandoned: 3,000 objects at
   4.93 s, and 10,000 the same. Only in the macOS build, each asset and each
@@ -2991,7 +2992,7 @@ is untouched.
   and saved in 157 allocations a flush on a runner, as without the marker; the
   first version of the marker took 174, and PR #56's benchmark gate read the
   10.83% (`Test_Engine_FlushInTimeArmsNothingForAContextWithNoDeadline`).
-  `BenchmarkSavePending100/pending=100/fs=tmpfs`, its successor since,
+  `BenchmarkSavePending100/pending=100/fs=tmpfs`, which replaced it,
   times only later saves, as a running service makes. Measured in a 4 CPU
   linux/arm64 container, a later save takes 156 allocations and a first save
   160: the first makes the watch's timer and grows its registry, 3 allocations
@@ -3315,7 +3316,7 @@ Kinesis. The state is two files, LocalStack's split:
   (creation time to the nanosecond) matches the table file's and they leave
   no gap below the table's next sequence number, so a streams file older
   than the table file never reads across a gap. Records at or past that
-  number, from a streams file of a later cut (one written before,
+  number, from a streams file of a later cut,
   are dropped on load, so a stream never holds a change its restored table
   does not. A position or an iterator issued before a restart reads the same
   records after it, within the iterator's 15 minutes.
@@ -3406,8 +3407,8 @@ to persist only with `PERSIST_SQS=1` (or `PERSIST_DEFAULT`).
 - Saved, per account and region: topics with their attributes and data
   protection policy; subscriptions with their attributes, filter policy text,
   confirmation state and token (the token map and each topic's index are built
-  again from them, and the policy is parsed again with the body scope, story
-  log entry 3); platform applications and endpoints with their creation
+  again from them, and the policy is parsed again with the body scope);
+  platform applications and endpoints with their creation
   numbers; SMS attributes; the messages `/_aws/sns/platform-endpoint-messages`
   and `/_aws/sns/sms-messages` list. Per account: tags, in the order their keys
   were first set, and opted-out numbers. Per process: the last FIFO sequence
@@ -3956,7 +3957,7 @@ in the product `go.mod`.
 |---|---|---|
 | go-chi/chi/v5 | the gateway | Routing and middleware composition. |
 | go-chi/cors | the gateway | CORS. LocalStack's rules go through `AllowOriginFunc`: the allowed-origin list from `aws/handlers/cors.py`, `EXTRA_CORS_*`, and `DISABLE_CORS_CHECKS`/`DISABLE_CORS_HEADERS`. It runs at root middleware step 5. S3 and API Gateway requests, marked earlier in the chain, skip it for their own CORS handling, as LocalStack does. |
-| encoding/json/v2 (stdlib) | codegen | JSON codec, in place of `bytedance/sonic`. The user chose it despite a measured cost: `BenchmarkCodec*` in `internal/protocol/awsjson`: 4 decode and 3 encode payloads on the generated SQS and STS types, 10 interleaved single-CPU runs per toolchain, Apple M1 Max) put v2 on Go 1.27.4 at +27% geomean ns/op against sonic on Go 1.26.11, with decode 1.35x to 1.92x slower on every payload and ReceiveMessage encode 6% to 21% faster. The reasons: it is the standard library, it has no Go-version cap (sonic's native path stops at Go 1.27), and its streaming marshalers write into the caller's encoder without an intermediate `[]byte`. |
+| encoding/json/v2 (stdlib) | codegen | JSON codec, in place of `bytedance/sonic`. The user chose it despite a measured cost: `BenchmarkCodec*` in `internal/protocol/awsjson` (4 decode and 3 encode payloads on the generated SQS and STS types, 10 interleaved single-CPU runs per toolchain, Apple M1 Max) put v2 on Go 1.27.4 at +27% geomean ns/op against sonic on Go 1.26.11, with decode 1.35x to 1.92x slower on every payload and ReceiveMessage encode 6% to 21% faster. The reasons: it is the standard library, it has no Go-version cap (sonic's native path stops at Go 1.27), and its streaming marshalers write into the caller's encoder without an intermediate `[]byte`. |
 | spf13/viper | config | Every LocalStack variable is registered with `BindEnv` and given its LocalStack default. `/_localstack/config` POST applies updates with `viper.Set`. `PERSIST_*` values go through an extra validator on top of viper, which reproduces localstack-persist's exact rules (only 1/0/true/false, a warning for anything else, dependency expansion). |
 | moby client (`github.com/moby/moby/client`) | Lambda (planned) | Lambda containers through the Docker socket. |
 | stretchr/testify | the first test | Test assertions (`require`, `assert`) in every package's tests; required by `docs/standards.md`. |

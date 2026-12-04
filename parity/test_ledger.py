@@ -225,6 +225,42 @@ class PruneTest(unittest.TestCase):
         self.assertEqual(ledger.stale_rows(self.before, cache), [f"{STS}::gone"])
 
 
+class ParityPageExclusionCountTest(unittest.TestCase):
+    """docs/parity.md says how many excluded tests need a service gostack lacks."""
+
+    def page_for(self, rows: dict[str, dict]) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "parity.md"
+            ledger.write_docs(rows, path)
+            return path.read_text(encoding="utf-8")
+
+    def test_only_excluded_rows_with_a_depends_on_reason_count_as_missing_services(self) -> None:
+        rows = {
+            f"{STS}::needs_lambda": row("excluded", "excluded", "depends-on:lambda"),
+            f"{STS}::needs_two": row("excluded", "excluded", "depends-on:lambda+kinesis"),
+            f"{SQS}::in_process": row("excluded", "excluded", "requires_in_process"),
+            f"{SQS}::engine": row("excluded", "excluded", "engine-deferred"),
+            f"{SQS}::plain": row("pass", "pass"),
+        }
+        page = self.page_for(rows)
+        self.assertIn(
+            "Of the 4 excluded tests, 2 are excluded because they need a service gostack does not have.",
+            page,
+        )
+        self.assertIn(f"`{ledger.pinned_localstack_sha()}`", page)
+
+    def test_the_committed_page_states_the_count_of_the_committed_ledger(self) -> None:
+        rows = ledger.load_ledger(ledger.ROOT / "parity" / "ledger")
+        excluded = [e for e in rows.values() if e["localstack"] == "excluded"]
+        missing = [e for e in excluded if ledger.reason_services(e.get("reason") or "")]
+        self.assertTrue(missing, "the committed ledger excludes no test for a missing service")
+        page = (ledger.ROOT / "docs" / "parity.md").read_text(encoding="utf-8")
+        self.assertIn(
+            f"Of the {len(excluded)} excluded tests, {len(missing)} are excluded because they need a service gostack does not have.",
+            page,
+        )
+
+
 def without_git_env(test: unittest.TestCase) -> None:
     """Clear every GIT_* variable for the test, for its own git calls and for
     ledger.py's. An inherited GIT_DIR once pointed a test's `git init` at the
