@@ -581,6 +581,13 @@ func (d *bucketData) bucket() (*Bucket, error) {
 			return nil, fmt.Errorf("the key %q has a missing version", saved.Key)
 		}
 
+		// A version with no body id names no body, so the load's sweep would
+		// remove the body it had: the file is refused, and the engine keeps
+		// every body while it sits moved aside. A delete marker has no body.
+		if slices.ContainsFunc(saved.Versions, func(v *Version) bool { return !v.DeleteMarker && v.BlobID == "" }) {
+			return nil, fmt.Errorf("the key %q has a version with no body id", saved.Key)
+		}
+
 		b.Objects[saved.Key] = &Object{Versions: saved.Versions}
 	}
 
@@ -645,4 +652,10 @@ func observeVersionID(id string) {
 			return
 		}
 	}
+}
+
+// SnapshotVersion implements persist.Versioned: Load leaves a file of a later
+// version where it is, and never gives it to Restore.
+func (*Provider) SnapshotVersion() int {
+	return snapshotVersion
 }

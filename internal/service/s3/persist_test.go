@@ -1,6 +1,7 @@
 package s3_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -309,6 +311,43 @@ func TestPersistedS3MissingBodyFailsOnlyItsObject(t *testing.T) {
 	got := p.get("/bucket/kept")
 	require.Equal(t, http.StatusOK, got.status)
 	assert.Equal(t, "kept", string(got.body))
+}
+
+// TestPersistedS3RefusesAVersionWithNoBodyID saves two objects, then empties
+// the body id of one version in the state file, as a field renamed in the
+// snapshot would read. The restart refuses the file and moves it aside, and
+// both bodies stay on disk: the sweep never removes a body because a file
+// failed to name it.
+func TestPersistedS3RefusesAVersionWithNoBodyID(t *testing.T) {
+	dir := t.TempDir()
+	first := startPersisted(t, dir)
+
+	createBucket(t, first.server)
+	first.put("/bucket/a", []byte("a"))
+	first.put("/bucket/b", []byte("b"))
+	first.flush()
+	require.Equal(t, 2, first.blobFiles())
+
+	state := filepath.Join(dir, s3Name, "store.json")
+	saved, err := os.ReadFile(state)
+	require.NoError(t, err)
+
+	bodyID := regexp.MustCompile(`"BlobID":"[0-9a-f]{32}"`)
+	require.Len(t, bodyID.FindAll(saved, -1), 2)
+
+	blanked := bodyID.ReplaceAllLiteral(saved, []byte(`"BlobID":""`))
+	blanked = bytes.Replace(blanked, []byte(`"BlobID":""`), bodyID.FindAll(saved, 1)[0], 1)
+	require.NoError(t, os.WriteFile(state, blanked, 0o600))
+
+	second := startPersisted(t, dir)
+
+	assert.Equal(t, 2, second.blobFiles(), "no stored body is deleted")
+	assert.NoFileExists(t, state)
+
+	moved, err := filepath.Glob(state + ".unloadable-*")
+	require.NoError(t, err)
+	assert.Len(t, moved, 1, "the file is moved aside")
+	assert.Equal(t, "NoSuchBucket", second.get("/bucket/a").err(t).Code, "S3 starts without it")
 }
 
 // gatedBody closes reading at its first Read, and waits for loaded before it

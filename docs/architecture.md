@@ -2387,9 +2387,10 @@ Tests split along the same line:
 
 **Default.** One persistence engine with two sources for its base directory:
 
-- If any `PERSIST_*` variable is set, or `/persisted-data` is a real mount
-  (checked in `/proc/self/mountinfo`), the base directory is `PERSIST_BASE_DIR`
-  (default `/persisted-data`).
+- If any `PERSIST_*` variable is set, or a mount point is `/persisted-data` or
+  a directory under it, such as a volume for one service at
+  `/persisted-data/s3` (checked in `/proc/self/mountinfo`), the base directory
+  is `PERSIST_BASE_DIR` (default `/persisted-data`).
 - Otherwise, if `PERSISTENCE=1`, the base directory is
   `/var/lib/localstack/state`, and gostack persists every service there. That
   is where LocalStack Community keeps asset state under `PERSISTENCE=1`
@@ -2443,6 +2444,47 @@ the image's `VOLUME /var/lib/localstack`. Docker and Podman mount an anonymous
 volume there, which warns as above unless a `-v` names one. CRI-O's default
 `image_volumes = "mkdir"` only makes the directory, so under it the state is in
 the container's layer and the warning says so.
+
+**Moved base directory.** With `PERSISTENCE=1` set and the base directory
+elsewhere, because a `PERSIST_*` variable or a `/persisted-data` mount moved it,
+the startup `Load` checks `/var/lib/localstack/state/<service>/store.{json,bin}`
+for each registered service. When any is there, it logs one `WARN`,
+`persist: PERSISTENCE=1 state is in the other dir, but a PERSIST_* variable or
+a /persisted-data mount moved the base dir, ...`, with `dir` (the base
+directory), `other_dir` and the services whose state is left there. That state
+is neither loaded nor touched.
+
+**One process per data directory.** At start, after the services register
+and before they open their assets or `Load` runs, gostack takes an exclusive
+`flock` on `<base>/.gostack.lock`, then on `<base>/<service>/.gostack.lock` for
+each persisted service in name order, making the directories and files when
+they are missing, and holds them for the life of the process (`Engine.Lock`,
+called in `cmd/gostack/start.go`; the PID 1 supervisor takes none, its child
+does). A service's own lock is what keeps apart two containers that each mount
+one volume at `/persisted-data/s3` over base directories of their own. A second
+gostack on a held directory, another container on the same volume or the new
+one of a rolling update, releases what it took and exits with status 1 before
+it loads, sweeps or saves anything, logging `another gostack process is using
+the data dir: <dir>/.gostack.lock is locked`; it may leave empty lock files and
+directories for the services ahead in name order. The kernel drops the locks
+when the holder exits, `SIGKILL` included, and the supervisor's restart waits
+for the old child to exit before starting the new one.
+
+A directory where no lock can be taken is logged at `WARN` and gostack takes
+none there: one it cannot write to with no lock file in it (`EACCES`,
+`EROFS`), or cannot make, where it can neither sweep nor save, and a file
+system without
+`flock` (`ENOLCK`, `EOPNOTSUPP`, `ENOSYS`, or `EBADF` for a lock file opened
+read only, as NFS answers). A lock file in a directory it cannot write to is
+still locked, opened to read. Any other failure, such as a lock file it cannot
+open at all, which another user's gostack may hold, or a service directory that
+is a link leaving the base directory, turns saving and loading off for that
+service until restart, and for every service when it is the base directory's;
+`/_gostack/health` reports them `persisted: false`. A platform without `flock`
+takes no lock. Lock order: the flocks, base directory first, then the
+services' by name, before the engine's own `sem`, `openMu` and `mu`; `Lock`
+holds `mu` only to read the services and store the files, never across a
+`flock`, and nothing waits for a flock.
 
 **Configuration** is copied exactly from localstack-persist
 (`src/localstack_persist/config.py`, `state.py`); `internal/config/persist.go`
@@ -2498,6 +2540,12 @@ cites the lines.
   waiting when its deadline passes. A timed save finishes under the deadline
   of a save or shutdown that waits for it, and gives way to a load or reset
   (see the assets section).
+- From the first save of a service that fails until the next that succeeds,
+  `/_gostack/health` reports `persisted: false` for it (`Engine.Saving`), so a
+  full disk or a read-only state directory shows within one flush. A save that
+  gave way to a deadline or another flush is no failure. A follower,
+  `dynamodbstreams`, is saved only right after its leader, so it reports
+  `persisted: false` too while its leader is not persisted, refused or failing.
 - A failed save is retried until it succeeds. The first retry waits
   max(1 s, `PERSIST_FREQUENCY`) after the failure, and each failure in a row
   doubles the wait, up to max(30 s, `PERSIST_FREQUENCY`). A change does not
@@ -2537,11 +2585,42 @@ cites the lines.
 - Load tries each format's file in the configured `PERSIST_FORMAT` order, then
   any known format that is not configured. The first file that restores wins. A
   missing file is skipped.
-- A file that exists but fails to load (an unknown envelope version, a truncated
+- A file a newer gostack wrote is refused and left untouched. Every service
+  implements `persist.Versioned`; before `Restore` sees a file, the engine
+  reads its first 256 bytes, after a UTF-8 byte order mark, for `{"v":N`, and a
+  file that then fails to restore is read whole for a top-level `"v"` wherever
+  it is, before it is moved aside. When N is an integer newer than the service
+  reads, of any length, the engine neither moves nor reads the file, removes no
+  temp file beside it, tries no later format, and turns saving and
+  loading off for the service until restart, as for a file it cannot move
+  aside (below): the service answers from memory, `/_gostack/health` reports
+  `persisted: false`, and S3 keeps its bodies in memory and its bodies on disk
+  stay. The log names the file and both versions: `persist: a state file was
+  written by a newer gostack, so it is left untouched ...` with `version` and
+  `reads`. No version promises to read another's data folder.
+- A file that exists but fails to load (an older envelope version, a truncated
   or garbled file, one that cannot be read, one whose restore panics) is never
   overwritten. The engine renames it to `<name>.unloadable-<UTC timestamp>` in
   the same directory, logs an error naming both paths, with the stack for a
   panic, and tries the next format. A service with no good file starts empty.
+- localstack-persist writes `store.json` with the same `{"v":1,"data":...}`
+  envelope, around jsonpickle's flattened state (`serialization/jsonpickle`
+  at 2c15f6f), whose objects open with a `"py/` tag. A file whose `data` opens
+  so never reaches `Restore`: it is moved aside as above, and the log says
+  `persist: state file looks like localstack-persist data, which gostack cannot
+  read; it was moved aside ...`. Its binary format is `store.pkl`, a name
+  gostack does not read.
+- Each service's tests restore `testdata/snapshot-v1.json` (DynamoDB Streams:
+  `internal/service/dynamodb/testdata/snapshot-v1-streams.*`), a frozen file of
+  snapshot version 1, and save it back to the same bytes. The file is never
+  edited: a change that fails that test changes the format, so it raises the
+  service's `snapshotVersion` and adds a fixture of the new version. Each
+  service's `Test_snapshotV1_holdsEveryKey` fails when its fixture holds no
+  member for a field of a snapshot type of its own package
+  (`internal/persist/persisttest`), so every field is frozen, not only the ones
+  a state happened to fill. `Test_registrations_persistVersioned` in
+  `cmd/gostack` fails for a persisted service with no `persist.Versioned`, no
+  fixture or no such test.
 - If the rename fails (a read-only directory, `EACCES`), saving and loading are
   off for that service until the process restarts: the engine logs an error and
   never writes the file, and `/_gostack/health` reports `persisted: false` for
@@ -3109,8 +3188,10 @@ its state at `<base>/s3/store.json` and its object and part bodies as assets.
   write that found it fails with `NoSuchBucket` and removes its own body, and
   the bodies the replaced buckets named that the restored state does not are
   removed. A file that does not load leaves S3 empty and removes nothing, since
-  the engine sets the file aside and it may name them. The version id sequence
-  moves past the newest restored id.
+  the engine sets the file aside and it may name them. A version that is not a
+  delete marker and has no body id, as a renamed field would read, fails the
+  file, so the load's sweep never removes the body it had; an upload part with
+  none fails it too. The version id sequence moves past the newest restored id.
 - A request that drops a version or a part (a delete, an overwrite, an abort,
   a part uploaded again, a completion, the delete of a bucket) holds the
   transfer lock for reading from before the drop to after its `Remove`. A
@@ -3307,8 +3388,10 @@ to persist only with `PERSIST_SQS=1` (or `PERSIST_DEFAULT`).
   `assets/.gostack/` for a service that keeps assets. S3 object bodies are assets, not
   part of the snapshot.
 - Old localstack-persist data cannot be read, because those files are pickled
-  Python objects.
-- The promise covers the compose file. It does not cover the data directory.
+  Python objects; its `store.json` is moved aside with a log line that says so.
+- The promise covers the compose file. It does not cover the data directory:
+  no version promises to read a data directory another version wrote, and a
+  file a newer gostack wrote is refused and left untouched (Loading, above).
 
 ## Services
 

@@ -714,6 +714,10 @@ components:
                 description: available, running, disabled, error and so on.
               persisted:
                 type: boolean
+                description: >-
+                  Whether the service's state is saved to disk. False when
+                  persistence is off for it, when its state file was refused,
+                  and while its saves are failing.
             required: [state, persisted]
       required: [status, version, services]
     Readiness:

@@ -1,5 +1,8 @@
 package persist
 
+// LockSupported is whether Lock takes a lock on this platform.
+const LockSupported = lockSupported
+
 // PendAgain puts ids, assets a has committed, back as commit leaves them before
 // a save, through the same trackLocked and pendLocked: committed, fresh and
 // unsynced. A save consumes all three (begin clears fresh, sync takes unsynced,
