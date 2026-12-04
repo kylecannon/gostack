@@ -19,13 +19,16 @@ import (
 //   - a cell with runs that failed, such as a target container that was gone
 //     when its run ended (cellResult.FailedRuns), or that has a different
 //     number of runs than the other side;
-//   - an operation that reported errors (opSpread.Errors), or an agentic
-//     workload whose cycles did (agenticRun.Errors);
+//   - an operation that reported errors (opSpread.Errors), an agentic
+//     workload whose cycles did (agenticRun.Errors), or a soak whose segments'
+//     operations did (soakRun.errors);
+//   - a soak that stopped before its last segment (soakRun.stopped);
 //   - a run that completed cycles and timed an operation not at all
 //     (cellResult.Warnings), named in Problems only: compare does not fail on
 //     it, because the run is already out of that operation's spread;
 //   - a measurement of the target that could not be taken (the Problems lines
-//     that do not start with cellProblemPrefix): the image size, startup, idle
+//     that start with neither cellProblemPrefix nor soakProblemPrefix): the
+//     image size, startup, idle
 //     memory, an agentic workload that did not run;
 //   - a gated target, or a cell with a completed run, that the base has and the
 //     head lacks.
@@ -36,13 +39,15 @@ import (
 //     base has none, a cell with failed runs where the base has none, a cell
 //     with no completed run where the base has runs, a kind of target problem
 //     (the text before the first ":" of its line) the base lacks, or a problem
-//     in a cell the base does not have at all;
+//     in a cell the base does not have at all, or a soak that stopped where the
+//     base's did not;
 //   - more of a problem the base has too: failed runs in a cell above the base's,
-//     or operation errors in a cell and operation that are at least
+//     a soak that stopped after fewer segments than the base's, or operation
+//     errors in a cell and operation, or in a soak, that are at least
 //     minWorseErrors and more than worseErrors times the base's;
-//   - a cell, or a gated target, that the base has and the head does not,
-//     when both are results of one profile, the head selected the service and
-//     the head's own matrix still has the cell.
+//   - a cell, a soak or a gated target that the base has and the head does
+//     not, when both are results of one profile, the head selected the service
+//     and the head's own matrix still has the cell.
 //
 // Any other problem on both sides is listed and does not fail. Zero tolerance
 // for a head-only error is deliberate: the committed results hold none in over
@@ -55,6 +60,14 @@ const (
 	worseErrors = 10
 	// minWorseErrors is the fewest operation errors the head needs for that.
 	minWorseErrors = 10
+)
+
+// The what of a problem row, and its head when the head lacks what the base has.
+const (
+	whatMissing    = "missing from the head"
+	whatSegments   = "segments"
+	whatSoakErrors = "operation errors"
+	headAbsent     = "absent"
 )
 
 // errRunProblem is the answer when the head has a problem the base does not.
@@ -131,7 +144,7 @@ func compareProblems(base, head targetResult, want expectation) []problem {
 			out = append(out, cellProblems(base.Name, &bc, hc, want)...)
 		case bc.Problem == "" && want.covers(bc):
 			out = append(out, problem{
-				target: base.Name, cell: bc.ID, what: "missing from the head", base: runsText(bc), head: "absent", fails: true,
+				target: base.Name, cell: bc.ID, what: whatMissing, base: runsText(bc), head: headAbsent, fails: true,
 			})
 		default:
 		}
@@ -144,6 +157,7 @@ func compareProblems(base, head targetResult, want expectation) []problem {
 	}
 
 	out = append(out, agenticProblems(base, head)...)
+	out = append(out, soakProblems(base, head, want)...)
 
 	return append(out, ownProblems(base, head)...)
 }
@@ -251,11 +265,66 @@ func agenticProblems(base, head targetResult) []problem {
 	return out
 }
 
+// soakProblems compares the soaks of a target: a soak that stopped before its
+// last segment, and the operation errors of its segments. A head soak that
+// stopped fails unless the base's stopped too, no later than it.
+func soakProblems(base, head targetResult, want expectation) []problem {
+	ids := map[string]bool{}
+
+	for _, s := range base.Soaks {
+		ids[s.ID] = true
+	}
+
+	for _, s := range head.Soaks {
+		ids[s.ID] = true
+	}
+
+	var out []problem
+
+	for _, id := range slices.Sorted(maps.Keys(ids)) {
+		b, inBase := base.soak(id)
+		h, inHead := head.soak(id)
+		cell := soakProblemPrefix + id
+
+		baseSegments := "not in the base"
+		if inBase {
+			baseSegments = b.segmentsText()
+		}
+
+		if !inHead {
+			if want.same && (len(want.services) == 0 || slices.Contains(want.services, b.Spec.Service)) {
+				out = append(out, problem{
+					target: base.Name, cell: cell, what: whatMissing, base: baseSegments, head: headAbsent, fails: true,
+				})
+			}
+
+			continue
+		}
+
+		if h.stopped() || inBase && b.stopped() {
+			out = append(out, problem{
+				target: base.Name, cell: cell, what: whatSegments, base: baseSegments, head: h.segmentsText(),
+				fails: h.stopped() && (!inBase || !b.stopped() || len(h.Segments) < len(b.Segments)),
+			})
+		}
+
+		be, he := b.errors(), h.errors()
+		if be > 0 || he > 0 {
+			out = append(out, problem{
+				target: base.Name, cell: cell, what: whatSoakErrors, base: strconv.Itoa(be), head: strconv.Itoa(he),
+				fails: errorsWorse(be, he),
+			})
+		}
+	}
+
+	return out
+}
+
 // ownLines are the problems of the target itself: the Problems lines that are not
-// about a cell or an agentic workload.
+// about a cell, an agentic workload or a soak.
 func ownLines(t targetResult) []string {
 	return slices.DeleteFunc(slices.Clone(t.Problems), func(line string) bool {
-		return strings.HasPrefix(line, cellProblemPrefix)
+		return strings.HasPrefix(line, cellProblemPrefix) || strings.HasPrefix(line, soakProblemPrefix)
 	})
 }
 
