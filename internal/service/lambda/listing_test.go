@@ -3,6 +3,7 @@ package lambda_test
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -92,6 +93,28 @@ func TestListFunctionsAnswersAtMost50(t *testing.T) {
 	functions, ok := page["Functions"].([]any)
 	require.True(t, ok)
 	assert.Len(t, functions, 50)
+	assert.NotEmpty(t, page["NextMarker"])
+}
+
+// TestListVersionsByFunctionAnswersAtMost50: $LATEST and 50 published
+// versions at MaxItems 100 answer 50 and a marker to the last, as the model
+// documents ListVersionsByFunction.
+func TestListVersionsByFunctionAnswersAtMost50(t *testing.T) {
+	_, c := newProvider(t, time.Hour)
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	for i := range 50 {
+		c.ok(http.StatusOK, http.MethodPut, functionsPath+"/fn/configuration", obj{fieldDescription: strconv.Itoa(i)})
+		c.active("fn")
+		c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/fn/versions", nil)
+	}
+
+	page := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/fn/versions?MaxItems=100", nil)
+
+	versions, ok := page["Versions"].([]any)
+	require.True(t, ok)
+	assert.Len(t, versions, 50)
 	assert.NotEmpty(t, page["NextMarker"])
 }
 
