@@ -200,6 +200,7 @@ func buildState(saved *stateData) (*State, error) {
 			return nil, errors.New("a state machine has no name, an ARN not its name's, or appears twice")
 		}
 
+		m.withDefinition(m.Definition)
 		s.machines[m.ARN] = m
 	}
 
@@ -212,6 +213,7 @@ func buildState(saved *stateData) (*State, error) {
 			return nil, fmt.Errorf("version %q is numbered past its state machine's last", v.ARN)
 		}
 
+		v.withDefinition(v.Definition)
 		s.versions[v.ARN] = v
 	}
 

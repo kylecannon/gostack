@@ -372,6 +372,39 @@ func TestVariableReferences(t *testing.T) {
 	})
 }
 
+// TestVariableReferencesFollowTheDefinition: the references a describe answers
+// are those of the definition it answers, after an update, for a published
+// version and after a restore.
+func TestVariableReferencesFollowTheDefinition(t *testing.T) {
+	reads := func(v string) string {
+		return `{"StartAt":"P","States":{"P":{"Type":"Pass","Parameters":{"x.$":"$` + v + `"},"End":true}}}`
+	}
+
+	p := stepfunctions.New()
+	l := &local{t: t, h: handlerFor(t, p, nil)}
+	machine := l.machine("refs", reads("a"), nil)
+	first := str(t, l.ok(opPublish, obj{kStateMachineArn: machine})[kStateMachineVersionArn])
+
+	l.ok(opUpdate, obj{kStateMachineArn: machine, kDefinition: reads("b")})
+
+	refs := func(l *local, arn string) any {
+		return l.ok(opDescribe, obj{kStateMachineArn: arn})["variableReferences"]
+	}
+
+	require.Equal(t, map[string]any{"P": []any{"b"}}, refs(l, machine))
+	require.Equal(t, map[string]any{"P": []any{"a"}}, refs(l, first))
+
+	var saved bytes.Buffer
+	require.NoError(t, p.Snapshot(&saved))
+
+	restored := stepfunctions.New()
+	require.NoError(t, restored.Restore(&saved))
+
+	r := &local{t: t, h: handlerFor(t, restored, nil)}
+	require.Equal(t, map[string]any{"P": []any{"b"}}, refs(r, machine))
+	require.Equal(t, map[string]any{"P": []any{"a"}}, refs(r, first))
+}
+
 func TestStartSyncExecution(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLocal(t)

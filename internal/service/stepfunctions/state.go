@@ -61,6 +61,15 @@ type body struct {
 	Encryption *encryption `json:"encryption,omitzero"`
 	// RevisionID is "" until UpdateStateMachine first changes the machine.
 	RevisionID string `json:"revisionId,omitzero"`
+	// refs is asl.VariableReferences of Definition, kept so a describe does
+	// not parse the definition again. withDefinition and buildState set it.
+	refs map[string][]string
+}
+
+// withDefinition sets b's definition and the variable references read from it.
+func (b *body) withDefinition(definition string) {
+	b.Definition = definition
+	b.refs = asl.VariableReferences(definition)
 }
 
 // machine is a state machine: its current revision, the versions published from

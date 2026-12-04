@@ -689,7 +689,7 @@ func (p *Provider) DescribeStateMachineForExecution(
 		StateMachineArn: new(e.machineARN), Name: new(e.machineName), Definition: new(e.body.Definition),
 		RoleArn: new(e.body.RoleARN), UpdateDate: &protocol.Time{Time: e.created},
 		LoggingConfiguration: e.body.Logging.output(),
-		VariableReferences:   asl.VariableReferences(e.body.Definition),
+		VariableReferences:   e.body.refs,
 	}
 
 	if e.body.RevisionID != "" {
