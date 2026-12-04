@@ -271,6 +271,19 @@ func BenchmarkDescribeStateMachine(b *testing.B) {
 			}
 		}
 	}
+
+	// A definition whose states read a variable: the first describe of each
+	// machine parses it for its variable references, which the chains above
+	// cannot spell and so never parse.
+	b.Run("definition=variables/machine=own/concurrency=1", func(b *testing.B) {
+		benchDescribe(b, readsVariables(64<<10), machineOwn, 1)
+	})
+}
+
+// readsVariables is chain(size) with each Pass state reading the variable v,
+// about half as large again.
+func readsVariables(size int) string {
+	return strings.ReplaceAll(chain(size), `"Type":"Pass",`, `"Type":"Pass","Parameters":{"x.$":"$v"},`)
 }
 
 // machineOwn is the machine axis's value for a machine of each caller's own.

@@ -416,6 +416,33 @@ func TestVariableReferencesFollowTheDefinition(t *testing.T) {
 	wg.Wait()
 }
 
+// TestVariableReferencesFirstReadRace: DescribeStateMachineForExecution reads
+// a machine's references with no State lock held, so the first read of them
+// can come from it and from DescribeStateMachine at once.
+func TestVariableReferencesFirstReadRace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLocal(t)
+		machine := l.machine("refs", `{"StartAt":"S","States":{"S":{"Type":"Pass","Assign":{"a":1},"Next":"P"},
+			"P":{"Type":"Pass","Parameters":{"x.$":"$a"},"End":true}}}`, nil)
+		exec := l.start(machine, `{}`, nil)
+		want := map[string]any{"P": []any{"a"}}
+
+		read := func(op string, body obj) {
+			status, out := l.call(targetSFN, op, body)
+			assert.Equal(t, http.StatusOK, status, "%s: %v", op, out)
+			assert.Equal(t, want, out["variableReferences"], op)
+		}
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() { read(opDescribe, obj{kStateMachineArn: machine}) })
+			wg.Go(func() { read("DescribeStateMachineForExecution", obj{kExecutionArn: exec}) })
+		}
+
+		wg.Wait()
+	})
+}
+
 func TestStartSyncExecution(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLocal(t)

@@ -38,6 +38,21 @@ func Test_VariableReferences(t *testing.T) {
 				"End":true}}}`,
 			want: map[string][]string{"M": {"items", "max"}, "I": {"in"}, "B": {"s"}},
 		},
+		{
+			name:       "escaped dollar",
+			definition: `{"StartAt":"P","States":{"P":{"Type":"Pass","Parameters":{"x.$":"\u0024a"},"End":true}}}`,
+			want:       map[string][]string{"P": {"a"}},
+		},
+		{
+			name:       "escaped name",
+			definition: `{"StartAt":"P","States":{"P":{"Type":"Pass","Parameters":{"x.$":"$\u0062"},"End":true}}}`,
+			want:       map[string][]string{"P": {"b"}},
+		},
+		{
+			name: "paths and context only",
+			definition: `{"StartAt":"P","States":{"P":{"Type":"Pass",
+				"Parameters":{"x.$":"$.a","y.$":"$$.Execution.Id"},"End":true}}}`,
+		},
 		{name: "not JSON", definition: `{`},
 	}
 
@@ -59,6 +74,9 @@ func FuzzVariableReferences(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, definition string) {
+		require.Equal(t, parsedReferences(definition), VariableReferences(definition),
+			"skipping the parse changed the answer")
+
 		for state, names := range VariableReferences(definition) {
 			require.NotEmpty(t, names, state)
 			require.True(t, slices.IsSorted(names), state)

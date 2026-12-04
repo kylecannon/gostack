@@ -8,8 +8,41 @@ import (
 // VariableReferences maps each state of a definition, nested ones included,
 // to the sorted names of the variables it reads: from a path field, a
 // payload template's ".$" field or an intrinsic function's arguments. It is
-// nil when no state reads one, and when the definition does not parse.
+// nil when no state reads one, and when the definition does not parse. A
+// definition whose text cannot spell a reference is not parsed.
 func VariableReferences(definition string) map[string][]string {
+	if !maySpellReference(definition) {
+		return nil
+	}
+
+	return parsedReferences(definition)
+}
+
+// maySpellReference is false when no string in definition can read a
+// variable. A reference is a $ followed by a variable byte, and in JSON text
+// only a \u escape can spell either of them other than as themselves.
+func maySpellReference(definition string) bool {
+	if strings.Contains(definition, `\u`) {
+		return true
+	}
+
+	for rest := definition; ; {
+		i := strings.IndexByte(rest, '$')
+		if i < 0 {
+			return false
+		}
+
+		if i+1 < len(rest) && isVariableByte(rest[i+1]) {
+			return true
+		}
+
+		rest = rest[i+1:]
+	}
+}
+
+// parsedReferences is VariableReferences, parsing definition whatever its
+// text.
+func parsedReferences(definition string) map[string][]string {
 	v, err := ParseJSON(definition)
 	if err != nil {
 		return nil
