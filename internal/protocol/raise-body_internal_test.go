@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -228,4 +229,43 @@ func assertEmpty(t *testing.T) {
 	_, held := InFlight()
 	assert.Zero(t, held)
 	assertQueuesEmpty(t)
+}
+
+// Test_RaiseBody_UnmeteredBodyPastMaxBody: with the bound off, a body that
+// states a length within FreeBody is not metered, and one past a small MaxBody
+// whose cap was raised still reads whole; one not raised stops one byte over
+// MaxBody.
+func Test_RaiseBody_UnmeteredBodyPastMaxBody(t *testing.T) {
+	const small, size = 1 << 10, 4 << 10
+
+	SetMaxBody(small)
+	SetRaisedBody(raiseLimit)
+	SetInFlight(0)
+	t.Cleanup(func() {
+		SetRaisedBody(0)
+		SetMaxBody(DefaultMaxBody)
+	})
+
+	require.False(t, Meters(size))
+
+	for _, raise := range []bool{true, false} {
+		ctx := WithCharge(t.Context(), new(Charge))
+		if raise {
+			RaiseBody(ctx, raiseLimit)
+		}
+
+		r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/", bytes.NewReader(make([]byte, size)))
+		require.NoError(t, err)
+
+		body, err := ReadRequest(r)
+		require.NoError(t, err)
+
+		if raise {
+			assert.Len(t, body, size)
+			assert.False(t, OverRequest(r, len(body)))
+		} else {
+			assert.Len(t, body, small+1)
+			assert.True(t, OverRequest(r, len(body)))
+		}
+	}
 }

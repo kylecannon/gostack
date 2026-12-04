@@ -22,8 +22,8 @@ The gostack binary, startup to shutdown: the HTTP gateway, service detection, th
 - How it works:
   - Startup (`start.go`):
     1. providers;
-    2. request limits;
-    3. `persist.New`, `Register`, then `Lock`;
+    2. `persist.New`, `Register`, then `Lock`;
+    3. request limits;
     4. `loadState`;
     5. the inproc hub and `bind`;
     6. `gw.Listen`;

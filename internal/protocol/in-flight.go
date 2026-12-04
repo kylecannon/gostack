@@ -26,11 +26,11 @@ const (
 	// DefaultInFlight is GOSTACK_MAX_IN_FLIGHT_BODIES when it is not set: what
 	// the bodies being buffered at once and their decoding may hold in all:
 	// four form bodies at DefaultMaxBody, or one json or xml body at it with
-	// the 32 MiB of decoding it is admitted with. One request's decoding is
-	// charged 48 MiB at most, so what a 512 MiB container holds for requests
-	// stays far below it, beside the runtime and the services' state.
-	// SetInFlight raises it to fit a raised cap (SetRaisedBody): Lambda's
-	// 70,167,211-byte zip calls make it 140,334,424 bytes.
+	// the 32 MiB of decoding it is admitted with; one request's decoding is
+	// charged the bound less one body at most. SetInFlight raises it to fit a
+	// raised cap (SetRaisedBody): with Lambda's 70,167,211-byte zip calls the
+	// bound is 140,334,424 bytes, and a request at DefaultMaxBody may charge
+	// about 118 MiB of decoding.
 	DefaultInFlight int64 = 64 << 20
 
 	// DefaultBodyWait is how long a body waits for room under the bound before

@@ -113,11 +113,13 @@ func ReadRequestText(r *http.Request, plan int64) (string, error) {
 }
 
 // armRequest arms the meter of r's body and returns the body's cap: MaxBody,
-// or what RaiseBody raised it to. A body the gateway does not meter is no
-// longer than FreeBody, so its cap is MaxBody.
+// or what RaiseBody raised it to. A body the gateway does not meter states a
+// length no longer than FreeBody; within MaxBody its cap is MaxBody, and
+// nothing is looked up.
 func armRequest(r *http.Request, plan int64) int64 {
-	if !Meters(r.ContentLength) {
-		return MaxBody()
+	metered := Meters(r.ContentLength)
+	if limit := MaxBody(); !metered && (limit == 0 || r.ContentLength <= limit) {
+		return limit
 	}
 
 	c := ChargeOf(r.Context())
@@ -125,7 +127,9 @@ func armRequest(r *http.Request, plan int64) int64 {
 		return MaxBody()
 	}
 
-	c.arm(plan)
+	if metered {
+		c.arm(plan)
+	}
 
 	return c.bodyLimit()
 }
