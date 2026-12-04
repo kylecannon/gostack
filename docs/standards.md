@@ -384,8 +384,8 @@ runner, among them DeriveSharedSecret on P384 at 8.1 ms; the cell at the lower
 count has to fit under 8 ms at the one-call time times its calls), a condition in the matrix loop (`publishCells` and `BenchmarkBurst` in
 `internal/service/sns`), a predicate the loop asks (`tooSlowToGate` in
 `internal/inproc`, `internal/api/sqs`, `internal/service/kms`,
-`internal/service/dynamodb`, `internal/service/s3` and `internal/service/sns`)
-and a budget a predicate compares against (`writeBudget` and `readBudget` in
+`internal/service/dynamodb`, `internal/service/s3` and `internal/service/sns`,
+and `sendBench.tooSlow` in `internal/service/ses`) and a budget a predicate compares against (`writeBudget` and `readBudget` in
 `internal/service/s3`, `cellOpts.maxCallBytes` in `internal/service/sqs`, and in
 `internal/service/dynamodb`, one for each family of cells: `maxIterationBatchBytes`,
 `maxIterationWriteBytes`, `maxIterationActions`, `maxIterationWriteActions`,
@@ -546,10 +546,11 @@ here.
   `bench/headline.yaml`: SQS send and receive of a 256 B json message, S3 put
   and get of 1 KiB, DynamoDB put, get and query of 4 KiB, KMS encrypt, decrypt
   and GenerateDataKey of 32 B, SNS publish, Secrets Manager GetSecretValue, SSM
-  GetParameter, STS GetCallerIdentity and the gateway's routing, each at
-  concurrency 1 and 16 where the matrix has both. The file lists the cells the
-  matrix lacks as not found. It has a `benchstat` list (package and row name)
-  and a `system` list (cell ids).
+  GetParameter, SES SendEmail and SendRawEmail of 256 B (the system cell sends
+  and then removes the message from the mailbox), STS GetCallerIdentity and the
+  gateway's routing, each at concurrency 1 and 16 where the matrix has both.
+  The file lists the cells the matrix lacks as not found. It has a `benchstat`
+  list (package and row name) and a `system` list (cell ids).
   - It is its own file and not a section of `accepted.yaml`: that file holds
     exceptions that expire with a commit, and a headline cell is standing
     policy with no commit or pull request.

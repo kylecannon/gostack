@@ -21,6 +21,7 @@ import (
 	"github.com/kylecannon/gostack/internal/service/logs"
 	"github.com/kylecannon/gostack/internal/service/s3"
 	"github.com/kylecannon/gostack/internal/service/secretsmanager"
+	"github.com/kylecannon/gostack/internal/service/ses"
 	"github.com/kylecannon/gostack/internal/service/sns"
 	"github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/kylecannon/gostack/internal/service/ssm"
@@ -100,6 +101,7 @@ func registrations(cfg *config.Config, changed func(name string), built *provide
 		secretsmanager.New(changed).Registration(),
 		ssm.New().Registration(),
 		built.iam.Registration(),
+		ses.New().Registration(),
 		logs.New().Registration(),
 	}
 }

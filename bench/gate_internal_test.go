@@ -433,7 +433,7 @@ func Test_headline_list_names_real_cells(t *testing.T) {
 
 	// Every service of the system bench that has a headline micro benchmark has a
 	// system headline cell a pull request runs.
-	for _, service := range []string{serviceSQS, "s3", "dynamodb", "kms", "sns", "secretsmanager", "ssm"} {
+	for _, service := range []string{serviceSQS, "s3", "dynamodb", "kms", "sns", "secretsmanager", "ssm", serviceSES} {
 		assert.True(t, services[service], "no headline system cell of %s is in the quick profile", service)
 	}
 }

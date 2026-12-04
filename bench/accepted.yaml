@@ -839,25 +839,25 @@
   package: cmd/gostack
   benchmark: ServiceTable_Capabilities
   unit: sec/op
-  max: +90%
-  reason: the first GET /_gostack/services now counts the 176 operations of IAM, a newly registered service; about 0.5 ms once per process, off the request path
-  pr: 131
-  commit: b62dabcfd916abd81c2d2ce8b9aded930e437d99
+  max: +25%
+  reason: the first GET /_gostack/services now counts the 71 operations of SES v1, a newly registered service; about 0.14 ms once per process, off the request path
+  pr: 130
+  commit: ed9440eba2ac35487703589784481e87d9363134
 
 - gate: benchstat
   package: cmd/gostack
   benchmark: ServiceTable_Capabilities
   unit: B/op
-  max: +75%
-  reason: the first GET /_gostack/services now counts the 176 operations of IAM, a newly registered service; about 137 KiB more, once per process
-  pr: 131
-  commit: b62dabcfd916abd81c2d2ce8b9aded930e437d99
+  max: +25%
+  reason: the first GET /_gostack/services now counts the 71 operations of SES v1, a newly registered service; about 31 KiB more, once per process
+  pr: 130
+  commit: ed9440eba2ac35487703589784481e87d9363134
 
 - gate: benchstat
   package: cmd/gostack
   benchmark: ServiceTable_Capabilities
   unit: allocs/op
-  max: +75%
-  reason: the first GET /_gostack/services now counts the 176 operations of IAM, a newly registered service; once per process
-  pr: 131
-  commit: b62dabcfd916abd81c2d2ce8b9aded930e437d99
+  max: +25%
+  reason: the first GET /_gostack/services now counts the 71 operations of SES v1, a newly registered service; once per process
+  pr: 130
+  commit: ed9440eba2ac35487703589784481e87d9363134

@@ -31,7 +31,7 @@
     {"name": "s3control"},
     {"name": "scheduler"},
     {"name": "secretsmanager", "compat": ["Secrets Manager"]},
-    {"name": "ses"},
+    {"name": "ses", "compat": ["SES"]},
     {"name": "sns", "compat": ["SNS"]},
     {"name": "sqs", "compat": ["SQS"]},
     {"name": "ssm", "compat": ["SSM"]},

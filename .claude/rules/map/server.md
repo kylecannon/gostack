@@ -18,7 +18,7 @@ verified-at: b62dabcfd916abd81c2d2ce8b9aded930e437d99
 ---
 # Server
 The gostack binary, startup to shutdown: the HTTP gateway, service detection, the request context, credential and account parsing, AWS errors, the in-process cross-service client, and the `/_gostack` internal API.
-- Entry points: `cmd/gostack/main.go`, `start.go` (`start`, `loadState`, `serve`), `services.go` (`registrations()`: 11 services; `wire()` hands STS and S3 the key lookups); `internal/gateway/gateway.go` and `dispatch.go`; `internal/route/route.go` (`Table.Detect`); `internal/service/service.go` (`Registration`).
+- Entry points: `cmd/gostack/main.go`, `start.go` (`start`, `loadState`, `serve`), `services.go` (`registrations()`: 12 services; `wire()` hands STS and S3 the key lookups); `internal/gateway/gateway.go` and `dispatch.go`; `internal/route/route.go` (`Table.Detect`); `internal/service/service.go` (`Registration`).
 - How it works:
   - Startup (`start.go`):
     1. request limits;

@@ -517,6 +517,47 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SnsSubscriptionTokenError'
+  /_gostack/services/ses/messages:
+    get: &listSesMessages
+      operationId: listSesMessages
+      summary: List the messages SES kept instead of sending.
+      description: >-
+        Every SendEmail, SendRawEmail and SendTemplatedEmail since the start, in
+        the order sent, from every account and region, and the email SNS sends to
+        email and email-json subscriptions. An id or email parameter that is empty
+        filters nothing. The mailbox is not persisted. The same call answers at
+        /_gostack/services/ses, and, unless GOSTACK_COMPAT_PATHS=0, at
+        LocalStack's /_aws/ses and at /_aws/ses/messages.
+      tags: [gostack]
+      parameters:
+        - $ref: '#/components/parameters/SesId'
+        - $ref: '#/components/parameters/SesEmail'
+      responses:
+        '200':
+          description: The kept messages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesMessagesResponse'
+    delete: &deleteSesMessages
+      operationId: deleteSesMessages
+      summary: Discard the messages SES kept.
+      description: >-
+        The one message the id parameter names, or every message without one.
+        It answers at the same paths as the listing.
+      tags: [gostack]
+      parameters:
+        - $ref: '#/components/parameters/SesId'
+      responses:
+        '204':
+          description: The messages were discarded, or no message has the id.
+  /_gostack/services/ses:
+    get:
+      <<: *listSesMessages
+      operationId: listSesMessagesAtRoot
+    delete:
+      <<: *deleteSesMessages
+      operationId: deleteSesMessagesAtRoot
 components:
   parameters:
     SqsQueueUrl:
@@ -588,6 +629,20 @@ components:
       in: query
       required: false
       description: The phone number, as it was published to.
+      schema:
+        type: string
+    SesId:
+      name: id
+      in: query
+      required: false
+      description: The message id, as the send answered it.
+      schema:
+        type: string
+    SesEmail:
+      name: email
+      in: query
+      required: false
+      description: The Source of the send, as it was given.
       schema:
         type: string
   schemas:
@@ -889,3 +944,65 @@ components:
         subscription_arn:
           type: string
       required: [error, subscription_arn]
+    SesMessagesResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/SesMessage'
+      required: [messages]
+    SesMessage:
+      type: object
+      description: >-
+        A kept message. SendEmail fills Destination, Subject and Body; SendRawEmail
+        RawData, the raw message as it was sent; SendTemplatedEmail Template,
+        TemplateData and Destination.
+      additionalProperties: false
+      properties:
+        Id:
+          type: string
+        Region:
+          type: string
+        Source:
+          type: string
+        Timestamp:
+          type: string
+          description: The time of the send, UTC, to the second, with no zone.
+        Destination:
+          $ref: '#/components/schemas/SesDestination'
+        Subject:
+          type: [string, 'null']
+        Body:
+          type: object
+          additionalProperties: false
+          properties:
+            text_part:
+              type: [string, 'null']
+            html_part:
+              type: [string, 'null']
+          required: [text_part, html_part]
+        RawData:
+          type: string
+        Template:
+          type: string
+        TemplateData:
+          type: string
+      required: [Id, Region, Source, Timestamp]
+    SesDestination:
+      type: object
+      additionalProperties: false
+      properties:
+        ToAddresses:
+          type: array
+          items:
+            type: string
+        CcAddresses:
+          type: array
+          items:
+            type: string
+        BccAddresses:
+          type: array
+          items:
+            type: string
