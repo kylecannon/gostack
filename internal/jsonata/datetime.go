@@ -328,19 +328,18 @@ func formatIntegerValue(st *evalState, value float64, format *integerFormat) (st
 		}
 		out = decimalDigitsToString(decimalDigits(value), 0)
 		if pad := format.mandatoryDigits - len(out); pad > 0 {
-			err := st.newString(2 * (pad + len(out)))
+			err := st.checkString(pad + len(out))
 			if err != nil {
 				return "", err
 			}
 			out = strings.Repeat("0", pad) + out
 		}
-		// Each step below converts out to runes, four bytes for each of
-		// its bytes, and back to a string, at most three: charged before it
-		// does.
+		// Each step below copies out, through its runes, so each is
+		// checked against MaxLength and ticks for the copy before it does.
 		convert := func() error {
-			err := st.checkString(3 * len(out))
+			err := st.checkString(len(out))
 			if err == nil {
-				err = st.chargeString(7 * len(out))
+				err = st.work(1 + len(out)>>12)
 			}
 			return err
 		}
@@ -456,11 +455,7 @@ func analyseIntegerPicture(st *evalState, picture string) (*integerFormat, error
 		zeroCode := rune(-1)
 		mandatory, optional, position := 0, 0, 0
 		var separators []groupingSeparator
-		// The picture's runes, four bytes for each of its bytes.
-		err := st.chargeString(4 * len(primaryFormat))
-		if err == nil {
-			err = st.work(len(primaryFormat))
-		}
+		err := st.work(len(primaryFormat))
 		if err != nil {
 			return nil, err
 		}
@@ -486,9 +481,9 @@ func analyseIntegerPicture(st *evalState, picture string) (*integerFormat, error
 					position++
 					optional++
 				} else {
-					// A separator, and the slice that holds it as it
-					// doubles.
-					err = st.chargeItems(2)
+					// The separators are a list as long as the picture
+					// makes them, held to MaxLength as any array is.
+					err = st.checkArray(len(separators) + 1)
 					if err != nil {
 						return nil, err
 					}
@@ -627,20 +622,18 @@ func jsMax(a, b float64) float64 {
 func analyseDateTimePicture(st *evalState, picture string, maxLength int) ([]*datePart, error) {
 	var spec []*datePart
 	minLength := 0
-	// The picture's runes, four bytes for each of its bytes.
-	err := st.chargeString(4 * len(picture))
+	err := st.work(len(picture) >> 12)
 	if err != nil {
 		return nil, err
 	}
 	pic := []rune(picture)
-	// part charges a part of n runes of picture: the part and its place in
-	// spec, and its text copied to a string, to runes and back.
-	part := func(n int) {
-		must(st.chargeString(datePartBytes + 16*n))
+	// part checks the spec, one part longer, against MaxLength.
+	part := func() {
+		must(checkDateParts(st, len(spec)+1))
 	}
 	addLiteral := func(start, end int) {
 		if end > start {
-			part(end - start)
+			part()
 			literal := strings.ReplaceAll(string(pic[start:end]), "]]", "]")
 			spec = append(spec, &datePart{literal: true, value: literal})
 			minLength += len([]rune(literal))
@@ -655,7 +648,7 @@ func analyseDateTimePicture(st *evalState, picture string, maxLength int) ([]*da
 		if pic[pos] == '[' {
 			if pos+1 < len(pic) && pic[pos+1] == '[' {
 				addLiteral(start, pos)
-				part(1)
+				part()
 				spec = append(spec, &datePart{literal: true, value: "["})
 				minLength++
 				pos += 2
@@ -678,7 +671,7 @@ func analyseDateTimePicture(st *evalState, picture string, maxLength int) ([]*da
 			if err != nil {
 				return nil, err
 			}
-			part(pos - start)
+			part()
 			marker := []rune(strings.Join(strings.FieldsFunc(string(pic[start+1:pos]), isJSSpace), ""))
 			def := &datePart{n: -1}
 			if len(marker) > 0 {
@@ -791,12 +784,21 @@ func analyseDateTimePicture(st *evalState, picture string, maxLength int) ([]*da
 	return spec, nil
 }
 
-// datePartBytes is what one part of a date picture allocates besides its
-// text: the part, its integer format, its place in the spec and its
-// formatting. Formatting with "[Y]" or "[Y0001]" repeated allocates about
-// 324 and 371 bytes for each part, which datePartBytes and 16 bytes for each
-// rune of the part cover.
-const datePartBytes = 320
+// datePartWeight is how many values one part of a date picture counts
+// against MaxLength. A part holds a datePart, its integer format and its
+// strings, a few hundred bytes, where an array item is one word: counting
+// each part as 16 items keeps a spec within MaxLength/16 parts, 1Mi at the
+// default.
+const datePartWeight = 16
+
+// checkDateParts fails D2015 when a date picture of n parts would pass
+// MaxLength, each part counting datePartWeight values.
+func checkDateParts(st *evalState, n int) error {
+	if n > math.MaxInt/datePartWeight {
+		return st.checkArray(math.MaxInt)
+	}
+	return st.checkArray(n * datePartWeight)
+}
 
 func isJSSpace(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF }
 
@@ -1082,7 +1084,7 @@ func formatDateTime(st *evalState, millis float64, picture *string, timezone *st
 	write := func(s string) error {
 		werr := st.checkString(b.Len() + len(s))
 		if werr == nil {
-			werr = st.chargeBuilder(len(s))
+			werr = st.work(len(s) >> 12)
 		}
 		if werr != nil {
 			return werr
@@ -1185,7 +1187,14 @@ func formatComponent(st *evalState, date jsDate, part *datePart, offsetHours, of
 			if ch == '#' || ch >= ff.format.zeroCode && ch <= ff.format.zeroCode+9 {
 				position++
 			} else if position < len(digits) {
-				err = st.newString(len(digits[position]) + utf8.RuneLen(ch))
+				// Each separator copies the digit it joins, so a picture of
+				// many separators takes time quadratic in them: the copy
+				// ticks in proportion to its length.
+				n := len(digits[position]) + utf8.RuneLen(ch)
+				err = st.checkString(n)
+				if err == nil {
+					err = st.work(n >> 12)
+				}
 				if err != nil {
 					return "", err
 				}
@@ -1344,9 +1353,7 @@ func removeGroupingSeparators(digits string, format *integerFormat) string {
 func generateDateMatchers(st *evalState, spec []*datePart) ([]*matcher, error) {
 	out := make([]*matcher, len(spec))
 	for i, part := range spec {
-		// A matcher holds about what its part does, and a literal one its
-		// text as runes.
-		err := st.chargeString(datePartBytes + 4*len(part.value))
+		err := st.work(1 + len(part.value)>>12)
 		if err != nil {
 			return nil, err
 		}
@@ -1728,8 +1735,7 @@ func (c *partCursor) next() int {
 }
 
 func matchParts(st *evalState, parts []*matcher, timestamp string) ([]string, error) {
-	// The timestamp's runes, twice, and its canonical form.
-	err := st.chargeString(10 * len(timestamp))
+	err := st.work(len(timestamp) >> 12)
 	if err != nil {
 		return nil, err
 	}
@@ -1742,9 +1748,9 @@ func matchParts(st *evalState, parts []*matcher, timestamp string) ([]string, er
 		}
 		return nil, nil
 	}
-	// The memo and the lowest ends tried, nine bytes for each part and
+	// The memo and the lowest ends tried, one entry for each part and
 	// position, which analyseDateTimePicture bounds at maxMatchSize.
-	err = st.chargeString(9 * stride * count)
+	err = st.work((stride * count) >> 12)
 	if err != nil {
 		return nil, err
 	}
@@ -1818,10 +1824,8 @@ func fnParseInteger(c *callCtx, args []any) (any, error) {
 		return nil, err
 	}
 	// Parsing makes a few linear passes over value, converting it to runes
-	// or lower case on the way. Words cost the most: split at every other
-	// byte, each part takes a string header, a match's offsets and a place
-	// in the sum, under 48 bytes for each byte of value.
-	err = st.chargeString(48 * len(value))
+	// or lower case on the way.
+	err = st.work(len(value) >> 12)
 	if err != nil {
 		return nil, err
 	}

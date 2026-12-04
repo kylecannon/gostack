@@ -62,7 +62,8 @@ type callSite struct {
 }
 
 // evalState is the state of one evaluation: the guardrails, the fixed
-// timestamp that $now() and $millis() report, and the call sites.
+// timestamp that $now() and $millis() report, and the call sites of the
+// shared functions (see ownSite).
 type evalState struct {
 	ctx       context.Context //nolint:containedctx // the context of the one Evaluate call this state lives for
 	depth     int
@@ -73,10 +74,6 @@ type evalState struct {
 	ticks     int
 	sites     map[any]*callSite
 	maxLength int
-	// spent is the bytes charged so far against budget: every string,
-	// array, object, tuple and frame the evaluation builds, kept or not.
-	spent  int
-	budget int
 }
 
 // guard runs on every evaluate, as environment.base.guardrails does.
@@ -118,21 +115,59 @@ func (s *evalState) work(n int) error {
 	return nil
 }
 
+// stoppable reports whether anything can stop the evaluation: a timeout,
+// or a context that can be cancelled.
+func (s *evalState) stoppable() bool {
+	return s.timeout > 0 || s.ctx != nil && s.ctx.Done() != nil
+}
+
+// ownSite is where fn keeps its call site in s, when s made fn: the site
+// then goes when fn does, so that an evaluation making a function on each
+// of many iterations does not keep them all. It is nil for a function s did
+// not make, a builtin or registered one that evaluations share, whose site
+// s keeps in s.sites.
+func (s *evalState) ownSite(fn any) **callSite {
+	switch f := fn.(type) {
+	case *lambda:
+		if f.env != nil && f.env.state == s {
+			return &f.site
+		}
+	case *native:
+		if f.owner == s {
+			return &f.site
+		}
+	case *goFunc:
+		if f.owner == s {
+			return &f.site
+		}
+	default:
+	}
+	return nil
+}
+
 func (s *evalState) site(fn any) *callSite {
-	if s.sites == nil {
-		return nil
+	if own := s.ownSite(fn); own != nil {
+		return *own
 	}
 	return s.sites[fn]
 }
 
 func (s *evalState) setSite(fn any, token any, setToken bool, position int, hasPos bool) {
-	if s.sites == nil {
-		s.sites = map[any]*callSite{}
-	}
-	cs := s.sites[fn]
-	if cs == nil {
-		cs = &callSite{}
-		s.sites[fn] = cs
+	var cs *callSite
+	if own := s.ownSite(fn); own != nil {
+		if *own == nil {
+			*own = &callSite{}
+		}
+		cs = *own
+	} else {
+		if s.sites == nil {
+			s.sites = map[any]*callSite{}
+		}
+		cs = s.sites[fn]
+		if cs == nil {
+			cs = &callSite{}
+			s.sites[fn] = cs
+		}
 	}
 	if setToken {
 		cs.token = token
@@ -204,124 +239,19 @@ func (s *evalState) checkValue(v any) error {
 	return nil
 }
 
-// The bytes each kind of value is charged against the memory budget, at
-// least what Go allocates for it, measured on go1.26: a string its length;
-// an array item its interface slot and the box a number takes; an object or
-// a tuple its map, and each key its map slot and, for an object, its place in
-// the key order, with the garbage that growing the map one key at a time
-// leaves; a frame its bindings, two slices that grow the same way.
-const (
-	itemBytes          = 24
-	objectBytes        = 320
-	objectKeyBytes     = 192
-	tupleBytes         = 320
-	tupleBindingBytes  = 80
-	frameBytes         = 96
-	frameBindingBytes  = 64
-	budgetPerMaxLength = 2 * itemBytes
-)
-
-// budgetFor is the memory budget of an evaluation whose MaxLength is
-// maxLength: 48 bytes for each value MaxLength allows, 768 MiB by default,
-// so that an array of numbers at MaxLength fits twice, as it does when one
-// step copies another's result: [1..n] builds a range and copies it into
-// the array the brackets make.
-func budgetFor(maxLength int) int {
-	if maxLength > math.MaxInt/budgetPerMaxLength {
-		return math.MaxInt
-	}
-	return budgetPerMaxLength * maxLength
-}
-
-// charge counts n bytes against the evaluation's memory budget, failing
-// with code once the evaluation has built more than the budget in all, and
-// counts the copy as work for the timeout: one tick, and one more per
-// 4 KiB, so that a loop whose only check is a charge still ticks. Callers
-// charge before they allocate, so that a loop that would build past the
-// budget stops first. A nil state, outside an evaluation, never stops.
-func (s *evalState) charge(n int, code string) error {
-	if s == nil || n <= 0 {
-		return nil
-	}
-	if n > s.budget-s.spent {
-		s.spent = s.budget
-		return &Error{Code: code, Value: float64(s.budget), budget: s.budget}
-	}
-	s.spent += n
-	return s.work(1 + n>>12)
-}
-
-// left is the budget not yet charged, or -1 for a nil state, which has no
-// budget.
-func (s *evalState) left() int {
-	if s == nil {
-		return -1
-	}
-	return s.budget - s.spent
-}
-
-// chargeString charges a string of n bytes; past the budget it fails D2017.
-func (s *evalState) chargeString(n int) error { return s.charge(n, "D2017") }
-
-// chargeBuilder charges n bytes written to a strings.Builder, which
-// allocates about twice what it holds as it doubles; past the budget it
-// fails D2017.
-func (s *evalState) chargeBuilder(n int) error {
-	if n > math.MaxInt/2 {
-		n = math.MaxInt / 2
-	}
-	return s.charge(2*n, "D2017")
-}
-
-// chargeItems charges n array items; past the budget it fails D2015.
-func (s *evalState) chargeItems(n int) error {
-	if n > math.MaxInt/itemBytes {
-		n = math.MaxInt / itemBytes
-	}
-	return s.charge(n*itemBytes, "D2015")
-}
-
-// chargeObject charges an object of keys keys; past the budget it fails
-// D2015.
-func (s *evalState) chargeObject(keys int) error {
-	return s.charge(objectBytes+keys*objectKeyBytes, "D2015")
-}
-
-// chargeKeys charges keys more keys set on an object already charged.
-func (s *evalState) chargeKeys(keys int) error {
-	return s.charge(keys*objectKeyBytes, "D2015")
-}
-
-// chargeTuple charges one tuple of bindings bindings; past the budget it
-// fails D2015.
-func (s *evalState) chargeTuple(bindings int) error {
-	return s.charge(tupleBytes+bindings*tupleBindingBytes, "D2015")
-}
-
-// chargeFrame charges a frame of bindings bindings; past the budget it
-// fails D2015.
-func (s *evalState) chargeFrame(bindings int) error {
-	return s.charge(frameBytes+bindings*frameBindingBytes, "D2015")
-}
-
-// push charges one item and appends v to a.
+// push appends v to a, failing D2015 first when a would pass MaxLength,
+// and ticks: a loop that builds an array one item at a time is a loop over
+// input-sized data.
 func (s *evalState) push(a *Array, v any) error {
-	err := s.chargeItems(1)
+	err := s.checkArray(len(a.Items) + 1)
+	if err == nil {
+		err = s.tick()
+	}
 	if err != nil {
 		return err
 	}
 	a.push(v)
 	return nil
-}
-
-// newString is checkString and chargeString for a string of n bytes about
-// to be built.
-func (s *evalState) newString(n int) error {
-	err := s.checkString(n)
-	if err != nil {
-		return err
-	}
-	return s.chargeString(n)
 }
 
 // must carries err out of a helper with no error result, as mustTick does.

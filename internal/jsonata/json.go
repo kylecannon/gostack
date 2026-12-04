@@ -17,19 +17,18 @@ import (
 // object key order. A lone surrogate escape such as \ud800 is kept, as its
 // three-byte WTF-8 form, since a JavaScript string can hold one.
 func DecodeJSON(data []byte) (any, error) {
-	return decodeCharged(data, nil)
+	return decodeTicked(data, nil)
 }
 
-// decodeCharged is DecodeJSON charging what it builds to st, for $clone.
-func decodeCharged(data []byte, st *evalState) (any, error) {
-	if !utf8.Valid(data) {
-		return nil, errors.New("decode json: invalid UTF-8")
-	}
-	// The strings, at most the text once over, written into a builder
-	// where they hold escapes.
-	err := st.chargeBuilder(len(data))
+// decodeTicked is DecodeJSON ticking st for each value it reads, for
+// $clone.
+func decodeTicked(data []byte, st *evalState) (any, error) {
+	err := st.work(len(data) >> 12)
 	if err != nil {
 		return nil, err
+	}
+	if !utf8.Valid(data) {
+		return nil, errors.New("decode json: invalid UTF-8")
 	}
 	d := &jsonDecoder{data: data, st: st}
 	d.space()
@@ -104,10 +103,6 @@ func (d *jsonDecoder) value(depth int) (any, error) {
 
 func (d *jsonDecoder) object(depth int) (any, error) {
 	d.pos++
-	err := d.st.chargeObject(0)
-	if err != nil {
-		return nil, err
-	}
 	obj := NewObject()
 	d.space()
 	if d.pos < len(d.data) && d.data[d.pos] == '}' {
@@ -134,7 +129,7 @@ func (d *jsonDecoder) object(depth int) (any, error) {
 			return nil, err
 		}
 		name, _ := key.(string)
-		err = d.st.chargeKeys(1)
+		err = d.st.tick()
 		if err != nil {
 			return nil, err
 		}
@@ -167,7 +162,7 @@ func (d *jsonDecoder) array(depth int) (any, error) {
 		d.space()
 		v, err := d.value(depth + 1)
 		if err == nil {
-			err = d.st.chargeItems(1)
+			err = d.st.tick()
 		}
 		if err != nil {
 			return nil, err

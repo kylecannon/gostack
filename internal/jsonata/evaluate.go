@@ -22,6 +22,7 @@ type lambda struct {
 	body       *node
 	nativeBody any // *native or *goFunc: a partially applied builtin
 	thunk      bool
+	site       *callSite // its call site in env.state, the evaluation that made it
 }
 
 // native is a builtin, or a function registered from Go: jsonata.js's
@@ -32,6 +33,11 @@ type native struct {
 	params []string // the implementation's parameter list, used by partial application
 	sig    *signature
 	fn     func(c *callCtx, args []any) (any, error)
+	// owner is the evaluation that made the function, and site its call
+	// site there. A builtin or registered function has none: evaluations
+	// share it, so each keeps its call site in its own map.
+	owner *evalState
+	site  *callSite
 }
 
 // goFunc is a plain function value with no signature: a function passed as
@@ -40,6 +46,8 @@ type goFunc struct {
 	arity  int
 	params []string
 	fn     func(args []any) (any, error)
+	owner  *evalState // as for native
+	site   *callSite
 }
 
 // callCtx is the this of a builtin: the calling scope and the context value.
@@ -210,7 +218,7 @@ func evaluatePath(expr *node, input any, env *frame) (any, error) {
 		} else {
 			seq := newSequence()
 			if tupleBindings != nil {
-				err = env.state.chargeItems(len(tupleBindings.Items))
+				err = env.state.work(len(tupleBindings.Items))
 				if err != nil {
 					return nil, err
 				}
@@ -261,19 +269,14 @@ func tupleContext(t any) any {
 	return propertyOf(t, "@")
 }
 
-// createFrameFromTuple binds a tuple's variables in a new frame. The frame
-// is charged against the memory budget, which aborts the evaluation when
-// it runs out.
 func createFrameFromTuple(env *frame, t any) *frame {
 	f := newFrame(env)
 	switch tp := t.(type) {
 	case tuple:
-		must(env.state.chargeFrame(len(tp)))
 		for k, v := range tp {
 			f.bind(k, v)
 		}
 	case *Object:
-		must(env.state.chargeFrame(tp.Len()))
 		for _, k := range tp.keys {
 			f.bind(k, tp.vals[k])
 		}
@@ -295,14 +298,9 @@ func evaluateStep(expr *node, input any, env *frame, lastStep bool) (any, error)
 	}
 
 	in := items(input)
-	err := env.state.chargeItems(len(in))
-	if err != nil {
-		return nil, err
-	}
 	result := make([]any, 0, len(in))
 	for _, item := range in {
-		var res any
-		res, err = evaluate(expr, item, env)
+		res, err := evaluate(expr, item, env)
 		if err != nil {
 			return nil, err
 		}
@@ -322,7 +320,7 @@ func evaluateStep(expr *node, input any, env *frame, lastStep bool) (any, error)
 			return a, nil
 		}
 	}
-	err = env.state.chargeItems(len(result))
+	err := env.state.work(len(result))
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +329,7 @@ func evaluateStep(expr *node, input any, env *frame, lastStep bool) (any, error)
 		if a, ok := res.(*Array); ok && !a.cons {
 			err := env.state.checkArray(len(seq.Items) + len(a.Items))
 			if err == nil {
-				err = env.state.chargeItems(len(a.Items))
+				err = env.state.work(len(a.Items))
 			}
 			if err != nil {
 				return nil, err
@@ -383,7 +381,10 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 					indexName = expr.index
 				}
 				sortedItems := items(sorted)
-				err = chargeTuples(env.state, len(sortedItems), 2)
+				err = checkTuples(env.state, len(sortedItems), 2)
+				if err == nil {
+					err = env.state.work(len(sortedItems))
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -409,7 +410,10 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 	var bindings []any
 	if tupleBindings == nil {
 		in := items(input)
-		err := chargeTuples(env.state, len(in), 1)
+		err := checkTuples(env.state, len(in), 1)
+		if err == nil {
+			err = env.state.work(len(in))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -436,24 +440,6 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 			arr = &Array{Items: []any{res}}
 		}
 		for bb, v := range arr.Items {
-			// Each tuple copies the bindings, and one step can make as many
-			// tuples as its input times its result, so each copy is charged
-			// for its bindings and the stream is checked against MaxLength
-			// as it grows.
-			bindings := tupleLen(tb) + 3 // a focus, an index and an ancestor
-			if vt, ok := v.(tuple); ok && arr.tupleStream {
-				bindings = tupleLen(tb) + len(vt)
-			}
-			err = checkTuples(env.state, len(result.Items)+1)
-			if err == nil {
-				err = env.state.chargeTuple(bindings)
-			}
-			if err == nil {
-				err = env.state.chargeItems(1)
-			}
-			if err != nil {
-				return nil, err
-			}
 			t := tupleCopy(tb)
 			if arr.tupleStream {
 				if vt, ok := v.(tuple); ok {
@@ -473,7 +459,14 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 					t[expr.ancestor.label] = context
 				}
 			}
-			err = env.state.tick()
+			// Each tuple copies the bindings, and one step can make as many
+			// tuples as its input times its result, so the stream is
+			// checked against MaxLength, for the bindings its tuples hold,
+			// and the timeout as it grows.
+			err = checkTuples(env.state, len(result.Items)+1, len(t))
+			if err == nil {
+				err = env.state.tick()
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -491,44 +484,23 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 	return result, nil
 }
 
-// tupleWeight is what one tuple counts for against MaxLength, as sixteen
-// array items, so that a stream of one-binding tuples at the bound holds
-// about what an array at the bound does. A tuple holds one binding per
-// step that binds a variable, which this fixed weight does not see; the
-// memory budget charges each tuple for its bindings.
-const tupleWeight = 16
+// bindingWeight is how many values each binding of a tuple past its
+// context counts against MaxLength. A tuple is a map that keeps every value
+// bound along the path alive, and a step that binds one more variable
+// holds, measured, about 600 bytes more for each tuple than one that does
+// not: a binding counts as 16 array items, 256 bytes, and a tuple at least
+// one binding's worth, so that a stream binding one variable counts 16
+// values for each tuple.
+const bindingWeight = 16
 
-// checkTuples fails D2015 for a tuple stream of n tuples past MaxLength.
-func checkTuples(st *evalState, n int) error {
-	return st.checkArray(n * tupleWeight)
-}
-
-// chargeTuples is checkTuples for a stream of n new tuples, each holding
-// the given number of bindings, and charges them against the memory budget.
-func chargeTuples(st *evalState, n, bindings int) error {
-	err := checkTuples(st, n)
-	if err != nil {
-		return err
+// checkTuples fails D2015 for a tuple stream of n tuples, each holding
+// the given number of bindings, past MaxLength.
+func checkTuples(st *evalState, n, bindings int) error {
+	weight := bindingWeight * max(1, bindings-1)
+	if n > 0 && weight > math.MaxInt/n {
+		return st.checkArray(math.MaxInt)
 	}
-	err = st.chargeItems(n)
-	if err != nil {
-		return err
-	}
-	if n > 0 && tupleBytes+bindings*tupleBindingBytes > math.MaxInt/n {
-		return st.charge(math.MaxInt, "D2015")
-	}
-	return st.charge(n*(tupleBytes+bindings*tupleBindingBytes), "D2015")
-}
-
-// tupleLen is the number of bindings tupleCopy copies from t.
-func tupleLen(t any) int {
-	switch tp := t.(type) {
-	case tuple:
-		return len(tp)
-	case *Object:
-		return tp.Len()
-	}
-	return 0
+	return st.checkArray(n * weight)
 }
 
 func tupleCopy(t any) tuple {
@@ -746,7 +718,7 @@ func evaluateUnary(expr *node, input any, env *frame) (any, error) {
 			}
 			err = env.state.checkArray(len(result.Items) + n)
 			if err == nil {
-				err = env.state.chargeItems(n)
+				err = env.state.work(n)
 			}
 			if err != nil {
 				return nil, err
@@ -778,7 +750,7 @@ func evaluateWildcard(st *evalState, input any) (any, error) {
 	var values []any
 	switch t := input.(type) {
 	case *Object:
-		err := st.chargeItems(t.Len())
+		err := st.work(t.Len())
 		if err != nil {
 			return nil, err
 		}
@@ -1065,7 +1037,7 @@ func evaluateStringConcat(st *evalState, lhs, rhs any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = st.newString(len(l) + len(r))
+	err = st.checkString(len(l) + len(r))
 	if err != nil {
 		return nil, err
 	}
@@ -1104,9 +1076,6 @@ func evaluateTemplate(expr *node, input any, env *frame) (any, error) {
 			return nil, err
 		}
 		err = env.state.checkString(b.Len() + len(s))
-		if err == nil {
-			err = env.state.chargeBuilder(len(s))
-		}
 		if err != nil {
 			return nil, err
 		}
@@ -1125,10 +1094,6 @@ type groupEntry struct {
 
 func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *frame) (any, error) {
 	st := env.state
-	err := st.chargeObject(0)
-	if err != nil {
-		return nil, err
-	}
 	result := NewObject()
 	var groupKeys []string
 	groups := map[string]*groupEntry{}
@@ -1178,7 +1143,7 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 				if g.owned == nil {
 					n += valueCount(g.data)
 				}
-				err = st.chargeItems(n)
+				err = st.work(n)
 				if err != nil {
 					return nil, err
 				}
@@ -1198,11 +1163,6 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 					}
 				}
 			} else {
-				// The group's entry, its key in groups, groupKeys and order.
-				err = st.chargeKeys(2)
-				if err != nil {
-					return nil, err
-				}
 				groups[k] = &groupEntry{data: item, exprIndex: pairIndex}
 				groupKeys = append(groupKeys, k)
 			}
@@ -1231,10 +1191,6 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 			return nil, err
 		}
 		if value != nil {
-			err = st.chargeKeys(1)
-			if err != nil {
-				return nil, err
-			}
 			result.Set(k, value)
 		}
 	}
@@ -1242,22 +1198,14 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 }
 
 // reduceTupleStream merges a group's tuples into one, each binding holding
-// every tuple's value for it; what it copies is charged to st.
+// every tuple's value for it; each binding it copies ticks st.
 func reduceTupleStream(st *evalState, stream any) (tuple, error) {
 	a, ok := stream.(*Array)
 	if !ok {
-		err := st.chargeTuple(tupleLen(stream))
-		if err != nil {
-			return nil, err
-		}
 		return tupleCopy(stream), nil
 	}
 	if len(a.Items) == 0 {
 		return tuple{}, nil
-	}
-	err := st.chargeTuple(tupleLen(a.Items[0]))
-	if err != nil {
-		return nil, err
 	}
 	result := tupleCopy(a.Items[0])
 	// owned holds the arrays this loop built, which it appends to in place
@@ -1266,11 +1214,11 @@ func reduceTupleStream(st *evalState, stream any) (tuple, error) {
 	for _, it := range a.Items[1:] {
 		t, _ := it.(tuple)
 		for k, v := range t {
-			n := valueCount(v)
+			n := 1 + valueCount(v)
 			if owned[k] == nil {
 				n += valueCount(result[k])
 			}
-			err = st.chargeItems(n)
+			err := st.work(n)
 			if err != nil {
 				return nil, err
 			}
@@ -1314,7 +1262,7 @@ func evaluateRangeExpression(st *evalState, lhs, rhs any) (any, error) {
 	n := int(size)
 	err := st.checkArray(n)
 	if err == nil {
-		err = st.chargeItems(n)
+		err = st.work(n)
 	}
 	if err != nil {
 		return nil, err
@@ -1519,12 +1467,13 @@ func firstUTF16Unit(s string) (rune, rune) {
 // the right item goes first. It returns a sorted copy of arr, and makes the
 // comparisons functions.js makes in the same order, but merges through one
 // scratch slice rather than copying each half at every level, so that it
-// allocates and charges st for two slices of arr's length.
+// allocates two slices of arr's length. The copy ticks st, as each
+// comparison swap makes should.
 func mergeSort(st *evalState, arr []any, swap func(a, b any) (bool, error)) ([]any, error) {
 	if len(arr) <= 1 {
 		return arr, nil
 	}
-	err := st.chargeItems(2 * len(arr))
+	err := st.work(len(arr))
 	if err != nil {
 		return nil, err
 	}
@@ -1729,10 +1678,6 @@ func evaluateTransformExpression(expr *node, env *frame) any {
 						if cycle {
 							return nil, posError("D1015", expr.update, nil)
 						}
-						err = env.state.chargeKeys(1)
-						if err != nil {
-							return nil, err
-						}
 						target.Set(k, v)
 					}
 				}
@@ -1773,7 +1718,10 @@ func evaluateTransformExpression(expr *node, env *frame) any {
 		}
 		return result, nil
 	}
-	return &native{name: "transformer", arity: 1, params: []string{"obj"}, sig: transformerSig, fn: transformer}
+	return &native{
+		name: "transformer", arity: 1, params: []string{"obj"}, sig: transformerSig, fn: transformer,
+		owner: env.state,
+	}
 }
 
 var chainAST = mustParse("function($f, $g) { function($x){ $g($f($x)) } }")
@@ -1894,6 +1842,7 @@ func wrapFunction(fn any, env *frame) *goFunc {
 		fn: func(params []any) (any, error) {
 			return apply(fn, params, nil, env)
 		},
+		owner: env.state,
 	}
 }
 

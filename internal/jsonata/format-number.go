@@ -327,13 +327,13 @@ func fnFormatNumber(c *callCtx, args []any) (any, error) {
 		}
 	}
 	// The option strings can each be as long as MaxLength allows, and the
-	// picture analysis below searches and joins them, so that work and
-	// what it copies count against the timeout and the memory budget.
+	// picture analysis below searches and joins them, so that work ticks in
+	// proportion to their length.
 	options := 0
 	for _, v := range props {
 		options += len(v)
 	}
-	err := st.charge(4*options, "D2017")
+	err := st.work(options >> 12)
 	if err != nil {
 		return nil, err
 	}
@@ -408,12 +408,12 @@ func fnFormatNumber(c *callCtx, args []any) (any, error) {
 	}
 	// Each step below copies the whole number string, which holds the
 	// decimal separator however long it is, and most convert it to runes on
-	// the way: charged as five bytes for each of its bytes, and checked
-	// against MaxLength as it grows.
+	// the way: checked against MaxLength as it grows, and ticking in
+	// proportion to its length.
 	copySV := func(sv string, grow int) error {
 		cerr := st.checkString(len(sv) + grow)
 		if cerr == nil {
-			cerr = st.charge(5*len(sv)+grow, "D2017")
+			cerr = st.work(1 + (len(sv)+grow)>>12)
 		}
 		return cerr
 	}

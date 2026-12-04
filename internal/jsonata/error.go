@@ -3,7 +3,6 @@ package jsonata
 import (
 	"math"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,9 +24,6 @@ type Error struct {
 
 	hasPosition bool
 	text        string // D3137, D3141: the message argument
-	// budget is the memory budget in bytes a D2015 or D2017 ran out of,
-	// when that and not one value's length is what failed.
-	budget int
 }
 
 func (e *Error) Error() string {
@@ -52,10 +48,6 @@ var (
 
 // populate fills Message from the catalogue, as populateMessage does.
 func (e *Error) populate() {
-	if e.budget > 0 {
-		e.Message = "The memory budget of " + strconv.Itoa(e.budget) + " bytes for one evaluation was exceeded."
-		return
-	}
 	template, ok := errorCodes[e.Code]
 	if !ok {
 		return
