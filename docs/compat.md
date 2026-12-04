@@ -948,6 +948,20 @@ sets.
 | An empty group or stream name, name prefix, `logGroupIdentifier`, `resourceArn`, tag key, or element of `logStreamNames` or `logGroupIdentifiers` | Read as given (moto checks none of them): `CreateLogGroup` creates a group named `""`, a lookup answers `ResourceNotFoundException`, an empty prefix matches every name, and an empty tag key is stored | `400 InvalidParameterException`, "1 validation error detected: Value '' at '<member>' failed to satisfy constraint: Member must have length greater than or equal to 1", before any lookup. For a tag key or list element the message names the map or list; AWS's wording for those was not checked. | botocore gives each of these members a min length of 1. A group or stream with no name would also fail to restore from a snapshot. |
 | `FilterLogEvents` `searchedLogStreams` | One entry for each stream searched, with `searchedCompletely` true (moto) | An empty list | The API reference: "As of May 15, 2020, this parameter is no longer supported. This parameter returns an empty list." |
 
+## Step Functions
+
+gostack builds state machine definitions: create, describe, list, update,
+delete, versions, aliases, tags and `ValidateStateMachineDefinition`.
+Executions, activities, map runs and `TestState` answer `501
+InternalFailure`; `docs/features.md` lists both sets.
+
+| Behavior | LocalStack | gostack | Why |
+|---|---|---|---|
+| A definition with a field the language does not have, or a state no transition reaches | Not checked against LocalStack's parser | Accepted and stored. AWS refuses both with `SCHEMA_VALIDATION_FAILED`. | The validator checks structure, transitions, types, templates and resources (`architecture.md`, "Step Functions"); these two checks are not built yet. |
+| The text of a structural fault (a field of the wrong JSON type, both or neither of `Next` and `End`) with no AWS snapshot in LocalStack's tests | Not checked against LocalStack's parser | AWS's code and location with gostack's own text | No recorded AWS text to match. |
+| A Map `Label` holding a backslash escape such as `\n` written as two characters | Decodes the escape first, then refuses the character it makes | Refuses the backslash | The decoded form is a quirk of LocalStack's Python codec; every other label check gives LocalStack's `Error=ValueError` text. |
+| A JSONata definition | Stored and run | Stored as written and checked for shape only; it cannot run, since executions answer 501 | Executions are not built yet. |
+
 ## JSON null inside a list or a map
 
 AWS SDKs never send a `null` in these places, so the rows are for a hand-written

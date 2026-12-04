@@ -1,6 +1,6 @@
 # gostack codebase map
 
-gostack is a single Go binary that replaces the LocalStack Community container: it answers the AWS wire protocols on port 4566, keeps per-account and per-region state, and persists it under localstack-persist's `PERSIST_*` contract. Eleven services are registered: sqs, sts, s3, dynamodb, dynamodbstreams, kms, sns, secretsmanager, ssm, iam, logs.
+gostack is a single Go binary that replaces the LocalStack Community container: it answers the AWS wire protocols on port 4566, keeps per-account and per-region state, and persists it under localstack-persist's `PERSIST_*` contract. Twelve services are registered: sqs, sts, s3, dynamodb, dynamodbstreams, kms, sns, secretsmanager, ssm, iam, logs, stepfunctions.
 
 ## Areas
 
@@ -13,6 +13,7 @@ gostack is a single Go binary that replaces the LocalStack Community container: 
 - keys-and-config: KMS, Secrets Manager, SSM, STS. `map/keys-and-config.md`
 - iam: IAM roles and managed policies, stored and never enforced. `map/iam.md`
 - logs: CloudWatch Logs groups, streams and events, and `internal/logsink`. `map/logs.md`
+- stepfunctions: Step Functions state machines, versions and aliases, and the ASL validator. `map/stepfunctions.md`
 - parity: LocalStack's pytest oracle, the ledger, the differential harness. `map/parity.md`
 - bench: system benchmark, CI benchmark gate, `docs/benchmarks.md`. `map/bench.md`
 - build: Makefile, images, CI workflows, scripts. `map/build.md`

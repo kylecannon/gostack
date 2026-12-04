@@ -16,5 +16,6 @@ gostack runs LocalStack's own pytest suite unchanged. Parity is the share of tes
 | <a id="sns"></a>sns | 208 | 25 | 0 | 183 | 0 | 183 | 100.0% |
 | <a id="sqs"></a>sqs | 451 | 46 | 0 | 403 | 2 | 405 | 100.0% |
 | <a id="ssm"></a>ssm | 14 | 3 | 0 | 11 | 0 | 11 | 100.0% |
+| <a id="stepfunctions"></a>stepfunctions | 1069 | 18 | 61 | 890 | 100 | 195 | 21.9% |
 | <a id="sts"></a>sts | 14 | 0 | 0 | 14 | 0 | 14 | 100.0% |
-| **total** | 1860 | 132 | 19 | 1705 | 4 | 1474 | 86.3% |
+| **total** | 2929 | 150 | 80 | 2595 | 104 | 1669 | 64.2% |
