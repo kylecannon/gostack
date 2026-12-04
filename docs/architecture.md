@@ -2696,7 +2696,10 @@ cites the lines.
   service's `Test_snapshotV1_holdsEveryKey` fails when its fixture holds no
   member for a field of a snapshot type of its own package
   (`internal/persist/persisttest`), so every field is frozen, not only the ones
-  a state happened to fill. `Test_registrations_persistVersioned` in
+  a state happened to fill. Optional members added later without a format
+  change go in a second version-1 file beside the frozen one (SES:
+  `testdata/snapshot-v1-extras.json`), which the every-key test reads instead.
+  `Test_registrations_persistVersioned` in
   `cmd/gostack` fails for a persisted service with no `persist.Versioned`, no
   fixture or no such test.
 - If the rename fails (a read-only directory, `EACCES`), saving and loading are
@@ -3958,6 +3961,47 @@ when it exists) calls `PutLogEvents` through the in-process client, as an
 outside client would: `internal/logsink` sends the call and, on
 `ResourceNotFoundException`, creates the group and the stream and sends it
 again. It imports nothing of the logs package.
+
+### Step Functions (`internal/service/stepfunctions`)
+
+LocalStack's Step Functions is its own provider with an ANTLR parser of the
+Amazon States Language (`services/stepfunctions/provider.py` and `asl/` at
+8b9a79f). gostack builds the definitions: create, describe, list, update and
+delete of state machines, versions, aliases, tags and
+`ValidateStateMachineDefinition`. Executions, activities, map runs and
+`TestState` answer 501 through the generated `Unimplemented`; JSONPath
+execution comes first, and a JSONata engine after it.
+
+**State.** A `State` per account and region in a `store.Bundle` holds the
+machines, versions and aliases by ARN under one lock, which every operation
+holds for its whole run. `CreateStateMachine` releases it while it checks the
+log group and takes it again to store the machine, checking the name a second
+time. A machine and each of its versions share a `body`: the definition, role,
+type, logging, tracing, encryption and revision id. An update that changes the
+definition (compared as JSON values), role, logging or tracing starts a new
+revision; publishing a revision that has a version answers that version.
+
+**Validation.** `asl.Validate` parses a definition with `encoding/json/v2` and
+returns AWS's diagnostics, with the texts of AWS's snapshots where LocalStack
+has them: invalid JSON in Jackson's words with its location, required fields,
+`Next` and `End`, transition targets, state types, `QueryLanguage`,
+JSONPath and intrinsic-function templates, Wait timestamps, Task resources and
+credentials, and what an EXPRESS machine may not run. A Map `Label` fault,
+which LocalStack raises as a Python `ValueError`, is reported only when nothing
+else is, in that exception's `Error=ValueError Args=[...]` text. A JSONata definition is
+checked for shape only and stored as written. Unknown fields and unreachable
+states are not checked.
+
+**Logging.** A logging configuration that names a log group is checked as AWS
+does it: `CreateLogStream` of
+`log_stream_created_by_aws_to_validate_log_delivery_subscriptions` in that
+group, through the in-process client. With Logs unbound or not enabled the
+check passes.
+
+**Persistence.** `PERSIST_STEPFUNCTIONS`, in the `{"v":1}` envelope. Restore
+checks each machine's ARN against its name, account and region, each version
+against its machine, and each alias route against a version of its machine,
+before it replaces anything.
 
 ## Dependencies
 

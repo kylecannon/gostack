@@ -1,33 +1,34 @@
 # gostack codebase map
 
-gostack is a single Go binary that replaces the LocalStack Community container: it answers the AWS wire protocols on port 4566, keeps per-account and per-region state, and persists it under localstack-persist's `PERSIST_*` contract. Twelve services are registered: sqs, sts, s3, dynamodb, dynamodbstreams, kms, sns, secretsmanager, ssm, iam, ses, logs.
+One Go binary replacing the LocalStack Community container: AWS wire protocols on port 4566, per-account and per-region state, persisted under localstack-persist's `PERSIST_*` contract. Services: sqs, sts, s3, dynamodb, dynamodbstreams, kms, sns, secretsmanager, ssm, iam, ses, logs, stepfunctions.
 
 ## Areas
 
-- server: the binary, gateway, routing, request context, inproc client, `/_gostack` API. `map/server.md`
-- wire: AWS protocol codecs, codegen, generated `internal/api`, vendored specs. `map/wire.md`
-- state: per-account state bundles, the persistence engine, blob stores. `map/state.md`
-- messaging: SQS and SNS. `map/messaging.md`
-- s3: S3 buckets, objects, multipart, notifications. `map/s3.md`
-- dynamodb: DynamoDB engine and DynamoDB Streams. `map/dynamodb.md`
+- server: binary, gateway, routing, inproc client, `/_gostack`. `map/server.md`
+- wire: codecs, codegen, `internal/api`, specs. `map/wire.md`
+- state: account bundles, persistence, blob stores. `map/state.md`
+- messaging: SQS, SNS. `map/messaging.md`
+- s3: S3. `map/s3.md`
+- dynamodb: DynamoDB and Streams. `map/dynamodb.md`
 - keys-and-config: KMS, Secrets Manager, SSM, STS. `map/keys-and-config.md`
-- iam: IAM roles and managed policies, stored and never enforced. `map/iam.md`
-- ses: SES v1, its mailbox and event destinations. `map/ses.md`
-- logs: CloudWatch Logs groups, streams and events, and `internal/logsink`. `map/logs.md`
-- parity: LocalStack's pytest oracle, the ledger, the differential harness. `map/parity.md`
-- bench: system benchmark, CI benchmark gate, `docs/benchmarks.md`. `map/bench.md`
-- build: Makefile, images, CI workflows, scripts. `map/build.md`
+- iam: roles and policies, never enforced. `map/iam.md`
+- ses: SES v1 and its mailbox. `map/ses.md`
+- logs: CloudWatch Logs and `internal/logsink`. `map/logs.md`
+- stepfunctions: state machines and the ASL validator. `map/stepfunctions.md`
+- parity: pytest oracle, ledger, differential harness. `map/parity.md`
+- bench: system bench, CI gate. `map/bench.md`
+- build: Makefile, images, CI, scripts. `map/build.md`
 
 ## Key flows
 
-- AWS request: `internal/gateway` middleware -> `internal/route` Detect -> generated `internal/api/<svc>` dispatch and codec -> `internal/service/<svc>` provider -> MarkDirty -> `internal/persist` flush.
-- Cross-service call (SNS to SQS and SES, SES to SNS, S3 to SNS/SQS, S3 and DynamoDB to KMS, SSM to Secrets Manager, STS to IAM): `internal/inproc` client -> the same gateway handler chain.
-- Startup: `cmd/gostack/start.go` providers -> `persist.New` -> Load -> bind -> listen -> start and ready hooks -> `Ready.`.
-- New operation: botocore spec in `specs/` -> `make gen` -> generated interface in `internal/api/<svc>` -> handler in `internal/service/<svc>`.
-- Parity: `make image` -> `make parity GOSTACK_IMAGE=gostack:dev` (LocalStack's pytest against the container) -> `parity/ledger` -> `make features` -> `docs/features.md`.
+- AWS request: `internal/gateway` -> `internal/route` Detect -> `internal/api/<svc>` dispatch -> `internal/service/<svc>` -> MarkDirty -> `internal/persist` flush.
+- Cross-service calls (SNS, SES, S3, DynamoDB, SSM, STS to another service): `internal/inproc` -> the same handler chain.
+- Startup: `cmd/gostack/start.go` providers -> `persist.New` -> Load -> listen -> hooks -> `Ready.`.
+- New operation: `specs/` -> `make gen` -> `internal/api/<svc>` interface -> `internal/service/<svc>` handler.
+- Parity: `make image` -> `make parity` -> `parity/ledger` -> `make features`.
 
 ## Commands
 
-`AGENTS.md` lists the everyday make targets; `parity-diff`, `bench-ab`, `bench-build` and `bench-select` are only in the `Makefile`. Rules for code, tests and benchmarks are in `docs/standards.md`; the parity oracle, layout and persistence contract are in `docs/architecture.md`.
+`AGENTS.md` lists the make targets; `parity-diff`, `bench-ab`, `bench-build`, `bench-select` are only in the `Makefile`. Rules are in `docs/standards.md` and `docs/architecture.md`.
 
 Working in an area that has a card in `.claude/rules/map/`, or editing that card by hand: check the card against `git diff <verified-at> -- <its paths>` yourself, never asking the person; correct only a line that no longer holds and set `verified-at` to `git rev-parse HEAD` in the same commit as your change, under 2.5 KB; a card that still holds is recorded with the codebase-mapper plugin's `record_check` tool and nothing is committed for it; never make a commit only to move `verified-at`, which need not name the commit it sits in; never stamp a card nobody checked.

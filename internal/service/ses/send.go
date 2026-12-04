@@ -98,6 +98,10 @@ func (c *call) accept(check sendCheck) (accepted, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.sendingPaused {
+		return accepted{}, errSendingPaused()
+	}
+
 	if !s.verified(check.source) {
 		s.rejected++
 
@@ -310,6 +314,10 @@ func (c *call) acceptRaw(source, raw string, given []string, configSet string) (
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.sendingPaused {
+		return acceptedRaw{}, errSendingPaused()
+	}
 
 	if !s.verified(address) {
 		return acceptedRaw{}, api.NewMessageRejected("Did not have authority to send from email " + address)

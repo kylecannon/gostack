@@ -217,6 +217,7 @@ var serviceTable = map[string]serviceOptions{
 	"secretsmanager": {},
 	"iam":            {},
 	"ses":            {},
+	"stepfunctions":  {},
 	"ssm":            {Unions: true},
 	// CloudWatch Logs reports a broken constraint as InvalidParameterException,
 	// not ValidationException.

@@ -25,3 +25,18 @@ func Test_Restore_loadsVersion1(t *testing.T) {
 	require.NoError(t, p.Snapshot(&again))
 	require.Equal(t, string(saved), again.String())
 }
+
+// Test_Restore_loadsVersion1Extras does the same for testdata/snapshot-v1-extras.json,
+// the version 1 fixture that holds the identity policies, DKIM settings,
+// sending switch and receipt filters added after the frozen file.
+func Test_Restore_loadsVersion1Extras(t *testing.T) {
+	saved, err := os.ReadFile("testdata/snapshot-v1-extras.json")
+	require.NoError(t, err)
+
+	p := ses.New()
+	require.NoError(t, p.Restore(bytes.NewReader(saved)))
+
+	var again bytes.Buffer
+	require.NoError(t, p.Snapshot(&again))
+	require.Equal(t, string(saved), again.String())
+}

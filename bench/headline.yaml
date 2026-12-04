@@ -102,6 +102,13 @@ benchstat:
   - package: internal/service/logs
     benchmark: PutLogEvents/payload=128B/batch=1/stream=own/concurrency=16
 
+  # Step Functions, a small definition: creating a machine without publishing,
+  # and reading one back.
+  - package: internal/service/stepfunctions
+    benchmark: CreateStateMachine/definition=small/publish=false/concurrency=1
+  - package: internal/service/stepfunctions
+    benchmark: DescribeStateMachine/definition=small/machine=own/concurrency=1
+
   # STS GetCallerIdentity, query protocol with the XML answer.
   - package: internal/service/sts
     benchmark: GetCallerIdentity/proto=query/accept=xml
