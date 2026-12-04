@@ -56,7 +56,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [kinesis](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
-| [lambda_](#lambda_) | In progress | 17 of 85 | 64 | 17 of 64 | n/a | no ledger |  |
+| [lambda_](#lambda_) | In progress | 17 of 85 | 64 | 17 of 64 | [29](parity.md#lambda) | [row](parity.md#lambda) |  |
 | [logs](#logs) | In progress | 18 of 107 | 52 | 18 of 52 | [0](parity.md#logs) | [row](parity.md#logs) |  |
 | [opensearch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
 | [redshift](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -64,12 +64,12 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [resourcegroupstaggingapi](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [route53](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [route53resolver](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [s3](#s3) | In progress | 90 of 112 | 90 | 90 of 90 | [20](parity.md#s3) | [row](parity.md#s3) |  |
+| [s3](#s3) | In progress | 90 of 112 | 90 | 90 of 90 | [13](parity.md#s3) | [row](parity.md#s3) |  |
 | [s3control](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [scheduler](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [secretsmanager](#secretsmanager) | In progress | 21 of 23 | 21 | 21 of 21 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
+| [secretsmanager](#secretsmanager) | In progress | 21 of 23 | 21 | 21 of 21 | [4](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
 | [ses](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [25](parity.md#sns) | [row](parity.md#sns) |  |
+| [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [18](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
 | [stepfunctions](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -282,13 +282,15 @@ Status: In progress. Operations implemented: 17 of 85.
 
 LocalStack implements 64 of the 85 operations; gostack implements 17 of those.
 
-In progress because the service has no parity ledger.
+In progress because 369 of the 486 tests LocalStack passes do not pass on gostack.
+
+Parity: [lambda in parity.md](parity.md#lambda), which counts its excluded tests.
 
 Persistence: state saved when `PERSIST_LAMBDA` is on.
 
 Headings of [compat.md](compat.md) that name lambda_: [Lambda](compat.md#lambda).
 
-Other headings of compat.md with a table row under them that names lambda_: [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs).
+Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs).
 
 **Implemented (17)**
 
@@ -367,7 +369,7 @@ Status: In progress. Operations implemented: 90 of 112.
 
 LocalStack implements 90 of the 112 operations; gostack implements 90 of those.
 
-In progress because 7 excluded tests wait on lambda, which gostack now serves.
+In progress because 4 of the 557 tests LocalStack passes do not pass on gostack.
 
 Parity: [s3 in parity.md](parity.md#s3), which counts its excluded tests.
 
@@ -411,7 +413,7 @@ Status: In progress. Operations implemented: 21 of 23.
 LocalStack implements 21 of the 23 operations; gostack implements 21 of those.
 LocalStack's provider only passes `StopReplicationToReplica` and `ValidateResourcePolicy` to moto, whose coverage does not tick them, so LocalStack answers 501 for both too.
 
-In progress because 3 excluded tests wait on lambda, which gostack now serves.
+In progress because 3 of the 62 tests LocalStack passes do not pass on gostack.
 
 Parity: [secretsmanager in parity.md](parity.md#secretsmanager), which counts its excluded tests.
 
@@ -450,7 +452,7 @@ Status: In progress. Operations implemented: 36 of 42.
 
 LocalStack implements 36 of the 42 operations; gostack implements 36 of those.
 
-In progress because 7 excluded tests wait on lambda, which gostack now serves.
+In progress because 7 of the 190 tests LocalStack passes do not pass on gostack.
 
 Parity: [sns in parity.md](parity.md#sns), which counts its excluded tests.
 
