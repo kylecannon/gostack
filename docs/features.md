@@ -292,7 +292,7 @@ Parity: [lambda in parity.md](parity.md#lambda), which counts its excluded tests
 
 Persistence: state saved when `PERSIST_LAMBDA` is on.
 
-Headings of [compat.md](compat.md) that name lambda_: [Lambda](compat.md#lambda).
+Headings of [compat.md](compat.md) that name lambda_: [Lambda containers](compat.md#lambda-containers), [Lambda](compat.md#lambda).
 
 Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs).
 

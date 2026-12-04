@@ -32,6 +32,12 @@ type fakeEngine struct {
 	started chan string
 }
 
+// loopback is the client of the fake's callbacks and of the invoke
+// benchmark. It keeps enough idle connections for 16 callers, where
+// http.DefaultClient keeps 2 a host and a benchmark at 16 callers runs out of
+// loopback ports.
+var loopback = &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 64}}
+
 type fakeContainer struct {
 	name    string
 	env     map[string]string
@@ -105,7 +111,12 @@ func (f *fakeEngine) Start(ctx context.Context, id string) error {
 		c.post(detached, "/status/"+c.env["LOCALSTACK_RUNTIME_ID"]+"/ready", nil)
 	})
 
-	f.started <- id
+	// A benchmark starts more containers than the buffer holds and reads
+	// none of them, so a full buffer drops the name.
+	select {
+	case f.started <- id:
+	default:
+	}
 
 	return nil
 }
@@ -222,7 +233,7 @@ func (c *fakeContainer) post(ctx context.Context, path string, body []byte) {
 		return
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := loopback.Do(req)
 	if err == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()

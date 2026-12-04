@@ -13,6 +13,7 @@ import (
 	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/blob"
 	"github.com/kylecannon/gostack/internal/inproc"
+	"github.com/kylecannon/gostack/internal/logsink"
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 	"github.com/kylecannon/gostack/internal/request"
 	"github.com/kylecannon/gostack/internal/service"
@@ -74,6 +75,8 @@ type Provider struct {
 	blobs blob.Store
 	// client calls S3 for a package named by bucket and key.
 	client *inproc.Client
+	// sink writes functions' output to CloudWatch Logs.
+	sink *logsink.Sink
 	// now is the clock, replaced in tests.
 	now func() time.Time
 	// delay is transitionDelay, replaced in tests.
@@ -112,6 +115,7 @@ func New(settings func() Settings, changed func(name string)) *Provider {
 		states:   store.NewBundle(newState, (*State).reset),
 		blobs:    blob.NewEphemeral(blob.DefaultSpillDir),
 		client:   inproc.New(),
+		sink:     logsink.New(),
 		now:      time.Now,
 		delay:    transitionDelay,
 		timers:   transitions{armed: map[*time.Timer]func(){}},
@@ -140,7 +144,7 @@ func (p *Provider) Registration() service.Registration {
 		Reset:          p.Reset,
 		Shutdown:       p.envs.shutdown,
 		Close:          p.Close,
-		Bind:           p.client.Bind,
+		Bind:           p.bind,
 		Handler:        p,
 	}
 }
@@ -205,6 +209,12 @@ func (p *Provider) Close(ctx context.Context) {
 	if closer, ok := p.blobs.(interface{ Close() }); ok {
 		closer.Close()
 	}
+}
+
+// bind gives Lambda's in-process clients the gateway's handler.
+func (p *Provider) bind(h http.Handler) {
+	p.client.Bind(h)
+	p.sink.Bind(h)
 }
 
 // createRequestLimit is LAMBDA_LIMITS_CREATE_FUNCTION_REQUEST_SIZE: the

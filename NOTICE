@@ -98,6 +98,16 @@ localstack-persist (Apache-2.0, https://github.com/GreSau/localstack-persist)
   PERSIST_* settings and on-disk layout so that existing data folders keep
   working.
 
+lambda-runtime-init (Apache-2.0, https://github.com/localstack/lambda-runtime-init)
+  Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+  The images contain LocalStack's build of the AWS Lambda Runtime Interface
+  Emulator, release v0.1.41-pre, unmodified, at
+  /usr/lib/gostack/lambda-runtime-init/init. Lambda copies it into each
+  function's container. Its checksums are in specs/SOURCES.lock, and its
+  LICENSE, NOTICE and THIRD-PARTY-LICENSES.md, vendored under
+  specs/lambda-runtime-init by scripts/vendor-specs.sh, ship in
+  /usr/share/licenses/gostack/lambda-runtime-init.
+
 JSONata (MIT, https://github.com/jsonata-js/jsonata)
   © Copyright IBM Corp. 2016, 2017 All Rights Reserved
   internal/jsonata is a Go port of jsonata-js 2.3.0 (parser, evaluator,

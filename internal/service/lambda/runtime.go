@@ -124,9 +124,6 @@ type environment struct {
 	// addr is where lambda-runtime-init takes invocations. It is set before
 	// the environment is first handed out and never changes after.
 	addr string
-	// streamMade is set once the log stream exists. Only the invocation that
-	// holds the environment reads or sets it.
-	streamMade bool
 
 	// ready receives the startup outcome once.
 	ready chan startup

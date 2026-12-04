@@ -27,13 +27,14 @@
 #   PARITY_TIMEOUT        seconds before the pytest run is killed (default 5400)
 #   PARITY_PYTEST_ARGS    extra pytest arguments, for a narrowed run
 #                         (`-k test_purge_queue`); never snapshot or duration flags
-#   PARITY_DOCKER_SOCKET=1
-#                         mount the host's /var/run/docker.sock into the target, as
-#                         LocalStack's compose example does. A lambda baseline needs
-#                         it: LocalStack pulls the runtime image at CreateFunction,
-#                         and without Docker every function goes to State Failed.
-#                         The containers the target starts for functions are removed
-#                         with it.
+#   PARITY_DOCKER_SOCKET  1 mounts the host's /var/run/docker.sock into the target,
+#                         as LocalStack's compose example does, and 0 does not.
+#                         The default is 1 for gostack, which runs a function's
+#                         Invoke in a container it starts there, and 0 for
+#                         localstack. A lambda baseline needs 1: LocalStack pulls
+#                         the runtime image at CreateFunction, and without Docker
+#                         every function goes to State Failed. The containers the
+#                         target starts for functions are removed with it.
 #
 # A run writes only the nodeids it ran (parity/ledger.py merge). SERVICES, -k and
 # explicit nodeids narrow it; every other ledger row keeps both columns.
@@ -124,7 +125,9 @@ extra_args=()
 SUFFIX=${PARITY_NAME_SUFFIX:+-$PARITY_NAME_SUFFIX}
 TARGET=gostack-parity-$COLUMN-target$SUFFIX-$$
 RUNNER=gostack-parity-$COLUMN-runner$SUFFIX-$$
-DOCKER_SOCKET=${PARITY_DOCKER_SOCKET:-0}
+DOCKER_SOCKET_DEFAULT=0
+[ "$COLUMN" != gostack ] || DOCKER_SOCKET_DEFAULT=1
+DOCKER_SOCKET=${PARITY_DOCKER_SOCKET:-$DOCKER_SOCKET_DEFAULT}
 
 cleanup() {
 	# -v: the image declares VOLUME /var/lib/localstack, and rm -f without it

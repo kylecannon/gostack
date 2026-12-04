@@ -34,6 +34,18 @@ import (
 func newInvoker(t testing.TB, fake *fakeEngine, keepAlive time.Duration) (*lambda.Provider, *client) {
 	t.Helper()
 
+	p, c, _ := newInvokerWithLogs(t, fake, keepAlive)
+
+	return p, c
+}
+
+// newInvokerWithLogs is newInvoker that also returns the CloudWatch Logs the
+// output goes to.
+func newInvokerWithLogs(
+	t testing.TB, fake *fakeEngine, keepAlive time.Duration,
+) (*lambda.Provider, *client, *logs.Provider) {
+	t.Helper()
+
 	initPath := filepath.Join(t.TempDir(), "init")
 	require.NoError(t, os.WriteFile(initPath, []byte("#!/bin/true\n"), 0o600))
 
@@ -60,7 +72,9 @@ func newInvoker(t testing.TB, fake *fakeEngine, keepAlive time.Duration) (*lambd
 	reg := p.Registration()
 	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{listenAddr}} }
 
-	g, err := gateway.New(settings, []service.Registration{reg, logs.New().Registration()}, nil, nil)
+	lp := logs.New()
+
+	g, err := gateway.New(settings, []service.Registration{reg, lp.Registration()}, nil, nil)
 	require.NoError(t, err)
 
 	reg.Bind(g.Handler())
@@ -75,7 +89,7 @@ func newInvoker(t testing.TB, fake *fakeEngine, keepAlive time.Duration) (*lambd
 	c.p, c.url, c.host = p, server.URL, u.Host
 	mu.Unlock()
 
-	return p, c
+	return p, c, lp
 }
 
 // invoked is an Invoke's answer.

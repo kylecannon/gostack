@@ -25,3 +25,10 @@ const TaggableARNPattern = taggableARNPattern
 func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
 	p.connect = connect
 }
+
+// RemoveIdle removes every idle container of p and waits until they are
+// gone, so the next invocation of each version starts a container.
+func RemoveIdle(p *Provider) {
+	p.retire(context.Background(), "")
+	p.envs.work.Wait()
+}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/kylecannon/gostack/internal/container"
 	"github.com/kylecannon/gostack/internal/inproc"
+	"github.com/kylecannon/gostack/internal/logsink"
 )
 
 // callbackLimit bounds a callback's body: the largest payload
@@ -105,62 +105,21 @@ func (envs *environments) find(id string) *environment {
 }
 
 // writeLogs writes an invocation's output to the environment's log stream,
-// one event per line, as LocalStack's logs.py does. The group and the stream
-// are created before the first write. A failure is dropped: the invocation's
-// result stands without its logs.
+// one event per line, as LocalStack's logs.py does; the sink creates the
+// group and the stream on the first write. A failure is dropped: the
+// invocation's result stands without its logs.
 func (p *Provider) writeLogs(ctx context.Context, e *environment, logs string) {
-	nowMs := p.now().UnixMilli()
+	at := p.now()
 
-	var events []map[string]any
+	var events []logsink.Event
 
 	for line := range strings.SplitSeq(logs, "\n") {
 		if line != "" {
-			events = append(events, map[string]any{"timestamp": nowMs, "message": line + "\n"})
+			events = append(events, logsink.Event{Timestamp: at, Message: line + "\n"})
 		}
 	}
 
-	if len(events) == 0 {
-		return
-	}
-
-	if !e.streamMade {
-		_ = p.logsCall(ctx, e, "CreateLogGroup", map[string]any{fieldLogGroup: e.group})
-		_ = p.logsCall(ctx, e, "CreateLogStream", map[string]any{fieldLogGroup: e.group, fieldLogStream: e.stream})
-		e.streamMade = true
-	}
-
-	_ = p.logsCall(ctx, e, "PutLogEvents", map[string]any{
-		fieldLogGroup: e.group, fieldLogStream: e.stream, "logEvents": events,
-	})
-}
-
-// The members of a CloudWatch Logs request that name the group and stream.
-const (
-	fieldLogGroup  = "logGroupName"
-	fieldLogStream = "logStreamName"
-)
-
-// logsCall calls a CloudWatch Logs operation in the environment's account and
-// region.
-func (p *Provider) logsCall(ctx context.Context, e *environment, op string, body any) error {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("encode %s: %w", op, err)
-	}
-
-	resp, err := p.client.Do(ctx, inproc.Call{
-		Account: e.account, Region: e.region, Service: "logs", Target: "Logs_20140328." + op,
-		ContentType: "application/x-amz-json-1.1", Body: raw,
-	})
-	if err != nil {
-		return fmt.Errorf("%s: %w", op, err)
-	}
-
-	if !resp.OK() {
-		return fmt.Errorf("%s: status %d", op, resp.Status)
-	}
-
-	return nil
+	_ = p.sink.Put(ctx, e.account, e.region, e.group, e.stream, events)
 }
 
 // credentials are what a function's code signs its calls with.

@@ -7,7 +7,7 @@ gresau/localstack-persist README and source. Code and test rules are in
 
 ## Scope
 
-Surfaces with no code yet are marked planned: Lambda, Kinesis, the DNS server,
+Surfaces with no code yet are marked planned: Kinesis, the DNS server,
 LocalStack's certificate download, `/_gostack/debug/pprof/*` and the
 `/_aws/execute-api` and `/_aws/lambda` paths. The services that
 `registrations()` lists are built; `docs/features.md` says how far each goes.
@@ -386,7 +386,7 @@ internal/
   lifecycle/                 lifecycle, init hooks (boot/start/ready/shutdown .d, .sh/.py as subprocesses), the startup line, "Ready." marker, signals
   internalapi/               /_gostack/* canonical handlers, /_localstack/* and /_aws/* developer aliases, always-on protocol paths
   dns/                       (planned, no code) DNS server for *.localhost.localstack.cloud (DNS_ADDRESS=0 disables it)
-  container/                 (planned, no code) Lambda container lifecycle on the moby client
+  container/                 Docker through the moby client: image pull, create, copy in, start, inspect, remove
   tlscert/                   self-signed generation, custom cert; opt-in fetch is planned
   jsonata/                   JSONata 2.3 evaluator ported from jsonata-js, run against its test suite in specs/jsonata
   api/<svc>/                 GENERATED: types, operation enum, errors, codec, Handler interface, Unimplemented, OperationMethod
@@ -434,8 +434,8 @@ with no Action does.
 ### How chi is used
 
 - **Root router.** chi routes the fixed paths: `/_gostack/*`, `/_localstack/*`
-  and `/_aws/*`. `/_localstack_lambda/*` is planned with Lambda and is not
-  routed. A catch-all `/*` mounts the AWS gateway.
+  and `/_aws/*`. Lambda mounts `/_localstack_lambda/*`, where
+  lambda-runtime-init reports from a function's container. A catch-all `/*` mounts the AWS gateway.
 - **Middleware placement.** Two layers, matching the handler order in
   LocalStack's `aws/app.py`. The root router carries these steps for every
   path, internal or AWS, in this order:
@@ -2225,7 +2225,7 @@ turns them off, and they have no canonical twin:
 - `/_aws/sns/SimpleNotificationService-*.pem`: the certificate URL embedded in
   delivered SNS messages.
 - `/_aws/lambda/init`: planned, not served: serves the Lambda init binary.
-- `/_localstack_lambda/*`: planned, not served: callbacks from the Lambda init binary.
+- `/_localstack_lambda/*`: callbacks from the Lambda init binary in a function's container.
 
 ### Other compatibility aliases
 
@@ -2450,13 +2450,13 @@ Tests split along the same line:
   and prints each service's `state` as LocalStack's CLI does, so the output is
   the same with the compat paths on or off. `curl` is present in the full image
   for compose healthchecks that use it.
-- **Lambda invocation (planned, not built; the control plane is served):**
-  - Will run `public.ecr.aws/lambda/<runtime>` containers through the Docker
-    socket.
-  - Will use the Go init binary from `localstack/lambda-runtime-init` (Apache-2.0),
-    pinned to v0.1.41-pre and baked into the image rather than downloaded at
-    runtime.
-  - Will implement the `/_localstack_lambda/*` callback endpoints.
+- **Lambda invocation:** `Invoke` runs `public.ecr.aws/lambda/<runtime>`
+  containers through the Docker socket, which the user mounts at
+  `/var/run/docker.sock` as for LocalStack. Both images carry the init binary
+  of `localstack/lambda-runtime-init` (Apache-2.0) v0.1.41-pre at
+  `/usr/lib/gostack/lambda-runtime-init/init`: the build downloads it and
+  checks it against the sha256 in `specs/SOURCES.lock`, so nothing is
+  downloaded at runtime but the runtime images. Lambda, above, has the rest.
 - **Known limitation:** testcontainers' `LocalStackContainer` image-name check
   (`asCompatibleSubstituteFor`) happens on the user's side, and gostack cannot
   fix it. `docs/compat.md` says so.
@@ -3883,7 +3883,7 @@ patches and the moto behavior they leave in place, sized against moto-ext
 declares, so `GET /_gostack/services` and `docs/features.md` leave them out of
 the implemented operations. Rotation that needs
 Lambda ends with `ResourceNotFoundException` and the secret as it was, because
-gostack's Lambda does not invoke functions. What it answers differently is in `docs/compat.md`,
+Secrets Manager does not call the function's rotation steps yet. What it answers differently is in `docs/compat.md`,
 "Secrets Manager".
 
 **State.** A `State` per account and region in a `store.Bundle` holds the
@@ -3956,8 +3956,8 @@ holds the first for reading and its stream's for writing, so puts to different
 streams run together. A batch older than the stream's newest event is merged
 into a new slice, and a reader keeps the slice it took under the lock.
 
-**Writes from other services.** A service that logs (Lambda's function output,
-when it exists) calls `PutLogEvents` through the in-process client, as an
+**Writes from other services.** A service that logs (Lambda's function output)
+calls `PutLogEvents` through the in-process client, as an
 outside client would: `internal/logsink` sends the call and, on
 `ResourceNotFoundException`, creates the group and the stream and sends it
 again. It imports nothing of the logs package.
@@ -3968,7 +3968,7 @@ gostack builds Lambda's control plane: `CreateFunction` from a zip in the
 request, a zip in S3 or an image URI; `GetFunction`, `GetFunctionConfiguration`,
 `ListFunctions`, `UpdateFunctionCode`, `UpdateFunctionConfiguration` and
 `DeleteFunction`; `PublishVersion` and `ListVersionsByFunction`; aliases with
-weighted routing; and tags. `Invoke` and the rest answer 501 through the
+weighted routing; tags; and `Invoke`. The rest answer 501 through the
 generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
 "Lambda".
 
@@ -3991,6 +3991,28 @@ by id and `References` hands the engine the ids it keeps. A package is removed
 when no version of any function names it. `GetFunction` answers a
 `Code.Location` under Lambda's developer routes (`/_gostack/services/lambda/code/<id>`),
 which streams the blob.
+
+**Invoke.** A function runs in a container of its runtime's image,
+`public.ecr.aws/lambda/<runtime>`, pulled at the first invoke, which gostack
+starts through `internal/container` on the Docker socket mounted at
+`/var/run/docker.sock` (`runtime.go`, `start.go`). LocalStack's
+lambda-runtime-init, the release pinned in `specs/SOURCES.lock` and baked into
+both images at `/usr/lib/gostack/lambda-runtime-init/init`
+(`LAMBDA_INIT_BIN_PATH`), is copied in as the entrypoint, with the code under
+`/var/task`. The init reports to `/_localstack_lambda/<environment>/...`
+(`callbacks.go`): ready or error at startup, then the log output and the
+response or error of each invocation. The container's name is
+`<prefix>-lambda-<function>-<id>`, where the prefix is gostack's own
+container's name or `MAIN_CONTAINER_NAME`, and it joins the network gostack is
+on (`LAMBDA_DOCKER_NETWORK` names another). The output goes to
+`/aws/lambda/<name>` through the in-process Logs client. A container runs one
+invocation at a time and then waits idle on a timer for `LAMBDA_KEEPALIVE_MS`,
+with no goroutine; one whose version changed is replaced at the next invoke,
+`DeleteFunction`, reset and restore remove theirs, and `Close` removes every
+container at once and waits for the starts and `Event` invocations in flight.
+Without a Docker socket, `Invoke` answers LocalStack's `409` "Failed" state
+error.
+
 ### Step Functions (`internal/service/stepfunctions`)
 
 LocalStack's Step Functions is its own provider with an ANTLR parser of the
@@ -4044,7 +4066,7 @@ in the product `go.mod`.
 | go-chi/cors | the gateway | CORS. LocalStack's rules go through `AllowOriginFunc`: the allowed-origin list from `aws/handlers/cors.py`, `EXTRA_CORS_*`, and `DISABLE_CORS_CHECKS`/`DISABLE_CORS_HEADERS`. It runs at root middleware step 5. S3 and API Gateway requests, marked earlier in the chain, skip it for their own CORS handling, as LocalStack does. |
 | encoding/json/v2 (stdlib) | codegen | JSON codec, in place of `bytedance/sonic`. The user chose it despite a measured cost: `BenchmarkCodec*` in `internal/protocol/awsjson` (4 decode and 3 encode payloads on the generated SQS and STS types, 10 interleaved single-CPU runs per toolchain, Apple M1 Max) put v2 on Go 1.27.4 at +27% geomean ns/op against sonic on Go 1.26.11, with decode 1.35x to 1.92x slower on every payload and ReceiveMessage encode 6% to 21% faster. The reasons: it is the standard library, it has no Go-version cap (sonic's native path stops at Go 1.27), and its streaming marshalers write into the caller's encoder without an intermediate `[]byte`. |
 | spf13/viper | config | Every LocalStack variable is registered with `BindEnv` and given its LocalStack default. `/_localstack/config` POST applies updates with `viper.Set`. `PERSIST_*` values go through an extra validator on top of viper, which reproduces localstack-persist's exact rules (only 1/0/true/false, a warning for anything else, dependency expansion). |
-| moby client (`github.com/moby/moby/client`) | Lambda (planned) | Lambda containers through the Docker socket. |
+| moby client (`github.com/moby/moby/client`) | Lambda `Invoke` | Lambda's function containers through the Docker socket, in `internal/container`. Its `api` module and `containerd/errdefs` come with it. |
 | stretchr/testify | the first test | Test assertions (`require`, `assert`) in every package's tests; required by `docs/standards.md`. |
 | santhosh-tekuri/jsonschema/v6 | the internal API | Tests only. `internal/internalapi/schema_test.go` and `internal/service/sqs/developer-api_test.go` compile response and request schemas out of LocalStack's `specs/localstack/openapi.yaml` and gostack's `api/openapi/gostack.yaml` (OpenAPI 3.1, so JSON Schema 2020-12) and check what the internal API handlers and the SQS developer API answer against them. |
 | go.yaml.in/yaml/v3 | the internal API | Tests only, next to jsonschema: the same two tests read the two OpenAPI files, which are YAML, and hand them to jsonschema as JSON. |
