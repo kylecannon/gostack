@@ -301,3 +301,9 @@ func buildState(saved *stateData) (*builtState, error) {
 
 	return b, nil
 }
+
+// SnapshotVersion implements persist.Versioned: Load leaves a file of a later
+// version where it is, and never gives it to Restore.
+func (*Provider) SnapshotVersion() int {
+	return snapshotVersion
+}
