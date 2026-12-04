@@ -56,6 +56,9 @@ import (
 type StreamSnapshotter interface {
 	SnapshotStreams(w io.Writer) error
 	RestoreStreams(r io.Reader) error
+	// SnapshotVersion is the newest version of both DynamoDB snapshots this
+	// build reads.
+	SnapshotVersion() int
 }
 
 var (

@@ -154,6 +154,37 @@ func Test_stateController_Reset(t *testing.T) {
 	require.ErrorIs(t, empty.Reset(ctx, internalapi.StateScope{Service: testService}), internalapi.ErrUnknownService)
 }
 
+// Test_serviceTable_failingSaves makes a service's state dir unwritable: health
+// stops reporting it as persisted after the one flush that fails, and reports
+// it again after the one that succeeds.
+func Test_serviceTable_failingSaves(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file modes do not bind root")
+	}
+
+	eng, dir := persistentEngine(t)
+	w := &widgets{data: "a"}
+	eng.Register(testService, w)
+
+	table := &serviceTable{regs: []service.Registration{w.registration()}, eng: eng}
+	c := &stateController{regs: table.regs, eng: eng}
+
+	require.NoError(t, c.Save(t.Context()))
+	assert.True(t, table.States()[testService].Persisted)
+
+	state := filepath.Join(dir, testService)
+	require.NoError(t, os.Chmod(state, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(state, 0o700) })
+
+	w.data = "b"
+	require.Error(t, c.Save(t.Context()))
+	assert.False(t, table.States()[testService].Persisted, "a save is failing")
+
+	require.NoError(t, os.Chmod(state, 0o700))
+	require.NoError(t, c.Save(t.Context()))
+	assert.True(t, table.States()[testService].Persisted, "saves succeed again")
+}
+
 func Test_stateController_SaveLoad(t *testing.T) {
 	t.Run("off", func(t *testing.T) {
 		c := &stateController{eng: persist.New(persist.Config{})}

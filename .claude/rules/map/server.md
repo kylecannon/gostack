@@ -14,7 +14,7 @@ paths:
   - "internal/tlscert/**"
   - "internal/service/*.go"
   - "api/openapi/**"
-verified-at: 8d70e41abb08abd41e7c64539b4292cc89fff5c5
+verified-at: 938d9d26171db17ffcac6c476af1e3f1cc22a0e4
 ---
 # Server
 The gostack binary, startup to shutdown: the HTTP gateway, service detection, the request context, credential and account parsing, AWS errors, the in-process cross-service client, and the `/_gostack` internal API.
@@ -23,7 +23,7 @@ The gostack binary, startup to shutdown: the HTTP gateway, service detection, th
   - Startup (`start.go`):
     1. request limits;
     2. providers;
-    3. `persist.New`;
+    3. `persist.New`, `Register`, then `Lock`;
     4. `loadState`;
     5. the inproc hub and `bind`;
     6. `gw.Listen`;
