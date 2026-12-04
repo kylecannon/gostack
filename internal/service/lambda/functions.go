@@ -597,6 +597,7 @@ func (p *Provider) DeleteFunction(
 	if t.qualifier == "" {
 		delete(s.functions, t.name)
 		p.dropCode(fn)
+		p.retire(ctx, functionKey(t.account, t.region, t.name))
 
 		return &lambdaapi.DeleteFunctionOutput{StatusCode: new(int32(http.StatusNoContent))}, nil
 	}
@@ -604,6 +605,7 @@ func (p *Provider) DeleteFunction(
 	if v := fn.Versions[t.qualifier]; v != nil {
 		delete(fn.Versions, t.qualifier)
 		p.removeUnused(fn, v.Code)
+		p.retire(ctx, functionKey(t.account, t.region, t.name)+t.qualifier+"/")
 	}
 
 	return &lambdaapi.DeleteFunctionOutput{StatusCode: new(int32(http.StatusNoContent))}, nil

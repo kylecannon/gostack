@@ -154,6 +154,8 @@ type Settings struct {
 	ExtraCORSExposeHeaders []string
 	// ExtraCORSAllowedOrigins is EXTRA_CORS_ALLOWED_ORIGINS, split on commas.
 	ExtraCORSAllowedOrigins []string
+	// Lambda is the settings of Lambda's containers.
+	Lambda Lambda
 }
 
 // CustomCORSDisabled names the services whose DISABLE_CUSTOM_CORS_<NAME> is
@@ -222,6 +224,12 @@ func (s *Settings) values() map[string]any {
 		varDynamoDBWriteErrorProbability:   s.DynamoDBWriteErrorProbability,
 		varDynamoDBShareDB:                 s.DynamoDBShareDB,
 		varDynamoDBRemoveExpiredItems:      s.DynamoDBRemoveExpiredItems,
+		varMainContainerName:               s.Lambda.MainContainerName,
+		varLambdaDockerNetwork:             s.Lambda.DockerNetwork,
+		varHostnameFromLambda:              s.Lambda.HostnameFromLambda,
+		varLambdaKeepAliveMS:               s.Lambda.KeepAlive.Milliseconds(),
+		varLambdaRuntimeEnvTimeout:         int(s.Lambda.StartupTimeout / time.Second),
+		varLambdaInitBinPath:               s.Lambda.InitBinPath,
 	}
 }
 

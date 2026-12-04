@@ -237,10 +237,11 @@ GO_TEST_SUFFIX = "_test.go"
 # the list for its queue-URL Mount alone.
 ROUTING_REACH = ("s3", "sqs")
 # The path prefixes the gateway keeps for its own endpoints: /_gostack, and the
-# /_localstack and /_aws names it also answers. Test_parityTables reads them
-# from here, so a Mount confined to them is the one kind of Mount that does not
-# reach another service's requests.
-GATEWAY_NAMESPACES = ("/_aws/", "/_gostack/", "/_localstack/")
+# /_localstack and /_aws names it also answers, and /_localstack_lambda, where
+# lambda-runtime-init reports to Lambda (LocalStack's executor_endpoint.py).
+# Test_parityTables reads them from here, so a Mount confined to them is the
+# one kind of Mount that does not reach another service's requests.
+GATEWAY_NAMESPACES = ("/_aws/", "/_gostack/", "/_localstack/", "/_localstack_lambda/")
 # Every workflow but this one: they run checks, they do not build the image
 # parity runs against.
 WORKFLOWS = ".github/workflows/"
@@ -289,8 +290,9 @@ DEPENDS_ON = {
     "dynamodb": ("dynamodbstreams", "kms"),
     # dynamodbstreams imports dynamodb, which imports kms for its header.
     "dynamodbstreams": ("dynamodb", "kms"),
-    # CreateFunction and UpdateFunctionCode read a package from S3 with GetObject.
-    "lambda": ("s3",),
+    # CreateFunction and UpdateFunctionCode read a package from S3 with GetObject;
+    # Invoke assumes the function's role with sts and writes its output to logs.
+    "lambda": ("logs", "s3", "sts"),
     "s3": ("kms", "sns", "sqs"),
     # test_cross_account_access_non_default_key makes a key with kms.
     "secretsmanager": ("kms",),
@@ -301,8 +303,8 @@ DEPENDS_ON = {
     "sns": ("ses", "sqs"),
     "ssm": ("secretsmanager",),
     # stepfunctions checks a logging configuration's log group with logs, and
-    # its tests make roles with iam.
-    "stepfunctions": ("iam", "logs"),
+    # its tests make roles with iam and functions with lambda.
+    "stepfunctions": ("iam", "lambda", "logs"),
     # sts reads a role's RoleId from iam through inproc (AssumeRole).
     "sts": ("iam",),
     EVERY_SERVICE: ("sts",),

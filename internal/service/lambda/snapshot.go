@@ -2,6 +2,7 @@ package lambda
 
 import (
 	"cmp"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -157,6 +158,8 @@ func (p *Provider) Restore(r io.Reader) error {
 	for i := range built {
 		p.install(&built[i])
 	}
+
+	p.retire(context.Background(), "")
 
 	p.restored = slices.Sorted(maps.Keys(keep))
 

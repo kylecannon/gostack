@@ -19,7 +19,7 @@ import (
 const arnPrefix = "arn:aws:lambda:us-east-1:000000000000:function:"
 
 // Test_implemented holds the operations Lambda answers: functions, versions,
-// aliases and tags. Invoke and the rest answer 501.
+// aliases and tags, and Invoke. The rest answer 501.
 func Test_implemented(t *testing.T) {
 	reg := lambda.New(func() lambda.Settings { return lambda.Settings{} }, func(string) {}).Registration()
 
@@ -29,9 +29,8 @@ func Test_implemented(t *testing.T) {
 		"CreateFunction", "GetFunction", "GetFunctionConfiguration", "ListFunctions", "UpdateFunctionCode",
 		"UpdateFunctionConfiguration", "DeleteFunction", "PublishVersion", "ListVersionsByFunction",
 		"CreateAlias", "GetAlias", "UpdateAlias", "DeleteAlias", "ListAliases", "TagResource", "UntagResource",
-		"ListTags",
+		"ListTags", "Invoke",
 	}, implemented)
-	require.NotContains(t, implemented, "Invoke")
 }
 
 // TestFunctionLifecycle creates a function, waits out its transition,
@@ -197,8 +196,8 @@ func TestValidation(t *testing.T) {
 		"ValidationException", "1 validation error detected: Value '"+provider+":alias' at 'resource' failed to "+
 			"satisfy constraint: Member must satisfy regular expression pattern: "+lambda.TaggableARNPattern)
 
-	status, _ := c.call(http.MethodPost, functionsPath+"/v/invocations", obj{})
-	assert.Equal(t, http.StatusNotImplemented, status, "Invoke answers 501")
+	c.fail(http.StatusNotFound, http.MethodPost, functionsPath+"/nope/invocations", obj{},
+		"ResourceNotFoundException", "Function not found: "+arnPrefix+"nope:$LATEST")
 }
 
 // TestTagsBumpRevision: a tag change gives $LATEST a new RevisionId, as

@@ -32,11 +32,37 @@ const transitionDelay = 100 * time.Millisecond
 type Settings struct {
 	// Host is LOCALSTACK_HOST, host:port, which Code.Location URLs point at.
 	Host string
+	// GatewayPort is the port of the first GATEWAY_LISTEN address, which a
+	// function reaches gostack on.
+	GatewayPort int
+	// InDocker is whether gostack runs in a container, whose network a
+	// function's container then joins.
+	InDocker bool
+	// MainContainerName is MAIN_CONTAINER_NAME, the name a function's
+	// container name starts with when gostack cannot find its own container.
+	MainContainerName string
+	// DockerNetwork is LAMBDA_DOCKER_NETWORK: the networks a function's
+	// container joins, the first of them its main one.
+	DockerNetwork string
+	// HostnameFromLambda is HOSTNAME_FROM_LAMBDA, the host a function reaches
+	// gostack by, in place of gostack's address on the main network.
+	HostnameFromLambda string
+	// KeepAlive is LAMBDA_KEEPALIVE_MS: how long a function's container waits
+	// idle for its next invocation before it is removed.
+	KeepAlive time.Duration
+	// StartupTimeout is LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT: how long a new
+	// container has to report ready.
+	StartupTimeout time.Duration
+	// InitPath is LAMBDA_INIT_BIN_PATH: LocalStack's lambda-runtime-init,
+	// which is copied into every function's container as its entrypoint.
+	// Empty is DefaultInitPath.
+	InitPath string
 }
 
-// Provider implements Lambda's control plane: functions, their code, versions,
-// aliases and tags. Every other operation, Invoke among them, answers 501,
-// because it embeds lambdaapi.Unimplemented.
+// Provider implements Lambda's control plane, functions, their code,
+// versions, aliases and tags, and Invoke, which runs a function in a
+// container. Every other operation answers 501, because it embeds
+// lambdaapi.Unimplemented.
 type Provider struct {
 	lambdaapi.Unimplemented
 
@@ -63,6 +89,16 @@ type Provider struct {
 	timers transitions
 	// gen numbers the transitions armed (start).
 	gen atomic.Uint64
+
+	// envs are the containers functions run in.
+	envs *environments
+	// connect reaches the container engine, Docker unless a test replaces it.
+	connect func(context.Context) (Engine, error)
+	// engine and host are set by the first invocation that reaches the
+	// engine, under engineMu.
+	engineMu sync.Mutex
+	engine   Engine
+	host     host
 }
 
 var _ lambdaapi.Handler = (*Provider)(nil)
@@ -79,6 +115,8 @@ func New(settings func() Settings, changed func(name string)) *Provider {
 		now:      time.Now,
 		delay:    transitionDelay,
 		timers:   transitions{armed: map[*time.Timer]func(){}},
+		envs:     newEnvironments(),
+		connect:  connectDocker,
 	}
 }
 
@@ -95,10 +133,12 @@ func (p *Provider) Registration() service.Registration {
 	return service.Registration{
 		Metadata:       lambdaapi.Metadata,
 		Serve:          p.serve,
+		Mount:          p.mount,
 		DeveloperMount: p.mountDeveloper,
 		Mutating:       mutating,
 		Persist:        p,
 		Reset:          p.Reset,
+		Shutdown:       p.envs.shutdown,
 		Close:          p.Close,
 		Bind:           p.client.Bind,
 		Handler:        p,
@@ -126,9 +166,9 @@ func mutating(operation string) bool {
 	return mutatingOperations[operation]
 }
 
-// Reset empties the functions of an account and region in place and removes
-// their code. An empty account or region matches every one, as in
-// store.Bundle.Reset.
+// Reset empties the functions of an account and region in place, removes
+// their code and retires their containers. An empty account or region
+// matches every one, as in store.Bundle.Reset.
 func (p *Provider) Reset(accountID, region string) {
 	p.transfer.Lock()
 	defer p.transfer.Unlock()
@@ -138,18 +178,28 @@ func (p *Provider) Reset(accountID, region string) {
 			return true
 		}
 
-		for _, fn := range s.take() {
+		for name, fn := range s.take() {
 			p.dropCode(fn)
+			p.retire(context.Background(), functionKey(a, r, name))
 		}
 
 		return true
 	})
 }
 
-// Close stops the transitions still armed and lets go of the packages the
-// store holds, when it is one that can be closed.
+// Close stops the transitions still armed, removes every function's
+// container and lets go of the packages the store holds, when it is one that
+// can be closed.
 func (p *Provider) Close(ctx context.Context) {
 	p.timers.stop(ctx)
+
+	eng := p.engineIfConnected()
+	p.envs.close(ctx, eng)
+
+	if closer, ok := eng.(interface{ Close() }); ok {
+		closer.Close()
+	}
+
 	p.client.Close()
 
 	if closer, ok := p.blobs.(interface{ Close() }); ok {

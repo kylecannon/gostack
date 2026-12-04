@@ -1,6 +1,9 @@
 package lambda
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // SetTransitionDelay sets how long p's versions stay Pending or InProgress.
 func SetTransitionDelay(p *Provider, d time.Duration) {
@@ -17,3 +20,8 @@ func SettleAll(p *Provider) {
 
 // TaggableARNPattern is the pattern a tag call's Resource must match.
 const TaggableARNPattern = taggableARNPattern
+
+// SetConnect makes p reach its container engine through connect.
+func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
+	p.connect = connect
+}

@@ -196,7 +196,7 @@ class AffectedServicesTest(ServedTestCase):
         # queue-URL mount see requests meant for any service. dynamodb's two
         # DELETE routes are under GATEWAY_NAMESPACES, so it is not here.
         self.assertEqual(set(ledger.ROUTING_REACH), {"s3", "sqs"})
-        self.assertEqual(ledger.GATEWAY_NAMESPACES, ("/_aws/", "/_gostack/", "/_localstack/"))
+        self.assertEqual(ledger.GATEWAY_NAMESPACES, ("/_aws/", "/_gostack/", "/_localstack/", "/_localstack_lambda/"))
         for path in ("internal/service/s3/object.go", "internal/service/sqs/routes.go", "internal/api/s3/types.go", "internal/api/sqs/types.go"):
             with self.subTest(path=path):
                 self.assertEqual(ledger.affected_services([path], KNOWN), KNOWN | {"s3", "lambda"})

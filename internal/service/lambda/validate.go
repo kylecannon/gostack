@@ -90,7 +90,7 @@ func checkArchitectures(architectures []string) error {
 		return validation(value + "satisfy constraint: Member must have length less than or equal to 1")
 	}
 
-	if architectures[0] != "x86_64" && architectures[0] != "arm64" {
+	if architectures[0] != archX86 && architectures[0] != archARM {
 		return validation(value + "satisfy constraint: Member must satisfy constraint: [Member must satisfy enum " +
 			"value set: [x86_64, arm64], Member must not be null]")
 	}

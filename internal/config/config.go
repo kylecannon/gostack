@@ -86,6 +86,12 @@ var variables = []variable{
 	{name: varDynamoDBRemoveExpiredItems},
 	{name: varMaxInFlightBodies, gostackOnly: true},
 	{name: varRequestBodyIdleTimeout, gostackOnly: true},
+	{name: varMainContainerName},
+	{name: varLambdaDockerNetwork},
+	{name: varHostnameFromLambda},
+	{name: varLambdaKeepAliveMS},
+	{name: varLambdaRuntimeEnvTimeout},
+	{name: varLambdaInitBinPath},
 }
 
 // envNames lists the environment variables that feed the setting, in lookup
@@ -261,6 +267,11 @@ func (c *Config) build(overrides map[string]any) (*Settings, error) {
 	}
 
 	err = parseDynamoDB(v.GetString, s)
+	if err != nil {
+		return nil, err
+	}
+
+	err = parseLambda(func(name string) string { return strings.TrimSpace(v.GetString(name)) }, s)
 	if err != nil {
 		return nil, err
 	}

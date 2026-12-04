@@ -1,0 +1,488 @@
+package lambda
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kylecannon/gostack/internal/container"
+)
+
+const (
+	// callbackPrefix is the path lambda-runtime-init reports to, as
+	// LocalStack's executor_endpoint.py serves it.
+	callbackPrefix = "/_localstack_lambda/"
+	// removeTimeout bounds the removal of a container outside Close.
+	removeTimeout = 30 * time.Second
+	// idBytes is the length of an environment's id, 32 hex digits as
+	// LocalStack's.
+	idBytes = 16
+)
+
+var (
+	// errShutdown ends a wait for a container when gostack shuts down.
+	errShutdown = errors.New("gostack is shutting down")
+	// errStartupTimeout is a container that did not report ready in time.
+	errStartupTimeout = errors.New("the execution environment did not start in time")
+)
+
+// Engine is what Lambda needs of the container runtime its functions run in.
+// *container.Docker implements it.
+type Engine interface {
+	EnsureImage(ctx context.Context, image string, platform container.Platform) error
+	Create(ctx context.Context, spec container.Spec) (string, error)
+	Copy(ctx context.Context, id, dir string, content io.Reader) error
+	Start(ctx context.Context, id string) error
+	Inspect(ctx context.Context, idOrName, network string) (container.Endpoint, error)
+	Remove(ctx context.Context, idOrName string) error
+}
+
+// runSpec is what an environment starts from: a version as it was read under
+// its State's lock, so nothing reads the version after the lock is released.
+type runSpec struct {
+	account, region, name string
+	// qualifier is the version's: $LATEST or a number.
+	qualifier string
+	// revision tells a version's configuration and code apart from what it
+	// was before an update.
+	revision                     string
+	runtime, handler, role, arch string
+	timeout, memory              int32
+	env                          map[string]string
+	code                         *codeRef
+	logFormat, appLogLevel       string
+}
+
+// key is the version the environment runs.
+func (s *runSpec) key() string {
+	return functionKey(s.account, s.region, s.name) + s.qualifier + "/"
+}
+
+// functionKey is the prefix of every key of a function's versions.
+func functionKey(account, region, name string) string {
+	return account + "/" + region + "/" + name + "/"
+}
+
+// host is where a function's container goes and how it reaches gostack.
+type host struct {
+	// network is the network the container joins; empty is Docker's default.
+	network string
+	// address is gostack's address, host:port, as the container reaches it.
+	address string
+	// prefix starts every container's name: gostack's container's name, or
+	// MAIN_CONTAINER_NAME.
+	prefix string
+}
+
+// environments are the containers functions run in, each running one
+// invocation at a time. A container that finishes an invocation waits idle
+// for the next one of its version, on a timer, without a goroutine.
+//
+// Lock order: Provider.engineMu, then a State's lock, then environments.mu,
+// then an environment's mu. engineMu is held across the first ping and
+// inspect of Docker and taken with no other lock held. DeleteFunction retires
+// a function's environments under its State's lock; nothing here takes a
+// State's lock. Neither environments.mu nor an environment's mu is held
+// across a Docker call, an HTTP call or a wait for a container, and Invoke
+// copies what it needs of the version (runSpec) under the State's lock and
+// releases it before it takes an environment.
+type environments struct {
+	mu     sync.Mutex
+	closed bool
+	// byID is every environment that has a container or is making one: the
+	// callbacks find theirs here, and Close removes them all.
+	byID map[string]*environment
+	// idle is the environments waiting for an invocation, by version key.
+	idle map[string][]*environment
+	// work counts the starts, removals and Event invocations in flight, which
+	// Close waits for. It is added to only under mu, while closed is false.
+	work sync.WaitGroup
+	// stopping closes at shutdown and ends every wait for a container.
+	stopping chan struct{}
+	stopOnce sync.Once
+}
+
+func newEnvironments() *environments {
+	return &environments{
+		byID: map[string]*environment{}, idle: map[string][]*environment{}, stopping: make(chan struct{}),
+	}
+}
+
+// environment is one container of a version.
+type environment struct {
+	id, key, revision string
+	// name is the container's name, by which it is removed even while its
+	// create has not answered.
+	name string
+	// group and stream are the log group and stream its output goes to.
+	account, region, group, stream string
+	// addr is where lambda-runtime-init takes invocations. It is set before
+	// the environment is first handed out and never changes after.
+	addr string
+	// streamMade is set once the log stream exists. Only the invocation that
+	// holds the environment reads or sets it.
+	streamMade bool
+
+	// ready receives the startup outcome once.
+	ready chan startup
+
+	mu      sync.Mutex
+	current *invocation
+	timer   *time.Timer
+	// retired marks an environment whose version changed or went away: it is
+	// removed when its invocation ends.
+	retired bool
+}
+
+// startup is what lambda-runtime-init reported at startup: ready, or failed
+// with the error payload.
+type startup struct {
+	failed  bool
+	payload []byte
+}
+
+// invocation is the one invocation an environment runs.
+type invocation struct {
+	id   string
+	logs string
+	done chan result
+}
+
+// result is what an invocation answered.
+type result struct {
+	payload []byte
+	failed  bool
+	logs    string
+}
+
+// startError is an environment that reported an error at startup, with the
+// payload Invoke answers.
+type startError struct {
+	payload []byte
+}
+
+func (e *startError) Error() string {
+	return "the execution environment failed to start: " + string(e.payload)
+}
+
+// randomHex is n random bytes as hex.
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+
+	return hex.EncodeToString(b)
+}
+
+// acquire hands out an idle environment of spec's version, or starts one.
+// The caller releases or discards it.
+func (p *Provider) acquire(ctx context.Context, eng Engine, spec *runSpec, h host) (*environment, error) {
+	envs := p.envs
+	key := spec.key()
+
+	envs.mu.Lock()
+
+	if envs.closed {
+		envs.mu.Unlock()
+
+		return nil, errShutdown
+	}
+
+	var stale []*environment
+
+	for pool := envs.idle[key]; len(pool) > 0; pool = envs.idle[key] {
+		e := pool[len(pool)-1]
+		envs.idle[key] = pool[:len(pool)-1]
+
+		e.mu.Lock()
+		e.timer.Stop()
+		e.mu.Unlock()
+
+		if e.revision == spec.revision {
+			envs.mu.Unlock()
+			envs.removeAll(ctx, eng, stale)
+
+			return e, nil
+		}
+
+		delete(envs.byID, e.id)
+		stale = append(stale, e)
+	}
+
+	e := &environment{
+		id: randomHex(idBytes), key: key, revision: spec.revision, account: spec.account, region: spec.region,
+		group: "/aws/lambda/" + spec.name, ready: make(chan startup, 1),
+	}
+	e.name = containerName(h.prefix, spec.name, e.id)
+	e.stream = p.now().UTC().Format("2006/01/02") + "/[" + spec.qualifier + "]" + e.id
+	envs.byID[e.id] = e
+	envs.work.Add(1)
+	envs.mu.Unlock()
+
+	defer envs.work.Done()
+
+	envs.removeAll(ctx, eng, stale)
+
+	err := p.startContainer(ctx, eng, spec, h, e)
+	if err != nil {
+		envs.mu.Lock()
+		delete(envs.byID, e.id)
+		envs.mu.Unlock()
+
+		envs.remove(ctx, eng, e.name)
+
+		return nil, err
+	}
+
+	return e, nil
+}
+
+// containerName is LocalStack's <main container>-lambda-<function>-<id>.
+func containerName(prefix, function, id string) string {
+	return strings.ReplaceAll(prefix+"-lambda-"+strings.ToLower(function), "_", "-") + "-" + id
+}
+
+// release hands an environment back after an invocation that ended in a
+// result: it waits idle for keepAlive, unless it was retired or Close has
+// run.
+func (p *Provider) release(ctx context.Context, eng Engine, e *environment, keepAlive time.Duration) {
+	envs := p.envs
+
+	envs.mu.Lock()
+
+	e.mu.Lock()
+	retired := e.retired
+	e.mu.Unlock()
+
+	if envs.closed || retired {
+		envs.mu.Unlock()
+		p.discard(ctx, eng, e)
+
+		return
+	}
+
+	envs.idle[e.key] = append(envs.idle[e.key], e)
+
+	// The timer outlives the call, so it keeps none of its cancellation.
+	detached := context.WithoutCancel(ctx)
+
+	e.mu.Lock()
+	e.timer = time.AfterFunc(keepAlive, func() { envs.expire(detached, eng, e) })
+	e.mu.Unlock()
+
+	envs.mu.Unlock()
+}
+
+// discard removes an environment that cannot run another invocation: its
+// invocation failed, or it was retired. Close removes the ones it found
+// itself.
+func (p *Provider) discard(ctx context.Context, eng Engine, e *environment) {
+	envs := p.envs
+
+	envs.mu.Lock()
+
+	_, live := envs.byID[e.id]
+	delete(envs.byID, e.id)
+
+	if !live || envs.closed {
+		envs.mu.Unlock()
+
+		return
+	}
+
+	envs.work.Add(1)
+	envs.mu.Unlock()
+
+	go func() {
+		defer envs.work.Done()
+
+		envs.remove(ctx, eng, e.name)
+	}()
+}
+
+// expire removes an environment that waited idle for its keep-alive, unless
+// an invocation took it first.
+func (envs *environments) expire(ctx context.Context, eng Engine, e *environment) {
+	envs.mu.Lock()
+
+	if envs.closed || !envs.takeIdle(e) {
+		envs.mu.Unlock()
+
+		return
+	}
+
+	delete(envs.byID, e.id)
+	envs.work.Add(1)
+	envs.mu.Unlock()
+
+	defer envs.work.Done()
+
+	envs.remove(ctx, eng, e.name)
+}
+
+// takeIdle removes e from the idle pool and reports whether it was there.
+// The caller holds mu.
+func (envs *environments) takeIdle(e *environment) bool {
+	pool := envs.idle[e.key]
+	for i, x := range pool {
+		if x == e {
+			envs.idle[e.key] = append(pool[:i:i], pool[i+1:]...)
+			if len(envs.idle[e.key]) == 0 {
+				delete(envs.idle, e.key)
+			}
+
+			return true
+		}
+	}
+
+	return false
+}
+
+// retire removes the idle environments whose key starts with prefix, every
+// one when prefix is empty, and marks the busy ones to be removed when their
+// invocation ends.
+func (p *Provider) retire(ctx context.Context, prefix string) {
+	envs := p.envs
+
+	envs.mu.Lock()
+
+	if envs.closed {
+		envs.mu.Unlock()
+
+		return
+	}
+
+	var gone []*environment
+
+	for key, pool := range envs.idle {
+		if strings.HasPrefix(key, prefix) {
+			for _, e := range pool {
+				e.mu.Lock()
+				e.timer.Stop()
+				e.mu.Unlock()
+
+				delete(envs.byID, e.id)
+				gone = append(gone, e)
+			}
+
+			delete(envs.idle, key)
+		}
+	}
+
+	for _, e := range envs.byID {
+		if strings.HasPrefix(e.key, prefix) {
+			e.mu.Lock()
+			e.retired = true
+			e.mu.Unlock()
+		}
+	}
+
+	if len(gone) == 0 {
+		envs.mu.Unlock()
+
+		return
+	}
+
+	envs.work.Add(1)
+	envs.mu.Unlock()
+
+	eng := p.engineIfConnected()
+	detached := context.WithoutCancel(ctx)
+
+	go func() {
+		defer envs.work.Done()
+
+		envs.removeAll(detached, eng, gone)
+	}()
+}
+
+// removeAll removes the containers of envs, one at a time.
+func (envs *environments) removeAll(ctx context.Context, eng Engine, gone []*environment) {
+	for _, e := range gone {
+		envs.remove(ctx, eng, e.name)
+	}
+}
+
+// remove removes a container by name, apart from ctx's cancellation: the
+// call that started it may have ended.
+func (*environments) remove(ctx context.Context, eng Engine, name string) {
+	if eng == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
+	defer cancel()
+
+	_ = eng.Remove(ctx, name)
+}
+
+// goTracked runs fn on a goroutine that Close waits for, unless Close has
+// begun, and reports whether it did.
+func (envs *environments) goTracked(fn func()) bool {
+	envs.mu.Lock()
+	defer envs.mu.Unlock()
+
+	if envs.closed {
+		return false
+	}
+
+	envs.work.Go(fn)
+
+	return true
+}
+
+// shutdown ends every wait for a container: an invocation waiting for its
+// result answers at once instead of holding the gateway's drain.
+func (envs *environments) shutdown() {
+	envs.stopOnce.Do(func() { close(envs.stopping) })
+}
+
+// close removes every container, all at once, and waits, until ctx ends, for
+// the starts, removals and Event invocations in flight. Nothing starts after
+// it: a start whose create answers after close removes its own container.
+func (envs *environments) close(ctx context.Context, eng Engine) {
+	envs.shutdown()
+
+	envs.mu.Lock()
+	envs.closed = true
+
+	all := make([]*environment, 0, len(envs.byID))
+	for _, e := range envs.byID {
+		e.mu.Lock()
+		if e.timer != nil {
+			e.timer.Stop()
+		}
+		e.mu.Unlock()
+
+		all = append(all, e)
+	}
+
+	envs.byID = map[string]*environment{}
+	envs.idle = map[string][]*environment{}
+	envs.mu.Unlock()
+
+	var removing sync.WaitGroup
+
+	if eng != nil {
+		for _, e := range all {
+			removing.Go(func() { _ = eng.Remove(ctx, e.name) })
+		}
+	}
+
+	done := make(chan struct{})
+
+	go func() {
+		removing.Wait()
+		envs.work.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
