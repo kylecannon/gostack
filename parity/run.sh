@@ -176,7 +176,11 @@ docker run -d --name "$TARGET" \
 	${target_args[@]+"${target_args[@]}"} \
 	"$TARGET_IMAGE" >/dev/null
 
-# Never --snapshot-update, never --store-durations.
+# Never --snapshot-update, never --store-durations. --show-capture=no keeps the
+# captured logs out of the failure report: the suite logs botocore at DEBUG, so
+# a failed CreateFunction prints its whole zip on one line, up to 70 MB, and a
+# failing Lambda run reached 600 MB, which GitHub's log stalls on until the job
+# times out. The tracebacks stay.
 rc=0
 docker run --rm --name "$RUNNER" --network "container:$TARGET" \
 	-v "$ROOT/parity:/parity:ro" -v "$OUT:/out" \
@@ -192,7 +196,7 @@ docker run --rm --name "$RUNNER" --network "container:$TARGET" \
 	timeout "$TIMEOUT" python -m pytest \
 	-p pytest_gostack -p no:cacheprovider \
 	-o junit_family=xunit1 --junitxml=/out/junit.xml \
-	-ra --durations=15 \
+	-ra --durations=15 --show-capture=no \
 	${extra_args[@]+"${extra_args[@]}"} \
 	"${test_paths[@]}" 2>&1 | tee "$OUT/pytest.log" || rc=${PIPESTATUS[0]}
 
