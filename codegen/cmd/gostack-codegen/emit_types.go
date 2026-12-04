@@ -43,6 +43,7 @@ func (g *generator) typesFile() (string, error) {
 			if r := f.raw; r != nil {
 				p.f("\t// %s is the json of %s, a view of the request body; %s is nil when it is set.",
 					r.goName, f.goName, f.goName)
+				p.f("\t// The reader can leave it unread: it need not be valid json (awsjson.DecodeRawWithin).")
 				p.f("\t%s []byte `json:\"-\"`", r.goName)
 			}
 		}

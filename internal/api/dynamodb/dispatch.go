@@ -1673,7 +1673,7 @@ func readPutItem(rc *request.Context) (*PutItemInput, *awserr.Error) {
 		if err != nil {
 			return nil, err
 		}
-		return decodeJSONRaw(rc, body, func(w *putItemInputRaw) (*PutItemInput, *awsjson.RawMember, *[]byte) {
+		return decodeJSONRaw(rc, body, "Item", func(w *putItemInputRaw) (*PutItemInput, *awsjson.RawMember, *[]byte) {
 			return &w.PutItemInput, &w.Item, &w.PutItemInput.ItemJSON
 		})
 	default:
@@ -2504,11 +2504,12 @@ func decodeJSON[T any](rc *request.Context, body []byte) (*T, *awserr.Error) {
 }
 
 // decodeJSONRaw is decodeJSON for an input T read through W, which leaves one
-// member as json in the field split returns (awsjson.DecodeRawWithin).
+// member, of json name name, as json in the field split returns
+// (awsjson.DecodeRawWithin).
 func decodeJSONRaw[T, W any](
-	rc *request.Context, body []byte, split func(*W) (*T, *awsjson.RawMember, *[]byte),
+	rc *request.Context, body []byte, name string, split func(*W) (*T, *awsjson.RawMember, *[]byte),
 ) (*T, *awserr.Error) {
-	in, lenient, err := awsjson.DecodeRawWithin(body, rc.DecodeBudget(len(body)), rc, split)
+	in, lenient, err := awsjson.DecodeRawWithin(body, rc.DecodeBudget(len(body)), rc, name, split)
 	if lenient {
 		rc.Request.Body = io.NopCloser(bytes.NewReader(body))
 	}
