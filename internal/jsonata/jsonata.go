@@ -49,7 +49,8 @@ type Options struct {
 	// with more items, or a result that would hold more values once written
 	// out, fails D2015. A path's tuple stream counts 16 values for each
 	// variable a tuple binds, at least 16 for each tuple, and a $fromMillis
-	// or $toMillis picture 16 for each part. Zero means DefaultMaxLength.
+	// or $toMillis picture 16 for each part past its 4096th. Zero means
+	// DefaultMaxLength.
 	//
 	// MaxLength bounds each value on its own. It does not cap the memory an
 	// evaluation holds in all: that is bounded only by what the evaluation

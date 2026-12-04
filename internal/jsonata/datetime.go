@@ -788,12 +788,20 @@ func analyseDateTimePicture(st *evalState, picture string, maxLength int) ([]*da
 // against MaxLength. A part holds a datePart, its integer format and its
 // strings, a few hundred bytes, where an array item is one word: counting
 // each part as 16 items keeps a spec within MaxLength/16 parts, 1Mi at the
-// default.
-const datePartWeight = 16
+// default. The first freeDateParts parts count nothing, so that an ordinary
+// picture fits any MaxLength, as it did before parts were counted.
+const (
+	datePartWeight = 16
+	freeDateParts  = 4096
+)
 
 // checkDateParts fails D2015 when a date picture of n parts would pass
-// MaxLength, each part counting datePartWeight values.
+// MaxLength, each part past freeDateParts counting datePartWeight values.
 func checkDateParts(st *evalState, n int) error {
+	n -= freeDateParts
+	if n <= 0 {
+		return nil
+	}
 	if n > math.MaxInt/datePartWeight {
 		return st.checkArray(math.MaxInt)
 	}

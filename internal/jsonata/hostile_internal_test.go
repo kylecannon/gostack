@@ -371,6 +371,8 @@ func Test_boundsKeepOrdinaryResults(t *testing.T) {
 		{expr: `$count($match($pad("", 900000, "a "), /a/))`, want: 450000},
 		{expr: `($s := "é" & $pad("", 12000, "a"); $count([0..11999].$substring($s, $, 1)))`, want: 12000},
 		{expr: `$count([1..100].{"a": $})`, maxLength: 1000, want: 100},
+		{expr: `$length($fromMillis(0))`, maxLength: 100, want: 24},
+		{expr: `$length($fromMillis(0, "[Y0001]-[M01]-[D01]T[H01]:[m01]:[s01]"))`, maxLength: 100, want: 19},
 	}
 	for _, tc := range cases {
 		t.Run(tc.expr, func(t *testing.T) {
