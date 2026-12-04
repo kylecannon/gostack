@@ -1,6 +1,7 @@
 package awsjson_test
 
 import (
+	"encoding/json/jsontext"
 	"strings"
 	"testing"
 
@@ -138,6 +139,8 @@ func Test_DecodeRawWithin_depthCountsFromTheBody(t *testing.T) {
 		return `{"Name":"n","Item":` + strings.Repeat(`{"a":`, levels) + `"b"` + strings.Repeat("}", levels) + "}"
 	}
 
+	require.True(t, jsontext.Value(nested(limit-1)).IsValid(), "the decoder reads a body at the limit")
+
 	in, _, err := decodeRawIn(nested(limit - 1))
 	require.Nil(t, err)
 	assert.Len(t, in.ItemJS, (limit-1)*len(`{"a":}`)+len(`"b"`))
@@ -149,8 +152,7 @@ func Test_DecodeRawWithin_depthCountsFromTheBody(t *testing.T) {
 		require.NotNil(t, err)
 		assert.Equal(t, "SerializationException", err.Code)
 
-		_, derr := awsjson.Decode[rawIn]([]byte(body))
-		require.NotNil(t, derr, "decoding the whole body refuses it too")
+		assert.False(t, jsontext.Value(body).IsValid(), "the decoder refuses the body for its depth alone")
 	}
 }
 
