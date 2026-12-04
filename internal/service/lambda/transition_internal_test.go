@@ -76,3 +76,40 @@ func TestFireRunsArmedTransitionsNow(t *testing.T) {
 		tr.stop(t.Context())
 	})
 }
+
+// TestFireRunsATransitionWhoseTimerHasRunOut: a timer that ran out and whose
+// callback has not yet taken the lock can no longer be stopped. fire runs its
+// function all the same, and the callback, finding it disarmed, runs nothing.
+// Dropping it instead left the version in transition for good.
+func TestFireRunsATransitionWhoseTimerHasRunOut(t *testing.T) {
+	tr := newTransitions()
+
+	var ran atomic.Int32
+
+	// A timer Stop reports as already gone, as one whose callback started.
+	gone := time.AfterFunc(time.Hour, func() {})
+	gone.Stop()
+	tr.armed[gone] = func() { ran.Add(1) }
+
+	tr.fire()
+	require.Equal(t, int32(1), ran.Load())
+	require.Empty(t, tr.armed)
+}
+
+// TestSettleAllWithRunningTimers: transitions of a short delay, some of whose
+// timers run out while fire works, each run exactly once.
+func TestSettleAllWithRunningTimers(t *testing.T) {
+	tr := newTransitions()
+
+	var ran atomic.Int32
+
+	const n = 200
+
+	for range n {
+		tr.arm(time.Microsecond, func() { ran.Add(1) })
+	}
+
+	tr.fire()
+	tr.stop(t.Context())
+	require.Equal(t, int32(n), ran.Load())
+}

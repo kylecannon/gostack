@@ -2438,7 +2438,7 @@ Tests split along the same line:
   and prints each service's `state` as LocalStack's CLI does, so the output is
   the same with the compat paths on or off. `curl` is present in the full image
   for compose healthchecks that use it.
-- **Lambda (planned, not built):**
+- **Lambda invocation (planned, not built; the control plane is served):**
   - Will run `public.ecr.aws/lambda/<runtime>` containers through the Docker
     socket.
   - Will use the Go init binary from `localstack/lambda-runtime-init` (Apache-2.0),

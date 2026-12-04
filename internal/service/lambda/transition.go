@@ -76,17 +76,22 @@ func (t *transitions) arm(delay time.Duration, fn func()) {
 	t.armed[timer] = fn
 }
 
-// fire stops every armed timer and runs, now, the function of each one it
-// stopped before it ran: what the timers would do when they ran out. A timer
-// that already ran is left to finish.
+// fire runs, now, the function of every transition still armed, as its timer
+// would when it ran out, and disarms it. A timer whose callback has started
+// and not yet taken mu finds itself disarmed and runs nothing, so each
+// function runs once, here. A callback that took mu before fire is no longer
+// armed and finishes on its own.
 func (t *transitions) fire() {
 	t.mu.Lock()
 
-	var due []func()
+	due := make([]func(), 0, len(t.armed))
+	stopped := 0
 
 	for timer, fn := range t.armed {
+		due = append(due, fn)
+
 		if timer.Stop() {
-			due = append(due, fn)
+			stopped++
 		}
 	}
 
@@ -95,6 +100,10 @@ func (t *transitions) fire() {
 
 	for _, fn := range due {
 		fn()
+	}
+
+	// A stopped timer's callback never runs, so it never ends its count.
+	for range stopped {
 		t.running.Done()
 	}
 }
