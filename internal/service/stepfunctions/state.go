@@ -1,0 +1,178 @@
+package stepfunctions
+
+import (
+	"crypto/rand"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Machine types.
+const (
+	typeStandard = "STANDARD"
+	typeExpress  = "EXPRESS"
+)
+
+// logOff is the logging level a machine has when the request names none.
+const logOff = "OFF"
+
+// logging is a machine's logging configuration as the request gave it, with
+// the level and includeExecutionData defaulted.
+type logging struct {
+	Level                string `json:"level"`
+	IncludeExecutionData bool   `json:"includeExecutionData"`
+	// Destinations are the log group ARNs of the destinations, "" for one that
+	// names none. It is nil when the request had no destinations and empty
+	// when it had an empty list, which DescribeStateMachine shows as given.
+	Destinations []string `json:"destinations,omitzero"`
+}
+
+// equal reports whether l and o are the same configuration, as CreateStateMachine
+// compares them for idempotency.
+func (l *logging) equal(o *logging) bool {
+	return l.Level == o.Level && l.IncludeExecutionData == o.IncludeExecutionData &&
+		(l.Destinations == nil) == (o.Destinations == nil) && slices.Equal(l.Destinations, o.Destinations)
+}
+
+// encryption is a machine's encryption configuration as the request gave it.
+type encryption struct {
+	Type        string  `json:"type"`
+	KMSKeyID    *string `json:"kmsKeyId,omitzero"`
+	ReusePeriod *int32  `json:"reusePeriod,omitzero"`
+}
+
+// tag is one tag of a machine. A machine's tags keep the order they were
+// first set in.
+type tag struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// body is what a machine and each of its versions hold: the definition and
+// how it runs.
+type body struct {
+	Definition string      `json:"definition"`
+	RoleARN    string      `json:"roleArn"`
+	Type       string      `json:"type"`
+	Logging    logging     `json:"logging"`
+	Tracing    *bool       `json:"tracing,omitzero"`
+	Encryption *encryption `json:"encryption,omitzero"`
+	// RevisionID is "" until UpdateStateMachine first changes the machine.
+	RevisionID string `json:"revisionId,omitzero"`
+}
+
+// machine is a state machine: its current revision, the versions published from
+// it and its tags.
+type machine struct {
+	body
+
+	Name    string    `json:"name"`
+	ARN     string    `json:"arn"`
+	Created time.Time `json:"created"`
+	Tags    []tag     `json:"tags,omitzero"`
+	// LastVersion is the number of the latest version published, 0 before
+	// any. Numbers are never reused, even after a version is deleted.
+	LastVersion int `json:"lastVersion,omitzero"`
+	// Published maps a revision id to the ARN of the version published from
+	// it.
+	Published map[string]string `json:"published,omitzero"`
+}
+
+// setTag sets one tag, in place when the key is already set.
+func (m *machine) setTag(key, value string) {
+	for i := range m.Tags {
+		if m.Tags[i].Key == key {
+			m.Tags[i].Value = value
+
+			return
+		}
+	}
+
+	m.Tags = append(m.Tags, tag{Key: key, Value: value})
+}
+
+// version is a published version of a machine: the revision it was published
+// from, frozen.
+type version struct {
+	body
+
+	Number      int       `json:"number"`
+	ARN         string    `json:"arn"`
+	MachineARN  string    `json:"machineArn"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitzero"`
+	Created     time.Time `json:"created"`
+}
+
+// route is one entry of an alias's routing configuration.
+type route struct {
+	VersionARN string `json:"versionArn"`
+	Weight     int32  `json:"weight"`
+}
+
+// alias is a name that routes executions to one or two versions of a machine.
+type alias struct {
+	Name        string    `json:"name"`
+	ARN         string    `json:"arn"`
+	MachineARN  string    `json:"machineArn"`
+	Description string    `json:"description,omitzero"`
+	Routing     []route   `json:"routing"`
+	Created     time.Time `json:"created"`
+	Updated     time.Time `json:"updated"`
+}
+
+// State is the state machines of one account and region with their versions
+// and aliases, each by ARN. Its lock guards all three maps and everything in
+// them: a machine, version or alias is never read or written without it. A
+// definition is checked and a log group looked up with no lock held, so an
+// operation that does either looks its machine up again after.
+type State struct {
+	mu       sync.Mutex
+	machines map[string]*machine
+	versions map[string]*version
+	aliases  map[string]*alias
+}
+
+func newState(string, string) *State {
+	s := &State{}
+	s.clear()
+
+	return s
+}
+
+// clear empties the maps. The caller holds the lock or owns the State alone.
+func (s *State) clear() {
+	s.machines = map[string]*machine{}
+	s.versions = map[string]*version{}
+	s.aliases = map[string]*alias{}
+}
+
+// reset empties the State in place.
+func (s *State) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.clear()
+}
+
+// The bits a version 4 UUID sets in its version and variant bytes.
+const (
+	uuidVersionKeep = 0x0f
+	uuidVersion4    = 0x40
+	uuidVariantKeep = 0x3f
+	uuidVariant     = 0x80
+)
+
+// newUUID is a random version 4 UUID, the form of a revision id.
+func newUUID() string {
+	var b [16]byte
+
+	// crypto/rand.Read never returns an error.
+	_, _ = rand.Read(b[:])
+
+	b[6] = b[6]&uuidVersionKeep | uuidVersion4
+	b[8] = b[8]&uuidVariantKeep | uuidVariant
+
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}

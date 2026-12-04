@@ -26,6 +26,7 @@ import (
 	"github.com/kylecannon/gostack/internal/service/sns"
 	"github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/kylecannon/gostack/internal/service/ssm"
+	"github.com/kylecannon/gostack/internal/service/stepfunctions"
 	"github.com/kylecannon/gostack/internal/service/sts"
 )
 
@@ -113,6 +114,7 @@ func registrations(cfg *config.Config, changed func(name string), built *provide
 		built.iam.Registration(),
 		ses.New().Registration(),
 		logs.New().Registration(),
+		stepfunctions.New().Registration(),
 		built.lambda.Registration(),
 	}
 }

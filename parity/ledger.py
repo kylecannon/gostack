@@ -300,6 +300,9 @@ DEPENDS_ON = {
     # sns delivers to sqs, and its email subscriptions through ses.
     "sns": ("ses", "sqs"),
     "ssm": ("secretsmanager",),
+    # stepfunctions checks a logging configuration's log group with logs, and
+    # its tests make roles with iam.
+    "stepfunctions": ("iam", "logs"),
     # sts reads a role's RoleId from iam through inproc (AssumeRole).
     "sts": ("iam",),
     EVERY_SERVICE: ("sts",),

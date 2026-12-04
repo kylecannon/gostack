@@ -991,6 +991,19 @@ operations). It invokes nothing: `Invoke` and every other operation answer
 | `AdditionalVersionWeights` of `CreateAlias` and `UpdateAlias` with a weight of `1.0` | `400 ValidationException`: it refuses a weight of 1.0 or more | Takes it; a weight over `1.0` or under `0.0` answers LocalStack's `ValidationException`. `TestAliasTakesAWeightOfOne` pins it | The model's `Weight` shape has `max` 1.0, and the message itself says "less than or equal to 1.0" |
 | `MaxItems` of `ListFunctions`, `ListVersionsByFunction` and `ListAliases` outside 1 to 10000 | Not checked: the page is cut at the value as given | `400 ValidationException`, "1 validation error detected: Value '0' at 'maxItems' failed to satisfy constraint: Member must have value greater than or equal to 1" (or "less than or equal to 10000"). `TestListsRefuseMaxItemsOutsideItsBounds` pins it. Above 50, `ListFunctions` and `ListVersionsByFunction` still answer at most 50 items and a `NextMarker`, where LocalStack answers as many as asked (`TestListFunctionsAnswersAtMost50`, `TestListVersionsByFunctionAnswersAtMost50`) | The model's `MaxListItems` shape bounds it to 1..10000. A `MaxItems` of `0` would answer an empty page whose `NextMarker` names the first item, so a paginating client never ends |
 | What persists | localstack-persist pickles the function store, and the packages in LocalStack's internal bucket | Functions, versions, aliases and tags persist under `PERSIST_LAMBDA`; each zip package is an asset of Lambda's state directory, never inside `store.json` or `store.bin`. A version caught `Pending` or `InProgress` by a save finishes its transition after the restart | `architecture.md`, Persistence, Assets |
+## Step Functions
+
+gostack builds state machine definitions: create, describe, list, update,
+delete, versions, aliases, tags and `ValidateStateMachineDefinition`.
+Executions, activities, map runs and `TestState` answer `501
+InternalFailure`; `docs/features.md` lists both sets.
+
+| Behavior | LocalStack | gostack | Why |
+|---|---|---|---|
+| A definition with a field the language does not have, or a state no transition reaches | Not checked against LocalStack's parser | Accepted and stored. AWS refuses both with `SCHEMA_VALIDATION_FAILED`. | The validator checks structure, transitions, types, templates and resources (`architecture.md`, "Step Functions"); these two checks are not built yet. |
+| The text of a structural fault (a field of the wrong JSON type, both or neither of `Next` and `End`) with no AWS snapshot in LocalStack's tests | Not checked against LocalStack's parser | AWS's code and location with gostack's own text | No recorded AWS text to match. |
+| A Map `Label` holding a backslash escape such as `\n` written as two characters | Decodes the escape first, then refuses the character it makes | Refuses the backslash | The decoded form is a quirk of LocalStack's Python codec; every other label check gives LocalStack's `Error=ValueError` text. |
+| A JSONata definition | Stored and run | Stored as written and checked for shape only; it cannot run, since executions answer 501 | Executions are not built yet. |
 
 ## JSON null inside a list or a map
 

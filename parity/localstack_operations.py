@@ -53,7 +53,7 @@ LS_SRC = "localstack-core/localstack"
 
 # The services gostack registers. parity/features.py refuses a registered
 # service missing from the JSON, so a new service is added here first.
-SERVICES = ("dynamodb", "dynamodbstreams", "iam", "kms", "lambda", "logs", "s3", "secretsmanager", "ses", "sns", "sqs", "ssm", "sts")
+SERVICES = ("dynamodb", "dynamodbstreams", "iam", "kms", "lambda", "logs", "s3", "secretsmanager", "ses", "sns", "sqs", "ssm", "stepfunctions", "sts")
 
 # The aws/api package of a service whose name is a Python keyword.
 API_PACKAGES = {"lambda": "lambda_"}
