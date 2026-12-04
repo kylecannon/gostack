@@ -243,7 +243,9 @@ func newFanout(ctx context.Context, sc snsClient, queues *sqs.Client, spec snsCe
 	return out, nil
 }
 
-// createQueue makes a queue and returns its URL and ARN.
+// createQueue makes a queue and returns its URL and ARN. When it made the queue
+// and could not read its ARN, it returns the URL with the error, so the caller
+// can delete the queue.
 func createQueue(ctx context.Context, queues *sqs.Client, name string,
 	attrs map[string]string,
 ) (string, string, error) {
@@ -256,7 +258,7 @@ func createQueue(ctx context.Context, queues *sqs.Client, name string,
 		QueueUrl: created.QueueUrl, AttributeNames: []types.QueueAttributeName{types.QueueAttributeNameQueueArn},
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("read the ARN of %s: %w", name, err)
+		return aws.ToString(created.QueueUrl), "", fmt.Errorf("read the ARN of %s: %w", name, err)
 	}
 
 	return *created.QueueUrl, got.Attributes[string(types.QueueAttributeNameQueueArn)], nil
