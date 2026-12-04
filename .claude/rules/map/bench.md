@@ -8,8 +8,8 @@ verified-at: 76faebff2c77a07fcb91cec50824637966667fd0
 The system benchmark (container workloads against gostack, gostack-slim and LocalStack, and gresau/localstack-persist for the persistence-on cells), the CI regression gate, the committed results, and the generated `docs/benchmarks.md`.
 - Entry points: `bench/main.go` (subcommands), `doc.go`, `run.go`, `workload.go`, `page.go`, `gate.go`, `compare.go`, `accepted.go`.
 - How it works:
-  - Workloads per service live in `dynamodb.go`, `s3.go`, `sns.go`, `sqs.go`, `kms.go`, `secrets.go` and `ses.go`, plus `largetable.go` and `firstuse.go`.
-  - `make bench-system` runs `go run ./bench run` and writes `bench/results/<date>-<sha>.{json,md}`. It compares against the newest result from the same host (`run -compare-dir`); the host fingerprint includes the CPU model (`cpumodel.go`). The quick and large profiles write under `bin/` instead.
+  - Workloads per service live in `dynamodb.go`, `s3.go`, `sns.go`, `sqs.go`, `kms.go`, `secrets.go` and `ses.go`, plus `largetable.go`, `firstuse.go` and `mixed.go`. `soak.go`: the soak profile's segments.
+  - `make bench-system` runs `go run ./bench run` and writes `bench/results/<date>-<sha>.{json,md}`. It compares against the newest result from the same host (`run -compare-dir`; a soak, only another soak); the host fingerprint includes the CPU model (`cpumodel.go`). The quick, large and soak profiles write under `bin/`.
   - `make benchmarks` writes `docs/benchmarks.md` from `bench/results` (`page.go`). `make benchmarks-check` fails on a diff; CI's lint job runs it.
   - Go micro-benchmarks in CI:
     - `bench select` picks the packages whose test binary differs between base and head, packed into shards.

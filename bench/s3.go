@@ -245,11 +245,7 @@ func (r *recorder) measure(op string, call func() error) bool {
 	took := time.Since(began)
 
 	if err != nil {
-		r.failed[op]++
-
-		if r.firstErr == nil {
-			r.firstErr = err
-		}
+		r.fail(op, err)
 
 		return false
 	}
@@ -257,6 +253,15 @@ func (r *recorder) measure(op string, call func() error) bool {
 	r.timings[op] = append(r.timings[op], took)
 
 	return true
+}
+
+// fail counts a failure of op that has no timing.
+func (r *recorder) fail(op string, err error) {
+	r.failed[op]++
+
+	if r.firstErr == nil {
+		r.firstErr = err
+	}
 }
 
 func (r *recorder) failures() int {

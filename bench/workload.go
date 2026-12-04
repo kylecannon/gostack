@@ -100,6 +100,7 @@ var (
 		pathWorkload{},
 		referenceWorkload{},
 		sesSendWorkload{},
+		mixedWorkload{},
 	}
 	agenticWorkloads = []agenticWorkload{sqsWorkload{}, objectsWorkload{}}
 )
@@ -213,7 +214,8 @@ func (c cellSpec) id() string {
 // named, or for every service when none is. A target that does not persist
 // leaves the persistence-on cells out, and a target that only persists leaves the
 // persistence-off cells out. The large profile lists the large
-// workloads and no others, and no other profile lists them.
+// workloads and no others, and no other profile lists them. The soak profile
+// lists the soak workloads and no others.
 func cellsFor(profile string, t target, services ...string) []cellSpec {
 	var out []cellSpec
 
@@ -225,6 +227,10 @@ func cellsFor(profile string, t target, services ...string) []cellSpec {
 		}
 
 		if _, large := w.(largeWorkload); large != prof.large {
+			continue
+		}
+
+		if _, soak := w.(soakWorkload); prof.soak && !soak {
 			continue
 		}
 

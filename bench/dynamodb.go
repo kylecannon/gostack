@@ -75,6 +75,7 @@ const (
 
 	ddbTableName     = "TableName"
 	ddbItemMember    = "Item"
+	ddbKeyMember     = "Key"
 	ddbAttributeName = "AttributeName"
 	ddbAttributeType = "AttributeType"
 	ddbKeySchema     = "KeySchema"
@@ -194,6 +195,25 @@ type ddbN struct {
 // of its stream.
 func (c ddbClient) createTable(ctx context.Context, viewType string) (name, streamARN string, err error) {
 	name = "bench-" + strconv.FormatInt(ddbTables.Add(1), 10)
+
+	streamARN, err = c.createTableNamed(ctx, name, viewType)
+	if err != nil {
+		return "", "", err
+	}
+
+	return name, streamARN, nil
+}
+
+// createNamedTable makes the table name as createTable does, with no stream.
+func (c ddbClient) createNamedTable(ctx context.Context, name string) error {
+	_, err := c.createTableNamed(ctx, name, "")
+
+	return err
+}
+
+// createTableNamed makes the table name and returns the ARN of its stream when
+// viewType is not "".
+func (c ddbClient) createTableNamed(ctx context.Context, name, viewType string) (string, error) {
 	input := map[string]any{
 		ddbTableName: name,
 		ddbKeySchema: []map[string]string{
@@ -213,16 +233,16 @@ func (c ddbClient) createTable(ctx context.Context, viewType string) (name, stre
 
 	var out struct{ TableDescription ddbTableDescription }
 
-	err = c.call(ctx, "CreateTable", input, &out)
+	err := c.call(ctx, "CreateTable", input, &out)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 
 	if viewType != "" && out.TableDescription.LatestStreamArn == "" {
-		return "", "", fmt.Errorf("%w: CreateTable answered no LatestStreamArn", errDynamoDB)
+		return "", fmt.Errorf("%w: CreateTable answered no LatestStreamArn", errDynamoDB)
 	}
 
-	return name, out.TableDescription.LatestStreamArn, nil
+	return out.TableDescription.LatestStreamArn, nil
 }
 
 // putBody is the PutItem request of the item pk, sk with a payload-byte string v.
@@ -309,7 +329,7 @@ func (itemWorkload) Run(ctx context.Context, c client, cell cellSpec, duration t
 			return runResult{}, err
 		}
 
-		gets[i], err = json.Marshal(map[string]any{ddbTableName: table, "Key": ddbKey(workerKey(i), "item")})
+		gets[i], err = json.Marshal(map[string]any{ddbTableName: table, ddbKeyMember: ddbKey(workerKey(i), "item")})
 		if err != nil {
 			return runResult{}, fmt.Errorf("encode GetItem: %w", err)
 		}
@@ -472,7 +492,7 @@ func (updateWorkload) Run(ctx context.Context, c client, cell cellSpec, duration
 
 		updates[i], err = json.Marshal(map[string]any{
 			ddbTableName:                table,
-			"Key":                       ddbKey(workerKey(i), "counter"),
+			ddbKeyMember:                ddbKey(workerKey(i), "counter"),
 			"UpdateExpression":          "SET n = n + :one",
 			"ConditionExpression":       "attribute_exists(pk)",
 			"ExpressionAttributeValues": map[string]ddbN{":one": {"1"}},
