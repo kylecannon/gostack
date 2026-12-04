@@ -324,6 +324,27 @@
 // parameter at 256 B with persistence on; LocalStack runs the first 6. Neither
 // service has an agentic workload.
 //
+// # The SES matrix
+//
+// ses.go speaks SES v1's query protocol as a form post, as sns.go does, with a
+// SigV4 header nobody checks. The sender is verified before the clock starts.
+// It has one workload:
+//
+//	ses/send  SendEmail of one message, then DELETE /_aws/ses?id=<MessageId>,
+//	          at 256 B and 64 KiB of text body
+//
+// SES keeps every accepted message in memory, so the cycle removes what it
+// sent and the mailbox holds one message per concurrent caller; a send-only cycle
+// would hold gigabytes by the end of a 64 KiB run at concurrency 64. The 10 MB
+// maximum message runs in the micro benchmarks only. Every cell runs at
+// concurrency 1, 16 and 64, and with PERSIST_SES=1 and a tmpfs at
+// /persisted-data: a send counts in the sending quota, which SES saves.
+// LocalStack runs no persistence cell.
+//
+// -profile full runs 12 cells per image that persists, 6 on LocalStack.
+// -profile quick runs 3, all at concurrency 16: both payloads, and 256 B with
+// persistence on. SES has no agentic workload.
+//
 // # The mixed workload
 //
 // mixed.go loads seven services on one target at once, as an application does.

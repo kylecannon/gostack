@@ -1,8 +1,7 @@
 # Standards
 
-General Go style and testing follow
-`agentic-harness/.agentic/conventions-go.md`. This file adds only the rules
-specific to gostack.
+This file holds the rules specific to gostack: Go style follows the Go
+project's own conventions and the repository's `.golangci.yml`.
 
 ## Code
 
@@ -75,7 +74,7 @@ specific to gostack.
 
 ## Tests, cheapest first
 
-1. **Unit tests** follow conventions-go.md: table tests, `testify/require`,
+1. **Unit tests** are table-driven, with `testify/require`,
    `synctest` for time, `-race` always.
    - A test never bounds how long something took by the wall clock. Asserting
      that a timestamp is recent is fine. A step on the runtime's clock runs in
@@ -95,7 +94,7 @@ specific to gostack.
    `specs/SOURCES.lock`. Every protocol a codec implements passes them: query,
    json, rest-xml and rest-json so far, and ec2 and cbor as their services
    arrive. Every Smithy trait the codec honors gets its own test.
-   aws-emulator's dropped `@timestampFormat` is the cautionary case.
+   A dropped `@timestampFormat` is the cautionary case.
 3. **Fuzzing.**
    - `go test -fuzz` on every parser: the protocols, SigV4, aws-chunked, the
      router, the DynamoDB expression grammar, and the JSONata parser.
@@ -105,7 +104,7 @@ specific to gostack.
    - Nightly CI runs each fuzz target for 60s (see Gates).
 4. **In-process service tests** use `aws-sdk-go-v2` against an `httptest.Server`
    running the real gateway. They cover only behavior the oracle does not, and
-   regressions found in the field. rustack's three fixes are the first cases:
+   regressions found in the field. The first cases are three fixes an earlier Rust attempt needed:
    - DynamoDB `LastEvaluatedKey` when `Limit` ends a page.
    - S3 `Expect: 100-continue` with an empty body.
    - SQS `MessageGroupId` on standard queues.
@@ -117,7 +116,7 @@ specific to gostack.
 
 Pre-commit and CI both run on the toolchain pinned in `go.mod`.
 
-- **Pre-commit** runs `.agentic-quality`, the manifest the harness hook reads:
+- **Pre-commit** runs the repository's quality manifest:
   `make fmt` on staged `*.go` files, then `make lint`, `make fix-check` and
   `make test` (`go test -race`) on the packages those files belong to. `make -s packages`
   finds those packages, and a failing `go list` fails the rule.
@@ -263,9 +262,9 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   another on one pair of containers; `SERVICES=<svc>` narrows it. It is not in
   the pull-request path: it needs Docker and both images, and a full run makes
   about 80,000 calls per side, nearly all of them DynamoDB's. The
-  orchestrator of a service story runs it by hand, on the integrated branch,
-  before the story's depth delivery opens its pull request and again before it
-  merges; the depth ticket's scope is the run's ranked list of new
+  person shipping a service runs it by hand, on the integrated branch,
+  before the service's depth delivery opens its pull request and again before it
+  merges; the depth work's scope is the run's ranked list of new
   differences. It exits 1 on a difference `parity/diff/known/<svc>.yaml` does
   not cover (unlisted, or listed with another operation or another pin of
   either side's answer) and on an entry that covers no difference in a run
@@ -384,8 +383,8 @@ runner, among them DeriveSharedSecret on P384 at 8.1 ms; the cell at the lower
 count has to fit under 8 ms at the one-call time times its calls), a condition in the matrix loop (`publishCells` and `BenchmarkBurst` in
 `internal/service/sns`), a predicate the loop asks (`tooSlowToGate` in
 `internal/inproc`, `internal/api/sqs`, `internal/service/kms`,
-`internal/service/dynamodb`, `internal/service/s3` and `internal/service/sns`)
-and a budget a predicate compares against (`writeBudget` and `readBudget` in
+`internal/service/dynamodb`, `internal/service/s3` and `internal/service/sns`,
+and `sendBench.tooSlow` in `internal/service/ses`) and a budget a predicate compares against (`writeBudget` and `readBudget` in
 `internal/service/s3`, `cellOpts.maxCallBytes` in `internal/service/sqs`, and in
 `internal/service/dynamodb`, one for each family of cells: `maxIterationBatchBytes`,
 `maxIterationWriteBytes`, `maxIterationActions`, `maxIterationWriteActions`,
@@ -546,10 +545,11 @@ here.
   `bench/headline.yaml`: SQS send and receive of a 256 B json message, S3 put
   and get of 1 KiB, DynamoDB put, get and query of 4 KiB, KMS encrypt, decrypt
   and GenerateDataKey of 32 B, SNS publish, Secrets Manager GetSecretValue, SSM
-  GetParameter, STS GetCallerIdentity and the gateway's routing, each at
-  concurrency 1 and 16 where the matrix has both. The file lists the cells the
-  matrix lacks as not found. It has a `benchstat` list (package and row name)
-  and a `system` list (cell ids).
+  GetParameter, SES SendEmail and SendRawEmail of 256 B (the system cell sends
+  and then removes the message from the mailbox), STS GetCallerIdentity and the
+  gateway's routing, each at concurrency 1 and 16 where the matrix has both.
+  The file lists the cells the matrix lacks as not found. It has a `benchstat`
+  list (package and row name) and a `system` list (cell ids).
   - It is its own file and not a section of `accepted.yaml`: that file holds
     exceptions that expire with a commit, and a headline cell is standing
     policy with no commit or pull request.
@@ -718,7 +718,7 @@ result only. A manual run of the `bench-system` workflow with the soak profile
 is where a committed soak result comes from.
 
 A run is a measurement only while its target works. After every run the
-orchestrator checks that the target container is still running; a run whose
+runner checks that the target container is still running; a run whose
 container exited or was removed fails, and is recorded in the cell's
 `failed_runs` instead of being dropped, so a side never ends with fewer runs
 than the other unrecorded. An operation that reports errors is recorded with its

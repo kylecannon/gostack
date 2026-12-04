@@ -238,7 +238,7 @@ func (ls *lanes) answered(l *lane, resp inproc.Response, err error) {
 	if err != nil {
 		failure = err.Error
 	} else if !resp.OK() {
-		failure = func() string { return "SQS answered " + strconv.Itoa(resp.Status) }
+		failure = func() string { return "the destination answered " + strconv.Itoa(resp.Status) }
 	}
 
 	ls.mu.Lock()

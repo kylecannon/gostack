@@ -90,6 +90,10 @@
 # read SigningCertURL off the delivered message.
 "tests/aws/services/sns/test_sns.py::TestSNSCertEndpoint::test_cert_endpoint_host": SNS_CERT_URL_HOST
 
+# sns, config kind: patches only config.SNS_SES_SENDER_ADDRESS. It publishes to an
+# email subscription and reads and clears SES's mailbox through /_aws/ses.
+"tests/aws/services/sns/test_sns.py::TestSNSSubscriptionSES::test_email_sender": SNS_SES_SENDER_ADDRESS
+
 # sns, marker-only kind: checks that a number is not opted out, posts the number to
 # /_aws/sns/phone-opt-outs from the runner, and checks that it is. It patches
 # nothing, starts no server and reads no store; config.external_service_url() only

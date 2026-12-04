@@ -99,6 +99,7 @@ var (
 		parameterWorkload{},
 		pathWorkload{},
 		referenceWorkload{},
+		sesSendWorkload{},
 		mixedWorkload{},
 	}
 	agenticWorkloads = []agenticWorkload{sqsWorkload{}, objectsWorkload{}}

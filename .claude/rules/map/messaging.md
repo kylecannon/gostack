@@ -2,7 +2,7 @@
 paths:
   - "internal/service/sqs/**"
   - "internal/service/sns/**"
-verified-at: eb0ee98ce439de451605d54fb074d21a84ed826b
+verified-at: 8d70e41abb08abd41e7c64539b4292cc89fff5c5
 ---
 # SQS and SNS
 SQS queues, messages and move tasks; SNS topics, subscriptions, publishing and delivery.
@@ -14,7 +14,7 @@ SQS queues, messages and move tasks; SNS topics, subscriptions, publishing and d
   - **Retention:** checked lazily when a queue is read, not on a timer.
   - **FIFO:** `fifo-contents.go` and `fifo-groups.go`. Dedup records share the queue's one deadline heap and timer.
   - **Redrive and move tasks:** `redrive.go` and `move-tasks.go`.
-  - **SNS to SQS:** an in-process `AmazonSQS.SendMessage` call through the gateway (`sns/deliver.go`). Other targets: HTTP (`http-delivery.go`) and platform endpoints (`device-delivery.go`).
+  - **SNS to SQS:** an in-process `AmazonSQS.SendMessage` call through the gateway (`sns/deliver.go`). Other targets: HTTP (`http-delivery.go`), platform endpoints (`device-delivery.go`) and email, as SES calls (`email-delivery.go`).
   - **SNS lanes:** one per destination, delivering in publish order. Envelopes are built and signed in `sns/envelope/`, and filter policies are in `sns/filter/`. FIFO topics are in `sns/fifo.go`.
   - **Persistence:** `snapshot.go` in each package. The `changed(name)` callback reports changes made outside a call.
 - Touches: `internal/inproc`, `internal/store`, the generated `internal/api/{sqs,sns}`, `internal/protocol/query`; S3 notifications deliver here.
