@@ -1441,13 +1441,13 @@ container's: 435 MiB under `--memory 512m` and 217.6 MiB under
 room at 512 MiB and 105 MiB at 256 MiB, less whatever is already live.
 
 Measured in Docker (image built from b017d36 against `main` at
-efb006b): 19 bodies in two groups. The first group was lists of one-entry and
-empty maps, chains of maps and lists 31 deep, 2,400 attributes an item, and
-string, number and binary sets. The second was 25 items of 42,000 and
-64,000 numbers, a Scan
-of 330,000 strings, of 1,600,000 numbers and of a 900,000-entry map), each
-sent 1, 2, 8 and 64 at once to a missing table and each round sent twice;
-the `BatchWriteItem` bodies also once each, twice, to an existing table.
+efb006b): 19 bodies in two groups, each body sent 1, 2, 8 and 64 at once to a
+missing table and each round sent twice. The first group was lists of
+one-entry and empty maps, chains of maps and lists 31 deep, 2,400 attributes
+an item, and string, number and binary sets. The second was 25 items of
+42,000 and 64,000 numbers, and a Scan of 330,000 strings, of 1,600,000
+numbers and of a 900,000-entry map. The `BatchWriteItem` bodies were also
+sent once each, twice, to an existing table.
 Under `--memory 512m` with `--memory-swap 512m`, with swap, under
 `--memory 256m`, and with no `--memory` (the VM's `MemTotal` was 24.5 GiB,
 so a Go limit of 20.8 GiB):

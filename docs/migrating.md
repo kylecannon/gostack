@@ -72,10 +72,10 @@ from LocalStack's.
   its own process. gostack runs them under `python3` as a subprocess, and there
   is no `localstack` package to import. A `.py` hook that only calls boto3 or
   the AWS CLI works in the full image.
-- **The slim image has no shell and no python3.** Every `.py` hook, and every
-  `.sh` hook, whose shebang names an interpreter the image lacks, fails there.
-  Hooks are only `.sh` and `.py` files: gostack does not run any other file in
-  the hook directories, so a binary is not a hook either.
+- **The slim image has no shell and no python3.** Every `.py` hook fails
+  there, since gostack runs it under `python3`, and so does every `.sh` hook
+  whose shebang names an interpreter the image lacks. Hooks are only `.sh` and
+  `.py` files: gostack runs no other file in the hook directories.
 - **The `localstack` command.** Inside the container it answers `status` and
   `--version` only. Other subcommands print a usage line and exit 2.
 - **Services gostack lacks.** Lambda, Kinesis, EventBridge, CloudFormation and
