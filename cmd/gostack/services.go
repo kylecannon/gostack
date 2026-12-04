@@ -18,6 +18,7 @@ import (
 	"github.com/kylecannon/gostack/internal/service/dynamodbstreams"
 	"github.com/kylecannon/gostack/internal/service/iam"
 	"github.com/kylecannon/gostack/internal/service/kms"
+	"github.com/kylecannon/gostack/internal/service/logs"
 	"github.com/kylecannon/gostack/internal/service/s3"
 	"github.com/kylecannon/gostack/internal/service/secretsmanager"
 	"github.com/kylecannon/gostack/internal/service/sns"
@@ -99,6 +100,7 @@ func registrations(cfg *config.Config, changed func(name string), built *provide
 		secretsmanager.New(changed).Registration(),
 		ssm.New().Registration(),
 		built.iam.Registration(),
+		logs.New().Registration(),
 	}
 }
 
