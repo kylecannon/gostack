@@ -124,8 +124,8 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   `go fix` follows the toolchain, `modernize` follows the linter's release.
 - **CI** (`ci.yml`, on every pull request and every push to main) runs
   `make fmt FMT_ARGS=--diff`, `make tidy-check`, `make gen-check`,
-  `make features-check`, `make fix-check`, `make lint`, `make test` and
-  `make build`.
+  `make features-check`, `make benchmarks-check`, `make fix-check`,
+  `make lint`, `make vulncheck`, `make test` and `make build`.
 - **`make gen-check`** (`ci.yml`) regenerates `internal/api` and fails on any
   modified file or untracked generated file.
 - **`make features-check`** (`ci.yml`) renders `docs/features.md` from the

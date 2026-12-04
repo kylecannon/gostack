@@ -35,15 +35,15 @@ jobs:
       matrix: ${{ steps.select.outputs.matrix }}
       shards: ${{ steps.select.outputs.shards }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: head/go.mod
           cache: true
@@ -76,15 +76,15 @@ jobs:
       matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     name: shard ${{ matrix.shard }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: head/go.mod
           cache: true
@@ -105,7 +105,7 @@ jobs:
             BENCH_BASE_OUT="$RUNNER_TEMP/out/base.txt" BENCH_HEAD_OUT="$RUNNER_TEMP/out/head.txt"
         env:
           PLAN: ${{ matrix.plan }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: bench-shard-${{ matrix.index }}
           path: ${{ runner.temp }}/out/
@@ -140,19 +140,19 @@ jobs:
         run: echo "No benchmark package's test binary changed, so nothing is compared." | tee -a "$GITHUB_STEP_SUMMARY"
       # The gate asks git whether the base and the head hold an accepted
       # entry's commit, which takes the head checkout's full history.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.select.outputs.shards != '0'
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
           fetch-depth: 0
       # The base tree is for the rerun only, which measures both trees again.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.select.outputs.shards != '0'
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: needs.select.outputs.shards != '0'
         with:
           go-version-file: head/go.mod
@@ -166,7 +166,7 @@ jobs:
       # A re-run of the workflow keeps the artifacts of the attempt before, so
       # this downloads every bench-shard-* of the run, and `bench join` reads
       # only the shards select planned.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: needs.select.outputs.shards != '0'
         with:
           pattern: bench-shard-*
