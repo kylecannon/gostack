@@ -21,30 +21,43 @@ import (
 func putRawCases() map[string]string {
 	big := strings.Repeat("x", 400<<10)
 
+	// ~ is a backslash: json escapes, written so that no tool reading this
+	// file takes one for an escape of Go.
+	escaped := strings.NewReplacer("~", `\`).Replace
+
 	return map[string]string{
-		"compact":       `{"id":{"S":"a"},"d":{"S":"x"}}`,
-		"spaced":        ` { "id" : { "S" : "a" } , "d" : { "L" : [ { "N" : "1" } , { "NULL" : true } ] } } `,
-		"emptyItem":     `{}`,
-		"nestedItems":   `{"id":{"S":"a"},"m":{"M":{"k":{"M":{"j":{"BOOL":false}}}}},"ss":{"SS":["b","a"]}}`,
-		"escapes":       `{"id":{"S":"a\"\\\n"},"d":{"S":"é 😀"}}`,
-		"number":        `{"id":{"S":"a"},"n":{"N":"1.0"}}`,
-		"bigNumber":     `{"id":{"S":"a"},"n":{"N":"1E+2"}}`,
-		"repeatedName":  `{"id":{"S":"a"},"d":{"S":"1"},"d":{"S":"2"}}`,
-		"repeatedInner": `{"id":{"S":"a"},"m":{"M":{"k":{"S":"1"},"k":{"S":"2"}}}}`,
-		"keyMissing":    `{"d":{"S":"x"}}`,
-		"keyType":       `{"id":{"N":"1"}}`,
-		"keyEmpty":      `{"id":{"S":""}}`,
-		"keyLong":       `{"id":{"S":"` + strings.Repeat("k", 2049) + `"}}`,
-		"tooLarge":      `{"id":{"S":"a"},"d":{"S":"` + big + `"}}`,
-		"large":         `{"id":{"S":"a"},"d":{"S":"` + big[:399<<10] + `"}}`,
-		"notAnObject":   `[1]`,
-		"typeError":     `{"id":{"S":5}}`,
-		"twoTypes":      `{"id":{"S":"a","N":"1"}}`,
-		"noType":        `{"id":{}}`,
-		"emptyName":     `{"":{"S":"a"},"id":{"S":"a"}}`,
-		"badBase64":     `{"id":{"S":"a"},"b":{"B":"AQ"}}`,
-		"emptySet":      `{"id":{"S":"a"},"s":{"SS":[]}}`,
-		"null":          `null`,
+		// Runes escaped as boto3 escapes them, which the packer quotes again.
+		"asciiEscaped": escaped(`{"id":{"S":"~u00e9"},"d":{"S":"~u65e5 ~ud83d~ude00 ~u0022~u005c~/~u000A~u0001"},` +
+			`"~u00e9":{"SS":["~u00e8","e"]}}`),
+		"asciiEscapedSetRepeat":  escaped(`{"id":{"S":"a"},"s":{"SS":["é","~u00e9"]}}`),
+		"asciiEscapedNameRepeat": escaped(`{"id":{"S":"a"},"é":{"S":"1"},"~u00e9":{"S":"2"}}`),
+		"loneSurrogate":          escaped(`{"id":{"S":"~ud800"}}`),
+		"badEscape":              escaped(`{"id":{"S":"~q"}}`),
+		"controlByte":            "{\"id\":{\"S\":\"a\nb\"}}",
+		"notJSON":                `{"id":{"S":"a"},"d":{"S":tru}}`,
+		"compact":                `{"id":{"S":"a"},"d":{"S":"x"}}`,
+		"spaced":                 ` { "id" : { "S" : "a" } , "d" : { "L" : [ { "N" : "1" } , { "NULL" : true } ] } } `,
+		"emptyItem":              `{}`,
+		"nestedItems":            `{"id":{"S":"a"},"m":{"M":{"k":{"M":{"j":{"BOOL":false}}}}},"ss":{"SS":["b","a"]}}`,
+		"escapes":                `{"id":{"S":"a\"\\\n"},"d":{"S":"é 😀"}}`,
+		"number":                 `{"id":{"S":"a"},"n":{"N":"1.0"}}`,
+		"bigNumber":              `{"id":{"S":"a"},"n":{"N":"1E+2"}}`,
+		"repeatedName":           `{"id":{"S":"a"},"d":{"S":"1"},"d":{"S":"2"}}`,
+		"repeatedInner":          `{"id":{"S":"a"},"m":{"M":{"k":{"S":"1"},"k":{"S":"2"}}}}`,
+		"keyMissing":             `{"d":{"S":"x"}}`,
+		"keyType":                `{"id":{"N":"1"}}`,
+		"keyEmpty":               `{"id":{"S":""}}`,
+		"keyLong":                `{"id":{"S":"` + strings.Repeat("k", 2049) + `"}}`,
+		"tooLarge":               `{"id":{"S":"a"},"d":{"S":"` + big + `"}}`,
+		"large":                  `{"id":{"S":"a"},"d":{"S":"` + big[:399<<10] + `"}}`,
+		"notAnObject":            `[1]`,
+		"typeError":              `{"id":{"S":5}}`,
+		"twoTypes":               `{"id":{"S":"a","N":"1"}}`,
+		"noType":                 `{"id":{}}`,
+		"emptyName":              `{"":{"S":"a"},"id":{"S":"a"}}`,
+		"badBase64":              `{"id":{"S":"a"},"b":{"B":"AQ"}}`,
+		"emptySet":               `{"id":{"S":"a"},"s":{"SS":[]}}`,
+		"null":                   `null`,
 	}
 }
 
@@ -201,6 +214,20 @@ func Test_putItem_jsonItemStores(t *testing.T) {
 	got2 := s.call(t, usEast1, opPut, `{"TableName":"tab1","Item":[1]}`)
 	require.Equal(t, http.StatusBadRequest, got2.status)
 	require.Contains(t, got2.body, "SerializationException")
+
+	// The reader leaves an Item it can find unread: one that is not valid
+	// json is answered as a body that does not decode, before the table is
+	// looked for, as decoding the body answered it.
+	for _, table := range []string{tab1, "tab-none"} {
+		for _, item := range []string{
+			`{"id":{"S":"a"},"d":{"S":tru}}`, "{\"id\":{\"S\":\"a\nb\"}}", `{"id":{"S":"\ud800"}}`,
+			`{"id":{"S":"\q"}}`, `{"id":{"S":"a"},"n":{"N":1.0}}`,
+		} {
+			got2 = s.call(t, usEast1, opPut, `{"TableName":"`+table+`","Item":`+item+`}`)
+			require.Equal(t, http.StatusBadRequest, got2.status, item)
+			require.Contains(t, got2.body, "SerializationException", item)
+		}
+	}
 }
 
 // Test_putItem_jsonItemIsHeldOnce: packing a large item from its json
@@ -211,7 +238,7 @@ func Test_putItem_jsonItemIsHeldOnce(t *testing.T) {
 
 	body := `{"TableName":"tab1","Item":{"id":{"S":"k"},"d":{"S":"` + strings.Repeat("x", size) + `"}}}`
 
-	in, _, derr := awsjson.DecodeRawWithin([]byte(body), 1<<30, nil, splitPutItem)
+	in, _, derr := awsjson.DecodeRawWithin([]byte(body), 1<<30, nil, "Item", splitPutItem)
 	require.Nil(t, derr)
 	require.Nil(t, in.Item)
 	require.NotEmpty(t, in.ItemJSON)
@@ -240,7 +267,7 @@ func Test_putItem_jsonItemIsHeldOnce(t *testing.T) {
 	runtime.ReadMemStats(&before)
 
 	for range runs {
-		_, _, derr = awsjson.DecodeRawWithin([]byte(body), 1<<30, nil, splitPutItem)
+		_, _, derr = awsjson.DecodeRawWithin([]byte(body), 1<<30, nil, "Item", splitPutItem)
 		require.Nil(t, derr)
 	}
 
@@ -291,6 +318,17 @@ func Test_putItem_jsonItemStreamsChanges(t *testing.T) {
 
 		require.Len(t, s.records(t, "streamed"), 1, "%s: an equal item leaves no record", shape)
 
+		// The same text escaped as boto3 escapes it, or not, is the same item.
+		escaped := strings.NewReplacer("~", `\`).Replace
+
+		put(`{"id":{"S":"a"},"d":{"S":"é 😀 \"q\""},"é":{"SS":["é","x"]}}`)
+		put(escaped(`{"id":{"S":"a"},"d":{"S":"~u00e9 ~ud83d~ude00 ~u0022q~""},"~u00e9":{"SS":["~u00e9","x"]}}`))
+		put(escaped(`{"id":{"S":"a"},"~u00E9":{"SS":["x","~u00E9"]},"d":{"S":"~u00e9 ~uD83D~uDE00 ~"q~u0022"}}`))
+		require.Len(t, s.records(t, "streamed"), 2, "%s: an item escaped another way leaves no record", shape)
+
+		put(first)
+		require.Len(t, s.records(t, "streamed"), 3, shape)
+
 		for i, differs := range []string{
 			`{"id":{"S":"a"},"n":{"N":"2"},"m":{"M":{"x":{"S":"1"},"y":{"NS":["1","2"]}}},"l":{"L":[{"S":"e"}]}}`,
 			`{"id":{"S":"a"},"n":{"N":"2"},"m":{"M":{"x":{"S":"2"},"y":{"NS":["1","2"]}}},"l":{"L":[{"S":"e"}]}}`,
@@ -301,8 +339,8 @@ func Test_putItem_jsonItemStreamsChanges(t *testing.T) {
 			put(differs)
 
 			records := s.records(t, "streamed")
-			require.Len(t, records, i+2, "%s: %s", shape, differs)
-			require.Equal(t, "MODIFY", records[i+1].Event.String(), "%s: %s", shape, differs)
+			require.Len(t, records, i+4, "%s: %s", shape, differs)
+			require.Equal(t, "MODIFY", records[i+3].Event.String(), "%s: %s", shape, differs)
 		}
 	}
 }

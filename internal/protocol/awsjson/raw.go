@@ -2,8 +2,10 @@ package awsjson
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"math/bits"
 	"net/http"
 
 	"github.com/kylecannon/gostack/internal/awserr"
@@ -17,7 +19,8 @@ import (
 type RawMember struct {
 	// JSON is the member's json, a view of the body with no copy, valid json
 	// and valid UTF-8 as the decoder read it; its types are not checked. It is
-	// nil for a member that is absent or null.
+	// nil for a member that is absent or null. DecodeRawWithin leaves the
+	// field it fills unchecked.
 	JSON []byte
 	// repeated marks a member given twice, both times not null, which
 	// decoding the whole body would merge.
@@ -50,8 +53,9 @@ func (r *RawMember) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 
 // DecodeRawWithin is DecodeWithin for an input T with one member left as
 // json: the body is decoded into a W, a struct that embeds T and holds a
-// RawMember of the same json name, and split returns the T, the RawMember and
-// the field of T the member's json goes to. The member of T stays nil.
+// RawMember under the member's json name, which name gives, and split returns
+// the T, the RawMember and the field of T the member's json goes to. The
+// member of T stays nil.
 //
 // A body that gives the member twice, both times not null, is decoded whole
 // as DecodeWithin decodes it, since decoding merges the two, and the field is
@@ -59,21 +63,49 @@ func (r *RawMember) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 //
 // The decoding of the member's json is what a large member costs, so a caller
 // that packs it from the json holds the body and one copy, and not a decoded
-// one beside them.
+// one beside them. Where the body is an object that gives the member once, as
+// an object, under a name with no escape, and no other member's name has
+// one, the member's json is not read by the decoder at all: only its end is
+// found, and the rest of the body decoded with null in its place. The field
+// then holds json that is not checked to be valid, which a caller checks as
+// it reads it (DecodeMember answers json that is not valid as a body that is
+// not), so a body whose member a caller packs is read once.
 func DecodeRawWithin[T, W any](
-	body []byte, budget int64, hold protocol.DecodeHolder, split func(*W) (*T, *RawMember, *[]byte),
+	body []byte, budget int64, hold protocol.DecodeHolder, name string, split func(*W) (*T, *RawMember, *[]byte),
 ) (*T, bool, *awserr.Error) {
 	return decodeCharged(body, budget, hold, func(body []byte) (*T, bool, *awserr.Error) {
-		return decodeRaw(body, split)
+		return decodeRaw(body, name, split)
 	})
 }
 
-// decodeRaw is DecodeLenient with the member split names left as json.
-func decodeRaw[T, W any](body []byte, split func(*W) (*T, *RawMember, *[]byte)) (*T, bool, *awserr.Error) {
+// decodeRaw is DecodeLenient with the member split names, under the json
+// name name, left as json.
+func decodeRaw[T, W any](body []byte, name string, split func(*W) (*T, *RawMember, *[]byte)) (*T, bool, *awserr.Error) {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return new(T), false, nil
 	}
 
+	start, end, ok := memberSpan(body, name)
+	if !ok {
+		return decodeRawMember(body, split, nil)
+	}
+
+	const null = "null"
+
+	rest := make([]byte, 0, len(body)-(end-start)+len(null))
+	rest = append(rest, body[:start]...)
+	rest = append(rest, null...)
+	rest = append(rest, body[end:]...)
+
+	return decodeRawMember(rest, split, body[start:end])
+}
+
+// decodeRawMember decodes body into a W, strictly and then leniently, and
+// returns its T with the member's json in the field split names: the json the
+// body gives, or given, the json of a member the body holds null in place of.
+func decodeRawMember[T, W any](
+	body []byte, split func(*W) (*T, *RawMember, *[]byte), given []byte,
+) (*T, bool, *awserr.Error) {
 	usedLenient := false
 
 	w := new(W)
@@ -93,8 +125,196 @@ func decodeRaw[T, W any](body []byte, split func(*W) (*T, *RawMember, *[]byte)) 
 	}
 
 	*field = member.JSON
+	if given != nil {
+		*field = given
+	}
 
 	return in, usedLenient, nil
+}
+
+// memberSpan finds the json of the member name of body, a json object, as
+// body[start:end], and reports false when it cannot tell it without decoding
+// the body: body is not an object, a name of it holds an escape, which could
+// spell name, the member is absent, given twice or not an object. It reads
+// only where the values end, not whether they are valid: the decoder reads
+// the rest of the body, and the caller the member's json.
+//
+// Json that is valid is read as the decoder reads it, so the member found is
+// the decoder's. Json that is not is either refused here or not valid where
+// the decoder or the caller reads it: the strings end where json's do, so the
+// null in the member's place is a value of the object wherever the rest of
+// the body decodes.
+func memberSpan(body []byte, name string) (start, end int, ok bool) {
+	i := skipSpace(body, 0)
+	if i == len(body) || body[i] != '{' {
+		return 0, 0, false
+	}
+
+	start = -1
+
+	for i = skipSpace(body, i+1); ; i = skipSpace(body, i+1) {
+		if i == len(body) || body[i] != '"' {
+			return 0, 0, false
+		}
+
+		nameEnd, quoted := skipString(body, i)
+		if !quoted {
+			return 0, 0, false
+		}
+
+		key := body[i+1 : nameEnd-1]
+		if bytes.IndexByte(key, '\\') >= 0 {
+			return 0, 0, false
+		}
+
+		i = skipSpace(body, nameEnd)
+		if i == len(body) || body[i] != ':' {
+			return 0, 0, false
+		}
+
+		i = skipSpace(body, i+1)
+
+		valueEnd, valid := skipValue(body, i)
+		if !valid {
+			return 0, 0, false
+		}
+
+		if string(key) == name {
+			if start >= 0 || body[i] != '{' {
+				return 0, 0, false
+			}
+
+			start, end = i, valueEnd
+		}
+
+		i = skipSpace(body, valueEnd)
+		if i < len(body) && body[i] == '}' {
+			break
+		}
+
+		if i == len(body) || body[i] != ',' {
+			return 0, 0, false
+		}
+	}
+
+	if skipSpace(body, i+1) != len(body) || start < 0 {
+		return 0, 0, false
+	}
+
+	return start, end, true
+}
+
+// skipSpace returns the offset of the first byte of b from i that is not json
+// white space.
+func skipSpace(b []byte, i int) int {
+	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') {
+		i++
+	}
+
+	return i
+}
+
+// skipValue returns the offset past the json value that starts at b[i], and
+// false when it does not end: a string, an object or array whose brackets
+// balance, or the bytes of a literal or number up to the next delimiter.
+func skipValue(b []byte, i int) (int, bool) {
+	if i == len(b) {
+		return 0, false
+	}
+
+	switch b[i] {
+	case '"':
+		return skipString(b, i)
+	case '{', '[':
+		depth := 0
+
+		for i < len(b) {
+			switch b[i] {
+			case '"':
+				end, ok := skipString(b, i)
+				if !ok {
+					return 0, false
+				}
+
+				i = end
+
+				continue
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return i + 1, true
+				}
+			default:
+				// Any other byte is passed: the brackets alone end the value.
+			}
+
+			i++
+		}
+
+		return 0, false
+	default:
+		start := i
+		for i < len(b) && !delimiter(b[i]) {
+			i++
+		}
+
+		return i, i > start
+	}
+}
+
+// delimiter reports whether c ends a json literal or number.
+func delimiter(c byte) bool {
+	switch c {
+	case ',', '}', ']', ' ', '\t', '\n', '\r':
+		return true
+	default:
+		return false
+	}
+}
+
+// skipString returns the offset past the json string that opens at b[i], a
+// '"', and false when it does not end. It reads a word at a time up to a quote
+// or a backslash, then a byte at a time, passing the byte after a backslash,
+// until two words' worth of bytes hold no escape: text dense with escapes is
+// read in the byte loop, which costs no call and no word per escape.
+func skipString(b []byte, i int) (int, bool) {
+	const plainRun = 2 * wordBytes
+
+	i++
+
+	for {
+		for len(b)-i >= wordBytes {
+			w := binary.LittleEndian.Uint64(b[i:])
+			quote, slash := w^(ones*'"'), w^(ones*'\\')
+
+			if m := ((quote - ones) &^ quote) | ((slash - ones) &^ slash); m&highs != 0 {
+				i += bits.TrailingZeros64(m&highs) / byteBits
+
+				break
+			}
+
+			i += wordBytes
+		}
+
+		for plain := 0; i < len(b) && plain < plainRun; {
+			switch b[i] {
+			case '"':
+				return i + 1, true
+			case '\\':
+				i += len(`\"`)
+				plain = 0
+			default:
+				i++
+				plain++
+			}
+		}
+
+		if i >= len(b) {
+			return 0, false
+		}
+	}
 }
 
 // DecodeMember reads the json of a member DecodeRawWithin left, into a V, as

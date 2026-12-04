@@ -1137,6 +1137,7 @@ type PutItemInput struct {
 	TableName *string                   `json:"TableName,omitzero"`
 	Item      map[string]AttributeValue `json:"Item,omitzero"`
 	// ItemJSON is the json of Item, a view of the request body; Item is nil when it is set.
+	// The reader can leave it unread: it need not be valid json (awsjson.DecodeRawWithin).
 	ItemJSON                            []byte                            `json:"-"`
 	Expected                            map[string]ExpectedAttributeValue `json:"Expected,omitzero"`
 	ReturnValues                        *string                           `json:"ReturnValues,omitzero"`

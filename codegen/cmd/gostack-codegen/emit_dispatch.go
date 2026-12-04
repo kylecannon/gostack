@@ -204,8 +204,8 @@ func (g *generator) emitRead(p *printer, op *operation) {
 		p.f("\t\t\treturn nil, err")
 		p.f("\t\t}")
 		if f := rawFieldOf(op.input); f != nil {
-			p.f("\t\treturn decodeJSONRaw(rc, body, func(w *%s) (*%s, *awsjson.RawMember, *[]byte) {",
-				rawReadName(op.input), op.input.goName)
+			p.f("\t\treturn decodeJSONRaw(rc, body, %q, func(w *%s) (*%s, *awsjson.RawMember, *[]byte) {",
+				f.jsonName, rawReadName(op.input), op.input.goName)
 			p.f("\t\t\treturn &w.%s, &w.%s, &w.%s.%s", op.input.goName, f.goName, op.input.goName, f.raw.goName)
 			p.f("\t\t})")
 		} else {
@@ -506,11 +506,12 @@ func (g *generator) emitDecodeJSONRaw(p *printer) {
 	}
 
 	p.f("// decodeJSONRaw is decodeJSON for an input T read through W, which leaves one")
-	p.f("// member as json in the field split returns (awsjson.DecodeRawWithin).")
+	p.f("// member, of json name name, as json in the field split returns")
+	p.f("// (awsjson.DecodeRawWithin).")
 	p.f("func decodeJSONRaw[T, W any](")
-	p.f("\trc *request.Context, body []byte, split func(*W) (*T, *awsjson.RawMember, *[]byte),")
+	p.f("\trc *request.Context, body []byte, name string, split func(*W) (*T, *awsjson.RawMember, *[]byte),")
 	p.f(") (*T, *awserr.Error) {")
-	p.f("\tin, lenient, err := awsjson.DecodeRawWithin(body, rc.DecodeBudget(len(body)), rc, split)")
+	p.f("\tin, lenient, err := awsjson.DecodeRawWithin(body, rc.DecodeBudget(len(body)), rc, name, split)")
 	p.f("\tif lenient {")
 	p.f("\t\trc.Request.Body = io.NopCloser(bytes.NewReader(body))")
 	p.f("\t}")
