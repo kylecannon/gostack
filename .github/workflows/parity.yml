@@ -108,7 +108,7 @@ jobs:
       # The default ref: on a pull request, GitHub's merge ref. fetch-depth 0
       # brings both of its parents. LocalStack sits beside the gostack
       # checkout, where parity/run.sh looks for it (../localstack).
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           path: gostack
@@ -146,7 +146,7 @@ jobs:
 
       - name: Fetch LocalStack at the pinned commit
         if: steps.select.outputs.services != ''
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: localstack/localstack
           ref: ${{ steps.select.outputs.localstack_sha }}
@@ -163,7 +163,7 @@ jobs:
       - name: Restore the runner image
         id: runner-cache
         if: steps.select.outputs.services != ''
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/parity-runner.tar
           key: parity-runner-${{ steps.select.outputs.localstack_sha }}-${{ hashFiles('gostack/parity/runner/**') }}
@@ -181,7 +181,7 @@ jobs:
 
       - name: Save the runner image
         if: steps.select.outputs.services != '' && steps.runner-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}/parity-runner.tar
           key: ${{ steps.runner-cache.outputs.cache-primary-key }}
@@ -237,7 +237,7 @@ jobs:
         working-directory: gostack
         run: cat docs/parity.md >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && steps.select.outputs.services != ''
         with:
           name: parity

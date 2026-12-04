@@ -1,4 +1,7 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+#
+# Base images are pinned by the digest of their multi-arch index; see the note
+# at the top of docker/Dockerfile for moving a pin.
 #
 # The slim image: the static gostack binary on distroless/static. There is no
 # shell, so .sh and .py boot.d/ready.d hooks fail; only executable hooks work.
@@ -10,7 +13,7 @@
 # process reaper and supervisor (docs/architecture.md, Container), which needs
 # the privileges LocalStack's own image runs with.
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 
 ARG GOTOOLCHAIN=go1.27.4
 ARG VERSION=dev
@@ -45,7 +48,7 @@ RUN mkdir -p /rootfs/usr/local/bin /rootfs/var/lib/localstack /rootfs/usr/lib/lo
     chmod 777 /rootfs/var/lib/localstack /rootfs/tmp/localstack
 
 # The default tag of this image is the root variant.
-FROM gcr.io/distroless/static-debian12
+FROM gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2
 
 COPY --from=build /rootfs/ /
 COPY --from=build /out/licenses/ /usr/share/licenses/gostack/
