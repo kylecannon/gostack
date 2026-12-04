@@ -77,7 +77,7 @@ func Test_Engine_Load_MovesAnUnloadableFileAside(t *testing.T) {
 		giveBytes string
 		giveMode  os.FileMode
 	}{
-		{name: "a newer version", giveBytes: `{"v":2,"queues":[]}`, giveMode: 0o600},
+		{name: "a version the service does not declare", giveBytes: `{"v":2,"queues":[]}`, giveMode: 0o600},
 		{name: "truncated", giveBytes: "state", giveMode: 0o600},
 		{name: "unreadable", giveBytes: stateA, giveMode: 0o000},
 	}

@@ -3,7 +3,7 @@ paths:
   - "internal/persist/**"
   - "internal/store/**"
   - "internal/blob/**"
-verified-at: 145d818b098b21f6002e9ef4c20cbe6f3e9d6e37
+verified-at: 938d9d26171db17ffcac6c476af1e3f1cc22a0e4
 ---
 # State and persistence
 Per-account and per-region state containers, the engine that saves service state to disk and loads it back, and the store for blob bodies.
@@ -15,14 +15,14 @@ Per-account and per-region state containers, the engine that saves service state
   - Writing: temp file, fsync, then an atomic rename, through an `os.Root`. Formats no longer configured are removed only after the configured ones are safe.
   - Loading:
     - The configured formats are tried in order, then any other known format.
-    - An unloadable file is moved aside.
+    - An unloadable file is moved aside; a newer version's (`Versioned`) is left and the service is off.
   - MarkDirty arms the flush timer. A flush runs in two passes:
     1. Snapshot services in `saveOrder` (no asset sync first, then shortest last Snapshot, name breaks ties), and rename those with no pending asset sync.
     2. Sync the assets, then rename the deferred services.
 
     Followers save right after their leader.
   - Blobs live under `<base>/<svc>/assets/.gostack/`. The sync method is chosen per OS (`assets-sync_{linux,darwin,other}.go`). The ephemeral store keeps bodies in memory and spills to an unlinked temp file.
-  - Each service versions its own snapshot format (a `{"v":1,...}` envelope). The engine does not version it.
+  - Each service versions its own snapshot (`{"v":1,...}`); the engine reads that version (`Versioned`) only to refuse a newer one.
 - Touches:
   - `cmd/gostack/start.go`, which builds the engine and loads state;
   - `internalapi` state routes;
