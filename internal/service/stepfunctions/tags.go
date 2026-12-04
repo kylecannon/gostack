@@ -3,6 +3,7 @@ package stepfunctions
 import (
 	"context"
 	"slices"
+	"strconv"
 
 	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
 )
@@ -19,8 +20,12 @@ func (s *State) taggedMachine(arn string) (*machine, error) {
 	return m, nil
 }
 
-// errEmptyTagKey is the error for a tag key that is empty.
-var errEmptyTagKey = sfnapi.NewValidationException("")
+// emptyTagKey is the error for the empty tag key at member, a list member path
+// in AWS's form such as "tags.1.member.key".
+func emptyTagKey(member string) error {
+	return sfnapi.NewValidationException("1 validation error detected: Value '' at '" + member +
+		"' failed to satisfy constraint: Member must have length greater than or equal to 1")
+}
 
 // TagResource sets tags on a state machine. A key already set keeps its place
 // and takes the new value.
@@ -39,9 +44,9 @@ func (p *Provider) TagResource(ctx context.Context, in *sfnapi.TagResourceInput)
 		return nil, err
 	}
 
-	for _, t := range in.Tags {
+	for i, t := range in.Tags {
 		if deref(t.Key) == "" {
-			return nil, errEmptyTagKey
+			return nil, emptyTagKey("tags." + strconv.Itoa(i+1) + ".member.key")
 		}
 	}
 
@@ -71,8 +76,8 @@ func (p *Provider) UntagResource(
 		return nil, err
 	}
 
-	if slices.Contains(in.TagKeys, "") {
-		return nil, errEmptyTagKey
+	if i := slices.Index(in.TagKeys, ""); i >= 0 {
+		return nil, emptyTagKey("tagKeys." + strconv.Itoa(i+1) + ".member")
 	}
 
 	m.Tags = slices.DeleteFunc(m.Tags, func(t tag) bool { return slices.Contains(in.TagKeys, t.Key) })

@@ -124,8 +124,9 @@ type alias struct {
 
 // State is the state machines of one account and region with their versions
 // and aliases, each by ARN. Its lock guards all three maps and everything in
-// them: every operation holds it for its whole run, and a machine, version or
-// alias is never read or written without it.
+// them: a machine, version or alias is never read or written without it. A
+// definition is checked and a log group looked up with no lock held, so an
+// operation that does either looks its machine up again after.
 type State struct {
 	mu       sync.Mutex
 	machines map[string]*machine

@@ -62,11 +62,7 @@ func routesOf(in []sfnapi.RoutingConfigurationListItem) []route {
 // the order LocalStack checks, with AWS's texts. It returns the machine's ARN.
 // The caller holds the State's lock.
 func (s *State) checkRoutes(routes []route) (string, error) {
-	arns := make([]string, len(routes))
-	for i, r := range routes {
-		arns[i] = r.VersionARN
-	}
-
+	arns := versionARNs(routes)
 	received := "[" + strings.Join(arns, ", ") + "]"
 
 	err := checkRouteShape(routes, arns, received)
@@ -94,6 +90,16 @@ func (s *State) checkRoutes(routes []route) (string, error) {
 	return machineARN, nil
 }
 
+// versionARNs is the version ARN of each route, in order.
+func versionARNs(routes []route) []string {
+	arns := make([]string, len(routes))
+	for i, r := range routes {
+		arns[i] = r.VersionARN
+	}
+
+	return arns
+}
+
 // checkRouteShape refuses a routing configuration of no route, of more than
 // two, of one version twice, or of weights out of 0..100 or not adding up to
 // 100. received is the version ARNs as AWS quotes them.
@@ -105,8 +111,13 @@ func checkRouteShape(routes []route, arns []string, received string) error {
 				", weight=" + strconv.Itoa(int(r.Weight)) + ")"
 		}
 
+		bound := "less than or equal to 2"
+		if len(routes) < 1 {
+			bound = "greater than or equal to 1"
+		}
+
 		return sfnapi.NewValidationException("1 validation error detected: Value '[" + strings.Join(items, ", ") +
-			"]' at 'routingConfiguration' failed to satisfy constraint: Member must have length less than or equal to 2")
+			"]' at 'routingConfiguration' failed to satisfy constraint: Member must have length " + bound)
 	}
 
 	for i := range arns {
@@ -270,12 +281,15 @@ func (p *Provider) UpdateStateMachineAlias(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	var routes []route
+	var (
+		routes     []route
+		machineARN string
+	)
 
 	if in.RoutingConfiguration != nil {
 		routes = routesOf(in.RoutingConfiguration)
 
-		_, err = s.checkRoutes(routes)
+		machineARN, err = s.checkRoutes(routes)
 		if err != nil {
 			return nil, err
 		}
@@ -284,6 +298,13 @@ func (p *Provider) UpdateStateMachineAlias(
 	a := s.aliases[arn]
 	if a == nil {
 		return nil, errResourceMissing
+	}
+
+	// An alias routes to versions of its own machine only, so deleting
+	// another machine never leaves it routing to a version there is not.
+	if len(routes) > 0 && machineARN != a.MachineARN {
+		return nil, sfnapi.NewValidationException("Routing configuration must contain state machine version " +
+			"ARNs of the same state machine. Received: [" + strings.Join(versionARNs(routes), ", ") + "]")
 	}
 
 	if in.Description != nil {

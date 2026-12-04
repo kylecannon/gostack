@@ -40,6 +40,7 @@ const (
 	kNextToken              = "nextToken"
 	kResourceArn            = "resourceArn"
 	kTags                   = "tags"
+	kTagKeys                = "tagKeys"
 	kKey                    = "key"
 	kValue                  = "value"
 	kMessage                = "message"

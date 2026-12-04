@@ -29,6 +29,6 @@ One Go binary replacing the LocalStack Community container: AWS wire protocols o
 
 ## Commands
 
-`AGENTS.md` lists the make targets; rules are in `docs/standards.md` and `docs/architecture.md`.
+`AGENTS.md` lists the make targets; `parity-diff`, `bench-ab`, `bench-build`, `bench-select` are only in the `Makefile`. Rules are in `docs/standards.md` and `docs/architecture.md`.
 
 Working in an area that has a card in `.claude/rules/map/`, or editing that card by hand: check the card against `git diff <verified-at> -- <its paths>` yourself, never asking the person; correct only a line that no longer holds and set `verified-at` to `git rev-parse HEAD` in the same commit as your change, under 2.5 KB; a card that still holds is recorded with the codebase-mapper plugin's `record_check` tool and nothing is committed for it; never make a commit only to move `verified-at`, which need not name the commit it sits in; never stamp a card nobody checked.

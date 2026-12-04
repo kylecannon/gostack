@@ -171,6 +171,47 @@ func TestUpdate(t *testing.T) {
 			"The current State Machine revision is %s.", changed[kRevisionID]))
 }
 
+// TestPublishInitialRevision publishes a machine no update has changed under
+// the revision id INITIAL, and refuses INITIAL once an update has given it a
+// revision.
+func TestPublishInitialRevision(t *testing.T) {
+	c := newClient(t, stepfunctions.New())
+	arn := c.createARN("m", nil)
+
+	c.fail(opPublish, obj{kStateMachineArn: arn, kRevisionID: "other"}, "ConflictException",
+		"Failed to publish the State Machine version for revision other. The current State Machine revision is INITIAL.")
+
+	first := c.ok(opPublish, obj{kStateMachineArn: arn, kRevisionID: "INITIAL"})
+	require.Equal(t, arn+":1", first[kStateMachineVersionArn])
+
+	revision := c.ok(opUpdate, obj{kStateMachineArn: arn, kRoleArn: role + "2"})[kRevisionID]
+	c.fail(opPublish, obj{kStateMachineArn: arn, kRevisionID: "INITIAL"}, "ConflictException",
+		fmt.Sprintf("Failed to publish the State Machine version for revision INITIAL. "+
+			"The current State Machine revision is %s.", revision))
+}
+
+// TestAliasStaysOnItsMachine refuses to route an alias to another machine's
+// version, so deleting that machine leaves the alias as it was.
+func TestAliasStaysOnItsMachine(t *testing.T) {
+	c := newClient(t, stepfunctions.New())
+	m1 := c.createARN("m1", obj{kPublish: true})
+	m2 := c.createARN("m2", obj{kPublish: true})
+
+	aliasARN := c.ok(opCreateAlias, obj{kName: aliasLive, kRoutingConfiguration: []obj{
+		{kStateMachineVersionArn: m1 + ":1", kWeight: 100},
+	}})[kStateMachineAliasArn]
+
+	c.fail(opUpdateAlias, obj{kStateMachineAliasArn: aliasARN, kRoutingConfiguration: []obj{
+		{kStateMachineVersionArn: m2 + ":1", kWeight: 100},
+	}}, "ValidationException", "Routing configuration must contain state machine version ARNs of the same "+
+		"state machine. Received: ["+m2+":1]")
+
+	c.ok(opDelete, obj{kStateMachineArn: m2})
+
+	described := c.ok(opDescribeAlias, obj{kStateMachineAliasArn: aliasARN})
+	require.Equal(t, []any{m1 + ":1"}, field(list(t, described, kRoutingConfiguration), kStateMachineVersionArn))
+}
+
 // TestVersions numbers versions without reusing a number, lists them newest
 // first and refuses to delete one an alias routes to.
 func TestVersions(t *testing.T) {
@@ -236,6 +277,8 @@ func TestAliasChecks(t *testing.T) {
 			"failed to satisfy constraint: Member must have value less than or equal to 100"},
 		{routes(v1, 70, v2, 29), "Sum of routing configuration weights must equal 100. Received: [70, 29]"},
 		{routes(arn, 100), "Routing configuration must contain state machine version ARNs. Received: [" + arn + "]"},
+		{routes(), "1 validation error detected: Value '[]' at 'routingConfiguration' failed to satisfy constraint: " +
+			"Member must have length greater than or equal to 1"},
 	} {
 		c.fail(opCreateAlias, obj{kName: "a", kRoutingConfiguration: tc.routes}, "ValidationException", tc.message)
 	}
@@ -305,7 +348,7 @@ func TestTags(t *testing.T) {
 
 	c.ok(opTag, obj{kResourceArn: arn, kTags: []obj{{kKey: "a", kValue: "1"}, {kKey: "b", kValue: "2"}}})
 	c.ok(opTag, obj{kResourceArn: arn, kTags: []obj{{kKey: "a", kValue: "3"}, {kKey: "c", kValue: "4"}}})
-	c.ok(opUntag, obj{kResourceArn: arn, "tagKeys": []string{"b", "missing"}})
+	c.ok(opUntag, obj{kResourceArn: arn, kTagKeys: []string{"b", "missing"}})
 
 	tags := list(t, c.ok(opListTags, obj{kResourceArn: arn}), kTags)
 	require.Equal(t, []any{"a", "c"}, field(tags, kKey))
@@ -313,6 +356,13 @@ func TestTags(t *testing.T) {
 
 	c.fail(opTag, obj{kResourceArn: arn + ":1", kTags: []obj{{kKey: "a", kValue: "1"}}}, "ResourceNotFound",
 		"Resource not found: '"+arn+":1'")
+
+	c.fail(opTag, obj{kResourceArn: arn, kTags: []obj{{kKey: "a", kValue: "1"}, {kKey: "", kValue: "2"}}},
+		"ValidationException", "1 validation error detected: Value '' at 'tags.2.member.key' failed to satisfy "+
+			"constraint: Member must have length greater than or equal to 1")
+	c.fail(opUntag, obj{kResourceArn: arn, kTagKeys: []string{""}}, "ValidationException",
+		"1 validation error detected: Value '' at 'tagKeys.1.member' failed to satisfy constraint: "+
+			"Member must have length greater than or equal to 1")
 }
 
 // TestValidateDefinition answers ValidateStateMachineDefinition as AWS's
@@ -353,6 +403,12 @@ func TestJSONataStored(t *testing.T) {
 		`"Output":"{% $states.input.x + 1 %}","Assign":{"v":"{% $states.input %}"},"End":true}}}`
 	arn := c.ok(opCreate, obj{kName: "j", kDefinition: definition, kRoleArn: role})[kStateMachineArn]
 	require.Equal(t, definition, c.ok(opDescribe, obj{kStateMachineArn: arn})[kDefinition])
+
+	// One state of a JSONPath machine may be JSONata.
+	stateLevel := `{"StartAt":"P","States":{"P":{"Type":"Pass","QueryLanguage":"JSONata",` +
+		`"Output":"{% $states.input.x %}","End":true}}}`
+	arn = c.ok(opCreate, obj{kName: "s", kDefinition: stateLevel, kRoleArn: role})[kStateMachineArn]
+	require.Equal(t, stateLevel, c.ok(opDescribe, obj{kStateMachineArn: arn})[kDefinition])
 
 	c.fail(opCreate, obj{
 		kName: "k", kRoleArn: role,

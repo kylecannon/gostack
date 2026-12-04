@@ -84,8 +84,10 @@ func Test_Validate(t *testing.T) {
 }
 
 // Test_Validate_accepts holds definitions AWS accepts: JSONata expressions
-// kept as written, intrinsic calls with legal escapes, a Map's ItemProcessor,
-// a JSONPath RoleArn, and the same .sync task in a STANDARD machine.
+// kept as written, intrinsic calls with legal escapes, a Map's ItemProcessor
+// and ItemReader, a JSONPath RoleArn, the same .sync task in a STANDARD
+// machine, nested And/Or/Not, Retry and Catch, Parallel branches, SecondsPath,
+// and a JSONata state in a JSONPath machine.
 func Test_Validate_accepts(t *testing.T) {
 	for _, definition := range []string{
 		`{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Wait","Timestamp":"{% $t %}","End":true}}}`,
@@ -96,6 +98,23 @@ func Test_Validate_accepts(t *testing.T) {
 		pass(`{"Type":"Task","Resource":"arn:aws:states:::states:startExecution.sync:2","End":true}`),
 		pass(`{"Type":"Map","End":true,"ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}}}`),
 		pass(`{"Type":"Choice","Choices":[{"Variable":"$.a","IsPresent":true,"Next":"S"}],"Default":"S"}`),
+		pass(`{"Type":"Choice","Default":"S","Choices":[{"Next":"S","And":[` +
+			`{"Variable":"$.a","NumericGreaterThan":1},` +
+			`{"Or":[{"Variable":"$.b","StringEquals":"x"},{"Not":{"Variable":"$.c","BooleanEquals":true}}]}]}]}`),
+		pass(`{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true,` +
+			`"Retry":[{"ErrorEquals":["States.ALL"],"IntervalSeconds":1,"MaxAttempts":2,"BackoffRate":2.0}],` +
+			`"Catch":[{"ErrorEquals":["States.TaskFailed"],"ResultPath":"$.error","Next":"S"}]}`),
+		pass(`{"Type":"Parallel","End":true,"Branches":[` +
+			`{"StartAt":"A","States":{"A":{"Type":"Pass","End":true}}},` +
+			`{"StartAt":"B","States":{"B":{"Type":"Succeed"}}}]}`),
+		pass(`{"Type":"Map","End":true,"ItemReader":{"Resource":"arn:aws:states:::s3:getObject",` +
+			`"ReaderConfig":{"InputType":"CSV","CSVHeaderLocation":"FIRST_ROW"},"Parameters":{"Bucket":"b","Key":"k"}},` +
+			`"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},` +
+			`"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}}}`),
+		pass(`{"Type":"Wait","SecondsPath":"$.wait","End":true}`),
+		// A JSONPath machine with one JSONata state.
+		pass(`{"Type":"Pass","QueryLanguage":"JSONata","Output":"{% $states.input.x %}",` +
+			`"Assign":{"v":"{% $states.input %}"},"End":true}`),
 	} {
 		require.Nil(t, asl.Validate(definition, asl.Options{}), definition)
 	}

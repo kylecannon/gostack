@@ -38,6 +38,10 @@ func (s *State) publish(m *machine, description string, now time.Time) *version 
 	return v
 }
 
+// initialRevision is the revision id a request gives for a machine no update
+// has changed yet, which has no revision id of its own.
+const initialRevision = "INITIAL"
+
 // PublishStateMachineVersion publishes a state machine's current revision, or
 // answers with the version already published from it. A revision id that is
 // not the current one is a conflict.
@@ -65,9 +69,9 @@ func (p *Provider) PublishStateMachineVersion(
 		return nil, machineMissing(arn)
 	}
 
-	if in.RevisionId != nil && *in.RevisionId != m.RevisionID {
+	if current := cmp.Or(m.RevisionID, initialRevision); in.RevisionId != nil && *in.RevisionId != current {
 		return nil, sfnapi.NewConflictException("Failed to publish the State Machine version for revision " +
-			*in.RevisionId + ". The current State Machine revision is " + m.RevisionID + ".")
+			*in.RevisionId + ". The current State Machine revision is " + current + ".")
 	}
 
 	v := s.publish(m, deref(in.Description), p.now().UTC())

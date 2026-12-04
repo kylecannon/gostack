@@ -316,8 +316,13 @@ func (p *Provider) UpdateStateMachine(
 	}
 
 	publish := in.Publish != nil && *in.Publish
-
 	s := c.state
+
+	kind, err := s.checkUpdate(arn, in)
+	if err != nil {
+		return nil, err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -326,10 +331,13 @@ func (p *Provider) UpdateStateMachine(
 		return nil, machineMissing(arn)
 	}
 
-	if deref(in.Definition) == "" && deref(in.RoleArn) == "" && in.LoggingConfiguration == nil &&
-		in.TracingConfiguration == nil {
-		return nil, sfnapi.NewMissingRequiredParameter("Either the definition, the role ARN, the LoggingConfiguration, " +
-			"or the TracingConfiguration must be specified")
+	// The machine was deleted and created again as the other type while the
+	// definition was checked: check it again for this one.
+	if in.Definition != nil && m.Type != kind {
+		err = checkDefinition(*in.Definition, m.Type)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	next, err := m.updated(in)
@@ -357,18 +365,47 @@ func (p *Provider) UpdateStateMachine(
 	return out, nil
 }
 
+// checkUpdate refuses an update of a machine there is not, of nothing, or to a
+// definition AWS does not accept, in the order LocalStack checks them, and
+// returns the machine's type. The definition is checked with no lock held, as
+// CreateStateMachine checks it.
+func (s *State) checkUpdate(arn string, in *sfnapi.UpdateStateMachineInput) (string, error) {
+	s.mu.Lock()
+
+	kind, found := "", false
+	if m := s.machines[arn]; m != nil {
+		kind, found = m.Type, true
+	}
+
+	s.mu.Unlock()
+
+	if !found {
+		return "", machineMissing(arn)
+	}
+
+	if deref(in.Definition) == "" && deref(in.RoleArn) == "" && in.LoggingConfiguration == nil &&
+		in.TracingConfiguration == nil {
+		return "", sfnapi.NewMissingRequiredParameter("Either the definition, the role ARN, the LoggingConfiguration, " +
+			"or the TracingConfiguration must be specified")
+	}
+
+	if in.Definition != nil {
+		err := checkDefinition(*in.Definition, kind)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	return kind, nil
+}
+
 // updated is m's body with what an update changes, refused when the new
-// definition or logging configuration is not one AWS accepts. A definition
-// that is the same JSON as m's keeps m's text.
+// logging configuration is not one AWS accepts. The caller has checked the
+// definition. A definition that is the same JSON as m's keeps m's text.
 func (m *machine) updated(in *sfnapi.UpdateStateMachineInput) (body, error) {
 	next := m.body
 
 	if in.Definition != nil {
-		err := checkDefinition(*in.Definition, m.Type)
-		if err != nil {
-			return next, err
-		}
-
 		if !sameJSON(*in.Definition, m.Definition) {
 			next.Definition = *in.Definition
 		}

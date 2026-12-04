@@ -39,7 +39,7 @@ func fillEveryKind(c *client) {
 	c.ok(opDeleteVersion, obj{kStateMachineVersionArn: arn + ":2"})
 	c.ok(opUpdate, obj{kStateMachineArn: arn, kDefinition: succeedOnly})
 	c.ok(opTag, obj{kResourceArn: arn, kTags: []obj{{kKey: "a", kValue: "3"}}})
-	c.ok(opUntag, obj{kResourceArn: arn, "tagKeys": []string{"b"}})
+	c.ok(opUntag, obj{kResourceArn: arn, kTagKeys: []string{"b"}})
 
 	routes := []obj{
 		{kStateMachineVersionArn: arn + ":1", kWeight: 30},
@@ -185,9 +185,7 @@ func TestRestoreRefusesABrokenSnapshot(t *testing.T) {
 		"orphan version": snapshot(state("", version, "")),
 		"version past":   snapshot(state(machine, strings.Replace(version, `"number":1`, `"number":2`, 1), "")),
 		"published gone": snapshot(state(machine, "", "")),
-		"alias no target": snapshot(state(machine, version, `{"name":"a","arn":"`+arnPrefix+`m:a","machineArn":"`+
-			arnPrefix+`m","routing":[{"versionArn":"x","weight":100}]}`)),
-		"not json": `{`,
+		"not json":       `{`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := stepfunctions.New()
@@ -200,10 +198,59 @@ func TestRestoreRefusesABrokenSnapshot(t *testing.T) {
 	}
 }
 
+// twoMachines is a snapshot of machines m1 and m2, each with version 1, and
+// the aliases m1:live, routing to m2:1, and m1:good, routing to m1:1. An
+// earlier build stored such a cross-machine alias.
+var twoMachines = func() string {
+	machine := func(name string) string {
+		return `{"name":"` + name + `","arn":"` + arnPrefix + name + `","definition":"{}","roleArn":"r",` +
+			`"type":"STANDARD","logging":{"level":"OFF","includeExecutionData":false},"lastVersion":1,` +
+			`"published":{"":"` + arnPrefix + name + `:1"}}`
+	}
+	version := func(name string) string {
+		return `{"number":1,"arn":"` + arnPrefix + name + `:1","machineArn":"` + arnPrefix + name + `","name":"` +
+			name + `","definition":"{}","roleArn":"r","type":"STANDARD",` +
+			`"logging":{"level":"OFF","includeExecutionData":false}}`
+	}
+	alias := func(name, target string) string {
+		return `{"name":"` + name + `","arn":"` + arnPrefix + `m1:` + name + `","machineArn":"` + arnPrefix + `m1",` +
+			`"routing":[{"versionArn":"` + arnPrefix + target + `:1","weight":100}]}`
+	}
+
+	return `{"v":1,"data":{"states":[{"account":"000000000000","region":"us-east-1",` +
+		`"machines":[` + machine("m1") + `,` + machine("m2") + `],` +
+		`"versions":[` + version("m1") + `,` + version("m2") + `],` +
+		`"aliases":[` + alias("good", "m1") + `,` + alias(aliasLive, "m2") + `,{"arn":""},null]}]}}`
+}()
+
+// TestRestoreDropsABadAlias restores a snapshot whose aliases include one that
+// routes to another machine's version, one with no ARN and a null: those are
+// left out and everything else is restored.
+func TestRestoreDropsABadAlias(t *testing.T) {
+	p := stepfunctions.New()
+	require.NoError(t, p.Restore(strings.NewReader(twoMachines)))
+
+	c := newClient(t, p)
+	require.Equal(t, []any{"m1", "m2"}, field(list(t, c.ok(opList, obj{}), "stateMachines"), kName))
+	c.ok(opDescribe, obj{kStateMachineArn: arnPrefix + "m2:1"})
+
+	aliases := list(t, c.ok(opListAliases, obj{kStateMachineArn: arnPrefix + "m1"}), "stateMachineAliases")
+	require.Equal(t, []any{arnPrefix + "m1:good"}, field(aliases, kStateMachineAliasArn))
+
+	// m2 goes with its version; m1:good still routes where it did.
+	c.ok(opDelete, obj{kStateMachineArn: arnPrefix + "m2"})
+
+	var saved bytes.Buffer
+	require.NoError(t, p.Snapshot(&saved))
+	require.NoError(t, stepfunctions.New().Restore(bytes.NewReader(saved.Bytes())))
+}
+
 // FuzzRestore holds that no snapshot panics Restore, and that a snapshot it
-// accepts writes back to the same bytes after a second Restore.
+// accepts writes back to the same bytes after a second Restore. Its corpus is
+// in testdata/fuzz/FuzzRestore.
 func FuzzRestore(f *testing.F) {
 	f.Add([]byte(`{"v":1,"data":{"states":[]}}`))
+	f.Add([]byte(twoMachines))
 	f.Add([]byte(`{"v":1,"data":{"states":[{"account":"000000000000","region":"us-east-1","machines":[` +
 		`{"name":"m","arn":"arn:aws:states:us-east-1:000000000000:stateMachine:m","definition":"{}",` +
 		`"roleArn":"r","type":"STANDARD","logging":{"level":"OFF","includeExecutionData":false},"lastVersion":1,` +

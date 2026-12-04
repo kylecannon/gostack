@@ -3,6 +3,7 @@ package stepfunctions_test
 import (
 	"bytes"
 	"fmt"
+	"net/http"
 	"strconv"
 	"sync"
 	"testing"
@@ -14,8 +15,9 @@ import (
 // TestConcurrentChanges runs creates, updates, publishes, aliases, tags and
 // deletes of separate machines and of one shared machine at once, with
 // snapshots and lists beside them. Every operation holds the State's one lock
-// for its whole run; CreateStateMachine releases it while it checks the log
-// group and takes it again. Run it under -race with -count.
+// while it reads or writes; CreateStateMachine releases it while it checks the
+// log group and the definition, and UpdateStateMachine while it checks the
+// definition, and each takes it again. Run it under -race with -count.
 //
 // Each shared create must answer with the one machine, and the shared
 // machine's versions must be numbered 1..n with no number used twice.
@@ -82,4 +84,56 @@ func TestConcurrentChanges(t *testing.T) {
 	for n := 1; n <= writers*rounds; n++ {
 		require.True(t, seen[fmt.Sprintf("%sshared:%d", arnPrefix, n)], "version %d missing", n)
 	}
+}
+
+// TestConcurrentUpdateAndRecreate updates one machine to a definition only a
+// STANDARD machine accepts while another goroutine deletes it and creates it
+// again as STANDARD or EXPRESS. UpdateStateMachine checks the definition with
+// no lock held, so an update can find an EXPRESS machine where it checked a
+// STANDARD one: it must check again and refuse, never store the definition.
+// Each update answers 200, StateMachineDoesNotExist or InvalidDefinition.
+func TestConcurrentUpdateAndRecreate(t *testing.T) {
+	const (
+		updaters = 4
+		rounds   = 40
+		name     = "recreated"
+		syncTask = `{"StartAt":"T","States":{"T":{"Type":"Task",` +
+			`"Resource":"arn:aws:states:::states:startExecution.sync:2","End":true}}}`
+	)
+
+	c := newClient(t, stepfunctions.New())
+	arn := c.createARN(name, nil)
+
+	var wg sync.WaitGroup
+
+	for range updaters {
+		wg.Go(func() {
+			for range rounds {
+				status, out := c.call("AWSStepFunctions", opUpdate, obj{kStateMachineArn: arn, kDefinition: syncTask})
+				if status != http.StatusOK {
+					require.Contains(t, []any{"StateMachineDoesNotExist", "InvalidDefinition"}, out["__type"], "%v", out)
+				}
+			}
+		})
+	}
+
+	wg.Go(func() {
+		for r := range rounds {
+			described := c.ok(opDescribe, obj{kStateMachineArn: arn})
+			if described[kType] == express {
+				require.NotEqual(t, syncTask, described[kDefinition], "an EXPRESS machine took a .sync task")
+			}
+
+			c.ok(opDelete, obj{kStateMachineArn: arn})
+
+			kind := "STANDARD"
+			if r%2 == 0 {
+				kind = express
+			}
+
+			c.create(name, obj{kType: kind})
+		}
+	})
+
+	wg.Wait()
 }

@@ -122,7 +122,8 @@ func (b *body) clone() body {
 
 // Restore replaces the state of every account and region with what r holds. It
 // implements persist.Snapshotter. The snapshot is read and checked whole before
-// anything changes; one that is not valid leaves Step Functions empty.
+// anything changes; one that is not valid leaves Step Functions empty. A bad
+// alias is not a bad snapshot: buildState leaves it out and keeps the rest.
 func (p *Provider) Restore(r io.Reader) error {
 	built, err := readSnapshot(r)
 
@@ -186,9 +187,10 @@ func readSnapshot(r io.Reader) ([]builtState, error) {
 	return built, nil
 }
 
-// buildState checks the saved machines, versions and aliases of one State and
-// builds it: every ARN used once, every version and alias of a machine there
-// is, and every published version and alias route a version there is.
+// buildState checks the saved machines and versions of one State and builds
+// it: every ARN used once, every version of a machine there is, and every
+// published version a version there is. An alias that does not route to
+// versions of its own machine is left out.
 func buildState(saved *stateData) (*State, error) {
 	s := newState(saved.Account, saved.Region)
 	place := call{account: saved.Account, region: saved.Region}
@@ -222,20 +224,32 @@ func buildState(saved *stateData) (*State, error) {
 	}
 
 	for _, a := range saved.Aliases {
-		if a == nil || a.ARN == "" || s.aliases[a.ARN] != nil || s.machines[a.MachineARN] == nil {
-			return nil, errors.New("an alias has no ARN, appears twice or has no state machine")
+		if s.restorable(a) {
+			s.aliases[a.ARN] = a
 		}
-
-		for _, r := range a.Routing {
-			if v := s.versions[r.VersionARN]; v == nil || v.MachineARN != a.MachineARN {
-				return nil, fmt.Errorf("alias %q routes to %q, which is not a version of its state machine", a.ARN, r.VersionARN)
-			}
-		}
-
-		s.aliases[a.ARN] = a
 	}
 
 	return s, nil
+}
+
+// restorable reports whether a saved alias can be put back: it has an ARN not
+// used yet, its machine is there, and it routes to one or two versions of that
+// machine. One that cannot is left out rather than failing the snapshot. An
+// earlier build stored an alias routing to another machine's version, so a
+// snapshot can hold one.
+func (s *State) restorable(a *alias) bool {
+	if a == nil || a.ARN == "" || s.aliases[a.ARN] != nil || s.machines[a.MachineARN] == nil ||
+		len(a.Routing) < 1 || len(a.Routing) > maxRoutes {
+		return false
+	}
+
+	for _, r := range a.Routing {
+		if v := s.versions[r.VersionARN]; v == nil || v.MachineARN != a.MachineARN {
+			return false
+		}
+	}
+
+	return true
 }
 
 // SnapshotVersion implements persist.Versioned: Load leaves a file of a later
