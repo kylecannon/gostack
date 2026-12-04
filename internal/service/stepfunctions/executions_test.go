@@ -34,6 +34,7 @@ const (
 	kEvents        = "events"
 	statusRunning  = "RUNNING"
 	statusDone     = "SUCCEEDED"
+	statusFailed   = "FAILED"
 	targetSFN      = "AWSStepFunctions"
 	targetLogs     = "Logs_20140328"
 	waitHour       = `{"StartAt":"W","States":{"W":{"Type":"Wait","Seconds":3600,"End":true}}}`
@@ -258,7 +259,7 @@ func TestExecutionOutcomes(t *testing.T) {
 		{
 			name:       "fail state",
 			definition: `{"StartAt":"F","States":{"F":{"Type":"Fail","Error":"Boom","Cause":"because"}}}`,
-			input:      `{}`, status: "FAILED", err: "Boom", cause: "because",
+			input:      `{}`, status: statusFailed, err: "Boom", cause: "because",
 		},
 		{
 			name: "paths and intrinsics",
@@ -278,7 +279,7 @@ func TestExecutionOutcomes(t *testing.T) {
 			name: "no choice",
 			definition: `{"StartAt":"C","States":{"C":{"Type":"Choice",` +
 				`"Choices":[{"Variable":"$.x","IsPresent":true,"Next":"D"}]},"D":{"Type":"Succeed"}}}`,
-			input: `{}`, status: "FAILED", err: "States.Runtime",
+			input: `{}`, status: statusFailed, err: "States.Runtime",
 		},
 	}
 
@@ -346,6 +347,22 @@ func TestStartExecutionNames(t *testing.T) {
 
 		l.ok(opStop, obj{kExecutionArn: first})
 		synctest.Wait()
+	})
+}
+
+func TestVariableReferences(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLocal(t)
+		machine := l.machine("refs", `{"StartAt":"S","States":{"S":{"Type":"Pass","Assign":{"a":1},"Next":"P"},
+			"P":{"Type":"Pass","Parameters":{"x.$":"States.MathAdd($a, $a)"},"End":true}}}`, nil)
+		want := map[string]any{"P": []any{"a"}}
+
+		require.Equal(t, want, l.ok(opDescribe, obj{kStateMachineArn: machine})["variableReferences"])
+
+		exec := l.start(machine, `{}`, nil)
+		require.Equal(t, want, l.ok("DescribeStateMachineForExecution", obj{kExecutionArn: exec})["variableReferences"])
+		require.NotContains(t, l.ok(opDescribe, obj{kStateMachineArn: l.machine("plain", passResult, nil)}),
+			"variableReferences")
 	})
 }
 

@@ -62,7 +62,17 @@ func (s *scope) compare(op string, variable, value any) (bool, error) {
 	if base, ok := strings.CutSuffix(op, "Path"); ok && op != opIsPresent {
 		p, _ := value.(string)
 
-		v, err := extractJSON(p, s.input)
+		var (
+			v   any
+			err error
+		)
+
+		if len(p) > 1 && p[0] == '$' && isVariableByte(p[1]) {
+			v, err = s.variable(p)
+		} else {
+			v, err = extractJSON(p, s.input)
+		}
+
 		if err != nil {
 			return false, err
 		}

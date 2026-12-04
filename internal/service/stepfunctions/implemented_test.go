@@ -24,11 +24,12 @@ func Test_implemented(t *testing.T) {
 		"ListStateMachineVersions", "ListStateMachines", "ListTagsForResource", "PublishStateMachineVersion",
 		"TagResource", "UntagResource", "UpdateStateMachine", "UpdateStateMachineAlias",
 		"ValidateStateMachineDefinition", "StartExecution", "StartSyncExecution", "DescribeExecution",
-		"GetExecutionHistory", "StopExecution", "ListExecutions", "DescribeStateMachineForExecution",
+		"GetExecutionHistory", "StopExecution", "ListExecutions", "DescribeStateMachineForExecution", "ListMapRuns",
+		"DescribeMapRun",
 	}, implemented)
 
 	for _, operation := range []string{
-		"RedriveExecution", "CreateActivity", "TestState", "DescribeMapRun",
+		"RedriveExecution", "CreateActivity", "TestState", "UpdateMapRun",
 	} {
 		require.Contains(t, sfnapi.Operations, operation)
 		require.NotContains(t, implemented, operation)

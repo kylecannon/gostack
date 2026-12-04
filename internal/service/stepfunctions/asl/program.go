@@ -59,8 +59,10 @@ type State struct {
 	ItemSelector       any
 	MaxConcurrency     int64
 	MaxConcurrencyPath string
-	ItemReader         *Object
-	ResultWriter       *Object
+	ItemReader         *itemReader
+	ResultWriter       *resourceCall
+	Label              string
+	tolerance          toleranceDecl
 
 	// Task.
 	Resource       string
@@ -387,10 +389,18 @@ func (st *State) readMap(o *Object) error {
 	st.ItemSelector, _ = o.Get("ItemSelector")
 	st.MaxConcurrency, _ = integer(o, "MaxConcurrency")
 	st.MaxConcurrencyPath, _ = str(o, "MaxConcurrencyPath")
-	r, _ := o.Get("ItemReader")
-	st.ItemReader, _ = r.(*Object)
-	w, _ := o.Get("ResultWriter")
-	st.ResultWriter, _ = w.(*Object)
+	st.Label, _ = str(o, "Label")
+	st.tolerance = readTolerance(o)
+
+	if r, ok := o.Get("ItemReader"); ok {
+		ro, _ := r.(*Object)
+		st.ItemReader = readItemReader(ro)
+	}
+
+	if w, ok := o.Get("ResultWriter"); ok {
+		wo, _ := w.(*Object)
+		st.ResultWriter = readResourceCall(wo)
+	}
 
 	return nil
 }

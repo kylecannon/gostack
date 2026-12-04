@@ -58,7 +58,7 @@ func Test_ParseJSON(t *testing.T) {
 }
 
 func Test_extractJSON(t *testing.T) {
-	const doc = `{"a":{"b":[1,2,3],"c":"x"},"d":[{"e":1},{"e":2}],"f.g":5}`
+	const doc = `{"a":{"b":[1,2,3],"c":"x"},"d":[{"e":1},{"e":2}],"f.g":5,"h\\\"i":6}`
 
 	cases := []struct {
 		path, want string
@@ -71,10 +71,12 @@ func Test_extractJSON(t *testing.T) {
 		{"$.a.b[-1]", `[3]`},
 		{"$.a.b[0:2]", oneTwo},
 		{"$.a.b[::-1]", `[3,2,1]`},
-		{"$.a.b[*]", `[1,2,3]`},
+		{"$.a.b[*]", oneTwoThree},
 		{"$.d[*].e", oneTwo},
 		{"$..e", oneTwo},
 		{"$['f.g']", `5`},
+		{`$['h\"i']`, `6`},
+		{`$["h\\\"i"]`, `6`},
 		{"$.d[?(@.e == 2)]", `[{"e":2}]`},
 		{"$.a.b[5:]", `[]`},
 	}
@@ -135,6 +137,8 @@ func Test_intrinsics(t *testing.T) {
 		{"States.Hash($.t, 'SHA-256')", `"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"`},
 		{"States.JsonMerge($.o, States.StringToJson('{\"j\": 2}'), false)", `{"k":1,"j":2}`},
 		{"States.MathAdd(40, 2)", `42`},
+		{"States.MathAdd(-1.5, -1.51)", `-3`},
+		{"States.MathAdd(2.5, -0.5)", `3`},
 		{"States.StringSplit($.s, ',')", `["a","b","c"]`},
 	}
 

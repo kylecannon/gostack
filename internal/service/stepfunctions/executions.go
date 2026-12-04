@@ -307,7 +307,7 @@ func (p *Provider) newExecution(t target, name, input, traceHeader *string) (*ex
 // config is how the interpreter runs e, which s holds.
 func (p *Provider) config(s *State, e *execution, prog *asl.Program) asl.Config {
 	cfg := asl.Config{
-		Program: prog, Host: host{p: p}, ARN: e.arn, Name: e.name, RoleARN: e.body.RoleARN,
+		Program: prog, Host: newHost(p, e.arn), ARN: e.arn, Name: e.name, RoleARN: e.body.RoleARN,
 		MachineARN: e.instanceARN, MachineName: e.machineName, Input: e.input, Start: e.start,
 	}
 
@@ -322,8 +322,18 @@ func (p *Provider) config(s *State, e *execution, prog *asl.Program) asl.Config 
 	return cfg
 }
 
-// host is what the interpreter calls the provider for.
-type host struct{ p *Provider }
+// host is what the interpreter calls the provider for, on behalf of an
+// execution in account and region.
+type host struct {
+	p               *Provider
+	account, region string
+}
+
+func newHost(p *Provider, executionARN string) host {
+	account, region := accountRegion(executionARN)
+
+	return host{p: p, account: account, region: region}
+}
 
 func (h host) Now() time.Time { return h.p.now().UTC() }
 
@@ -671,6 +681,7 @@ func (p *Provider) DescribeStateMachineForExecution(
 		StateMachineArn: new(e.machineARN), Name: new(e.machineName), Definition: new(e.body.Definition),
 		RoleArn: new(e.body.RoleARN), UpdateDate: &protocol.Time{Time: e.created},
 		LoggingConfiguration: e.body.Logging.output(),
+		VariableReferences:   asl.VariableReferences(e.body.Definition),
 	}
 
 	if e.body.RevisionID != "" {

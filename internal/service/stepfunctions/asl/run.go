@@ -30,6 +30,10 @@ type Host interface {
 	// Task runs the resource of a Task state and returns its output or its
 	// failure.
 	Task(call *TaskCall) (any, *Failure)
+	// S3 calls the S3 API action of a Map state's ItemReader or ResultWriter,
+	// getObject, listObjectsV2 or putObject, with its parameters. It returns
+	// the object's body as a string, the Contents of the listing, or nil.
+	S3(action string, parameters any) (any, error)
 }
 
 // TaskCall is a Task state's resource and the parameters it is called with.
@@ -88,6 +92,7 @@ type Execution struct {
 	stopDate time.Time
 	timers   map[*timer]struct{}
 	timeout  func()
+	mapRuns  []*MapRun
 
 	status   string
 	output   any
@@ -644,11 +649,7 @@ func (v *varStore) assigned() map[string]string {
 
 	for _, name := range v.trace {
 		x, _ := v.get(name)
-		if s, ok := x.(string); ok {
-			out[name] = `"` + s + `"`
-		} else {
-			out[name] = Compact(x)
-		}
+		out[name] = Compact(x)
 	}
 
 	v.trace = nil

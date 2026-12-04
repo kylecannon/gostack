@@ -218,7 +218,10 @@ func (p *pathParser) close() error {
 	return nil
 }
 
-// quoted reads a quoted name.
+// quoted reads a quoted name. A backslash escapes the next byte in a
+// double-quoted name and is itself in a single-quoted one: LocalStack hands
+// jsonpath_ng the path as the definition's JSON spells it, so its unescaping
+// gives back the decoded definition's text.
 func (p *pathParser) quoted() (string, error) {
 	if !p.more() || (p.s[p.i] != '\'' && p.s[p.i] != '"') {
 		return "", errPath
@@ -236,7 +239,7 @@ func (p *pathParser) quoted() (string, error) {
 		switch {
 		case c == q:
 			return b.String(), nil
-		case c == '\\' && p.more():
+		case c == '\\' && q == '"' && p.more():
 			b.WriteByte(p.s[p.i])
 			p.i++
 		default:

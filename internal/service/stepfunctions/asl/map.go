@@ -7,8 +7,9 @@ import (
 	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
 )
 
-// mapRun is one attempt of an inline Map state: its items handed out to
-// workers, each a frame that runs one item at a time.
+// mapRun is one attempt of a Map state: its items handed out to workers, each
+// a frame that runs one item at a time. rec is the record of a distributed
+// Map state's run, nil for an inline one.
 type mapRun struct {
 	x       *Execution
 	f       *frame
@@ -21,6 +22,7 @@ type mapRun struct {
 	closed  int
 	jobs    map[*frame]struct{}
 	over    bool
+	rec     *MapRun
 	done    func(any, error)
 }
 
@@ -36,17 +38,19 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 		return
 	}
 
-	if st.Distributed || st.ItemReader != nil {
-		done(nil, valueError("Distributed Map states are not supported by this emulator."))
+	// LocalStack reads the tolerated failures after MapStateStarted, in a
+	// frame opened before it, so a failure there follows the entered event.
+	tol := tf.child()
 
-		return
-	}
+	var items []any
 
-	items, err := f.mapItems(st, tf, input)
-	if err != nil {
-		done(nil, err)
+	if st.ItemReader == nil {
+		items, err = f.mapItems(st, tf, input)
+		if err != nil {
+			done(nil, err)
 
-		return
+			return
+		}
 	}
 
 	x.addEvent(tf, "MapStateStarted", func(ev *sfnapi.HistoryEvent) {
@@ -54,18 +58,38 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 		ev.MapStateStartedEventDetails = &sfnapi.MapStateStartedEventDetails{Length: new(int32(len(items)))}
 	}, false)
 
-	m := &mapRun{
-		x: x, f: f, st: st, tf: tf, input: input, items: items, results: make([]any, len(items)),
-		jobs: map[*frame]struct{}{}, done: done,
+	count, percentage, err := f.tolerance(st, &tol, input)
+	if err != nil {
+		done(nil, err)
+
+		return
 	}
 
-	if len(items) == 0 {
+	m := &mapRun{
+		x: x, f: f, st: st, tf: tf, input: input, items: items, jobs: map[*frame]struct{}{}, done: done,
+	}
+
+	switch {
+	case st.Distributed:
+		m.distribute(maxConcurrency, count, percentage)
+	case st.ItemReader != nil:
+		done(nil, typeError("object of type 'NoneType' has no len()"))
+	default:
+		m.start(maxConcurrency)
+	}
+}
+
+// start hands m's items out to its workers.
+func (m *mapRun) start(maxConcurrency int64) {
+	m.results = make([]any, len(m.items))
+
+	if len(m.items) == 0 {
 		m.finish(nil)
 
 		return
 	}
 
-	workers := len(items)
+	workers := len(m.items)
 	if maxConcurrency > 0 {
 		workers = int(maxConcurrency)
 	}
@@ -75,7 +99,8 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 			break
 		}
 
-		w := &mapWorker{hist: tf.child()}
+		w := &mapWorker{hist: m.tf.child()}
+		w.hist.mute = m.rec != nil
 		m.work(w)
 	}
 }
@@ -216,6 +241,14 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	m.jobs[job] = struct{}{}
 
 	m.x.addEvent(&job.hist, "MapIterationStarted", mapIterationDetails("MapIterationStarted", m.st.Name, idx), false)
+
+	if r := m.rec; r != nil {
+		r.Items.Total++
+		r.Items.Running++
+		r.Executions.Total++
+		r.Executions.Running++
+	}
+
 	job.ctx.Set("Map", obj("Item", obj("Index", int64(idx), "Value", clone(item))))
 
 	selector := m.st.ItemSelector
@@ -242,6 +275,10 @@ func (m *mapRun) end(w *mapWorker, job *frame, idx int, err error) bool {
 
 	if m.over {
 		return false
+	}
+
+	if m.rec != nil {
+		return m.itemEnded(job, idx, err)
 	}
 
 	failure := m.failureOf(job, err)
@@ -310,6 +347,16 @@ func (m *mapRun) finish(err error) {
 		job.cancel()
 	}
 
+	out := any(m.results)
+
+	if m.rec != nil {
+		m.runEnded(err)
+
+		if err == nil && m.st.ResultWriter != nil {
+			out, err = m.writeResults()
+		}
+	}
+
 	if err != nil {
 		m.done(nil, err)
 
@@ -317,5 +364,5 @@ func (m *mapRun) finish(err error) {
 	}
 
 	m.x.addEvent(m.tf, "MapStateSucceeded", nil, true)
-	m.done(m.results, nil)
+	m.done(out, nil)
 }

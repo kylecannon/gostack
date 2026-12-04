@@ -12,11 +12,14 @@ import (
 type histCtx struct {
 	source int64
 	last   int64
+	// mute drops the events recorded in the context: those of a distributed
+	// Map state's items, which the execution's history leaves out.
+	mute bool
 }
 
 // child is the context of a frame opened from h.
 func (h *histCtx) child() histCtx {
-	return histCtx{source: h.source, last: h.source}
+	return histCtx{source: h.source, last: h.source, mute: h.mute}
 }
 
 // integrate takes back what a frame opened from h recorded.
@@ -30,6 +33,10 @@ func (h *histCtx) integrate(o histCtx) {
 //
 //nolint:revive // flag-parameter: whether later events chain from this one, as LocalStack's history says.
 func (x *Execution) addEvent(h *histCtx, typ string, set func(*sfnapi.HistoryEvent), keepSource bool) {
+	if h.mute {
+		return
+	}
+
 	id := int64(len(x.events) + 1)
 	prev := h.source
 

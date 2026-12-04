@@ -19,8 +19,9 @@ import (
 //	BenchmarkStartSyncExecution/machine=map32/input=16KiB/concurrency=16
 //
 // The machine axis is the state types: one Pass state, a chain of 32 Pass
-// states, a Choice into a Wait of 0 seconds, a Parallel of 4 branches, and an
-// inline Map over the 32 items of the input. The input axis is the size of
+// states, a Choice into a Wait of 0 seconds, a Parallel of 4 branches, an
+// inline Map over the 32 items of the input, and a distributed Map over the
+// same items, which keeps a map run and records no events per item. The input axis is the size of
 // the execution input, which every state's events copy. At concurrency 16 one
 // iteration is 16 simultaneous executions, so ns/op is per sixteen.
 //
@@ -43,6 +44,9 @@ var syncMachines = []struct {
 	{"map32", `{"StartAt":"M","States":{"M":{"Type":"Map","ItemsPath":"$.items","ResultPath":null,"End":true,
 		"ItemProcessor":{"ProcessorConfig":{"Mode":"INLINE"},"StartAt":"I","States":{"I":{"Type":"Pass",
 		"End":true}}}}}}`, 33},
+	{"distributed32", `{"StartAt":"M","States":{"M":{"Type":"Map","ItemsPath":"$.items","ResultPath":null,"End":true,
+		"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"EXPRESS"},"StartAt":"I",
+		"States":{"I":{"Type":"Pass","End":true}}}}}}`, 33},
 }
 
 // syncInputs are the execution inputs: a few fields, and a padded one near

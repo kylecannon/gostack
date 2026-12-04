@@ -12,6 +12,7 @@ import (
 // Task states with task.
 type fakeHost struct {
 	task func(call *TaskCall) (any, *Failure)
+	s3   func(action string, parameters any) (any, error)
 }
 
 func (fakeHost) Now() time.Time { return time.Now().UTC() }
@@ -23,6 +24,14 @@ func (fakeHost) After(d time.Duration, fn func()) func() {
 }
 
 func (h fakeHost) Task(call *TaskCall) (any, *Failure) { return h.task(call) }
+
+func (h fakeHost) S3(action string, parameters any) (any, error) {
+	if h.s3 == nil {
+		return nil, typeError("no S3 here")
+	}
+
+	return h.s3(action, parameters)
+}
 
 // failing is a Task that fails with errName its first n calls, then returns
 // its parameters.
@@ -67,6 +76,26 @@ const retryTask = `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:a
 	"Retry":[{"ErrorEquals":["E"],"IntervalSeconds":2,"BackoffRate":3,"MaxAttempts":2}],
 	"Catch":[{"ErrorEquals":["States.ALL"],"ResultPath":"$.err","Next":"C"}]},
 	"C":{"Type":"Pass","End":true}}}`
+
+func Test_assignedVariables(t *testing.T) {
+	x := run(t, `{"StartAt":"P","States":{"P":{"Type":"Pass",
+		"Assign":{"s":"{\"k\":\"v\"}","n":2,"o":{"a":[1]}},"End":true}}}`, `{}`, nil)
+	<-x.Done()
+
+	require.Equal(t, map[string]string{"s": `"{\"k\":\"v\"}"`, "n": "2", "o": `{"a":[1]}`},
+		x.History()[2].StateExitedEventDetails.AssignedVariables)
+}
+
+func Test_choiceComparesVariables(t *testing.T) {
+	x := run(t, `{"StartAt":"S","States":{"S":{"Type":"Pass","Assign":{"g":"a","w":"b"},"Next":"C"},
+		"C":{"Type":"Choice","Choices":[{"Variable":"$g","StringEqualsPath":"$w","Next":"Y"}],"Default":"N"},
+		"N":{"Type":"Pass","Assign":{"g.$":"$w"},"Next":"C"},"Y":{"Type":"Pass","Result":"ok","End":true}}}`, `{}`, nil)
+	<-x.Done()
+
+	r := x.Result()
+	require.Equal(t, StatusSucceeded, r.Status)
+	require.Equal(t, `"ok"`, Compact(r.Output))
+}
 
 func Test_retryAndCatch(t *testing.T) {
 	cases := []struct {

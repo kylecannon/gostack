@@ -31,6 +31,13 @@ func (e *pyError) Error() string { return e.kind + "(" + e.msg + ")" }
 func typeError(msg string) error  { return &pyError{kind: "TypeError", msg: msg} }
 func valueError(msg string) error { return &pyError{kind: "ValueError", msg: msg} }
 
+// pyKeyError is the kind of a Python KeyError.
+const pyKeyError = "KeyError"
+
+// PyError is a Python exception of the given kind, as a host's call raises
+// it: a state that meets it fails with States.Runtime and "kind(msg)".
+func PyError(kind, msg string) error { return &pyError{kind: kind, msg: msg} }
+
 // scope is what an expression reads: the value $ is, the context object $$ is
 // and the variables.
 type scope struct {
@@ -819,14 +826,22 @@ func isASCII(s string) bool {
 	return true
 }
 
-// javaInt is LocalStack's _validate_integer_value: an int as it is, a float
-// rounded half away from zero as Java rounds it.
+// half moves a float so that flooring it rounds half up.
+const half = 0.5
+
+// javaInt is LocalStack's _validate_integer_value: an int as it is, and a
+// float rounded half up as Java's Math.round rounds it for MathAdd, or
+// truncated for MathRandom's named arguments.
 func javaInt(v any, what string) (int64, error) {
 	switch t := v.(type) {
 	case int64:
 		return t, nil
 	case float64:
-		return int64(math.Round(t)), nil
+		if what != "" {
+			return int64(t), nil
+		}
+
+		return int64(math.Floor(t + half)), nil
 	}
 
 	if what != "" {
@@ -900,7 +915,7 @@ func pyFormat(format string, values []any) (any, error) {
 			if field != "" {
 				n, err := strconv.Atoi(field)
 				if err != nil {
-					return nil, &pyError{kind: "KeyError", msg: "'" + field + "'"}
+					return nil, &pyError{kind: pyKeyError, msg: "'" + field + "'"}
 				}
 
 				idx = n
