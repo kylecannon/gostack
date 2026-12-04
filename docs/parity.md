@@ -8,13 +8,14 @@ gostack runs LocalStack's own pytest suite unchanged. Parity is the share of tes
 |---|---:|---:|---:|---:|---:|---:|---:|
 | <a id="dynamodb"></a>dynamodb | 57 | 5 | 0 | 52 | 0 | 52 | 100.0% |
 | <a id="dynamodbstreams"></a>dynamodbstreams | 4 | 3 | 0 | 1 | 0 | 1 | 100.0% |
+| <a id="iam"></a>iam | 205 | 23 | 2 | 180 | 0 | 10 | 5.6% |
 | <a id="kms"></a>kms | 151 | 0 | 0 | 151 | 0 | 151 | 100.0% |
 | <a id="logs"></a>logs | 117 | 0 | 17 | 99 | 1 | 35 | 35.4% |
-| <a id="s3"></a>s3 | 573 | 24 | 0 | 548 | 1 | 549 | 100.0% |
+| <a id="s3"></a>s3 | 573 | 20 | 0 | 552 | 1 | 553 | 100.0% |
 | <a id="secretsmanager"></a>secretsmanager | 66 | 7 | 0 | 59 | 0 | 59 | 100.0% |
 | <a id="ses"></a>ses | 41 | 2 | 0 | 38 | 1 | 39 | 100.0% |
 | <a id="sns"></a>sns | 208 | 24 | 0 | 184 | 0 | 184 | 100.0% |
 | <a id="sqs"></a>sqs | 451 | 46 | 0 | 403 | 2 | 405 | 100.0% |
 | <a id="ssm"></a>ssm | 14 | 3 | 0 | 11 | 0 | 11 | 100.0% |
-| <a id="sts"></a>sts | 14 | 7 | 0 | 7 | 0 | 7 | 100.0% |
-| **total** | 1696 | 121 | 17 | 1553 | 5 | 1493 | 95.9% |
+| <a id="sts"></a>sts | 14 | 0 | 0 | 14 | 0 | 14 | 100.0% |
+| **total** | 1901 | 133 | 19 | 1744 | 5 | 1514 | 86.6% |

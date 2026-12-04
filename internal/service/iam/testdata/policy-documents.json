@@ -1,0 +1,954 @@
+[
+ {
+  "document": "",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "[]",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "null",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "\"x\"",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "1",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{} x",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\"}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":[]}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":\"x\"}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":[\"x\"]}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":{}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\"}],\"Extra\":1}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\",\"Bad\":1}]}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\"}}   ",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\"}],\"Conditions\":{}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\",\"Principal\":{\"AWS\":[1,null]}}]}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\",\"Condition\":{\"StringEquals\":{\"k\":[1,true]}}}]}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\":\"2012-10-17\",\"Version\":\"2008-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\"}]}",
+  "message": "Policy document must be version 2012-10-17 or greater."
+ },
+ {
+  "document": "{\"Version\":\"2008-10-17\",\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\"}]}",
+  "message": ""
+ },
+ {
+  "document": "{\"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "Policy document must be version 2012-10-17 or greater."
+ },
+ {
+  "document": "{\"Version\": \"2008-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "Policy document must be version 2012-10-17 or greater."
+ },
+ {
+  "document": "{\"Version\": \"2010-01-01\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": 2012, \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Id\": \"my-id\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Id\": 5, \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": 1, \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"DENY\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Deny\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Permit\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Resource\": \"*\", \"NotAction\": \"s3:*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"NotAction\": \"s3:*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"NotResource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"NotResource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Resource\": \"*\"}}",
+  "message": "Policy statement must contain actions."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": [], \"Resource\": \"*\"}}",
+  "message": "Policy statement must contain actions."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Resource\": \"*\", \"NotAction\": []}}",
+  "message": "Policy statement must contain actions."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": 5, \"Resource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": [\"s3:A\", 5], \"Resource\": \"*\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\"}}",
+  "message": "Policy statement must contain resources."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": []}}",
+  "message": "Policy statement must contain resources."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"NotResource\": []}}",
+  "message": "Policy statement must contain resources."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": {\"a\": 1}}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Sid\": 5}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Sid\": \"a\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Sid\": \"a\"}]}",
+  "message": "Statement IDs (SID) in a single policy must be unique."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Sid\": \"\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Sid\": \"\"}]}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Sid\": \"a\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Sid\": \"b\"}]}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Principal\": {\"AWS\": \"*\"}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"NotPrincipal\": {\"AWS\": \"*\"}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"*\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3\", \"Resource\": \"*\"}}",
+  "message": "Actions/Conditions must be prefaced by a vendor, e.g., iam, sdb, ec2, etc."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:*\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:Get:Object\", \"Resource\": \"*\"}}",
+  "message": "Actions/Condition can contain only one colon."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s 3:Get\", \"Resource\": \"*\"}}",
+  "message": "Vendor s 3 is not valid"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3_x:Get\", \"Resource\": \"*\"}}",
+  "message": "Vendor s3_x is not valid"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \":Get\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"*:Get\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"a-b.c:Get\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"S3:get\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"ec2:*Describe*\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"iam:\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": [\"s3:Get\", \"bad\"], \"Resource\": \"*\"}}",
+  "message": "Actions/Conditions must be prefaced by a vendor, e.g., iam, sdb, ec2, etc."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": [\"a:b:c\", \"bad\"], \"Resource\": \"*\"}}",
+  "message": "Actions/Condition can contain only one colon."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"NotAction\": \"bad\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"bad\", \"Resource\": \"nope\"}}",
+  "message": "Resource nope must be in ARN format or \"*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"bad\"}}",
+  "message": "Actions/Conditions must be prefaced by a vendor, e.g., iam, sdb, ec2, etc."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"*\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"nope\"}}",
+  "message": "Resource nope must be in ARN format or \"*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"nope\"]}}",
+  "message": "Resource nope must be in ARN format or \"*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn\"}}",
+  "message": "Resource arn must be in ARN format or \"*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn\"]}}",
+  "message": "Resource arn must be in ARN format or \"*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:\"}}",
+  "message": "Partition \"\" is not valid for resource \"arn::*:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:\"]}}",
+  "message": "Partition \"\" is not valid for resource \"arn::*:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"a:b\"}}",
+  "message": "Partition \"b\" is not valid for resource \"arn:b:*:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"a:b\"]}}",
+  "message": "Partition \"b\" is not valid for resource \"arn:b:*:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws\"}}",
+  "message": "Resource vendor must be fully qualified and cannot contain regexes."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws\"]}}",
+  "message": "Resource vendor must be fully qualified and cannot contain regexes."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:*\"}}",
+  "message": "Resource vendor must be fully qualified and cannot contain regexes."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:*\"]}}",
+  "message": "Resource vendor must be fully qualified and cannot contain regexes."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:\"}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3\"}}",
+  "message": "Resource arn:aws:s3 can not contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3\"]}}",
+  "message": "Resource arn:aws:s3 can not contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::bucket\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3:::bucket\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::bucket/*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3:::bucket/*\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:us-east-1::bucket\"}}",
+  "message": "Resource arn:aws:s3:us-east-1::bucket can not contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3:us-east-1::bucket\"]}}",
+  "message": "Resource arn:aws:s3:us-east-1::bucket can not contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:us-east-1:123456789012:accesspoint/ap\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3:us-east-1:123456789012:accesspoint/ap\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:us-east-1:123456789012:bucket\"}}",
+  "message": "Resource arn:aws:s3:us-east-1:123456789012:bucket can not contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3:us-east-1:123456789012:bucket\"]}}",
+  "message": "Resource arn:aws:s3:us-east-1:123456789012:bucket can not contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam::123456789012:role/r\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam::123456789012:role/r\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam::123456789012:user/u\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam::123456789012:user/u\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam::123456789012:thing/x\"}}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam::123456789012:thing/x\"]}}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam::123456789012:*\"}}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam::123456789012:*\"]}}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam:us-east-1:123456789012:role/r\"}}",
+  "message": "IAM resource arn:aws:iam:us-east-1:123456789012:role/r cannot contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam:us-east-1:123456789012:role/r\"]}}",
+  "message": "IAM resource arn:aws:iam:us-east-1:123456789012:role/r cannot contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam\"}}",
+  "message": "IAM resource arn:aws:iam cannot contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam\"]}}",
+  "message": "IAM resource arn:aws:iam cannot contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam:\"}}",
+  "message": "IAM resource arn:aws:iam: cannot contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam:\"]}}",
+  "message": "IAM resource arn:aws:iam: cannot contain region information."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam::\"}}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam::\"]}}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:foo:s3:::bucket\"}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:s3:::bucket\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:foo:s3:::bucket\"]}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:s3:::bucket\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:foo\"}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:*:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:foo\"]}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:*:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:foo:\"}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:*:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:foo:\"]}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:*:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:foo:a\"}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:a:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:foo:a\"]}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:a:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:foo:a:b:c:d:e\"}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:a:b:c:d:e\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:foo:a:b:c:d:e\"]}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:a:b:c:d:e\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:foo::::\"}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo::::\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:foo::::\"]}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo::::\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws-cn:s3:::bucket\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws-cn:s3:::bucket\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws-us-gov:sqs:us-gov-west-1:123456789012:q\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws-us-gov:sqs:us-gov-west-1:123456789012:q\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws-eusc:sqs:r:1:q\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws-eusc:sqs:r:1:q\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws-iso-e:sqs:r:1:q\"}}",
+  "message": "Partition \"aws-iso-e\" is not valid for resource \"arn:aws-iso-e:sqs:r:1:q\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws-iso-e:sqs:r:1:q\"]}}",
+  "message": "Partition \"aws-iso-e\" is not valid for resource \"arn:aws-iso-e:sqs:r:1:q\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:*:s3:::bucket\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:*:s3:::bucket\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:*:*:*:*\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:*:*:*:*\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:sqs:*:123456789012:q\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:sqs:*:123456789012:q\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:sqs:us-east-1:123456789012:q\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:sqs:us-east-1:123456789012:q\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:sqs::123456789012:q\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:sqs::123456789012:q\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:sqs:::\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:sqs:::\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:sqs::\"}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:sqs::\"]}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:sqs:us-east-1::\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:sqs:us-east-1::\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"x:aws:sqs:us-east-1:1:q\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"x:aws:sqs:us-east-1:1:q\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:dynamodb:us-east-1:123456789012:table/t\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:dynamodb:us-east-1:123456789012:table/t\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws::us-east-1:1:q\"}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws::us-east-1:1:q\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3:::\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3:::\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam::aws:policy/ReadOnly\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam::aws:policy/ReadOnly\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam:::role/x\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:iam:::role/x\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:s3::123:accesspoint/x\"}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3::123:accesspoint/x\"]}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:aws:s3:::b\", \"nope\", \"arn:aws:iam::1:thing/x\"]}}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"zzz\", \"arn:aws:iam::1:thing/x\"]}}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": [\"arn:foo:a\", \"nope\"]}}",
+  "message": "Partition \"foo\" is not valid for resource \"arn:foo:a:*:*:*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"nope\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam::1:thing/x\"}]}",
+  "message": "IAM resource path must either be \"*\" or start with user/, federated-user/, role/, group/, instance-profile/, mfa/, server-certificate/, policy/, sms-mfa/, saml-provider/, oidc-provider/, report/, access-report/."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:iam::1:thing/x\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"nope\"}]}",
+  "message": "Resource nope must be in ARN format or \"*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:sqs::\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"nope\"}]}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"nope\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"arn:aws:sqs::\"}]}",
+  "message": "Resource nope must be in ARN format or \"*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"NotResource\": \"nope\"}}",
+  "message": "Resource nope must be in ARN format or \"*\"."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"NotResource\": [\"arn:aws:sqs::\"]}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"nope\", \"Sid\": \"a\"}, {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Sid\": \"a\"}]}",
+  "message": "Statement IDs (SID) in a single policy must be unique."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": [], \"Resource\": \"nope\"}}",
+  "message": "Policy statement must contain actions."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"nope\"}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"StringEquals\": {\"aws:username\": \"x\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"StringEquals\": {\"aws:username\": [\"x\", \"y\"]}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"StringEquals\": {\"aws:username\": 5}}}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"StringEquals\": \"x\"}}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": \"x\"}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"StringEqualsX\": {\"k\": \"v\"}}}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"StringEqualsX\": {}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"ForAnyValue:StringEquals\": {\"k\": \"v\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"ForAllValues:StringLikeIfExists\": {\"k\": \"v\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"ForAnyValue:ForAllValues:StringEquals\": {\"k\": \"v\"}}}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"StringEqualsIfExistsIfExists\": {\"k\": \"v\"}}}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"NullIfExists\": {\"k\": \"true\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00Z\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00.123Z\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00+02:00\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00+2:00\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00+02\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00-02:00\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00Zx\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T24:00:00Z\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:60\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-13-16\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-12-32\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-12-01-01\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"-2019-01\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"-292275055-01\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"292278994-01\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"t\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"-\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00.1234567890Z\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00.Z\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T12:00:00:00\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16t12:00:00z\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \" 2019-07-16T12:00:00Z\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"2019-07-16T1_2:00:00Z\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"1563278400\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"9223372036854775807\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"9223372036854775808\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \" 15 \"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"+15\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"1_5\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"1__5\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"_15\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"15_\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"abc\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": \"\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": [\"1\", \"2019-01-01\"]}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": [\"1\", \"x\"]}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": [1]}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThan\": {\"aws:CurrentTime\": []}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateGreaterThanIfExists\": {\"aws:CurrentTime\": \"x\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"ForAnyValue:DateEquals\": {\"aws:CurrentTime\": \"x\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateFoo\": {\"aws:CurrentTime\": \"x\"}}}}",
+  "message": "Syntax errors in policy."
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"DateFoo\": {}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"*\", \"Condition\": {\"NumericLessThan\": {\"k\": \"x\"}}}}",
+  "message": ""
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": {\"Effect\": \"Allow\", \"Action\": \"s3:GetObject\", \"Resource\": \"nope\", \"Condition\": {\"DateEquals\": {\"k\": \"x\"}}}}",
+  "message": "The policy failed legacy parsing"
+ },
+ {
+  "document": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Sid\": \"A\", \"Effect\": \"Allow\", \"Action\": [\"sqs:SendMessage\", \"sqs:ReceiveMessage\"], \"Resource\": \"arn:aws:sqs:us-east-1:000000000000:q\"}, {\"Effect\": \"Deny\", \"NotAction\": \"iam:*\", \"NotResource\": [\"arn:aws:iam::000000000000:role/*\"]}, {\"Effect\": \"Allow\", \"Action\": \"s3:*\", \"Resource\": [\"arn:aws:s3:::b\", \"arn:aws:s3:::b/*\"], \"Condition\": {\"Bool\": {\"aws:SecureTransport\": \"true\"}, \"IpAddress\": {\"aws:SourceIp\": [\"10.0.0.0/8\"]}}}]}",
+  "message": ""
+ },
+ {
+  "document": "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": \"*\",\n      \"Resource\": \"*\"\n    }\n  ]\n}",
+  "message": ""
+ }
+]

@@ -51,7 +51,10 @@ specific to gostack.
   everything) go through an in-process client that dispatches through the same
   handler chain, so behavior is identical to an external call, as with
   LocalStack's `connect_to`. A service never reaches into another service's
-  state.
+  state, with the exceptions `architecture.md` names under "In-process client",
+  each for data no AWS call returns: dynamodbstreams reads DynamoDB's stream
+  records; S3 reads the secrets of the keys STS and IAM issued; STS reads the
+  IAM user that owns a key.
 - **No idle work.** No background goroutine runs while idle. Timers (SQS
   visibility, delays, TTL, persistence flush) are armed on demand from one
   per-service timer heap and stop when it is empty.
@@ -124,8 +127,8 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   `go fix` follows the toolchain, `modernize` follows the linter's release.
 - **CI** (`ci.yml`, on every pull request and every push to main) runs
   `make fmt FMT_ARGS=--diff`, `make tidy-check`, `make gen-check`,
-  `make features-check`, `make fix-check`, `make lint`, `make test` and
-  `make build`.
+  `make features-check`, `make benchmarks-check`, `make fix-check`,
+  `make lint`, `make vulncheck`, `make test` and `make build`.
 - **`make gen-check`** (`ci.yml`) regenerates `internal/api` and fails on any
   modified file or untracked generated file.
 - **`make features-check`** (`ci.yml`) renders `docs/features.md` from the

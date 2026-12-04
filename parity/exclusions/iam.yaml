@@ -1,0 +1,6 @@
+# iam tests the parity runner does not run. Format and reasons: README.md here.
+
+# Every resource provider test deploys a CloudFormation stack
+# (deploy_cfn_template); test_updating_stack_with_iam_role reads a Lambda
+# function too.
+"tests/aws/services/iam/resource_providers/*": depends-on:cloudformation

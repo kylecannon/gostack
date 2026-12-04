@@ -28,7 +28,13 @@ func (g *generator) jsonFile() (string, error) {
 		in := g.ops[name].input.goName
 
 		p.f("// decode%sJSON reads the json body of a %s request, for a caller that has", name, name)
-		p.f("// the body alone. A call's own reader goes through decodeJSON.")
+
+		if f := rawFieldOf(g.ops[name].input); f != nil {
+			p.f("// the body alone, %s decoded. A call's own reader goes through decodeJSONRaw.", f.goName)
+		} else {
+			p.f("// the body alone. A call's own reader goes through decodeJSON.")
+		}
+
 		p.f("func decode%sJSON(body []byte) (*%s, *awserr.Error) {", name, in)
 		p.f("\treturn awsjson.Decode[%s](body)", in)
 		p.f("}")

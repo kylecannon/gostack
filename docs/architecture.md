@@ -1563,6 +1563,46 @@ written by hand.
   json with v2's for the typed value. `BenchmarkEncode*` in
   `internal/api/dynamodb` writes GetItem, Query, BatchGetItem and
   TransactGetItems outputs in both forms.
+- **Raw input members:** a json service's `RawMembers` option in
+  `codegen/cmd/gostack-codegen/config.go` names members of an operation input,
+  "Input.Member", that the generated reader leaves as json. DynamoDB names
+  `PutItemInput.Item`. The input gets a sibling, the member's Go name with
+  `JSON` appended and tagged `json:"-"` (`PutItemInput.ItemJSON []byte`), that
+  holds the member's json as a view of the request body, valid json and UTF-8
+  but with its types unchecked, and the member itself stays nil. The reader is
+  `awsjson.DecodeRawWithin`: the same budget, strict pass and lenient pass as
+  `DecodeWithin`, into a generated struct (`putItemInputRaw` in `dispatch.go`)
+  that embeds the input beside an `awsjson.RawMember` of the member's json
+  name. That field is nearer the top than the input's own, so json fills it in
+  place of the input's, and another member of the same Go type
+  (`ExpressionAttributeValues`) is decoded as ever. `RawMember` takes the json
+  with its own `UnmarshalJSONFrom`, so the decode adds no caller-supplied
+  unmarshaler and keeps v2's cached arshalers. An absent or null member leaves
+  both nil. A member given twice, both times not null, is merged when the body
+  is decoded, so such a body is decoded whole instead, and the input is the
+  typed one. The json is a view of the body, so a handler uses it before it
+  returns and keeps no byte of it. A handler that does not pack the json reads
+  it with `awsjson.DecodeMember`, which gives what decoding the whole body
+  gave, or the same SerializationException. Codegen refuses a raw member that
+  a `Validation` check reaches, a second one in an input, and one in an input
+  with json methods.
+  `PutItem` calls `value.JSONPacker.PackRequest` first: it packs the json as it
+  is, one allocation of the item's size, when the json is what `Pack` would
+  write for an item `ValidateItem` accepts, apart from white space between
+  tokens, which it drops, and a member name given twice in one map, which it
+  refuses. Any other json, a number not in canonical form, a string escaped
+  another way than the encoder escapes it (Python's `json.dumps` writes a
+  non-ASCII character as `\uXXXX`), goes through `DecodeMember` and the typed
+  path as before. A put packed from json checks the item's keys in the packed
+  item (`Table.CheckPacked`) and writes through `Table.WritePackedKeys`, whose
+  `Change.New` holds only the key attributes of the table and its indexes
+  (`Change.NewKeys`); an index published between the two has the keys read
+  again under the lock. Whether such a put changed the stored item is decided
+  by the two packed lengths, which are one for equal items, and then by
+  comparing the two packed items in place (`value.SamePacked`); only items
+  whose json differs where equal items can, members in another order or a
+  set's elements, unpack the new one. Only `PutItem` reads its item this way:
+  BatchWriteItem, TransactWriteItems and PartiQL decode theirs.
 - **Response buffers.** The json and query protocols each write a response
   into a reused buffer, given back only after the body's `Write` returned, so
   that a large body called for again does not grow its buffer from nothing
@@ -1780,9 +1820,10 @@ account and region derivation call `FromRequest`.
 A service calls another one through `inproc.Client`, which builds an HTTP request
 with a credential scope for the caller's account and region and serves it
 through the gateway's own handler. Detection, account resolution, logging and
-dirty marking all apply, and a service never reaches into another's state.
+dirty marking all apply. A service reads another's state directly only in the
+four exceptions below.
 
-One exception: `dynamodbstreams` reads DynamoDB's streams through the
+The first: `dynamodbstreams` reads DynamoDB's streams through the
 `dynamodb.Streams` interface, which `registrations()` wires by handing it the
 DynamoDB provider. A stream's records are DynamoDB's state, appended by the
 table engine under the table's write lock in the order the writes applied, and
@@ -1816,6 +1857,27 @@ measures the charge at 1 to 1.5 times the live heap of records of several
 shapes, and `Test_stream_heapStaysUnderCap` holds a stream under sustained
 writes to its bound in live heap. `SizeBytes`, DynamoDB's size of keys and
 images, is what the wire carries and what a GetRecords page's 1 MB counts.
+
+The other three are wired in `cmd/gostack/services.go` (`wire`), each a
+function one provider hands another, because no AWS call returns what they
+read: the secret of an access key, or the user that owns one.
+
+- S3 reads STS's secrets (`sts.Provider.SecretOf`) to check a URL presigned
+  with a key `AssumeRole`, `AssumeRoleWithWebIdentity` or `AssumeRoleWithSAML`
+  issued.
+- S3 reads IAM's secrets (`iam.Provider.SecretOf`) to check a URL presigned with
+  a user's key from `CreateAccessKey`. LocalStack's S3 reads both from moto's
+  IAM `access_keys` (`get_secret_access_key_from_access_key_id`), and caches
+  what it read.
+- STS reads IAM's users (`iam.Provider.UserOfAccessKey`) to answer
+  `GetCallerIdentity` for a user's key, as moto's STS does.
+
+Each runs under the owner's lock, in the account the key ID decodes to: IAM's
+read lock, or the mutex of STS's session table. An expired session is not
+found. S3 and STS take plain function values and import neither package
+outside their tests; `cmd/gostack` alone joins them. A key no lookup finds is
+checked with `test`. STS reads a role's `RoleId` through the in-process client
+(`GetRole`), not through `wire`, since IAM answers it.
 
 An `inproc.Call` names the method, path, query, content type, headers and body,
 so it speaks every protocol. Its zero values are a json 1.0 call: `POST /`,
@@ -3592,6 +3654,44 @@ are under Persistence, "DynamoDB". The format: `{"v":1,"accounts":[…],
 the shard records in `dynamodbstreams/store.*`. Restore rebuilds the indexes
 from the items with `table.LoadPacked`, which sizes each partition before it
 fills it and sorts it once.
+
+### IAM (`internal/service/iam`)
+
+LocalStack's IAM is moto's (`services/iam/provider.py` at 8b9a79f, over moto's
+`iam/models.py`). gostack builds the part Lambda, Step Functions and STS callers
+use: roles with their inline and attached policies, customer managed policies
+with their versions, the tags of both, and users with their access keys. The rest
+answers 501 through the generated `Unimplemented`; `docs/features.md` lists
+both sets, and `docs/compat.md`, "IAM", what it answers differently. Nothing is
+enforced: a policy is stored and returned, never evaluated.
+
+**State.** IAM is global, so each account has one `State`, kept under the region
+`global` for every partition, as STS keeps its sessions. It holds roles and
+users by name, policies by ARN, and an index from access key ID to its user.
+Names, paths and bounded members are checked against the botocore shape before
+the call touches state (`constraints.go`); `docs/compat.md` lists the members
+held to LocalStack's checks instead. Nothing the API stores fails the checks
+Restore makes. Policy documents of
+`CreatePolicy`, `CreatePolicyVersion` and `PutRolePolicy` go through a port of
+moto's `IAMPolicyDocumentValidator` (`policy-document.go`).
+
+**Persistence.** `Snapshot` writes every account's roles, policies and users,
+each user with its access keys, in a `{"v":1}` envelope under `PERSIST_IAM`.
+`Restore` reads and checks the file whole before it changes anything: every
+role, policy and user named once, each policy's default version among at most
+five, each key with an ID and a secret, held by one user, and no user with more
+than two. A file that fails a check is refused, and IAM starts empty.
+
+**Plaintext secrets.** An access key's secret is written in the clear in
+`<PERSIST_BASE_DIR>/iam/store.json` (or `store.bin`), as localstack-persist
+pickles moto's `AccessKey`. Anyone who can read that file can sign as every IAM
+user, so the persistence directory holds secrets; the engine creates the file
+readable by its owner only (mode 0600). STS persists nothing, so the secrets of
+assumed-role keys are never on disk.
+
+**Lookups for other services.** S3 reads `SecretOf` and STS reads
+`UserOfAccessKey`, handed over by `cmd/gostack` (`wire`), as "In-process
+client" above describes.
 
 ### KMS (`internal/service/kms`)
 

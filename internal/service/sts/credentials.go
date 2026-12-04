@@ -2,32 +2,14 @@ package sts
 
 import (
 	"crypto/rand"
-	"encoding/base32"
-	"strconv"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/account"
 	api "github.com/kylecannon/gostack/internal/api/sts"
 	"github.com/kylecannon/gostack/internal/protocol"
 )
 
 const (
-	// The shape of an access key ID that internal/account decodes: a 4
-	// character prefix, 8 base32 characters that hold half the account, one
-	// character that holds its lowest bit, and a random tail.
-	accountHalfOffset = 549755813888 // int.from_bytes(b32decode("QAAAAAAA"), "big")
-	accountsPerHalf   = 2
-	accountHalfBytes  = 5
-	base32Alphabet    = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-	oddFrom           = 16 // a char at or after this index of the alphabet marks an odd account
-	keyTailLength     = 7
-	byteBits          = 8
-
-	// prefixLocal is the prefix of a temporary access key under LocalStack's
-	// default; prefixProduction the one of a real AWS key, which is what
-	// PARITY_AWS_ACCESS_KEY_ID asks for.
-	prefixLocal      = "LSIA"
-	prefixProduction = "ASIA"
-
 	roleIDPrefix = "AROA"
 	roleIDLength = 17
 
@@ -45,42 +27,14 @@ const (
 	defaultTokenDuration  = 43200
 )
 
-// newAccessKeyID returns an access key ID for accountID, which must be 12
-// digits. internal/account.FromAccessKey decodes it back to accountID when its
-// parity flag equals parity.
-//
-//nolint:revive // flag-parameter: parity mirrors the PARITY_AWS_ACCESS_KEY_ID setting, it does not steer control flow.
-func newAccessKeyID(accountID string, parity bool) string {
-	prefix := prefixLocal
-	if parity {
-		prefix = prefixProduction
+// newAccessKeyID returns a temporary access key ID that internal/account
+// decodes to accountID, with the prefix PARITY_AWS_ACCESS_KEY_ID picks.
+func (p *Provider) newAccessKeyID(accountID string) string {
+	if p.parity() {
+		return account.NewAccessKeyID(accountID, account.PrefixTemporary)
 	}
 
-	number, err := strconv.ParseInt(accountID, 10, 64)
-	if err != nil || number < 0 {
-		number = 0
-	}
-
-	half := uint64(number/accountsPerHalf) + accountHalfOffset //nolint:gosec // number is a non-negative account.
-
-	var raw [accountHalfBytes]byte
-	for i := range raw {
-		raw[accountHalfBytes-1-i] = byte(half >> (byteBits * i)) //nolint:gosec // takes the low byte on purpose.
-	}
-
-	// The character after the account part is random within the half of the
-	// alphabet that matches the lowest bit of the account.
-	var pick [1]byte
-
-	_, _ = rand.Read(pick[:]) // crypto/rand.Read never returns an error.
-
-	index := int(pick[0]) % oddFrom
-	if number%accountsPerHalf == 1 {
-		index += oddFrom
-	}
-
-	return prefix + base32.StdEncoding.EncodeToString(raw[:]) + string(base32Alphabet[index]) +
-		rand.Text()[:keyTailLength]
+	return account.NewAccessKeyID(accountID, account.PrefixLocalTemporary)
 }
 
 // newRoleID returns the ID of a role: AROA and 17 more characters.
@@ -111,14 +65,14 @@ func randomBase64(length int) string {
 
 // newCredentials issues credentials for accountID that expire after duration
 // seconds, or after defaultSeconds when duration is nil.
-func (p *provider) newCredentials(accountID string, duration *int32, defaultSeconds int) *api.Credentials {
+func (p *Provider) newCredentials(accountID string, duration *int32, defaultSeconds int) *api.Credentials {
 	seconds := defaultSeconds
 	if duration != nil {
 		seconds = int(*duration)
 	}
 
 	return &api.Credentials{
-		AccessKeyId:     new(newAccessKeyID(accountID, p.parity())),
+		AccessKeyId:     new(p.newAccessKeyID(accountID)),
 		SecretAccessKey: new(newSecretKey()),
 		SessionToken:    new(newSessionToken()),
 		Expiration:      &protocol.Time{Time: p.now().Add(time.Duration(seconds) * time.Second).UTC()},

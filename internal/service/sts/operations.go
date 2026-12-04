@@ -34,9 +34,9 @@ var (
 )
 
 // GetCallerIdentity answers for the credentials of the call: the identity an
-// STS call issued them for, or the root of the account the access key stands
-// for.
-func (p *provider) GetCallerIdentity(
+// STS call issued them for, the IAM user whose access key they are, or the root
+// of the account the access key stands for.
+func (p *Provider) GetCallerIdentity(
 	ctx context.Context, _ *api.GetCallerIdentityInput,
 ) (*api.GetCallerIdentityOutput, error) {
 	rc, err := callContext(ctx)
@@ -44,12 +44,20 @@ func (p *provider) GetCallerIdentity(
 		return nil, err
 	}
 
-	if found, ok := p.sessionOf(rc, accessKeyOf(rc)); ok {
+	key := accessKeyOf(rc)
+
+	if found, ok := p.sessionOf(rc, key); ok {
 		return &api.GetCallerIdentityOutput{
 			UserId:  &found.userID,
 			Account: &found.account,
 			Arn:     &found.arn,
 		}, nil
+	}
+
+	if p.users != nil && hasPrefix(key, account.PrefixLocalUser, account.PrefixUser) {
+		if userID, arn, found := p.users(rc.AccountID, key); found {
+			return &api.GetCallerIdentityOutput{UserId: &userID, Account: &rc.AccountID, Arn: &arn}, nil
+		}
 	}
 
 	return &api.GetCallerIdentityOutput{
@@ -60,7 +68,7 @@ func (p *provider) GetCallerIdentity(
 }
 
 // AssumeRole issues credentials for a role. The role need not exist.
-func (p *provider) AssumeRole(ctx context.Context, in *api.AssumeRoleInput) (*api.AssumeRoleOutput, error) {
+func (p *Provider) AssumeRole(ctx context.Context, in *api.AssumeRoleInput) (*api.AssumeRoleOutput, error) {
 	rc, err := callContext(ctx)
 	if err != nil {
 		return nil, err
@@ -76,14 +84,14 @@ func (p *provider) AssumeRole(ctx context.Context, in *api.AssumeRoleInput) (*ap
 		return nil, conflict
 	}
 
-	creds, user := p.assume(rc, *in.RoleArn, *in.RoleSessionName, in.DurationSeconds, tags)
+	creds, user := p.assume(ctx, rc, *in.RoleArn, *in.RoleSessionName, in.DurationSeconds, tags)
 
 	return &api.AssumeRoleOutput{Credentials: creds, AssumedRoleUser: user, SourceIdentity: in.SourceIdentity}, nil
 }
 
 // AssumeRoleWithWebIdentity issues credentials for a role without looking at
 // the token.
-func (p *provider) AssumeRoleWithWebIdentity(
+func (p *Provider) AssumeRoleWithWebIdentity(
 	ctx context.Context, in *api.AssumeRoleWithWebIdentityInput,
 ) (*api.AssumeRoleWithWebIdentityOutput, error) {
 	rc, err := callContext(ctx)
@@ -110,7 +118,7 @@ func (p *provider) AssumeRoleWithWebIdentity(
 		return nil, invalid
 	}
 
-	creds, user := p.assume(rc, *in.RoleArn, *in.RoleSessionName, in.DurationSeconds, nil)
+	creds, user := p.assume(ctx, rc, *in.RoleArn, *in.RoleSessionName, in.DurationSeconds, nil)
 
 	return &api.AssumeRoleWithWebIdentityOutput{
 		Credentials:     creds,
@@ -121,7 +129,7 @@ func (p *provider) AssumeRoleWithWebIdentity(
 
 // AssumeRoleWithSAML issues credentials for a role. The session name comes from
 // the assertion, as it does on AWS; the assertion's signature is not checked.
-func (p *provider) AssumeRoleWithSAML(
+func (p *Provider) AssumeRoleWithSAML(
 	ctx context.Context, in *api.AssumeRoleWithSAMLInput,
 ) (*api.AssumeRoleWithSAMLOutput, error) {
 	rc, err := callContext(ctx)
@@ -153,7 +161,7 @@ func (p *provider) AssumeRoleWithSAML(
 		return nil, rejected
 	}
 
-	creds, user := p.assume(rc, *in.RoleArn, parsed.sessionName, in.DurationSeconds, nil)
+	creds, user := p.assume(ctx, rc, *in.RoleArn, parsed.sessionName, in.DurationSeconds, nil)
 
 	return &api.AssumeRoleWithSAMLOutput{
 		Credentials:     creds,
@@ -169,7 +177,7 @@ func (p *provider) AssumeRoleWithSAML(
 // account the caller is. The ID is decoded the way every call's account is, so a
 // key that carries no account answers the default one. LocalStack answers the
 // caller's account.
-func (p *provider) GetAccessKeyInfo(
+func (p *Provider) GetAccessKeyInfo(
 	_ context.Context, in *api.GetAccessKeyInfoInput,
 ) (*api.GetAccessKeyInfoOutput, error) {
 	if in.AccessKeyId == nil {
@@ -190,7 +198,7 @@ func (p *provider) GetAccessKeyInfo(
 
 // GetFederationToken issues credentials for a federated user of the caller's
 // account.
-func (p *provider) GetFederationToken(
+func (p *Provider) GetFederationToken(
 	ctx context.Context, in *api.GetFederationTokenInput,
 ) (*api.GetFederationTokenOutput, error) {
 	rc, err := callContext(ctx)
@@ -226,7 +234,7 @@ func (p *provider) GetFederationToken(
 // GetSessionToken issues credentials that act as the caller: they carry the
 // caller's account, and GetCallerIdentity with them answers as it does for the
 // caller.
-func (p *provider) GetSessionToken(
+func (p *Provider) GetSessionToken(
 	ctx context.Context, in *api.GetSessionTokenInput,
 ) (*api.GetSessionTokenOutput, error) {
 	rc, err := callContext(ctx)
@@ -249,10 +257,11 @@ func (p *provider) GetSessionToken(
 }
 
 // assume issues credentials for roleArn in the account the ARN names, or the
-// caller's when it names none, and remembers who they stand for and the session
-// tags they carry.
-func (p *provider) assume(
-	rc *request.Context, roleArn, sessionName string, duration *int32, tags []sessionTag,
+// caller's when it names none, and remembers who they stand for, the session
+// tags they carry and their secret. The session is named after the role's
+// RoleId in IAM (roleID).
+func (p *Provider) assume(
+	ctx context.Context, rc *request.Context, roleArn, sessionName string, duration *int32, tags []sessionTag,
 ) (*api.Credentials, *api.AssumedRoleUser) {
 	arnPartition, roleAccount, roleName := splitRoleARN(roleArn)
 	if !accountPattern.MatchString(roleAccount) {
@@ -261,13 +270,14 @@ func (p *provider) assume(
 
 	creds := p.newCredentials(roleAccount, duration, defaultAssumeDuration)
 	user := &api.AssumedRoleUser{
-		AssumedRoleId: new(newRoleID() + ":" + sessionName),
+		AssumedRoleId: new(p.roleID(ctx, roleAccount, roleArn, roleName) + ":" + sessionName),
 		Arn: new("arn:" + arnPartition + ":sts::" + roleAccount + ":assumed-role/" +
 			roleName + "/" + sessionName),
 	}
 
 	p.remember(roleAccount, creds, session{
 		userID: *user.AssumedRoleId, account: roleAccount, arn: *user.Arn, tags: tags,
+		secret: *creds.SecretAccessKey,
 	})
 
 	return creds, user
@@ -275,13 +285,13 @@ func (p *provider) assume(
 
 // remember stores who creds stand for, under the account their access key
 // decodes to.
-func (p *provider) remember(accountID string, creds *api.Credentials, v session) {
+func (p *Provider) remember(accountID string, creds *api.Credentials, v session) {
 	v.expires = creds.Expiration.Time
 	p.sessions.Get(accountID, sessionRegion).put(*creds.AccessKeyId, v, p.now())
 }
 
 // sessionOf returns the identity of an access key ID the call's account issued.
-func (p *provider) sessionOf(rc *request.Context, accessKeyID string) (session, bool) {
+func (p *Provider) sessionOf(rc *request.Context, accessKeyID string) (session, bool) {
 	return p.sessions.Get(rc.AccountID, sessionRegion).get(accessKeyID, p.now())
 }
 

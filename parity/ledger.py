@@ -298,6 +298,8 @@ DEPENDS_ON = {
     # sns delivers to sqs, and its email subscriptions through ses.
     "sns": ("ses", "sqs"),
     "ssm": ("secretsmanager",),
+    # sts reads a role's RoleId from iam through inproc (AssumeRole).
+    "sts": ("iam",),
     EVERY_SERVICE: ("sts",),
 }
 

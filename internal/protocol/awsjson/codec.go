@@ -37,13 +37,16 @@ var strict = json.JoinOptions(
 var lenient = json.JoinOptions(
 	strict,
 	json.WithMarshalers(json.MarshalToFunc(marshalNonFinite)),
-	json.WithUnmarshalers(json.JoinUnmarshalers(
-		json.UnmarshalFromFunc(unmarshalNonFinite),
-		json.UnmarshalFromFunc(unmarshalInt32),
-		json.UnmarshalFromFunc(unmarshalInt64),
-		json.UnmarshalFromFunc(unmarshalBool),
-		json.UnmarshalFromFunc(unmarshalBlob),
-	)),
+	json.WithUnmarshalers(lenientReaders),
+)
+
+// lenientReaders are the unmarshalers of lenient.
+var lenientReaders = json.JoinUnmarshalers(
+	json.UnmarshalFromFunc(unmarshalNonFinite),
+	json.UnmarshalFromFunc(unmarshalInt32),
+	json.UnmarshalFromFunc(unmarshalInt64),
+	json.UnmarshalFromFunc(unmarshalBool),
+	json.UnmarshalFromFunc(unmarshalBlob),
 )
 
 // marshalNonFinite writes NaN and the infinities as their names, and leaves
@@ -89,6 +92,9 @@ func unmarshalNonFinite(dec *jsontext.Decoder, f *float64) error {
 	return nil
 }
 
+// codeSerialization is the code of the error a body that does not decode gets.
+const codeSerialization = "SerializationException"
+
 // Decode reads a json request body into a T. An empty body decodes to the
 // zero T, and members the type does not have are ignored. A body that is not
 // valid json gives a 400 SerializationException.
@@ -116,7 +122,7 @@ func DecodeLenient[T any](body []byte) (v *T, usedLenient bool, err *awserr.Erro
 	v = new(T)
 	if json.Unmarshal(body, v, lenient) != nil {
 		return nil, true, &awserr.Error{
-			Code:       "SerializationException",
+			Code:       codeSerialization,
 			Message:    "Start of structure or map found where not expected.",
 			StatusCode: http.StatusBadRequest,
 			Fault:      awserr.FaultSender,
