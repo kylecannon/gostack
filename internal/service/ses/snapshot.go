@@ -10,6 +10,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	api "github.com/kylecannon/gostack/internal/api/ses"
 )
 
 // snapshotVersion is the version of the snapshot envelope: {"v":1,"data":...}.
@@ -41,17 +43,21 @@ type snapshotData struct {
 
 // stateData is one account and region, each list in the order it was made.
 type stateData struct {
-	Account       string                    `json:"account"`
-	Region        string                    `json:"region"`
-	Identities    []identityData            `json:"identities,omitempty"`
-	Notifications map[string]*notifications `json:"notifications,omitempty"`
-	MailFrom      map[string]mailFrom       `json:"mailFrom,omitempty"`
-	Templates     []*template               `json:"templates,omitempty"`
-	ConfigSets    []*configSet              `json:"configSets,omitempty"`
-	RuleSets      []*ruleSet                `json:"ruleSets,omitempty"`
-	Active        string                    `json:"active,omitempty"`
-	Sent          int64                     `json:"sent,omitempty"`
-	Rejected      int64                     `json:"rejected,omitempty"`
+	Account       string                       `json:"account"`
+	Region        string                       `json:"region"`
+	Identities    []identityData               `json:"identities,omitempty"`
+	Notifications map[string]*notifications    `json:"notifications,omitempty"`
+	MailFrom      map[string]mailFrom          `json:"mailFrom,omitempty"`
+	Policies      map[string]map[string]string `json:"policies,omitempty"`
+	Dkim          map[string]bool              `json:"dkim,omitempty"`
+	SendingPaused bool                         `json:"sendingPaused,omitzero"`
+	Filters       []api.ReceiptFilter          `json:"filters,omitempty"`
+	Templates     []*template                  `json:"templates,omitempty"`
+	ConfigSets    []*configSet                 `json:"configSets,omitempty"`
+	RuleSets      []*ruleSet                   `json:"ruleSets,omitempty"`
+	Active        string                       `json:"active,omitempty"`
+	Sent          int64                        `json:"sent,omitempty"`
+	Rejected      int64                        `json:"rejected,omitempty"`
 }
 
 type identityData struct {
@@ -62,6 +68,7 @@ type identityData struct {
 // empty reports whether d holds nothing to keep.
 func (d *stateData) empty() bool {
 	return len(d.Identities) == 0 && len(d.Notifications) == 0 && len(d.MailFrom) == 0 &&
+		len(d.Policies) == 0 && len(d.Dkim) == 0 && !d.SendingPaused && len(d.Filters) == 0 &&
 		len(d.Templates) == 0 && len(d.ConfigSets) == 0 && len(d.RuleSets) == 0 && d.Sent == 0 && d.Rejected == 0
 }
 
@@ -99,6 +106,7 @@ func (s *State) save(account, region string) stateData {
 
 	saved := stateData{
 		Account: account, Region: region, MailFrom: maps.Clone(s.mailFrom), Active: s.active,
+		Dkim: maps.Clone(s.dkim), SendingPaused: s.sendingPaused, Filters: slices.Clone(s.filters),
 		Sent: s.sent, Rejected: s.rejected,
 	}
 
@@ -113,6 +121,14 @@ func (s *State) save(account, region string) stateData {
 			saved.Notifications[name] = &notifications{
 				Topics: maps.Clone(n.Topics), Forwarding: n.Forwarding, Headers: maps.Clone(n.Headers),
 			}
+		}
+	}
+
+	if len(s.policies) > 0 {
+		saved.Policies = make(map[string]map[string]string, len(s.policies))
+
+		for name, set := range s.policies {
+			saved.Policies[name] = maps.Clone(set)
 		}
 	}
 
@@ -156,6 +172,7 @@ func (p *Provider) Restore(r io.Reader) error {
 		s.mu.Lock()
 		s.identities, s.identityOrder = b.identities, b.identityOrder
 		s.notifications, s.mailFrom = b.notifications, b.mailFrom
+		s.policies, s.dkim, s.sendingPaused, s.filters = b.policies, b.dkim, b.sendingPaused, b.filters
 		s.templates, s.templateOrder = b.templates, b.templateOrder
 		s.configSets, s.configOrder = b.configSets, b.configOrder
 		s.ruleSets, s.active = b.ruleSets, b.active
@@ -181,6 +198,35 @@ func (b *builtState) addIdentities(ids []identityData) error {
 	return nil
 }
 
+// addExtras adds the notifications, MAIL FROM domains, identity policies, DKIM settings and receipt filters of a
+// snapshot, each filter once.
+func (b *builtState) addExtras(saved *stateData) error {
+	for name, n := range saved.Notifications {
+		if n == nil {
+			return fmt.Errorf("identity %q has null notifications", name)
+		}
+
+		b.notifications[name] = n
+	}
+
+	maps.Copy(b.mailFrom, saved.MailFrom)
+	maps.Copy(b.dkim, saved.Dkim)
+
+	for name, set := range saved.Policies {
+		b.policies[name] = maps.Clone(set)
+	}
+
+	for i, f := range saved.Filters {
+		if slices.ContainsFunc(saved.Filters[:i], func(o api.ReceiptFilter) bool { return deref(o.Name) == deref(f.Name) }) {
+			return errors.New("a receipt filter appears twice")
+		}
+	}
+
+	b.filters = slices.Clone(saved.Filters)
+
+	return nil
+}
+
 // builtState is a State read from a snapshot, before it is put in place. Its
 // lock is never used.
 type builtState struct {
@@ -190,6 +236,10 @@ type builtState struct {
 	identityOrder []string
 	notifications map[string]*notifications
 	mailFrom      map[string]mailFrom
+	policies      map[string]map[string]string
+	dkim          map[string]bool
+	sendingPaused bool
+	filters       []api.ReceiptFilter
 	templates     map[string]*template
 	templateOrder []string
 	configSets    map[string]*configSet
@@ -247,7 +297,9 @@ func buildState(saved *stateData) (*builtState, error) {
 		mailFrom: map[string]mailFrom{}, templates: make(map[string]*template, len(saved.Templates)),
 		configSets: make(map[string]*configSet, len(saved.ConfigSets)),
 		ruleSets:   make(map[string]*ruleSet, len(saved.RuleSets)),
-		active:     saved.Active, sent: saved.Sent, rejected: saved.Rejected,
+		policies:   map[string]map[string]string{}, dkim: map[string]bool{},
+		sendingPaused: saved.SendingPaused,
+		active:        saved.Active, sent: saved.Sent, rejected: saved.Rejected,
 	}
 
 	if saved.Sent < 0 || saved.Rejected < 0 {
@@ -259,15 +311,10 @@ func buildState(saved *stateData) (*builtState, error) {
 		return nil, err
 	}
 
-	for name, n := range saved.Notifications {
-		if n == nil {
-			return nil, fmt.Errorf("identity %q has null notifications", name)
-		}
-
-		b.notifications[name] = n
+	err = b.addExtras(saved)
+	if err != nil {
+		return nil, err
 	}
-
-	maps.Copy(b.mailFrom, saved.MailFrom)
 
 	for _, t := range saved.Templates {
 		if t == nil || t.Name == "" || b.templates[t.Name] != nil {

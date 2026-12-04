@@ -3,6 +3,7 @@ package ses
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	api "github.com/kylecannon/gostack/internal/api/ses"
@@ -15,6 +16,9 @@ const (
 
 	statusSuccess    = "Success"
 	statusNotStarted = "NotStarted"
+
+	// maxListItems is the most identities ListIdentities answers in a page.
+	maxListItems = 1000
 
 	mxUseDefault = "UseDefaultValue"
 	mxReject     = "RejectMessage"
@@ -104,7 +108,37 @@ func (p *Provider) ListIdentities(ctx context.Context, in *api.ListIdentitiesInp
 		return nil, err
 	}
 
-	return &api.ListIdentitiesOutput{Identities: c.state.identitiesOf(kind)}, nil
+	limit := maxListItems
+
+	if in.MaxItems != nil {
+		limit = int(*in.MaxItems)
+		if limit < 1 || limit > maxListItems {
+			return nil, validationError("Value '" + strconv.Itoa(limit) + "' at 'maxItems' failed to satisfy constraint: " +
+				"Member must have value less than or equal to 1000 and greater than or equal to 1")
+		}
+	}
+
+	start := 0
+
+	if in.NextToken != nil {
+		n, err := strconv.Atoi(*in.NextToken)
+		if err != nil || n < 0 {
+			return nil, invalidParameter("Invalid next token: " + *in.NextToken)
+		}
+
+		start = n
+	}
+
+	all := c.state.identitiesOf(kind)
+	start = min(start, len(all))
+	end := min(start+limit, len(all))
+	out := &api.ListIdentitiesOutput{Identities: all[start:end]}
+
+	if end < len(all) {
+		out.NextToken = new(strconv.Itoa(end))
+	}
+
+	return out, nil
 }
 
 // ListVerifiedEmailAddresses lists the verified addresses.
@@ -433,7 +467,12 @@ func (p *Provider) GetIdentityDkimAttributes(
 
 	for _, name := range in.Identities {
 		kind, ok := s.identities[name]
-		a := api.IdentityDkimAttributes{DkimEnabled: new(true), DkimVerificationStatus: new(statusNotStarted)}
+		enabled := true
+		if v, set := s.dkim[name]; set {
+			enabled = v
+		}
+
+		a := api.IdentityDkimAttributes{DkimEnabled: new(enabled), DkimVerificationStatus: new(statusNotStarted)}
 
 		if ok {
 			a.DkimVerificationStatus = new(statusSuccess)
