@@ -34,9 +34,20 @@ func TestConcurrentChanges(t *testing.T) {
 
 	shared := make([]any, writers)
 
+	// The reader lists the shared machine's versions, so it starts once the
+	// first create of that machine has answered.
+	created := make(chan struct{})
+
+	var once sync.Once
+
 	for w := range writers {
 		wg.Go(func() {
+			// A writer that fails before its create answers still frees the reader.
+			defer once.Do(func() { close(created) })
+
 			shared[w] = c.create(nameShared, nil)[kStateMachineArn]
+
+			once.Do(func() { close(created) })
 
 			own := c.createARN(fmt.Sprintf("own-%d", w), obj{kPublish: true})
 			for r := range rounds {
@@ -54,6 +65,8 @@ func TestConcurrentChanges(t *testing.T) {
 	}
 
 	wg.Go(func() {
+		<-created
+
 		for range rounds {
 			var buf bytes.Buffer
 			require.NoError(t, p.Snapshot(&buf))
