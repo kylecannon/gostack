@@ -18,6 +18,7 @@ import (
 	"github.com/kylecannon/gostack/internal/service/dynamodbstreams"
 	"github.com/kylecannon/gostack/internal/service/iam"
 	"github.com/kylecannon/gostack/internal/service/kms"
+	"github.com/kylecannon/gostack/internal/service/lambda"
 	"github.com/kylecannon/gostack/internal/service/logs"
 	"github.com/kylecannon/gostack/internal/service/s3"
 	"github.com/kylecannon/gostack/internal/service/secretsmanager"
@@ -28,8 +29,12 @@ import (
 	"github.com/kylecannon/gostack/internal/service/sts"
 )
 
-// s3Service is S3's name in the catalog and in PERSIST_*.
-const s3Service = "s3"
+// s3Service and lambdaService are S3's and Lambda's names in the catalog and
+// in PERSIST_*.
+const (
+	s3Service     = "s3"
+	lambdaService = "lambda"
+)
 
 // providers are the registered services. They are built once, because the
 // gateway serves them, persistence saves them and the state routes reset them,
@@ -49,6 +54,9 @@ type providers struct {
 	// are built here and wired to each other (wire).
 	sts *sts.Provider
 	iam *iam.Provider
+	// lambda takes the persistence engine's assets as its package store, as
+	// s3 does.
+	lambda *lambda.Provider
 }
 
 // newProviders builds the services. changed is how a service reports a change
@@ -59,6 +67,8 @@ func newProviders(cfg *config.Config, changed func(name string)) *providers {
 		sns: sns.New(liveSettings(cfg, snsSettings), changed),
 		sts: sts.New(liveSettings(cfg, stsSettings)),
 		iam: iam.New(liveSettings(cfg, iamSettings)),
+
+		lambda: lambda.New(liveSettings(cfg, lambdaSettings), changed),
 	}
 	p.wire()
 	p.regs = registrations(cfg, changed, p)
@@ -103,6 +113,7 @@ func registrations(cfg *config.Config, changed func(name string), built *provide
 		built.iam.Registration(),
 		ses.New().Registration(),
 		logs.New().Registration(),
+		built.lambda.Registration(),
 	}
 }
 
@@ -211,43 +222,79 @@ func (p *providers) register(eng *persist.Engine) {
 	}
 }
 
-// persist opens a persisted S3's assets: after S3 is registered and its dir
-// locked, and before its state loads, so the load can sweep them. It returns
-// them, nil when S3 is not persisted or its assets directory is unsafe or
-// impossible to make, such as on a read-only base dir: the engine has logged it
-// and neither loads nor saves S3. Only an S3 the engine cannot give assets to at
-// all, a wiring error, stops the start.
-func (*providers) persist(eng *persist.Engine) (*persist.Assets, error) {
-	assets, err := eng.Assets(s3Service)
-
-	switch {
-	case errors.Is(err, persist.ErrUnsafe):
-		slog.Error("s3 bodies are not persisted", "error", err)
-	case err != nil:
-		return nil, fmt.Errorf("persist s3: %w", err)
-	default:
-	}
-
-	return assets, nil
+// assetUser is a service that keeps large files as the engine's assets: S3
+// its object bodies, Lambda its packages.
+type assetUser struct {
+	name string
+	use  func(blob.Store)
+	// unsafe and refused are logged when its assets cannot be opened, and when
+	// the startup load refused it.
+	unsafe, refused string
 }
 
-// useAssets makes S3 keep its bodies as assets once the load has run, and
-// only when the engine still persists S3: one whose assets could not be opened,
-// or that the load refused, for its state file or for a base dir it could not
-// open at startup, keeps its bodies in the ephemeral store, since nothing would
-// save or sweep them, and health reports S3 as not persisted. loadErr is the
-// load's error, which names the reason. It runs before S3 serves.
-func (p *providers) useAssets(eng *persist.Engine, assets *persist.Assets, loadErr error) {
-	if assets == nil {
-		return
+// assetUsers are the services persist and useAssets give assets to.
+func (p *providers) assetUsers() []assetUser {
+	return []assetUser{
+		{
+			name: s3Service, use: p.s3.UseBlobs,
+			unsafe:  "s3 bodies are not persisted",
+			refused: "s3 bodies are not persisted: the startup load refused s3, its state file or the base dir",
+		},
+		{
+			name: lambdaService, use: p.lambda.UseBlobs,
+			unsafe:  "lambda packages are not persisted",
+			refused: "lambda packages are not persisted: the startup load refused lambda, its state file or the base dir",
+		},
+	}
+}
+
+// persist opens the assets of each persisted assetUser: after it is
+// registered and its dir locked, and before its state loads, so the load can
+// sweep them. It returns them by service, leaving out one that is not
+// persisted or whose assets directory is unsafe or impossible to make, such as
+// on a read-only base dir: the engine has logged it and neither loads nor
+// saves that service. Only a service the engine cannot give assets to at all,
+// a wiring error, stops the start.
+func (p *providers) persist(eng *persist.Engine) (map[string]*persist.Assets, error) {
+	opened := map[string]*persist.Assets{}
+
+	for _, user := range p.assetUsers() {
+		assets, err := eng.Assets(user.name)
+
+		switch {
+		case errors.Is(err, persist.ErrUnsafe):
+			slog.Error(user.unsafe, "error", err)
+		case err != nil:
+			return nil, fmt.Errorf("persist %s: %w", user.name, err)
+		case assets != nil:
+			opened[user.name] = assets
+		default:
+		}
 	}
 
-	if !eng.Enabled(s3Service) {
-		slog.Error("s3 bodies are not persisted: the startup load refused s3, its state file or the base dir",
-			"error", loadErr)
+	return opened, nil
+}
 
-		return
+// useAssets makes each assetUser keep its files as assets once the load has
+// run, and only when the engine still persists it: one whose assets could not
+// be opened, or that the load refused, for its state file or for a base dir it
+// could not open at startup, keeps its files in the ephemeral store, since
+// nothing would save or sweep them, and health reports it as not persisted.
+// loadErr is the load's error, which names the reason. It runs before the
+// services serve.
+func (p *providers) useAssets(eng *persist.Engine, opened map[string]*persist.Assets, loadErr error) {
+	for _, user := range p.assetUsers() {
+		assets := opened[user.name]
+		if assets == nil {
+			continue
+		}
+
+		if !eng.Enabled(user.name) {
+			slog.Error(user.refused, "error", loadErr)
+
+			continue
+		}
+
+		user.use(persist.NewBlobStore(assets))
 	}
-
-	p.s3.UseBlobs(persist.NewBlobStore(assets))
 }

@@ -598,7 +598,8 @@ func (g *generator) emitReadBody(p *printer) {
 	p.f("\t\treturn nil, %s", g.busyError())
 	p.f("\t}")
 
-	if g.opts.S3Errors {
+	switch {
+	case g.opts.S3Errors:
 		p.f("\tif errors.Is(err, protocol.ErrBodyIdle) {")
 		p.f("\t\treturn nil, protocol.RequestTimeout()")
 		p.f("\t}")
@@ -606,7 +607,13 @@ func (g *generator) emitReadBody(p *printer) {
 		p.f("\t\treturn nil, errBodyTooLarge()")
 		p.f("\t}")
 		p.f("\tif err != nil {")
-	} else {
+	case g.hasProtocol(protoRestJSON):
+		// A rest-json body over the cap is answered as a json service's is.
+		p.f("\tif protocol.OverBody(len(body)) {")
+		p.f("\t\treturn nil, protocol.BodyTooLarge()")
+		p.f("\t}")
+		p.f("\tif err != nil {")
+	default:
 		p.f("\tif err != nil || protocol.OverBody(len(body)) {")
 	}
 

@@ -139,10 +139,10 @@ func setRequestLimits(s *config.Settings) {
 	protocol.SetBodyIdle(s.RequestBodyIdleTimeout)
 }
 
-// loadState opens S3's assets and loads the registered services' state. A service
+// loadState opens the assets of S3 and Lambda and loads the registered services' state. A service
 // whose state file is unsafe to touch has been logged and runs without saving;
 // the state routes and the health endpoint say so. It does not stop the others
-// from starting. S3 takes its assets only once the load has accepted it.
+// from starting. Each takes its assets only once the load has accepted it.
 func loadState(ctx context.Context, services *providers, eng *persist.Engine) error {
 	assets, err := services.persist(eng)
 	if err != nil {

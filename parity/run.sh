@@ -27,6 +27,13 @@
 #   PARITY_TIMEOUT        seconds before the pytest run is killed (default 5400)
 #   PARITY_PYTEST_ARGS    extra pytest arguments, for a narrowed run
 #                         (`-k test_purge_queue`); never snapshot or duration flags
+#   PARITY_DOCKER_SOCKET=1
+#                         mount the host's /var/run/docker.sock into the target, as
+#                         LocalStack's compose example does. A lambda baseline needs
+#                         it: LocalStack pulls the runtime image at CreateFunction,
+#                         and without Docker every function goes to State Failed.
+#                         The containers the target starts for functions are removed
+#                         with it.
 #
 # A run writes only the nodeids it ran (parity/ledger.py merge). SERVICES, -k and
 # explicit nodeids narrow it; every other ledger row keeps both columns.
@@ -117,11 +124,17 @@ extra_args=()
 SUFFIX=${PARITY_NAME_SUFFIX:+-$PARITY_NAME_SUFFIX}
 TARGET=gostack-parity-$COLUMN-target$SUFFIX-$$
 RUNNER=gostack-parity-$COLUMN-runner$SUFFIX-$$
+DOCKER_SOCKET=${PARITY_DOCKER_SOCKET:-0}
 
 cleanup() {
 	# -v: the image declares VOLUME /var/lib/localstack, and rm -f without it
 	# leaves one anonymous volume behind per run.
 	docker rm -f -v "$RUNNER" "$TARGET" >/dev/null 2>&1 || true
+	if [ "$DOCKER_SOCKET" = 1 ]; then
+		# The function containers the target started, named <target>-lambda-...;
+		# $$ in the target's name keeps another run's out of the match.
+		docker ps -aq --filter "name=^$TARGET-lambda-" | xargs docker rm -f -v >/dev/null 2>&1 || true
+	fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -148,11 +161,19 @@ fi
 mkdir -p "$OUT"
 rm -f "$OUT/junit.xml" "$OUT/excluded.json" "$OUT/pytest.log" "$OUT/target.log"
 
+target_args=()
+if [ "$DOCKER_SOCKET" = 1 ]; then
+	# MAIN_CONTAINER_NAME prefixes the name of every container LocalStack
+	# starts for a function, which cleanup removes by that prefix.
+	target_args+=(-v /var/run/docker.sock:/var/run/docker.sock -e "MAIN_CONTAINER_NAME=$TARGET")
+fi
+
 echo "parity: $COLUMN target $TARGET_IMAGE as $TARGET, services $SERVICES"
 docker run -d --name "$TARGET" \
 	-e ENABLE_CONFIG_UPDATES=1 \
 	-e GOSTACK_ENABLE_CONFIG_UPDATES=1 \
 	-e DISABLE_EVENTS=1 \
+	${target_args[@]+"${target_args[@]}"} \
 	"$TARGET_IMAGE" >/dev/null
 
 # Never --snapshot-update, never --store-durations.
