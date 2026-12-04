@@ -293,6 +293,26 @@ func Test_newModel_ShapeSuffixIsTaken(t *testing.T) {
 	}
 }
 
+// Test_newModel_MessageOnlyErrorIsAMember builds a model whose error, which
+// carries only its message, is a member of another shape as well, as Logs'
+// InternalStreamingException is a member of an event stream. The error has no
+// struct, so its name is the member shape's alone.
+func Test_newModel_MessageOnlyErrorIsAMember(t *testing.T) {
+	t.Parallel()
+
+	svc, err := spec.ParseBytes([]byte(`{"metadata":{"protocol":"json"},
+		"operations":{"Op":{"name":"Op","input":{"shape":"OpRequest"},"errors":[{"shape":"Boom"}]}},
+		"shapes":{
+			"OpRequest":{"type":"structure","members":{"A":{"shape":"Holder"}}},
+			"Holder":{"type":"structure","members":{"E":{"shape":"Boom"}}},
+			"Boom":{"type":"structure","exception":true,"members":{"message":{"shape":"String"}}},
+			"String":{"type":"string"}}}`))
+	require.NoError(t, err)
+
+	_, err = newModel("svc", serviceOptions{}, svc, nil)
+	require.NoError(t, err)
+}
+
 // roundTripTest runs in the generated package of a collision model. It sends
 // every renamed shape through the codec and back, and has the handler fail with
 // the error that is named like Serve.
