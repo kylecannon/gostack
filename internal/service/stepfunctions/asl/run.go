@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -68,7 +69,18 @@ const (
 	haltNone halt = iota
 	haltStopped
 	haltTimedOut
+	// haltHistoryFull is an execution whose history reached historyLimit.
+	haltHistoryFull
 )
+
+// historyLimit is the most events an execution's history holds, AWS's quota:
+// the event that would pass it ends the execution as failed. A distributed
+// Map item, whose events the history leaves out, has a limit of its own.
+const historyLimit = 25_000
+
+// historyFullCause is the cause an execution that reached historyLimit fails
+// with.
+const historyFullCause = "The execution reached the maximum number of history events (25000)."
 
 // stepBudget is how many states one turn of an execution runs before it lets
 // the next queued work, a stop or a read of its state, in.
@@ -99,7 +111,10 @@ type Execution struct {
 	errName  *string
 	cause    *string
 	finished bool
-	done     chan struct{}
+	// closing is set while end records the event the execution ends with,
+	// the one event historyLimit leaves room for.
+	closing bool
+	done    chan struct{}
 
 	logMu   sync.Mutex
 	logged  int
@@ -198,7 +213,7 @@ func (x *Execution) turn(fn func()) {
 	x.steps = 0
 	x.contain(fn)
 
-	for len(x.queue) > 0 {
+	for len(x.queue) > 0 && !x.finished {
 		next := x.queue[0]
 		x.queue[0] = nil
 		x.queue = x.queue[1:]
@@ -213,6 +228,8 @@ func (x *Execution) turn(fn func()) {
 		x.contain(next)
 	}
 
+	// Work queued for frames of an execution that has ended never runs.
+	x.queue = nil
 	finished := x.finished
 	x.mu.Unlock()
 	x.deliver()
@@ -273,7 +290,12 @@ func (x *Execution) deliver() {
 	}
 }
 
+// schedule queues fn to run in this turn, unless the execution has ended.
 func (x *Execution) schedule(fn func()) {
+	if x.finished {
+		return
+	}
+
 	x.queue = append(x.queue, fn)
 }
 
@@ -349,7 +371,7 @@ func (x *Execution) begin() {
 	}, true)
 
 	if cfg.Program.Timeout > 0 {
-		x.timeout = x.host.After(time.Duration(cfg.Program.Timeout)*time.Second, func() {
+		x.timeout = x.host.After(secondsDuration(cfg.Program.Timeout), func() {
 			x.turn(func() {
 				if x.finished || x.halt != haltNone {
 					return
@@ -375,6 +397,16 @@ func (x *Execution) begin() {
 	x.resume(f)
 }
 
+// secondsDuration is n seconds, or the longest duration there is when n
+// seconds would overflow it.
+func secondsDuration(n int64) time.Duration {
+	if n > math.MaxInt64/int64(time.Second) {
+		return math.MaxInt64
+	}
+
+	return time.Duration(n) * time.Second
+}
+
 // end records the event an execution ends with.
 func (x *Execution) end() {
 	f := x.root
@@ -385,8 +417,16 @@ func (x *Execution) end() {
 	}
 
 	now := x.host.Now()
+	x.closing = true
 
 	switch {
+	case x.halt == haltHistoryFull:
+		x.addEvent(&f.hist, evExecutionFailed, func(ev *sfnapi.HistoryEvent) {
+			ev.ExecutionFailedEventDetails = &sfnapi.ExecutionFailedEventDetails{
+				Error: new(statesRuntime), Cause: new(historyFullCause),
+			}
+		}, false)
+		x.status, x.errName, x.cause, x.stopDate = StatusFailed, new(statesRuntime), new(historyFullCause), now
 	case x.halt == haltStopped:
 		f.hist.source = 0
 		x.addEvent(&f.hist, "ExecutionAborted", func(ev *sfnapi.HistoryEvent) {
@@ -472,6 +512,18 @@ func (f *frame) running() bool {
 	return f.status == frameRunning && !f.cancelled && f.x.halt == haltNone
 }
 
+// historyFull ends f as failed when the events of the distributed Map item it
+// runs in have reached historyLimit, and reports whether it did.
+func (f *frame) historyFull() bool {
+	if b := f.hist.budget; b == nil || b.used < historyLimit {
+		return false
+	}
+
+	f.fail(&Failure{Event: evExecutionFailed, Name: new(statesRuntime), Cause: new(historyFullCause), States: true})
+
+	return true
+}
+
 // fail ends f's program with the error and cause fl gives.
 func (f *frame) fail(fl *Failure) {
 	f.status = frameFailed
@@ -525,6 +577,10 @@ func (f *frame) cancel() {
 // program ended; when it parked, onDone runs once it ends.
 func (x *Execution) drive(f *frame) bool {
 	for f.running() {
+		if f.historyFull() {
+			return true
+		}
+
 		if x.steps >= stepBudget {
 			f.parked = true
 			x.schedule(func() { x.resume(f) })

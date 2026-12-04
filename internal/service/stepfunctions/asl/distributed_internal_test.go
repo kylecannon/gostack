@@ -1,6 +1,7 @@
 package asl
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ const (
 	evEntered   = "2 0 MapStateEntered"
 	evMapStart  = "3 2 MapStateStarted"
 	evRun       = "4 3 MapRunStarted"
+	evRunFailed = "5 4 MapRunFailed"
 	oneTwoThree = `[1,2,3]`
 	maxPath     = `{"InputType":"JSON","MaxItemsPath":"$.Max"}`
 	one         = `[1]`
@@ -55,14 +57,7 @@ func (s *s3Files) call(action string, parameters any) (any, error) {
 func runWith(t *testing.T, definition, input string, s3 func(string, any) (any, error)) *Execution {
 	t.Helper()
 
-	prog, err := ParseProgram(definition)
-	require.NoError(t, err)
-
-	x := Start(Config{
-		Program: prog, Host: fakeHost{s3: s3}, ARN: "arn:aws:states:us-east-1:000000000000:execution:m:e",
-		Name: "e", MachineARN: "arn:aws:states:us-east-1:000000000000:stateMachine:m", MachineName: "m",
-		Input: mustJSON(t, input), Start: time.Now(),
-	})
+	x := startOn(t, definition, input, fakeHost{s3: s3})
 
 	select {
 	case <-x.Done():
@@ -90,6 +85,7 @@ func Test_distributedMap(t *testing.T) {
 		evStarted, evEntered, evMapStart, evRun,
 		"5 4 MapRunSucceeded", "6 5 MapStateSucceeded", "7 5 MapStateExited", "8 7 ExecutionSucceeded",
 	}
+	exceeded := []string{evStarted, evEntered, evMapStart, evRun, evRunFailed, "6 5 MapStateFailed", "7 6 ExecutionFailed"}
 
 	cases := []struct {
 		name       string
@@ -110,9 +106,44 @@ func Test_distributedMap(t *testing.T) {
 			status: StatusSucceeded, output: `[]`, events: ran,
 		},
 		{
-			name: "a failed item is null", definition: distributedMap(``, failOnTwo), input: oneTwoThree,
-			status: StatusSucceeded, output: `[1,null,3]`, events: ran,
+			name: "a tolerated failed item is null", definition: distributedMap(`"ToleratedFailureCount":1,`, failOnTwo),
+			input: oneTwoThree, status: StatusSucceeded, output: `[1,null,3]`, events: ran,
 			counts: MapRunCounts{Failed: 1, Succeeded: 2, ResultsWritten: 2, Total: 3},
+		},
+		{
+			name:       "a failure tolerated by percentage",
+			definition: distributedMap(`"ToleratedFailurePercentage":34,`, failOnTwo),
+			input:      oneTwoThree, status: StatusSucceeded, output: `[1,null,3]`, events: ran,
+			counts: MapRunCounts{Failed: 1, Succeeded: 2, ResultsWritten: 2, Total: 3},
+		},
+		{
+			name: "no tolerance fails on the first failed item", definition: distributedMap(`"MaxConcurrency":1,`, failOnTwo),
+			input: oneTwoThree, status: StatusFailed, events: exceeded,
+		},
+		{
+			name:       "a failure over the percentage",
+			definition: distributedMap(`"MaxConcurrency":1,"ToleratedFailurePercentage":33,`, failOnTwo),
+			input:      oneTwoThree, status: StatusFailed, events: exceeded,
+		},
+		{
+			// The ItemSelector fails on every item: the first failure ends
+			// the run, which a loop that stopped at it left RUNNING.
+			name:       "an item selector failure",
+			definition: distributedMap(`"MaxConcurrency":1,"ItemSelector":{"v.$":"$.missing"},`, passItem),
+			input:      oneTwo, status: StatusFailed, events: exceeded,
+		},
+		{
+			name: "a tolerated item selector failure goes on to the next item",
+			definition: distributedMap(`"MaxConcurrency":1,"ToleratedFailureCount":5,"ItemSelector":{"v.$":"$.missing"},`,
+				passItem),
+			input: `[1,2]`, status: StatusSucceeded, output: `[null,null]`, events: ran,
+			counts: MapRunCounts{Failed: 2, Total: 2},
+		},
+		{
+			name: "a MaxConcurrency past the item count", definition: distributedMap(`"MaxConcurrency":4000000000000000000,`,
+				passItem),
+			input: oneTwoThree, status: StatusSucceeded, output: oneTwoThree, events: ran,
+			counts: MapRunCounts{Succeeded: 3, ResultsWritten: 3, Total: 3},
 		},
 		{
 			name: "item selector",
@@ -145,6 +176,12 @@ func Test_distributedMap(t *testing.T) {
 			require.Equal(t, c.events, chain(x))
 
 			if c.status != StatusSucceeded {
+				if slices.Equal(c.events, exceeded) {
+					require.Equal(t, statesExceedTolerance, *r.Error)
+					require.Equal(t, exceedToleranceCause, *r.Cause)
+					require.Equal(t, MapRunFailed, x.MapRuns()[0].Status)
+				}
+
 				return
 			}
 
@@ -208,7 +245,7 @@ func Test_itemReader(t *testing.T) {
 
 	failed := []string{
 		evStarted, evEntered, evMapStart, evRun,
-		"5 4 MapRunFailed", "6 5 MapStateFailed", "7 6 ExecutionFailed",
+		evRunFailed, "6 5 MapStateFailed", "7 6 ExecutionFailed",
 	}
 
 	cases := []struct {
@@ -243,7 +280,7 @@ func Test_itemReader(t *testing.T) {
 			input: `"Max":"x",`, cause: "The MaxItemsPath field refers to value 'x' which is not a valid integer: $.Max",
 			events: []string{
 				evStarted, evEntered, evMapStart, evRun,
-				"5 4 MapRunFailed", "6 5 ExecutionFailed",
+				evRunFailed, "6 5 ExecutionFailed",
 			},
 		},
 		{

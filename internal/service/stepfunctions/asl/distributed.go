@@ -42,7 +42,19 @@ type toleranceDecl struct {
 	countPath      string
 	percentage     float64
 	percentagePath string
+	// hasCount and hasPercentage are set when the state names that
+	// threshold, as a value or a path. A state that names neither tolerates
+	// no failure.
+	hasCount, hasPercentage bool
 }
+
+// statesExceedTolerance is the error a map run whose failed items pass its
+// tolerated failure threshold fails with, and exceedToleranceCause its cause,
+// as AWS's TestState snapshot records them.
+const (
+	statesExceedTolerance = "States.ExceedToleratedFailureThreshold"
+	exceedToleranceCause  = "The specified tolerated failure threshold was exceeded"
+)
 
 // maxItemsLimit is the most items an ItemReader hands on, and what a MaxItems
 // of 0 stands for.
@@ -147,6 +159,11 @@ func readTolerance(o *Object) toleranceDecl {
 	t.count, _ = integer(o, "ToleratedFailureCount")
 	t.countPath, _ = str(o, "ToleratedFailureCountPath")
 	t.percentagePath, _ = str(o, "ToleratedFailurePercentagePath")
+
+	_, count := o.Get("ToleratedFailureCount")
+	_, percentage := o.Get("ToleratedFailurePercentage")
+	t.hasCount = count || t.countPath != ""
+	t.hasPercentage = percentage || t.percentagePath != ""
 
 	switch v, _ := o.Get("ToleratedFailurePercentage"); n := v.(type) {
 	case int64:
@@ -337,6 +354,15 @@ func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
 	case err != nil || job.status == frameFailed:
 		rec.Items.Failed++
 		rec.Executions.Failed++
+
+		if m.intolerable() {
+			m.finish(&Failure{
+				Event: "MapRunFailed", Name: new(statesExceedTolerance), Cause: new(exceedToleranceCause), States: true,
+				state: m.st.Name, source: m.tf.source,
+			})
+
+			return false
+		}
 	default:
 		rec.Items.Succeeded++
 		rec.Items.ResultsWritten++
@@ -356,6 +382,26 @@ func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
 	}
 
 	return true
+}
+
+// intolerable reports whether the failed items of m's map run pass its
+// threshold, as AWS documents it: more failed items than ToleratedFailureCount,
+// or a larger share of all items than ToleratedFailurePercentage, whichever
+// the state names; any failed item when it names neither. LocalStack records
+// the threshold and never applies it.
+func (m *mapRun) intolerable() bool {
+	t, failed := m.tolerated, m.rec.Items.Failed
+
+	switch {
+	case !t.hasCount && !t.hasPercentage:
+		return failed > 0
+	case t.hasCount && failed > t.count:
+		return true
+	case t.hasPercentage && len(m.items) > 0:
+		return float64(failed)*100/float64(len(m.items)) > t.percentage
+	default:
+		return false
+	}
 }
 
 // callReader makes the S3 call of an ItemReader with its parameters filled

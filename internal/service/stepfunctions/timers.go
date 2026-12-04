@@ -17,6 +17,8 @@ type timers struct {
 	timer   *time.Timer
 	// armedFor is the deadline timer is set for, zero when it is not set.
 	armedFor time.Time
+	// closed is set by close: no callback runs after it.
+	closed bool
 }
 
 type timerEntry struct {
@@ -57,6 +59,10 @@ func (h *timerHeap) Pop() any {
 func (t *timers) After(d time.Duration, fn func()) func() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	if t.closed {
+		return func() {}
+	}
 
 	e := &timerEntry{deadline: time.Now().Add(d), fn: fn}
 	heap.Push(&t.entries, e)
@@ -102,9 +108,31 @@ func (t *timers) arm() {
 	t.armedFor = next
 }
 
+// close drops every pending callback and stops the timer for good.
+func (t *timers) close() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.closed = true
+
+	// A cancel called afterwards finds its entry gone.
+	for _, e := range t.entries {
+		e.index = -1
+	}
+
+	t.entries = nil
+	t.arm()
+}
+
 // fire runs every callback that is due and arms the timer for the next.
 func (t *timers) fire() {
 	t.mu.Lock()
+
+	if t.closed {
+		t.mu.Unlock()
+
+		return
+	}
 
 	t.armedFor = time.Time{}
 	now := time.Now()

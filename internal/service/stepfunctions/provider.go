@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -34,6 +35,10 @@ type Provider struct {
 	newRevisionID func() string
 	// timers wake the executions waiting on a Wait state or a retry.
 	timers *timers
+	// stopping is closed by Shutdown, releasing every StartSyncExecution
+	// still waiting.
+	stopping chan struct{}
+	stopOnce sync.Once
 }
 
 var _ sfnapi.Handler = (*Provider)(nil)
@@ -47,6 +52,7 @@ func New() *Provider {
 		now:           time.Now,
 		newRevisionID: newUUID,
 		timers:        &timers{},
+		stopping:      make(chan struct{}),
 	}
 }
 
@@ -60,6 +66,8 @@ func (p *Provider) Registration() service.Registration {
 		Mutating: mutating,
 		Persist:  p,
 		Reset:    p.Reset,
+		Shutdown: p.Shutdown,
+		Close:    p.Close,
 		Bind:     p.logs.Bind,
 		Handler:  p,
 	}

@@ -10,7 +10,8 @@
 // StopExecution and ListExecutions run on asl's interpreter. A Wait state or a
 // retry interval parks the execution on the provider's timer heap, armed on
 // demand, so a waiting execution holds no goroutine. An express execution is
-// forgotten once it ends, as nothing reads one back. ListMapRuns and
+// forgotten once it ends, as nothing reads one back. Close aborts every
+// running execution and stops the timer heap. ListMapRuns and
 // DescribeMapRun read the map runs of a distributed Map, whose ItemReader and
 // ResultWriter reach S3 through internal/inproc. DescribeStateMachine and
 // DescribeStateMachineForExecution answer the variables each state reads.

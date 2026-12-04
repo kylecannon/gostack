@@ -2,6 +2,7 @@ package asl
 
 import (
 	"errors"
+	"math"
 	"math/rand/v2"
 	"regexp"
 	"strconv"
@@ -439,7 +440,7 @@ func (x *Execution) wait(f *frame, st *State, input any, k func(stateResult)) {
 		return
 	}
 
-	x.park(f, time.Duration(seconds)*time.Second, after)
+	x.park(f, secondsDuration(seconds), after)
 }
 
 func (x *Execution) waitSeconds(f *frame, st *State, input any) (int64, error) {
@@ -619,13 +620,27 @@ func (x *Execution) handleFailure(f *frame, st *State, err error, retryCount *in
 		*retryCount++
 		setRetryCount()
 
+		// A stop or a timeout wakes the retry early: the state ends there.
+		next := func() {
+			if !f.running() {
+				k(stateResult{out: f.input})
+
+				return
+			}
+
+			attempt()
+		}
+
 		if delay <= 0 {
-			x.schedule(attempt)
+			// A retry that does not wait counts as a step, so a run of them
+			// still lets others in.
+			x.steps++
+			x.schedule(next)
 
 			return
 		}
 
-		x.park(f, delay, attempt)
+		x.park(f, delay, next)
 
 		return
 	}
@@ -717,6 +732,10 @@ func (f *frame) retry(st *State, fl *Failure) (time.Duration, bool) {
 
 		if r.jitter {
 			interval *= randFloat()
+		}
+
+		if interval >= float64(math.MaxInt64/int64(time.Second)) {
+			return math.MaxInt64, true
 		}
 
 		return time.Duration(interval * float64(time.Second)), true

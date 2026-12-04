@@ -2,6 +2,7 @@ package stepfunctions_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -56,6 +57,11 @@ func newLocal(t *testing.T) *local {
 func (l *local) call(target, op string, body any) (int, map[string]any) {
 	l.t.Helper()
 
+	return l.callContext(l.t.Context(), target, op, body)
+}
+
+// callContext is call with the request's context ctx.
+func (l *local) callContext(ctx context.Context, target, op string, body any) (int, map[string]any) {
 	payload, err := json.Marshal(body)
 	require.NoError(l.t, err)
 
@@ -64,7 +70,7 @@ func (l *local) call(target, op string, body any) (int, map[string]any) {
 		signing, contentType = "logs", "application/x-amz-json-1.1"
 	}
 
-	req := httptest.NewRequestWithContext(l.t.Context(), http.MethodPost, "/", bytes.NewReader(payload))
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("X-Amz-Target", target+"."+op)
 	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=test/20240101/us-east-1/"+signing+

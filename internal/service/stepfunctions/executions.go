@@ -395,10 +395,18 @@ func (p *Provider) StartSyncExecution(
 	e.run = asl.Start(p.config(s, e, prog))
 	s.mu.Unlock()
 
+	// A caller that gives up, or a gateway shutting down, stops the run: no
+	// one could read an express run's outcome afterwards.
 	select {
 	case <-e.run.Done():
 	case <-ctx.Done():
+		e.run.Stop(nil, nil, p.now().UTC())
+
 		return nil, fmt.Errorf("wait for the execution: %w", ctx.Err())
+	case <-p.stopping:
+		e.run.Stop(nil, nil, p.now().UTC())
+
+		return nil, awserr.Internal("the service is shutting down")
 	}
 
 	return e.syncOutput(), nil

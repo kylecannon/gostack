@@ -15,11 +15,19 @@ type histCtx struct {
 	// mute drops the events recorded in the context: those of a distributed
 	// Map state's items, which the execution's history leaves out.
 	mute bool
+	// budget counts the muted events of one distributed Map item, which has
+	// a history limit of its own. It is nil outside such an item.
+	budget *eventBudget
+}
+
+// eventBudget is the count of the events a distributed Map item recorded.
+type eventBudget struct {
+	used int
 }
 
 // child is the context of a frame opened from h.
 func (h *histCtx) child() histCtx {
-	return histCtx{source: h.source, last: h.source, mute: h.mute}
+	return histCtx{source: h.source, last: h.source, mute: h.mute, budget: h.budget}
 }
 
 // integrate takes back what a frame opened from h recorded.
@@ -33,7 +41,22 @@ func (h *histCtx) integrate(o histCtx) {
 //
 //nolint:revive // flag-parameter: whether later events chain from this one, as LocalStack's history says.
 func (x *Execution) addEvent(h *histCtx, typ string, set func(*sfnapi.HistoryEvent), keepSource bool) {
-	if h.mute {
+	switch {
+	case x.finished:
+		return
+	case h.mute:
+		if h.budget != nil {
+			h.budget.used++
+		}
+
+		return
+	case len(x.events) >= historyLimit-1 && !x.closing:
+		// The last event the limit leaves room for is the one end records.
+		if x.halt == haltNone {
+			x.halt = haltHistoryFull
+			x.wakeAll()
+		}
+
 		return
 	}
 

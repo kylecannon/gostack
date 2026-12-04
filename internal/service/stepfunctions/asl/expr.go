@@ -11,6 +11,7 @@ import (
 	"errors"
 	"hash"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -606,38 +607,79 @@ func intrinsicArrayContains(_ string, args []any) (any, error) {
 const maxArrayRange = 1000
 
 func intrinsicArrayRange(name string, args []any) (any, error) {
-	var r [threeArgs]int
+	// Python's integers do not overflow, so the bounds are big integers: an
+	// int64 sum could wrap and never reach the last value.
+	var r [threeArgs]*big.Int
 
 	for i := range r {
-		f, ok := toFloat(args[i])
-		if !ok || isBool(args[i]) {
+		n, ok := pyRound(args[i])
+		if !ok {
 			return nil, typeError("Expected 3 integer arguments for function type '" + name +
 				"', but got: '" + pyStr(args) + "'.")
 		}
 
-		r[i] = int(math.RoundToEven(f))
+		r[i] = n
 	}
 
 	first, last, step := r[0], r[1], r[2]
-	if step <= 0 {
-		return nil, valueError("Expected step argument to be non negative, but got: '" + strconv.Itoa(step) + "'.")
+	if step.Sign() <= 0 {
+		return nil, valueError("Expected step argument to be non negative, but got: '" + step.String() + "'.")
 	}
 
-	n := 0
-	if last+1 > first {
-		n = (last + 1 - first + step - 1) / step
+	// len(range(first, last + 1, step)).
+	n := new(big.Int)
+	if last.Cmp(first) >= 0 {
+		n.Sub(last, first)
+		n.Quo(n, step)
+		n.Add(n, big.NewInt(1))
 	}
 
-	if n > maxArrayRange {
-		return nil, valueError("Arrays cannot contain more than 1000 items, size: " + strconv.Itoa(n) + ".")
+	if n.Cmp(big.NewInt(maxArrayRange)) > 0 {
+		return nil, valueError("Arrays cannot contain more than 1000 items, size: " + n.String() + ".")
 	}
 
-	out := make([]any, 0, n)
-	for i := first; i <= last; i += step {
-		out = append(out, int64(i))
+	count := int(n.Int64())
+	out := make([]any, 0, count)
+	v := new(big.Int).Set(first)
+
+	for range count {
+		out = append(out, bigNumber(v))
+		v.Add(v, step)
 	}
 
 	return out, nil
+}
+
+// pyRound is Python's round() of a number: an integer as it is, a float to
+// the nearest integer, ties to even. A boolean, a string or a float with no
+// integer value is refused.
+func pyRound(v any) (*big.Int, bool) {
+	switch t := v.(type) {
+	case int64:
+		return big.NewInt(t), true
+	case float64:
+		if math.IsInf(t, 0) || math.IsNaN(t) {
+			return nil, false
+		}
+
+		n, _ := big.NewFloat(math.RoundToEven(t)).Int(nil)
+
+		return n, true
+	default:
+		return nil, false
+	}
+}
+
+// bigNumber is n as a JSON value: an int64 when it fits one, a float
+// otherwise.
+func bigNumber(n *big.Int) any {
+	if n.IsInt64() {
+		return n.Int64()
+	}
+
+	f, _ := new(big.Float).SetInt(n).Float64()
+
+	return f
 }
 
 func intrinsicArrayGetItem(_ string, args []any) (any, error) {

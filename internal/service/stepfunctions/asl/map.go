@@ -24,6 +24,9 @@ type mapRun struct {
 	over    bool
 	rec     *MapRun
 	done    func(any, error)
+	// tolerated is the failure threshold of a distributed Map state, its
+	// paths read.
+	tolerated toleranceDecl
 }
 
 type mapWorker struct {
@@ -67,7 +70,9 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 
 	m := &mapRun{
 		x: x, f: f, st: st, tf: tf, input: input, items: items, jobs: map[*frame]struct{}{}, done: done,
+		tolerated: st.tolerance,
 	}
+	m.tolerated.count, m.tolerated.percentage = count, percentage
 
 	switch {
 	case st.Distributed:
@@ -89,8 +94,9 @@ func (m *mapRun) start(maxConcurrency int64) {
 		return
 	}
 
+	// A loop more than there are items would find none to run.
 	workers := len(m.items)
-	if maxConcurrency > 0 {
+	if maxConcurrency > 0 && maxConcurrency < int64(workers) {
 		workers = int(maxConcurrency)
 	}
 
@@ -181,7 +187,7 @@ func asInteger(v any) (int64, bool) {
 func (m *mapRun) work(w *mapWorker) {
 	x := m.x
 
-	for !m.over {
+	for m.live() {
 		if m.next >= len(m.items) {
 			m.tf.integrate(w.hist)
 
@@ -194,14 +200,20 @@ func (m *mapRun) work(w *mapWorker) {
 			return
 		}
 
+		// An item counts as a step even when it fails before its first
+		// state, so a run of such items still lets others in.
+		x.steps++
+
 		idx := m.next
 		m.next++
 
 		job, err := m.open(w, idx)
 		if err != nil {
-			m.end(w, job, idx, err)
+			if !m.end(w, job, idx, err) {
+				return
+			}
 
-			return
+			continue
 		}
 
 		var (
@@ -213,6 +225,10 @@ func (m *mapRun) work(w *mapWorker) {
 			if inside {
 				ended = true
 
+				return
+			}
+
+			if !m.live() {
 				return
 			}
 
@@ -233,12 +249,22 @@ func (m *mapRun) work(w *mapWorker) {
 	}
 }
 
+// live reports whether m still hands out items: it has not ended, and neither
+// has the frame of its Map state nor the execution.
+func (m *mapRun) live() bool {
+	return !m.over && !m.f.cancelled && !m.x.finished
+}
+
 // open starts the job of item idx on worker w: its frame, its started event
 // and its input.
 func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	item := clone(m.items[idx])
 	job := m.f.child(m.st.Processor, &w.hist, item)
 	m.jobs[job] = struct{}{}
+
+	if m.rec != nil {
+		job.hist.budget = &eventBudget{}
+	}
 
 	m.x.addEvent(&job.hist, "MapIterationStarted", mapIterationDetails("MapIterationStarted", m.st.Name, idx), false)
 

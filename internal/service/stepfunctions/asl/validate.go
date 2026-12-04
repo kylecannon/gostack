@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -351,6 +352,56 @@ func (v *validator) state(state, states map[string]any, location, language strin
 		v.mapState(state, location)
 	default:
 	}
+
+	if v.fault == "" {
+		v.fault = retryFault(state)
+	}
+}
+
+// retryLimits are the bounds of a retrier's integer fields, in the order
+// LocalStack builds them, and the ValueError it raises for a value outside.
+var retryLimits = []struct {
+	field    string
+	min, max float64
+	message  string
+}{
+	{"IntervalSeconds", 1, 99999999, "IntervalSeconds value MUST be a positive integer between 1 and 99999999, got '%s'."},
+	{"MaxAttempts", 0, 99999999, "MaxAttempts value MUST be a positive integer between 0 and 99999999, got '%s'."},
+	{"MaxDelaySeconds", 1, 31622401, "MaxDelaySeconds value MUST be a positive integer between 1 and 31622401, got '%s'."},
+}
+
+// retryFault is the ValueError LocalStack raises building the first retrier
+// of state with a field out of its bounds, or "". Unbounded retry fields
+// would let a retry loop run without ever waiting.
+func retryFault(state map[string]any) string {
+	retry, _ := state["Retry"].([]any)
+
+	for _, r := range retry {
+		retrier, _ := r.(map[string]any)
+
+		for _, l := range retryLimits {
+			n, ok := retrier[l.field].(float64)
+			if ok && (n < l.min || n > l.max) {
+				return fmt.Sprintf(l.message, pyNumber(n))
+			}
+		}
+
+		if rate, ok := retrier["BackoffRate"].(float64); ok && rate < 1 {
+			return "The value of BackoffRate MUST be greater than or equal to 1.0, got '" + pyNumber(rate) + "'."
+		}
+	}
+
+	return ""
+}
+
+// pyNumber is a JSON number as Python prints it once parsed: a whole number
+// as an integer.
+func pyNumber(n float64) string {
+	if n == math.Trunc(n) && math.Abs(n) < 1e15 {
+		return strconv.FormatInt(int64(n), 10)
+	}
+
+	return strconv.FormatFloat(n, 'g', -1, 64)
 }
 
 // transition checks that a state that moves on either names its Next, which

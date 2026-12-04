@@ -4012,7 +4012,13 @@ Choice, Wait, Parallel and Map. An execution runs in continuation style under
 its own lock, at most 64 steps a turn. A Wait state, a retry interval or a
 timeout parks it with `Host.After` on the provider's timer heap, which arms
 one `time.AfterFunc` for the earliest deadline only, so no goroutine waits
-idle. A panic inside a step fails the execution with `States.Runtime`.
+idle. A panic inside a step fails the execution with `States.Runtime`, and
+so does the event that would take its history past 25,000; a distributed
+Map item counts its muted events against the same limit. Once an execution
+ends, the work it had queued is dropped. A map runs no more items at once
+than it has. `Close` aborts every running execution and empties
+the timer heap; `Shutdown` releases a waiting `StartSyncExecution`, and a
+caller that goes away stops its run.
 `StartSyncExecution` runs an express machine to its end and answers; an
 express execution is dropped from the `State` when it ends, and
 `DescribeExecution` and `GetExecutionHistory` refuse an express ARN, as

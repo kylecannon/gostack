@@ -51,11 +51,18 @@ func failing(n int, errName string) func(*TaskCall) (any, *Failure) {
 func run(t *testing.T, definition, input string, task func(*TaskCall) (any, *Failure)) *Execution {
 	t.Helper()
 
+	return startOn(t, definition, input, fakeHost{task: task})
+}
+
+// startOn starts definition with input on host as execution e of machine m.
+func startOn(t *testing.T, definition, input string, host Host) *Execution {
+	t.Helper()
+
 	prog, err := ParseProgram(definition)
 	require.NoError(t, err)
 
 	return Start(Config{
-		Program: prog, Host: fakeHost{task: task}, ARN: "arn:aws:states:us-east-1:000000000000:execution:m:e",
+		Program: prog, Host: host, ARN: "arn:aws:states:us-east-1:000000000000:execution:m:e",
 		Name: "e", MachineARN: "arn:aws:states:us-east-1:000000000000:stateMachine:m", MachineName: "m",
 		Input: mustJSON(t, input), Start: time.Now(),
 	})
