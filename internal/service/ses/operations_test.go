@@ -279,8 +279,14 @@ func Test_receiptFilters(t *testing.T) {
 	s.sesErr("InvalidParameterValue", "CreateReceiptFilter", "Filter.Name", "x", "Filter.IpFilter.Policy", "Block",
 		"Filter.IpFilter.Cidr", "not-an-ip")
 
-	s.sesErr("InvalidParameterValue", "CreateReceiptFilter", "Filter.Name", "a.b", "Filter.IpFilter.Policy", "Block",
+	for _, name := range []string{"a.b", "-a", "a-", "_", ""} {
+		s.sesErr("InvalidParameterValue", "CreateReceiptFilter", "Filter.Name", name, "Filter.IpFilter.Policy", "Block",
+			"Filter.IpFilter.Cidr", "10.0.0.0/8")
+	}
+
+	s.sesOK("CreateReceiptFilter", "Filter.Name", "a_-b", "Filter.IpFilter.Policy", "Block",
 		"Filter.IpFilter.Cidr", "10.0.0.0/8")
+	s.sesOK("DeleteReceiptFilter", "FilterName", "a_-b")
 
 	s.sesOK("DeleteReceiptFilter", "FilterName", "block")
 	s.sesOK("DeleteReceiptFilter", "FilterName", "block")

@@ -2680,7 +2680,10 @@ cites the lines.
   service's `Test_snapshotV1_holdsEveryKey` fails when its fixture holds no
   member for a field of a snapshot type of its own package
   (`internal/persist/persisttest`), so every field is frozen, not only the ones
-  a state happened to fill. `Test_registrations_persistVersioned` in
+  a state happened to fill. Optional members added later without a format
+  change go in a second version-1 file beside the frozen one (SES:
+  `testdata/snapshot-v1-extras.json`), which the every-key test reads instead.
+  `Test_registrations_persistVersioned` in
   `cmd/gostack` fails for a persisted service with no `persist.Versioned`, no
   fixture or no such test.
 - If the rename fails (a read-only directory, `EACCES`), saving and loading are

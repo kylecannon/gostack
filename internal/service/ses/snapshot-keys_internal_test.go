@@ -20,9 +20,10 @@ const (
 	snapshotV1Extras = "testdata/snapshot-v1-extras.json"
 )
 
-// Test_snapshotV1_holdsEveryKey fails when testdata/snapshot-v1.json holds no
-// member for a field of the snapshot types, so the frozen fixture covers every
-// field and a renamed one fails Test_Restore_loadsVersion1.
+// Test_snapshotV1_holdsEveryKey fails when testdata/snapshot-v1-extras.json
+// holds no member for a field of the snapshot types. That file is the frozen
+// snapshot-v1.json plus the optional members added since, so every field is
+// covered and a renamed one fails a restore test.
 func Test_snapshotV1_holdsEveryKey(t *testing.T) {
 	persisttest.RequireEveryKey[snapshotFile](t, snapshotV1Extras)
 }

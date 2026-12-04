@@ -45,9 +45,10 @@ func (p *Provider) CreateReceiptFilter(
 	filter := *in.Filter
 	name := deref(filter.Name)
 
-	if !filterNamePattern.MatchString(name) || len(name) > maxRuleName {
+	if !filterNamePattern.MatchString(name) || !alnum(name[0]) || !alnum(name[len(name)-1]) ||
+		len(name) > maxRuleName {
 		return nil, invalidParameter("Invalid filter name: " + name +
-			". Names are 1 to 64 characters of letters, digits, '_' and '-'.")
+			". Names are 1 to 64 characters of letters, digits, '_' and '-', starting and ending with a letter or digit.")
 	}
 
 	policy := deref(filter.IpFilter.Policy)
