@@ -29,6 +29,8 @@ const (
 	// the 32 MiB of decoding it is admitted with. One request's decoding is
 	// charged 48 MiB at most, so what a 512 MiB container holds for requests
 	// stays far below it, beside the runtime and the services' state.
+	// SetInFlight raises it to fit a raised cap (SetRaisedBody): Lambda's
+	// 70,167,211-byte zip calls make it 140,334,424 bytes.
 	DefaultInFlight int64 = 64 << 20
 
 	// DefaultBodyWait is how long a body waits for room under the bound before
@@ -155,10 +157,11 @@ func Meters(length int64) bool {
 
 // SetInFlight sets the in-flight bound: the bytes that the request bodies being
 // buffered at once may hold. Zero or less means no bound. A bound below twice
-// one byte more than MaxBody is raised to it, so that every body MaxBody admits
-// fits with at least as much room again for what it decodes into: decoding is
-// charged up to the bound less one body (DecodeHold), never zero. Start-up
-// calls it once, after SetMaxBody and before the gateway serves; a test that
+// one byte more than MaxBody, or than RaisedBody when that is larger, is raised
+// to it, so that every body MaxBody or RaiseBody admits fits with at least as
+// much room again for what it decodes into: decoding is charged up to the
+// bound less one body (DecodeHold), never zero. Start-up calls it once, after
+// SetMaxBody and SetRaisedBody and before the gateway serves; a test that
 // changes it puts the old value back.
 func SetInFlight(bound int64) {
 	if bound <= 0 {
@@ -168,6 +171,7 @@ func SetInFlight(bound int64) {
 	}
 
 	if limit := MaxBody(); limit > 0 {
+		limit = max(limit, RaisedBody())
 		bound = max(bound, 2*(limit+1)) //nolint:mnd // a body and as much again for its decoding
 	}
 
@@ -855,7 +859,7 @@ func (m *BodyMeter) trim() {
 	m.held -= release
 
 	if m.prepaid > 0 && m.decode.held == m.prepaid && !m.decode.spent {
-		room := min(decodeRoom(m.pool, m.plan*m.read+FreeBody), m.prepaid)
+		room := min(m.decode.decodeRoom(m.pool, m.plan*m.read+FreeBody), m.prepaid)
 		release += m.prepaid - room
 		m.decode.held, m.prepaid = room, room
 	}
@@ -973,7 +977,7 @@ func (m *BodyMeter) grow() error {
 
 	var room int64
 	if m.rooms {
-		room = decodeRoom(m.pool, m.plan*body+FreeBody)
+		room = m.decode.decodeRoom(m.pool, m.plan*body+FreeBody)
 	}
 
 	// The step takes only the room past what the decode hold holds now: a

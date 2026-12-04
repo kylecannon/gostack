@@ -111,6 +111,13 @@ type Registration struct {
 	// and answers it on the routes it mounts itself. Only SQS sets it
 	// (sqs/request-limit.go).
 	MaxRequest int64
+	// RaisedBody is the largest cap the service raises a request's body to
+	// past protocol.MaxBody (protocol.RaiseBody), in Serve before it reads the
+	// body, for an operation whose valid requests are longer: Lambda's
+	// CreateFunction and UpdateFunctionCode. Start-up fits the in-flight bound
+	// to the largest of the services' (protocol.SetRaisedBody); a raise past
+	// it is cut to it. Zero for none.
+	RaisedBody int64
 
 	// ClaimHost reports whether a request to host is the service's, before any
 	// other detection: LocalStack's ServiceLoaderForDataPlane, which knows a

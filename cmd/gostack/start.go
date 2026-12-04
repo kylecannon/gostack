@@ -40,12 +40,12 @@ func start(ctx context.Context, cfg *config.Config, stdout io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	setRequestLimits(cfg.Settings())
-
 	services, eng, err := newServices(cfg) //nolint:contextcheck // the flush timer has no caller context
 	if err != nil {
 		return err
 	}
+
+	setRequestLimits(cfg.Settings(), services.regs)
 
 	defer eng.Unlock()
 
@@ -130,11 +130,18 @@ func newServices(cfg *config.Config) (*providers, *persist.Engine, error) {
 }
 
 // setRequestLimits sets the request body bounds once, before anything serves:
-// GOSTACK_MAX_REQUEST_BODY, then GOSTACK_MAX_IN_FLIGHT_BODIES, which is raised
-// to fit that limit, then GOSTACK_REQUEST_BODY_IDLE_TIMEOUT, how long those
-// bodies may stall.
-func setRequestLimits(s *config.Settings) {
+// GOSTACK_MAX_REQUEST_BODY, the largest cap a service in regs raises a body
+// to past it (service.Registration.RaisedBody), then
+// GOSTACK_MAX_IN_FLIGHT_BODIES, which is raised to fit both, then
+// GOSTACK_REQUEST_BODY_IDLE_TIMEOUT, how long those bodies may stall.
+func setRequestLimits(s *config.Settings, regs []service.Registration) {
+	var raised int64
+	for i := range regs {
+		raised = max(raised, regs[i].RaisedBody)
+	}
+
 	protocol.SetMaxBody(s.MaxRequestBody)
+	protocol.SetRaisedBody(raised)
 	protocol.SetInFlight(s.MaxInFlightBodies)
 	protocol.SetBodyIdle(s.RequestBodyIdleTimeout)
 }

@@ -3,6 +3,7 @@ package lambda
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/blob"
 	"github.com/kylecannon/gostack/internal/inproc"
+	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 	"github.com/kylecannon/gostack/internal/request"
 	"github.com/kylecannon/gostack/internal/service"
@@ -52,6 +54,8 @@ type Provider struct {
 	now func() time.Time
 	// delay is transitionDelay, replaced in tests.
 	delay time.Duration
+	// requestLimit is requestBodyLimit, replaced in tests.
+	requestLimit int64
 
 	// transfer is held for writing by Restore and Reset, and for reading by
 	// every call that changes state, so a call never writes into a State that
@@ -71,14 +75,15 @@ var _ lambdaapi.Handler = (*Provider)(nil)
 // outside a call, a version turning Active, by the service's name.
 func New(settings func() Settings, changed func(name string)) *Provider {
 	return &Provider{
-		settings: settings,
-		changed:  changed,
-		states:   store.NewBundle(newState, (*State).reset),
-		blobs:    blob.NewEphemeral(blob.DefaultSpillDir),
-		client:   inproc.New(),
-		now:      time.Now,
-		delay:    transitionDelay,
-		timers:   transitions{armed: map[*time.Timer]func(){}},
+		settings:     settings,
+		changed:      changed,
+		states:       store.NewBundle(newState, (*State).reset),
+		blobs:        blob.NewEphemeral(blob.DefaultSpillDir),
+		client:       inproc.New(),
+		now:          time.Now,
+		delay:        transitionDelay,
+		requestLimit: requestBodyLimit,
+		timers:       transitions{armed: map[*time.Timer]func(){}},
 	}
 }
 
@@ -102,6 +107,7 @@ func (p *Provider) Registration() service.Registration {
 		Close:          p.Close,
 		Bind:           p.client.Bind,
 		Handler:        p,
+		RaisedBody:     p.requestLimit,
 	}
 }
 
@@ -109,7 +115,7 @@ func (p *Provider) Registration() service.Registration {
 // the reads and the 501s, leaves it as it was.
 var mutatingOperations = map[string]bool{
 	opCreateFunction:              true,
-	"UpdateFunctionCode":          true,
+	opUpdateFunctionCode:          true,
 	"UpdateFunctionConfiguration": true,
 	opDeleteFunction:              true,
 	"PublishVersion":              true,
@@ -157,26 +163,73 @@ func (p *Provider) Close(ctx context.Context) {
 	}
 }
 
-// createRequestLimit is LAMBDA_LIMITS_CREATE_FUNCTION_REQUEST_SIZE: the
-// longest CreateFunction body LocalStack takes.
-const createRequestLimit = 70_167_211
+// requestBodyLimit is LAMBDA_LIMITS_CREATE_FUNCTION_REQUEST_SIZE: the longest
+// CreateFunction body LocalStack takes, room for a zip at zippedLimit as base64
+// json. UpdateFunctionCode, which LocalStack does not limit, takes the same.
+const requestBodyLimit = 70_167_211
 
-// serve runs a call through the generated dispatcher. A CreateFunction whose
-// stated length is over LocalStack's limit is answered before its body is read.
+// serve runs a call through the generated dispatcher. CreateFunction and
+// UpdateFunctionCode carry an inline zip, so their bodies may pass
+// GOSTACK_MAX_REQUEST_BODY up to requestLimit (protocol.RaiseBody): a body
+// that states a longer length is answered before it is read, and one of
+// unknown length once it is read past requestLimit.
 func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
-	if r := rc.Request; r != nil && r.Method == http.MethodPost && r.ContentLength > createRequestLimit &&
-		r.URL.Path == "/2015-03-31/functions" {
-		err := tooLarge("Request must be smaller than 70167211 bytes for the CreateFunction operation")
-		awsjson.WriteError(w, r, rc.RequestID, err, awsjson.ErrorOptions{ContentType: "application/json"})
+	r := rc.Request
+	if r == nil {
+		lambdaapi.Serve(p, w, rc)
 
 		return
 	}
 
-	if r := rc.Request; r != nil && carriesEnvironment(r) {
+	if op := carriesZip(r); op != "" {
+		if !p.readZipCall(r) {
+			err := tooLarge("Request must be smaller than " + strconv.FormatInt(p.requestLimit, 10) +
+				" bytes for the " + op + " operation")
+			awsjson.WriteError(w, r, rc.RequestID, err, awsjson.ErrorOptions{ContentType: "application/json"})
+
+			return
+		}
+	}
+
+	if carriesEnvironment(r) {
 		keepBody(rc)
 	}
 
 	lambdaapi.Serve(p, w, rc)
+}
+
+// readZipCall raises the cap on the body of r, a call that carries an inline
+// zip, to requestLimit and reads it, putting it back for the generated
+// decoder. It is false when the body is longer than requestLimit. A body that
+// fails to read is put back with its error, which the generated decoder
+// answers.
+func (p *Provider) readZipCall(r *http.Request) bool {
+	if r.ContentLength > p.requestLimit {
+		return false
+	}
+
+	protocol.RaiseBody(r.Context(), p.requestLimit)
+
+	body, err := protocol.ReadRequest(r)
+	protocol.PutBack(r, body, err)
+
+	return err != nil || int64(len(body)) <= p.requestLimit
+}
+
+// carriesZip is the operation r calls when it is one that carries an inline
+// zip, CreateFunction or UpdateFunctionCode, and "" otherwise.
+func carriesZip(r *http.Request) string {
+	path := r.URL.Path
+
+	switch {
+	case r.Method == http.MethodPost && path == "/2015-03-31/functions":
+		return opCreateFunction
+	case r.Method == http.MethodPut && strings.HasPrefix(path, "/2015-03-31/functions/") &&
+		strings.HasSuffix(path, "/code"):
+		return opUpdateFunctionCode
+	default:
+		return ""
+	}
 }
 
 // carriesEnvironment reports whether r calls an operation that takes

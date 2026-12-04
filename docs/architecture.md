@@ -523,7 +523,7 @@ The rule: for a request body that a generated decoder, the query form reader
 or the SQS number echo reads, in every protocol, the heap one request
 allocates is at most four times its decoded size plus a constant
 (`protocol.DecodeSlack`, 16 MiB, and 8 MiB of bookkeeping), for any body up to
-`GOSTACK_MAX_REQUEST_BODY`; and what all requests hold at once is bounded by
+`GOSTACK_MAX_REQUEST_BODY`, or up to the cap an operation raises it to; and what all requests hold at once is bounded by
 `GOSTACK_MAX_IN_FLIGHT_BODIES`, not by the number of connections. A request
 that would pass a bound is refused with its protocol's own error before the
 allocation. `docs/compat.md` lists the answers.
@@ -581,8 +581,8 @@ Settings, all read at start-up:
 
 | Variable | Default | Sized for |
 |---|---|---|
-| `GOSTACK_MAX_REQUEST_BODY` | 16 MiB | The cap on a buffered body, after gzip decoding. |
-| `GOSTACK_MAX_IN_FLIGHT_BODIES` | 64 MiB | Bodies and decoding past their free allowances: four form bodies at the cap, or one json or xml body at the cap with the 32 MiB of decoding it is admitted with, and room for 48 MiB of decoding at most. It counts bytes charged and not the heap; the Go memory limit set from the container's keeps the heap inside it (see the next list). |
+| `GOSTACK_MAX_REQUEST_BODY` | 16 MiB | The cap on a buffered body, after gzip decoding. Lambda's `CreateFunction` and `UpdateFunctionCode` raise it for their own bodies to 70,167,211 bytes (`service.Registration.RaisedBody`, `protocol.RaiseBody`), room for a 50 MiB zip as base64 json. |
+| `GOSTACK_MAX_IN_FLIGHT_BODIES` | 64 MiB, raised to 140,334,424 bytes | Bodies and decoding past their free allowances. `SetInFlight` raises it to two bodies at the largest cap any operation raises a body to, so with Lambda registered the bound is 140,334,424 bytes: one Lambda zip call at its cap with as much again for its decoding, or eight form bodies at 16 MiB. A raised body is charged all it reads, and its decoding at most the bound less its own share. It counts bytes charged and not the heap; the Go memory limit set from the container's keeps the heap inside it (see the next list). |
 | `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` | 20 s | A slow but honest client sends its next packet well within it (a stalled mobile link, a paused debugger); a client that stopped gives back its share of the pool. |
 
 How each piece is bounded, and why this way:
@@ -677,8 +677,9 @@ How each piece is bounded, and why this way:
   share, so a request alone always fits: json and query charge their whole
   cost at once, known before they build anything; rest-xml grows in 1 MiB
   steps as it decodes. A body that states its length is charged all of it, up
-  to its share (`GOSTACK_MAX_REQUEST_BODY` plus one byte, or its service's
-  bound plus one byte, so a body of exactly the bound is planned for), together with the
+  to its share (`GOSTACK_MAX_REQUEST_BODY` plus one byte, its service's
+  bound plus one byte, or the cap its operation raised it to plus one byte,
+  so a body of exactly the bound is planned for), together with the
   room its decoding is planned to hold, the first time it reads past
   `FreeBody`: all or nothing, in order behind other new bodies, so a body
   that waits holds nothing while it waits, and an admitted body never waits
@@ -735,7 +736,8 @@ How each piece is bounded, and why this way:
   place, and what its request holds, until the wait ends: a chunked body
   admitted with 6 MiB whose next step waits gives them back 5.0 s after its
   client closed. `SetInFlight` raises a bound below twice one
-  byte over `GOSTACK_MAX_REQUEST_BODY` to that, so decoding room is never zero.
+  byte over `GOSTACK_MAX_REQUEST_BODY`, or over the largest raised cap
+  (`protocol.SetRaisedBody`), to that, so decoding room is never zero.
 - **Idle bodies.** An armed meter sets the connection's read deadline
   `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` ahead before each read and clears it at
   the end of the body and when the charge is given back, so a request held open

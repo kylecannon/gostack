@@ -47,6 +47,9 @@ type DecodeHold struct {
 	// decodes (restxml). Until then what it holds is room its body was
 	// admitted with (prepaid), which nothing has decoded into yet.
 	spent bool
+	// share is its body's share of the bound when RaiseBody raised it past
+	// bodyShare, or zero: the room is what the bound leaves beside it.
+	share int64
 }
 
 // Cover makes the hold cover cost bytes of decoding for a request whose
@@ -81,10 +84,10 @@ func (h *DecodeHold) Cover(ctx context.Context, cost int64) (int64, error) {
 			return math.MaxInt64, nil
 		}
 
-		h.pool, h.room = pool, pool.capacity-pool.bodyShare()
+		h.pool, h.room = pool, h.roomIn(pool)
 	}
 
-	want := decodeRoom(h.pool, cost)
+	want := h.decodeRoom(h.pool, cost)
 	if want > h.held {
 		err := h.grow(ctx, want)
 		if err != nil {
@@ -186,23 +189,30 @@ func (h *DecodeHold) planned(pool *bodyPool, cost int64) int64 {
 		return 0
 	}
 
-	return decodeRoom(pool, cost)
+	return h.decodeRoom(pool, cost)
 }
 
 // decodeRoom is what Cover holds from pool for a decoding that costs cost:
-// what passes FreeDecode, in whole steps, up to the bound less one body.
-func decodeRoom(pool *bodyPool, cost int64) int64 {
+// what passes FreeDecode, in whole steps, up to the bound less one body
+// (roomIn).
+func (h *DecodeHold) decodeRoom(pool *bodyPool, cost int64) int64 {
 	if cost <= FreeDecode {
 		return 0
 	}
 
-	return min((cost-FreeDecode+decodeChunk-1)/decodeChunk*decodeChunk, pool.capacity-pool.bodyShare())
+	return min((cost-FreeDecode+decodeChunk-1)/decodeChunk*decodeChunk, h.roomIn(pool))
+}
+
+// roomIn is the most the hold charges of pool: the bound less one body's
+// share, its own body's when RaiseBody raised it.
+func (h *DecodeHold) roomIn(pool *bodyPool) int64 {
+	return pool.capacity - max(pool.bodyShare(), h.share)
 }
 
 // prepaid makes the hold keep n bytes of pool that its body's meter took for it
 // when the body was admitted (BodyMeter.admit), as if Cover had taken them.
 func (h *DecodeHold) prepaid(pool *bodyPool, n int64) {
 	if n > 0 {
-		h.pool, h.room, h.held = pool, pool.capacity-pool.bodyShare(), n
+		h.pool, h.room, h.held = pool, h.roomIn(pool), n
 	}
 }

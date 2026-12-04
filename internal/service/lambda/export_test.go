@@ -17,3 +17,9 @@ func SettleAll(p *Provider) {
 
 // TaggableARNPattern is the pattern a tag call's Resource must match.
 const TaggableARNPattern = taggableARNPattern
+
+// SetRequestLimit sets the longest CreateFunction and UpdateFunctionCode body
+// p takes, so a test raises a small cap without 70 MB bodies.
+func SetRequestLimit(p *Provider, limit int64) {
+	p.requestLimit = limit
+}
