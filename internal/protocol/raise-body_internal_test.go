@@ -250,6 +250,44 @@ func Test_RaiseBody_WeighsTheHeap(t *testing.T) {
 
 	ChargeOf(r.Context()).Release()
 	require.NoError(t, CheckHeapRoom(room))
+
+	// What is live is not weighed, as it is not for the in-flight bound: a
+	// heap that is all live still takes a body whose claim fits the room.
+	fakeHeap(t, room, room)
+	SetMemoryCap(bound + HeapSlack + room)
+
+	r, _ = raisedRequest(t, 0, -1, raiseLimit)
+	ChargeOf(r.Context()).Release()
+}
+
+// Test_reserveRaised_TwoBodiesAtLambdasCapUnder512MiB: under a 512 MiB
+// container, at the default bounds, two zip calls at Lambda's cap that state
+// no length reserve 140,334,424 bytes each beside each other, at once or one
+// after the other, and a third at once is busy.
+func Test_reserveRaised_TwoBodiesAtLambdasCapUnder512MiB(t *testing.T) {
+	fakeHeap(t, 0, 0)
+	SetMaxBody(DefaultMaxBody)
+	withBound(t, DefaultInFlight, time.Second)
+	SetMemoryCap(SoftLimit(512 << 20))
+
+	const claim = 2 * (70_167_211 + 1)
+
+	first, err := reserveRaised(claim)
+	require.NoError(t, err)
+	first()
+
+	first, err = reserveRaised(claim)
+	require.NoError(t, err)
+
+	second, err := reserveRaised(claim)
+	require.NoError(t, err)
+
+	_, err = reserveRaised(claim)
+	require.ErrorIs(t, err, ErrHeapBusy)
+
+	first()
+	second()
+	assert.Zero(t, reserved())
 }
 
 // Test_RaiseBody_ConcurrentBodiesStayInTheBound: raised bodies read and

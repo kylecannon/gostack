@@ -125,12 +125,13 @@ func RaiseBody(ctx context.Context, limit int64) error {
 }
 
 // reserveRaised reserves n bytes on the heap for a raised body, beside what
-// is reserved already and what the last collection found live, and returns
-// the release that gives them back and gives the dense queue's head its turn.
-// It takes no lane, sheds no queue and runs no collection. It fails with
-// ErrNoHeapRoom when n passes the room (heapRoom) with nothing live or
-// reserved, and with ErrHeapBusy, a throttle, when it fits once others give
-// theirs back or the heap is collected.
+// is reserved already, and returns the release that gives them back and gives
+// the dense queue's head its turn. It weighs what is reserved against the room
+// (heapRoom) as CheckHeapRoom does, never the heap itself, as the in-flight
+// bound does not: what is live stays the dense decodes' to weigh. It takes no
+// lane, sheds no queue and runs no collection. It fails with ErrNoHeapRoom
+// when n passes the room alone, and with ErrHeapBusy, a throttle, when it fits
+// once other requests give theirs back.
 func reserveRaised(n int64) (release func(), err error) {
 	room := heapRoom()
 	if n > room {
@@ -140,8 +141,7 @@ func reserveRaised(n int64) (release func(), err error) {
 	heap.mu.Lock()
 	defer heap.mu.Unlock()
 
-	_, live := heap.read()
-	if live+heap.reserved+n > room {
+	if heap.reserved+n > room {
 		return nil, ErrHeapBusy
 	}
 
