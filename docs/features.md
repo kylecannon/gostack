@@ -236,7 +236,7 @@ Persistence: state saved when `PERSIST_KMS` is on.
 
 Headings of [compat.md](compat.md) that name kms: [KMS](compat.md#kms), [DynamoDB and KMS](compat.md#dynamodb-and-kms).
 
-Other headings of compat.md with a table row under them that names kms: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 default encryption](compat.md#s3-default-encryption), [S3 limits](compat.md#s3-limits), [SSM Parameter Store](compat.md#ssm-parameter-store).
+Other headings of compat.md with a table row under them that names kms: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 default encryption](compat.md#s3-default-encryption), [S3 limits](compat.md#s3-limits), [SSM Parameter Store](compat.md#ssm-parameter-store).
 
 **Implemented (45)**
 
@@ -449,7 +449,7 @@ Parity: [sns in parity.md](parity.md#sns), which counts its excluded tests.
 
 Persistence: state saved when `PERSIST_SNS` is on.
 
-Headings of [compat.md](compat.md) that name sns: [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS platform applications, endpoints and SMS](compat.md#sns-platform-applications-endpoints-and-sms), [SNS delivery](compat.md#sns-delivery).
+Headings of [compat.md](compat.md) that name sns: [SNS](compat.md#sns), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS platform applications, endpoints and SMS](compat.md#sns-platform-applications-endpoints-and-sms), [SNS delivery](compat.md#sns-delivery).
 
 Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SES](compat.md#ses).
 

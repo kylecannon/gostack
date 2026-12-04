@@ -1,11 +1,16 @@
 # Architecture
 
-gostack is built from LocalStack at `../localstack` commit `8b9a79f`
-(2026-03-23), two Rust attempts (`../rustack`, `../aws-emulator`), and the
+gostack is built from LocalStack at commit `8b9a79f`
+(2026-03-23), two earlier Rust attempts, and the
 gresau/localstack-persist README and source. Code and test rules are in
 `standards.md`.
 
 ## Scope
+
+Surfaces with no code yet are marked planned: Lambda, Kinesis, the DNS server,
+LocalStack's certificate download, `/_gostack/debug/pprof/*` and the
+`/_aws/execute-api` and `/_aws/lambda` paths. The services that
+`registrations()` lists are built; `docs/features.md` says how far each goes.
 
 - **Parity target:** the LocalStack Community checkout at 8b9a79f, which has 39
   service directories and 3,313 `tests/aws` test functions (4,793 collected
@@ -13,11 +18,11 @@ gresau/localstack-persist README and source. Code and test rules are in
 - **Heavy engines:** the control-plane APIs for OpenSearch, ES and Transcribe
   are in scope. Running the real engines behind them is deferred, and tests
   that need an engine are excluded in the ledger with the reason
-  `engine-deferred`. DynamoDB, Kinesis and JSONata are native Go: no JVM, no
-  Node.
+  `engine-deferred`. DynamoDB and JSONata are native Go: no JVM, no
+  Node. Kinesis is planned and will be native Go too.
 - **TLS:** a self-signed certificate is generated at startup with no network
-  calls. `CUSTOM_SSL_CERT_PATH` is honored. An environment variable opts in to
-  LocalStack's certificate download.
+  calls. `CUSTOM_SSL_CERT_PATH` is honored. Certificate download is
+  planned: no variable opts in to it yet.
 
 ## Parity oracle
 
@@ -54,8 +59,8 @@ is decided case by case.
 
 ### Baseline
 
-Build the LocalStack image from `../localstack@8b9a79f`, then run the same
-external-mode runner against it. Its pass set is the target.
+Build the LocalStack image from the LocalStack checkout at `8b9a79f`, then run
+the same external-mode runner against it. Its pass set is the target.
 
 ### Runner image (`parity/runner/Dockerfile`)
 
@@ -138,7 +143,7 @@ carries a nodeid and a reason: `requires_in_process`, `engine-deferred`,
 - jsonata-js's `test-suite/` and `LICENSE` at v2.3.0, recorded by commit as
   `jsonata_commit`: the cases `internal/jsonata` is checked against.
 
-This departs on purpose from rustack and aws-emulator, which use Smithy.
+This departs on purpose from the earlier Rust attempts, which use Smithy.
 LocalStack's snapshots were recorded against patched botocore, so those specs
 are what the oracle checks.
 
@@ -380,9 +385,9 @@ internal/
   blob/                      body store contract and the ephemeral store (memory, then unlinked temp files)
   lifecycle/                 lifecycle, init hooks (boot/start/ready/shutdown .d, .sh/.py as subprocesses), the startup line, "Ready." marker, signals
   internalapi/               /_gostack/* canonical handlers, /_localstack/* and /_aws/* developer aliases, always-on protocol paths
-  dns/                       DNS server for *.localhost.localstack.cloud (DNS_ADDRESS=0 disables it)
-  container/                 Lambda container lifecycle on the moby client
-  tlscert/                   self-signed generation, custom cert, opt-in fetch
+  dns/                       (planned, no code) DNS server for *.localhost.localstack.cloud (DNS_ADDRESS=0 disables it)
+  container/                 (planned, no code) Lambda container lifecycle on the moby client
+  tlscert/                   self-signed generation, custom cert; opt-in fetch is planned
   jsonata/                   JSONata 2.3 evaluator ported from jsonata-js, run against its test suite in specs/jsonata
   api/<svc>/                 GENERATED: types, operation enum, errors, codec, Handler interface, Unimplemented, OperationMethod
   service/<svc>/             hand-written providers and state
@@ -394,11 +399,12 @@ bench/                       system workloads (Go + aws-sdk-go-v2), results/*.js
 docker/                      Dockerfile (full), Dockerfile.slim
 docs/                        architecture.md, standards.md, parity.md and features.md (generated), compat.md (env vars)
 .github/workflows/           ci.yml, parity.yml, fuzz.yml, bench.yml, bench-system.yml, bench-system-pr.yml, release.yml
-AGENTS.md, CLAUDE.md, Makefile, .golangci.yml, .agentic-quality
+AGENTS.md, Makefile, .golangci.yml
 ```
 
 This is the target state. A directory is added only when it holds code. Package
-names follow conventions-go.md: no `util`, no `types`, kebab-case file names.
+names are short and say what the package holds: no `util`, no `types`, and
+file names are kebab-case.
 
 ## HTTP server and middleware
 
@@ -427,9 +433,9 @@ with no Action does.
 
 ### How chi is used
 
-- **Root router.** chi routes the fixed paths: `/_gostack/*`, `/_localstack/*`,
-  `/_aws/*` and `/_localstack_lambda/*`. A catch-all `/*` mounts the AWS
-  gateway.
+- **Root router.** chi routes the fixed paths: `/_gostack/*`, `/_localstack/*`
+  and `/_aws/*`. `/_localstack_lambda/*` is planned with Lambda and is not
+  routed. A catch-all `/*` mounts the AWS gateway.
 - **Middleware placement.** Two layers, matching the handler order in
   LocalStack's `aws/app.py`. The root router carries these steps for every
   path, internal or AWS, in this order:
@@ -706,15 +712,15 @@ How each piece is bounded, and why this way:
   younger body it waits on ends (`Test_BodyPool_YoungerFinishesThenOlder`,
   `Test_BodyPool_SafetyBlockedStepWaitsForOneYoungerBody`). A step that passes
   the check and does not fit stops the scan, so nothing younger takes the room
-  it waits for. This is the user's ruling of 2026-11-25 on SQ-434 (design B):
+  it waits for. This is the maintainer's ruling of 2026-11-25 (design B):
   steps of bodies already admitted may pass a safety-blocked older step, and an
   older body can be throttled when a younger one took the large allowance
   first. A body's first step waits among the new bodies, and one that fails the
   check there is passed over the same way: with two such bodies holding 16 and
   24 MiB and 24 MiB free, a stated 1 MiB body behind it is admitted at once,
   and the first step comes once one of them ends
-  (`Test_BodyPool_UnsafeFirstStepLetsNewBodiesPass`; the user's ruling of
-  2026-11-25 on SQ-434 seam review finding 3). A first step that passes the
+  (`Test_BodyPool_UnsafeFirstStepLetsNewBodiesPass`; the maintainer's ruling of
+  2026-11-25). A first step that passes the
   check and does not fit stops the new bodies behind it. A step takes only
   the decode room past what the request's decode hold holds, which a decoding
   that charges as the body arrives may have raised between two steps
@@ -755,7 +761,7 @@ How each piece is bounded, and why this way:
   net/http's 2,048-byte buffer. For an `Expect: 100-continue` body it never
   asked for, it reads once more after the answer. It sets no deadline of its
   own, so a client that stopped sending held the connection and its goroutine
-  (SQ-320's probe: no answer in 4 s to a `PutObject` that sent 1,000 of
+  (the probe: no answer in 4 s to a `PutObject` that sent 1,000 of
   60,000 bytes).
 
   The gateway reads that rest itself (`gateway.unreadBody`, in
@@ -971,11 +977,11 @@ them waits for the queue to drain. A dense decode beside that drain (290 to
 356 MB of heap at 512 MiB against main's 66 MB, and twice the collector's
 CPU) or a walk to the end of a body then refused (37 to 41 ms against 4 ms)
 slowed the drain, and with it a 300 KiB `PutItem` on another connection, by
-about 0.2 s (SQ-474). Under such load a dense body is throttled; one that
+about 0.2 s. Under such load a dense body is throttled; one that
 reaches a server with nothing queued is still served. Dense senders throttle
 each other the same way: a dense body waiting for the pool counts as a waiter
 for the next one, so a closed loop of dense senders with no backoff can be
-throttled while the lane sits idle (SQ-498, under `-race`: 6 senders of a
+throttled while the lane sits idle (under `-race`: 6 senders of a
 7.5 MB batch for 24 s, 2 decoded and 554 throttled, where one sender alone
 was decoded 7 times). An SDK's backoff spreads such senders out. At the same point a
 body is refused, before the pool is given back, when its bytes and the heap
@@ -1027,7 +1033,7 @@ anything, and a throttle otherwise:
 
 - **The floor** is what stays live without the other requests: what a
   collection found live, less what they reserve, never below zero, since a
-  request's reservation covers what it keeps live (SQ-459). The body misses it
+  request's reservation covers what it keeps live. The body misses it
   when the floor, its own bytes already reserved and what it asks for pass the
   room.
 - **When the floor holds:** only when the collection ran after every
@@ -1040,7 +1046,7 @@ anything, and a throttle otherwise:
   given back during it, a later miss stays a throttle for the rest of that
   check unless a fresh floor proves it. Its collection can mark that request's
   value live just before the request is answered, so the second weigh finds
-  nothing reserved by others and no room for that value alone (SQ-508 M1). The
+  nothing reserved by others and no room for that value alone. The
   retry, alone, gets the right answer. A floor is fresh when no reservation was
   given back after the check's own collection began: a request answered after
   the first weigh and before the collection leaves it fresh, and a miss against
@@ -1062,7 +1068,7 @@ anything, and a throttle otherwise:
   Two senders on a fixed schedule of 80 sends at 256 KiB over the least room
   get 14 too large on 53c8394f and 7 with the queue; at 1 MiB, none. Two
   senders in a closed loop lock into it at 256 KiB: 198 of 200 on
-  53c8394f and 181 of 200 with the queue (SQ-532).
+  53c8394f and 181 of 200 with the queue.
 - **The remaining case, accepted:** a body that can never fit, sent beside a
   reservation so large that the body passes the room beside it even with
   nothing live, runs no collection, since none could make room for it now. So
@@ -1079,7 +1085,7 @@ Tests: `Test_heapVerdict_Table`,
 `Test_DecodeWithin_ABodyPastTheRoomAloneIsTooLargeBesideAnothersReservation`,
 `Test_TakeDenseLane_AnotherRequestsValueDoesNotRefuseABodyThatFitsAlone`,
 `Test_decodeBudget_aDenseBodyWhileAnotherIsHandledIsNeverTooLarge`. Before
-SQ-498, a 3 MB dense body that fit a 78 MiB room alone was refused as too
+the fix, a 3 MB dense body that fit a 78 MiB room alone was refused as too
 large while an earlier one was still answered, and at the 323 MiB room of a
 512 MiB container a second batch sent during the first one's handler was
 refused in 4 of 6 tries.
@@ -1209,8 +1215,8 @@ lane, or reservations it could fit without). The third waits
   way of is busy and never too large, and the pool it gave back admits other
   requests' bodies while it waits. Before, a waiter kept its pool share, a
   15 MB body 44 MB of the 64 MiB bound, and a 200 KB `PutItem` waited behind
-  it for the pool up to the waiter's 2 s (SQ-529 F2); a third dense sender
-  waited for the pool too and was throttled there (SQ-531 F2). A body whose
+  it for the pool up to the waiter's 2 s; a third dense sender
+  waited for the pool too and was throttled there. A body whose
   request holds none of the pool is counted nowhere while it waits, so it does
   not wait
   (`protocol.TryDense`): it is throttled at once, as before the queue, and also
@@ -1236,10 +1242,9 @@ lane, or reservations it could fit without). The third waits
   arrival is not refused for a later one's bytes, outside that window, and is
   never admitted while they are still reserved. Before, a waiter's bytes were
   live and reserved by nobody: the holder's final reservation found no other
-  request's reservation and answered a body that fits alone too large (SQ-529
-  F1); and the head's check before the lane counted the bodies behind it, so a
-  head that fits alone waited out its deadline behind them (SQ-532 round 2
-  F1).
+  request's reservation and answered a body that fits alone too large. The
+  head's check before the lane also counted the bodies behind it, so a head
+  that fits alone waited out its deadline behind them.
 - **The throttles, the complete list:** the deadline; a body whose bytes do
   not fit beside what is reserved, at joining; a body that would pass requests
   waiting for the in-flight bound (`protocol.BodiesWait`, above), checked
@@ -1278,7 +1283,7 @@ lane, or reservations it could fit without). The third waits
 Two senders of a dense `PutItem` in a closed loop with no backoff, 200 each
 through the gateway, are all decoded and none throttled
 (`Test_decodeBudget_twoDenseSendersInAClosedLoopAreAllServed`); before the
-queue, SQ-508's loop of two senders was throttled about 16 times for each body
+queue, the loop of two senders was throttled about 16 times for each body
 decoded, 109 of 122 throttles for the lane. Tests: `Test_WaitDense_FirstInFirstOut`,
 `Test_WaitDense_ALaterBodyThatWouldFitWaitsBehindTheHead`,
 `Test_WaitDense_TheDeadlineAnswersBusy`,
@@ -1340,19 +1345,19 @@ memory.
   admitted then (`Test_DecodeHold_APassedOverDecodingIsAnsweredAtItsWait`).
   When no waiting decoding fits, one is throttled at 5 s, as on main, which
   serves them strictly in order and holds each one's room while it waits.
-  This is the user's ruling of 2026-11-25 on SQ-434 seam review finding 1. A
+  This is the maintainer's ruling of 2026-11-25. A
   decoding that fits is let in past a step of a body of unknown length that
   passes the safe check and is short of room too, and a decoding that fits
   where it is takes the rest there without giving its room back first; the
   step and the new bodies behind it stay stopped
   (`Test_DecodeHold_AFittingDecodingPassesAShortStep`,
-  `Test_DecodeHold_AFittingRegrowKeepsItsRoom`; the user's ruling of
-  2026-11-26 on the second seam review). Decode room a body of unknown
+  `Test_DecodeHold_AFittingRegrowKeepsItsRoom`; the maintainer's ruling of
+  2026-11-26). Decode room a body of unknown
   length's request holds counts as that body's in the safe check, whether its
   steps or a `Cover` took it, since it is given back only when the body ends
   (`Test_DecodeHold_CoverRoomCountsToItsGrowingBody`). A
   body of unknown length grows only in steps that leave
-  every such body a way to its end. Measured on local non-race builds, ten runs each (SQ-434): 128 chunked
+  every such body a way to its end. Measured on local non-race builds, ten runs each: 128 chunked
   1 MiB json `SendMessage` calls sent at once are all served in 0.45 to
   0.51 s; 64 chunked 16 MiB json `PutItem` bodies (a claim of about 48 MiB
   each) are all read and answered, 400 `ValidationException`, in 1.5 to
@@ -1363,7 +1368,7 @@ memory.
   legal 1 MiB `SendMessage` calls sent at once to a fresh process are all
   served, and so are as many as fill the pool when they all decode at the same
   moment. A 1 MiB json body takes about 3 MiB of the pool with its decode
-  room. Measured (SQ-434, local non-race build, 1,048,477-byte SQS
+  room. Measured (local non-race build, 1,048,477-byte SQS
   `SendMessage` bodies held one byte short): with 20 held, one more is served
   in 0.01 s; with 21 held, one more is throttled at the 5 s wait. So each
   holds between 2.9 and 3.05 MiB, and 21 fill the pool. 64 bodies of 16 MiB of
@@ -1377,7 +1382,7 @@ memory.
   body: `query.unescape` builds it in one buffer of the value's length, with
   no copy of the run it decodes (`Test_unescape_OneCopy`,
   `Fuzz_unescape_matchesTheBufferedDecoding`). That copy is not charged.
-  Measured on local darwin non-race builds, three runs each (SQ-434): 64
+  Measured on local darwin non-race builds, three runs each: 64
   stated 16 MiB STS forms whose `Policy` is all `+` peak at 309 to 342 MiB
   RSS (587 MiB before), all `%41` at 292 to 425 MiB (396 to 433 MiB before),
   and 64 stated 6 MiB SQS forms of `+` at 333 to 443 MiB (594 to 731 MiB
@@ -1408,8 +1413,7 @@ memory.
   wake a handler that waits on the pool, so it waits out its 5 s body wait:
   a chunked body holding 6 MiB whose next step waits at a 300 ms drain gets
   its connection reset with no answer as `Serve` returns at 0.30 s, and gives
-  its 6 MiB back at 5.0 s, after `Serve` has returned. Main does the same
-  (SQ-434 seam review, finding 4).
+  its 6 MiB back at 5.0 s, after `Serve` has returned. Main does the same.
   `Test_BodyPool_StopEndsOnlyTheQueuedWaits`,
   `Test_DecodeHold_StopEndsADecodingThatHoldsNothing`,
   `Test_Gateway_ShutdownAnswersQueuedBodies`,
@@ -1436,13 +1440,14 @@ container's: 435 MiB under `--memory 512m` and 217.6 MiB under
 `protocol.HeapSlack` (48 MiB) below it, so a dense decode has 323 MiB of
 room at 512 MiB and 105 MiB at 256 MiB, less whatever is already live.
 
-Measured in Docker (SQ-459, image built from b017d36 against `main` at
-efb006b): 19 bodies, the SQ-457 shapes (lists of one-entry and empty maps,
-chains of maps and lists 31 deep, 2,400 attributes an item, string, number
-and binary sets) and SQ-449's (25 items of 42,000 and 64,000 numbers, a Scan
-of 330,000 strings, of 1,600,000 numbers and of a 900,000-entry map), each
-sent 1, 2, 8 and 64 at once to a missing table and each round sent twice;
-the `BatchWriteItem` bodies also once each, twice, to an existing table.
+Measured in Docker (image built from b017d36 against `main` at
+efb006b): 19 bodies in two groups, each body sent 1, 2, 8 and 64 at once to a
+missing table and each round sent twice. The first group was lists of
+one-entry and empty maps, chains of maps and lists 31 deep, 2,400 attributes
+an item, and string, number and binary sets. The second was 25 items of
+42,000 and 64,000 numbers, and a Scan of 330,000 strings, of 1,600,000
+numbers and of a 900,000-entry map. The `BatchWriteItem` bodies were also
+sent once each, twice, to an existing table.
 Under `--memory 512m` with `--memory-swap 512m`, with swap, under
 `--memory 256m`, and with no `--memory` (the VM's `MemTotal` was 24.5 GiB,
 so a Go limit of 20.8 GiB):
@@ -1491,7 +1496,7 @@ is the gap between the Go limit and that peak, 25 MiB.
 ### Codegen output
 
 The generator writes the whole wire layer: types, per-operation decode and
-encode functions, REST route tables, and error mapping. This avoids rustack's
+encode functions, REST route tables, and error mapping. This avoids the earlier Rust attempts'
 mistake, where only types were generated and roughly 4.4k lines of S3 XML were
 written by hand.
 
@@ -1511,8 +1516,7 @@ written by hand.
   structs with non-epoch timestamps stay on v2 per value. Strings are quoted
   by scanning eight bytes at a time and copying each clean run whole: v2's
   per-byte quoting loop keeps three values on the stack, and on AMD Zen 3 and
-  4 its cost moved up to 38% with a 16-byte change in a caller's frame
-  (SQ-455). rest-json and error bodies still go through v2.
+  4 its cost moved up to 38% with a 16-byte change in a caller's frame. rest-json and error bodies still go through v2.
 - **X-Amz-Crc32:** DynamoDB answers each request on a writer marked by
   `awsjson.MarkCRC32`, so `WriteResponse` and `WriteError` send
   `X-Amz-Crc32`, the CRC32 (IEEE) of the body in decimal, which the AWS SDKs'
@@ -2115,7 +2119,7 @@ follows add, migrate, delete.
 | `POST /_gostack/state/reset[?service=&account=&region=]` | Wipes in-memory state without a restart, so an agent can start each run from a clean slate. `region=` matches the region a state is stored under, so a global service such as STS, stored under `global`, is cleared only by a reset with no `region` or with `region=global` | none |
 | `POST /_gostack/state/save`, `/_gostack/state/load` | Manual persistence triggers | none |
 | `/_gostack/services/<svc>/...` | Developer endpoints, listed below | `/_aws/<svc>/...` |
-| `/_gostack/debug/pprof/*` | Profiling; only when `DEBUG=1` | none |
+| `/_gostack/debug/pprof/*` | Planned, not served yet: profiling, only when `DEBUG=1` | none |
 
 What `/_gostack/services` counts, and what it costs:
 
@@ -2205,11 +2209,11 @@ These paths belong to AWS wire behavior or to the Lambda runtime contract, not
 to developer tooling. They are always served, `GOSTACK_COMPAT_PATHS=0` never
 turns them off, and they have no canonical twin:
 
-- `/_aws/execute-api/<api>/<stage>/...`: path-style API Gateway.
+- `/_aws/execute-api/<api>/<stage>/...`: planned, not served: path-style API Gateway.
 - `/_aws/sns/SimpleNotificationService-*.pem`: the certificate URL embedded in
   delivered SNS messages.
-- `/_aws/lambda/init`: serves the Lambda init binary.
-- `/_localstack_lambda/*`: callbacks from the Lambda init binary.
+- `/_aws/lambda/init`: planned, not served: serves the Lambda init binary.
+- `/_localstack_lambda/*`: planned, not served: callbacks from the Lambda init binary.
 
 ### Other compatibility aliases
 
@@ -2316,7 +2320,7 @@ Tests split along the same line:
   priority -10 (SQS wakes its long polls there, and persistence saves), and
   only then `runtime_server.shutdown()`. gostack keeps the hooks-before-save
   order and differs in two places. The services are told to let go first, with
-  the 503 guard, because the gateway owns that call (SQ-44). And the gateway
+  the 503 guard, because the gateway owns that call. And the gateway
   drains before the save, so a request still in flight is in the saved state
   where it can finish in time. The save is reserved ahead of everything that can
   overrun. `T` is `SHUTDOWN_TIMEOUT`, which the supervisor counts from the
@@ -2340,7 +2344,7 @@ Tests split along the same line:
   a goroutine of their own, without waiting for them, and drains meanwhile;
   the runtime then waits for them, and runs the hooks, under the same `Work`.
   (A function Serve ran inline held Serve until the supervisor's SIGKILL, with
-  no save, SQ-379.) The functions run one after another in that goroutine, and a
+  no save.) The functions run one after another in that goroutine, and a
   function that panics is logged with the service's name and the next one runs.
   `SHUTDOWN_TIMEOUT=0` has no `Work`: a function that never returns holds the
   hooks and the save until it does, as before.
@@ -2434,13 +2438,13 @@ Tests split along the same line:
   and prints each service's `state` as LocalStack's CLI does, so the output is
   the same with the compat paths on or off. `curl` is present in the full image
   for compose healthchecks that use it.
-- **Lambda:**
-  - Runs `public.ecr.aws/lambda/<runtime>` containers through the Docker
+- **Lambda (planned, not built):**
+  - Will run `public.ecr.aws/lambda/<runtime>` containers through the Docker
     socket.
-  - Uses the Go init binary from `localstack/lambda-runtime-init` (Apache-2.0),
+  - Will use the Go init binary from `localstack/lambda-runtime-init` (Apache-2.0),
     pinned to v0.1.41-pre and baked into the image rather than downloaded at
     runtime.
-  - Implements the `/_localstack_lambda/*` callback endpoints.
+  - Will implement the `/_localstack_lambda/*` callback endpoints.
 - **Known limitation:** testcontainers' `LocalStackContainer` image-name check
   (`asCompatibleSubstituteFor`) happens on the user's side, and gostack cannot
   fix it. `docs/compat.md` says so.
@@ -2596,7 +2600,7 @@ cites the lines.
   next to each state file, then the temp file is fsynced and renamed over it.
   The state is never held in memory a second time. A failed snapshot removes the
   temp files and leaves the state files as they were. This fixes
-  localstack-persist's non-atomic writes and rustack's save-only-on-shutdown.
+  localstack-persist's non-atomic writes and the earlier Rust attempts' save-only-on-shutdown.
 - A load never overlaps a save, so a state file on disk is always a whole old or
   a whole new state. A save, load or shutdown that waits for the other stops
   waiting when its deadline passes. A timed save finishes under the deadline
@@ -2825,7 +2829,7 @@ is untouched.
   only an asset's. On overlayfs that does not hold: the first `syncfs` or
   `sync(2)` on the mount after a failed writeback takes the error, whichever
   process calls it, from any container on the host, and gostack's own
-  `syncfs` then returns success (SQ-175). That is why overlayfs takes the
+  `syncfs` then returns success. That is why overlayfs takes the
   per-file path, whose `fsync` on a fresh descriptor still reports the error.
 - Only an error of `fsync`, `syncfs` or the close after one is final. On the
   per-file path, an asset or a directory that cannot be opened (`EACCES`,
@@ -2863,18 +2867,18 @@ is untouched.
   only when its sync and every earlier one have returned without error, so a
   sync left running delays the next save and never lets it name a body whose
   write was lost.
-- **macOS: one drive flush per save** (SQ-427). Go's `File.Sync` is
+- **macOS: one drive flush per save**. Go's `File.Sync` is
   `fcntl(F_FULLFSYNC)` on macOS, which asks the drive to flush its whole write
   cache, so a per-file sync paid one drive flush per pending asset and per
   directory, 1 to 7 ms each on an Apple SSD, more the more the disk is busy
-  with other writers (SQ-424 measured it). A shutdown save with
+  with other writers (measured on a busy disk). A shutdown save with
   1,000 to 1,500 pending S3 objects ran past its save deadline (about 4.5 s
   with the default `SHUTDOWN_TIMEOUT`) and was abandoned: 3,000 objects at
   4.93 s, and 10,000 the same. Only in the macOS build, each asset and each
   directory gets plain `fsync(2)`, 8 at a time, and one `F_FULLFSYNC` on
   `assets/.gostack` runs after the last of them returned and before the
   snapshot is renamed; the whole shutdown of the same 3,000 objects then takes
-  0.21 to 0.27 s (two runs of SQ-424's curve; 100 objects 36 ms, 1,000 objects
+  0.21 to 0.27 s (two runs of the curve; 100 objects 36 ms, 1,000 objects
   93 ms, 10,000 objects 755 ms). Apple's `fsync(2)` page says `fsync` hands the
   data to the drive, which may hold it in its cache. The guarantee across files
   is in `fcntl(2)`: "F_FULLFSYNC Does the same thing as fsync(2) then asks the
@@ -2895,7 +2899,7 @@ is untouched.
   ids stay pending, and the next save fsyncs them again and flushes. A save
   whose deadline passes before the flush starts does not run it, and keeps its
   ids pending. Linux and the other systems are unchanged.
-- **An abandoned save is marked for the next start** (SQ-427, SQ-447). A save
+- **An abandoned save is marked for the next start**. A save
   that runs out of time loses every change since the last completed save, and
   the process that abandoned it is on its way out. When a flush's deadline
   comes, it writes `<base>/<service>/.gostack-save-abandoned` for every
@@ -2959,7 +2963,7 @@ is untouched.
   refusal is by the base name of where the link leads, in any directory and in
   any case, so a link into a sub directory, or to the name in another case on a
   volume that keeps case apart, is refused though it is nobody's marker.
-  A flush in time allocates nothing for the marker (SQ-461): a request marks
+  A flush in time allocates nothing for the marker: a request marks
   nothing, and a flush whose context has no deadline arms no marking at its
   deadline and shares no budget between its rounds. One with a deadline pays
   for the arming, the allowance and the `AfterFunc` that watches the context:
@@ -2991,7 +2995,7 @@ is untouched.
   and saved in 157 allocations a flush on a runner, as without the marker; the
   first version of the marker took 174, and PR #56's benchmark gate read the
   10.83% (`Test_Engine_FlushInTimeArmsNothingForAContextWithNoDeadline`).
-  `BenchmarkSavePending100/pending=100/fs=tmpfs`, its successor since SQ-547,
+  `BenchmarkSavePending100/pending=100/fs=tmpfs`, which replaced it,
   times only later saves, as a running service makes. Measured in a 4 CPU
   linux/arm64 container, a later save takes 156 allocations and a first save
   160: the first makes the watch's timer and grows its registry, 3 allocations
@@ -3050,7 +3054,7 @@ is untouched.
   would share its time in order; S3 is the only one today.
 - A shutdown or a save by hand (`POST /_gostack/state/save`) that finds the
   timed save writing first saves, beside it and at once, every dirty service
-  whose save the timed save has not begun (SQ-384): one it did not take, one
+  whose save the timed save has not begun: one it did not take, one
   it has finished, and one it took and has not reached yet, queued behind
   another service's slow `Snapshot` or sync. A queued one moves to the save
   beside it, and the timed save skips it when it gets there. A service moves
@@ -3061,7 +3065,7 @@ is untouched.
   moved service the save by hand does not reach before its deadline was never
   tried: it is dirty again, counted as no failure and with no backoff. A save
   by hand that comes while a `Load` or reset waits does not join the timed
-  save: it waits behind them, as it did before SQ-384, so the load restores
+  save: it waits behind them, as it did before, so the load restores
   what was on disk when it was called. Once the timed save has
   begun a service's save, it holds the service until that save ends, renamed
   or not, so a service it has already renamed is free again while it is still
@@ -3136,14 +3140,14 @@ is untouched.
   `docker stop` when the shutdown save takes longer than its window for the
   service itself: its own `Snapshot` or sync, or the one a timed save is
   taking of it, outlasts the window. A service whose save the timed save has
-  not begun is saved beside it (SQ-384). The
+  not begun is saved beside it. The
   last state file on disk is what the next start loads. The window is `Save`
   minus `Work` in the shutdown table: 1.125 s to 4.5 s at the default
   `SHUTDOWN_TIMEOUT=5`. A sync writes back what every writer on the same
   filesystem left dirty, so another tenant with gigabytes unsynced on the
   volume makes it slow: measured on an OrbStack btrfs volume with one 1 KiB
   asset pending, 9 ms with nothing else dirty, 0.35 to 0.38 s with 0.5 to
-  0.85 GB dirty, and 1.40 to 1.50 s with 2 GiB dirty (SQ-175). A larger
+  0.85 GB dirty, and 1.40 to 1.50 s with 2 GiB dirty. A larger
   `SHUTDOWN_TIMEOUT`, with Docker's stop timeout (`docker stop -t`, Compose
   `stop_grace_period`, default 10 s) raised to match, widens the window; a
   smaller `PERSIST_FREQUENCY` leaves less unsaved when the stop comes. The
@@ -3160,7 +3164,7 @@ is untouched.
   measurement at those counts: `BenchmarkSavePendingDisk` now runs the disk at
   1 and 10 pending, `docs/standards.md`, "Benchmarks"). On macOS, where
   Go's fsync is `F_FULLFSYNC`, 1000 pending took 5 to 7 s with a flush per
-  file; with plain fsyncs and one flush (SQ-427) they take about 0.1 s
+  file; with plain fsyncs and one flush they take about 0.1 s
   (`BenchmarkSyncPending/files=1000`, on an Apple M1 Max under heavy load).
 - `Remove` queues the id. A flush takes the queue before it takes the snapshot,
   and deletes those files once the snapshot is renamed into place and its
@@ -3315,7 +3319,7 @@ Kinesis. The state is two files, LocalStack's split:
   (creation time to the nanosecond) matches the table file's and they leave
   no gap below the table's next sequence number, so a streams file older
   than the table file never reads across a gap. Records at or past that
-  number, from a streams file of a later cut (one written before SQ-365),
+  number, from a streams file of a later cut,
   are dropped on load, so a stream never holds a change its restored table
   does not. A position or an iterator issued before a restart reads the same
   records after it, within the iterator's 15 minutes.
@@ -3336,7 +3340,7 @@ Kinesis. The state is two files, LocalStack's split:
   restores the table with fewer stream records: each shard written since the
   last saved pair takes no records back, by the no-gap rule above. That window is the whole streams save, not only the gap
   between two renames: at `PERSIST_FREQUENCY=0` under steady writes it can
-  be about half of wall time (46% to 57% measured in SQ-370, one writer, a
+  be about half of wall time (46% to 57% in a probe, one writer, a
   put each millisecond).
   A service follows at most one level: `persist.Engine.Register` panics on a
   follower whose leader is a follower, or one that follows itself.
@@ -3406,8 +3410,8 @@ to persist only with `PERSIST_SQS=1` (or `PERSIST_DEFAULT`).
 - Saved, per account and region: topics with their attributes and data
   protection policy; subscriptions with their attributes, filter policy text,
   confirmation state and token (the token map and each topic's index are built
-  again from them, and the policy is parsed again with the body scope, story
-  log entry 3); platform applications and endpoints with their creation
+  again from them, and the policy is parsed again with the body scope);
+  platform applications and endpoints with their creation
   numbers; SMS attributes; the messages `/_aws/sns/platform-endpoint-messages`
   and `/_aws/sns/sms-messages` list. Per account: tags, in the order their keys
   were first set, and opted-out numbers. Per process: the last FIFO sequence
@@ -3956,15 +3960,15 @@ in the product `go.mod`.
 |---|---|---|
 | go-chi/chi/v5 | the gateway | Routing and middleware composition. |
 | go-chi/cors | the gateway | CORS. LocalStack's rules go through `AllowOriginFunc`: the allowed-origin list from `aws/handlers/cors.py`, `EXTRA_CORS_*`, and `DISABLE_CORS_CHECKS`/`DISABLE_CORS_HEADERS`. It runs at root middleware step 5. S3 and API Gateway requests, marked earlier in the chain, skip it for their own CORS handling, as LocalStack does. |
-| encoding/json/v2 (stdlib) | codegen | JSON codec, in place of `bytedance/sonic`. The user chose it despite a measured cost: `BenchmarkCodec*` in `internal/protocol/awsjson` (SQ-36: 4 decode and 3 encode payloads on the generated SQS and STS types, 10 interleaved single-CPU runs per toolchain, Apple M1 Max) put v2 on Go 1.27.4 at +27% geomean ns/op against sonic on Go 1.26.11, with decode 1.35x to 1.92x slower on every payload and ReceiveMessage encode 6% to 21% faster. The reasons: it is the standard library, it has no Go-version cap (sonic's native path stops at Go 1.27), and its streaming marshalers write into the caller's encoder without an intermediate `[]byte`. |
+| encoding/json/v2 (stdlib) | codegen | JSON codec, in place of `bytedance/sonic`. The user chose it despite a measured cost: `BenchmarkCodec*` in `internal/protocol/awsjson` (4 decode and 3 encode payloads on the generated SQS and STS types, 10 interleaved single-CPU runs per toolchain, Apple M1 Max) put v2 on Go 1.27.4 at +27% geomean ns/op against sonic on Go 1.26.11, with decode 1.35x to 1.92x slower on every payload and ReceiveMessage encode 6% to 21% faster. The reasons: it is the standard library, it has no Go-version cap (sonic's native path stops at Go 1.27), and its streaming marshalers write into the caller's encoder without an intermediate `[]byte`. |
 | spf13/viper | config | Every LocalStack variable is registered with `BindEnv` and given its LocalStack default. `/_localstack/config` POST applies updates with `viper.Set`. `PERSIST_*` values go through an extra validator on top of viper, which reproduces localstack-persist's exact rules (only 1/0/true/false, a warning for anything else, dependency expansion). |
-| moby client (`github.com/moby/moby/client`) | Lambda | Lambda containers through the Docker socket. |
-| stretchr/testify | the first test | Test assertions (`require`, `assert`) in every package's tests; required by conventions-go.md. |
+| moby client (`github.com/moby/moby/client`) | Lambda (planned) | Lambda containers through the Docker socket. |
+| stretchr/testify | the first test | Test assertions (`require`, `assert`) in every package's tests; required by `docs/standards.md`. |
 | santhosh-tekuri/jsonschema/v6 | the internal API | Tests only. `internal/internalapi/schema_test.go` and `internal/service/sqs/developer-api_test.go` compile response and request schemas out of LocalStack's `specs/localstack/openapi.yaml` and gostack's `api/openapi/gostack.yaml` (OpenAPI 3.1, so JSON Schema 2020-12) and check what the internal API handlers and the SQS developer API answer against them. |
 | go.yaml.in/yaml/v3 | the internal API | Tests only, next to jsonschema: the same two tests read the two OpenAPI files, which are YAML, and hand them to jsonschema as JSON. |
 | golang.org/x/sync | the first errgroup | errgroup. |
 | golang.org/x/sys | the asset sync on Linux and macOS | `unix.Fstatfs` reads the assets filesystem type, and on a filesystem proven for it `unix.Syncfs` makes every pending S3 asset durable with one `syncfs(2)` per save. On macOS `unix.Fsync` syncs each asset and one `unix.F_FULLFSYNC` flushes the drive per save. It was already in the module graph, indirect, so no module was added. |
-| fxamacker/cbor | Kinesis | Kinesis CBOR and smithy-rpc-v2-cbor. |
-| miekg/dns | the DNS server | The DNS server. |
+| fxamacker/cbor | Kinesis (planned) | Kinesis CBOR and smithy-rpc-v2-cbor. |
+| miekg/dns | the DNS server (planned) | The DNS server. |
 | aws-sdk-go-v2 (`aws-sdk-go-v2`, `credentials`, `service/sqs`, and one `service/<name>` client per service `parity/diff` registers) and smithy-go | in-process tests, the system bench, `parity/diff` | Tests, bench and the differential harness only; the product never imports either. `parity/diff` uses each registered service's client (`parity/diff/<service>.go`) against both images, at the release whose requirements are the pinned core and smithy-go, and smithy-go, the SDK's runtime, to read an error's code and message and to remove the SDK's input validation. `internal/service/sqs/sdk_test.go` and `sdk-fifo_test.go` drive a real SDK client through the gateway, which checks the wire shapes a generated client expects. `bench/` uses the SDK for the json-protocol load against each image. |
 | decred/dcrd/dcrec/secp256k1/v4 v4.4.1 | KMS asymmetric keys | The `ECC_SECG_P256K1` curve, which the standard library does not have: key generation, ECDSA signing (RFC 6979 nonces) and verification, and ECDH for `DeriveSharedSecret`. The user approved it on 2026-11-19 for KMS alone. ISC licence, pure Go with no cgo, no network use. Its `go.mod` lists `decred/dcrd/crypto/blake256`, which only its `schnorr` package imports; gostack never imports `schnorr`. Only `internal/service/kms` may import it, which `Test_secp256k1_importedOnlyHere` holds. The DER of a secp256k1 key (PKCS #8, SEC 1, SubjectPublicKeyInfo), which `crypto/x509` cannot read or write, is in `internal/service/kms/secp256k1.go`. |
