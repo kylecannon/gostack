@@ -234,9 +234,8 @@ const indexedBenchTable = `{"TableName":"bench","BillingMode":"PAY_PER_REQUEST",
 // putBodies are the request shapes a put reads other than compact json of a
 // plain item: boto3's separators, an item the packer refuses at once and so
 // decodes (a number not written canonically, first), CJK text escaped as
-// \uXXXX as boto3 writes non-ASCII, which the packer refuses at its first
-// escape after the request's reader has read the whole item, and a table with
-// an index the item is in.
+// \uXXXX as boto3 writes non-ASCII, which the packer quotes again as the
+// encoder quotes it, and a table with an index the item is in.
 var putBodies = []struct {
 	name  string
 	table string
