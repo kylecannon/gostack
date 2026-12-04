@@ -839,25 +839,25 @@
   package: cmd/gostack
   benchmark: ServiceTable_Capabilities
   unit: sec/op
-  max: +60%
-  reason: the first GET /_gostack/services now counts the 107 operations of CloudWatch Logs, a newly registered service; 1.2 ms once per process
-  pr: 132
-  commit: 57befe2b589d956a0f0231e8385a73a3bd9b07f4
+  max: +90%
+  reason: the first GET /_gostack/services now counts the 176 operations of IAM, a newly registered service; about 0.5 ms once per process, off the request path
+  pr: 131
+  commit: b62dabcfd916abd81c2d2ce8b9aded930e437d99
 
 - gate: benchstat
   package: cmd/gostack
   benchmark: ServiceTable_Capabilities
   unit: B/op
-  max: +50%
-  reason: the first GET /_gostack/services now counts the 107 operations of CloudWatch Logs, a newly registered service; 85 KiB more, once per process
-  pr: 132
-  commit: 57befe2b589d956a0f0231e8385a73a3bd9b07f4
+  max: +75%
+  reason: the first GET /_gostack/services now counts the 176 operations of IAM, a newly registered service; about 137 KiB more, once per process
+  pr: 131
+  commit: b62dabcfd916abd81c2d2ce8b9aded930e437d99
 
 - gate: benchstat
   package: cmd/gostack
   benchmark: ServiceTable_Capabilities
   unit: allocs/op
-  max: +50%
-  reason: the first GET /_gostack/services now counts the 107 operations of CloudWatch Logs, a newly registered service; 1,850 more allocations, once per process
-  pr: 132
-  commit: 57befe2b589d956a0f0231e8385a73a3bd9b07f4
+  max: +75%
+  reason: the first GET /_gostack/services now counts the 176 operations of IAM, a newly registered service; once per process
+  pr: 131
+  commit: b62dabcfd916abd81c2d2ce8b9aded930e437d99

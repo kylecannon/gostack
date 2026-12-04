@@ -17,6 +17,10 @@ type session struct {
 	userID  string
 	account string
 	arn     string
+	// secret is the secret access key of an assumed role's credentials, which
+	// SecretOf hands S3. A federated user's is left empty: moto keeps those
+	// keys out of IAM, so LocalStack's S3 never finds their secret.
+	secret string
 	// tags are the session tags the credentials carry: the ones the call that
 	// issued them passed and the transitive ones it inherited.
 	tags    []sessionTag

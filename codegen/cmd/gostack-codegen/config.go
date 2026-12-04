@@ -215,6 +215,7 @@ var serviceTable = map[string]serviceOptions{
 		"MacAlgorithmSpec": {Values: []string{"HMAC_SHA_384", "HMAC_SHA_256", "HMAC_SHA_224", "HMAC_SHA_512"}},
 	}}},
 	"secretsmanager": {},
+	"iam":            {},
 	"ssm":            {Unions: true},
 	// CloudWatch Logs reports a broken constraint as InvalidParameterException,
 	// not ValidationException.

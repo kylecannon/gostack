@@ -316,6 +316,14 @@ svc_ssm() {
   [ "$got" = pv1 ] || { echo "got '$got'"; return 1; }
 }
 
+svc_iam() {
+  local got
+  aws iam create-role --role-name smoke-role \
+    --assume-role-policy-document '{"Version":"2012-10-17","Statement":[]}' >/dev/null
+  got="$(aws iam get-role --role-name smoke-role --query Role.Arn --output text)"
+  expect role-arn arn:aws:iam::000000000000:role/smoke-role "$got"
+}
+
 svc_sts() {
   local got
   got="$(aws sts get-caller-identity --query Account --output text)"
@@ -390,6 +398,7 @@ step "dynamodbstreams" svc_dynamodbstreams
 step "kms" svc_kms
 step "secretsmanager" svc_secretsmanager
 step "ssm" svc_ssm
+step "iam" svc_iam
 step "sts" svc_sts
 
 step "restart on a volume" restart_on_volume

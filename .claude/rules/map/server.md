@@ -14,11 +14,11 @@ paths:
   - "internal/tlscert/**"
   - "internal/service/*.go"
   - "api/openapi/**"
-verified-at: 938d9d26171db17ffcac6c476af1e3f1cc22a0e4
+verified-at: b62dabcfd916abd81c2d2ce8b9aded930e437d99
 ---
 # Server
 The gostack binary, startup to shutdown: the HTTP gateway, service detection, the request context, credential and account parsing, AWS errors, the in-process cross-service client, and the `/_gostack` internal API.
-- Entry points: `cmd/gostack/main.go`, `start.go` (`start`, `loadState`, `serve`), `services.go` (`registrations()`, which registers 10 services); `internal/gateway/gateway.go` and `dispatch.go`; `internal/route/route.go` (`Table.Detect`); `internal/service/service.go` (`Registration`).
+- Entry points: `cmd/gostack/main.go`, `start.go` (`start`, `loadState`, `serve`), `services.go` (`registrations()`: 11 services; `wire()` hands STS and S3 the key lookups); `internal/gateway/gateway.go` and `dispatch.go`; `internal/route/route.go` (`Table.Detect`); `internal/service/service.go` (`Registration`).
 - How it works:
   - Startup (`start.go`):
     1. request limits;
@@ -27,7 +27,7 @@ The gostack binary, startup to shutdown: the HTTP gateway, service detection, th
     4. `loadState`;
     5. the inproc hub and `bind`;
     6. `gw.Listen`;
-    7. `serve`, which runs the start and ready hooks, then prints `Ready.`.
+    7. `serve`: start and ready hooks, then `Ready.`.
 
     State loads before the listeners bind.
   - Middleware order (`gateway.go`): markInternal, shutdownGuard, claimService, preprocess, CORS, decodeContent, responseHeaders, recoverPanic.

@@ -22,6 +22,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 - [Summary](#summary)
 - [dynamodb](#dynamodb)
 - [dynamodbstreams](#dynamodbstreams)
+- [iam](#iam)
 - [kms](#kms)
 - [logs](#logs)
 - [s3](#s3)
@@ -50,7 +51,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [es](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
 | [events](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [firehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [iam](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [iam](#iam) | In progress | 31 of 176 | 128 | 31 of 128 | [23](parity.md#iam) | [row](parity.md#iam) |  |
 | [kinesis](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
@@ -62,7 +63,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [resourcegroupstaggingapi](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [route53](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [route53resolver](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [s3](#s3) | Parity done | 90 of 112 | 90 | 90 of 90 | [24](parity.md#s3) | [row](parity.md#s3) |  |
+| [s3](#s3) | Parity done | 90 of 112 | 90 | 90 of 90 | [20](parity.md#s3) | [row](parity.md#s3) |  |
 | [s3control](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [scheduler](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | 21 | 21 of 21 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
@@ -71,7 +72,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
 | [stepfunctions](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [7](parity.md#sts) | [row](parity.md#sts) |  |
+| [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [0](parity.md#sts) | [row](parity.md#sts) |  |
 | [support](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [swf](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [transcribe](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
@@ -80,6 +81,7 @@ Operations LocalStack implements that gostack does not:
 
 - [dynamodb](#dynamodb) (0): none; the 23 LocalStack forwards to another server‡ are not counted.
 - [dynamodbstreams](#dynamodbstreams) (0): none.
+- [iam](#iam) (97): `AddRoleToInstanceProfile`, `AddUserToGroup`, `AttachGroupPolicy`, `AttachUserPolicy`, `CreateAccountAlias`, `CreateGroup`, `CreateInstanceProfile`, `CreateLoginProfile`, `CreateOpenIDConnectProvider`, `CreateSAMLProvider`, `CreateServiceLinkedRole`, `CreateServiceSpecificCredential`, `CreateVirtualMFADevice`, `DeactivateMFADevice`, `DeleteAccountAlias`, `DeleteAccountPasswordPolicy`, `DeleteGroup`, `DeleteGroupPolicy`, `DeleteInstanceProfile`, `DeleteLoginProfile`, `DeleteOpenIDConnectProvider`, `DeleteRolePermissionsBoundary`, `DeleteSAMLProvider`, `DeleteSSHPublicKey`, `DeleteServerCertificate`, `DeleteServiceLinkedRole`, `DeleteServiceSpecificCredential`, `DeleteSigningCertificate`, `DeleteUserPermissionsBoundary`, `DeleteUserPolicy`, `DeleteVirtualMFADevice`, `DetachGroupPolicy`, `DetachUserPolicy`, `EnableMFADevice`, `GetAccessKeyLastUsed`, `GetAccountAuthorizationDetails`, `GetAccountPasswordPolicy`, `GetAccountSummary`, `GetCredentialReport`, `GetGroup`, `GetGroupPolicy`, `GetInstanceProfile`, `GetLoginProfile`, `GetOpenIDConnectProvider`, `GetSAMLProvider`, `GetSSHPublicKey`, `GetServerCertificate`, `GetServiceLinkedRoleDeletionStatus`, `GetUser`, `GetUserPolicy`, `ListAccountAliases`, `ListAttachedGroupPolicies`, `ListAttachedUserPolicies`, `ListGroupPolicies`, `ListGroups`, `ListInstanceProfileTags`, `ListMFADevices`, `ListOpenIDConnectProviderTags`, `ListOpenIDConnectProviders`, `ListSAMLProviders`, `ListServerCertificates`, `ListServiceSpecificCredentials`, `ListSigningCertificates`, `ListUserPolicies`, `ListUserTags`, `ListUsers`, `ListVirtualMFADevices`, `PutGroupPolicy`, `PutRolePermissionsBoundary`, `PutUserPermissionsBoundary`, `PutUserPolicy`, `RemoveRoleFromInstanceProfile`, `RemoveUserFromGroup`, `ResetServiceSpecificCredential`, `SimulatePrincipalPolicy`, `TagInstanceProfile`, `TagOpenIDConnectProvider`, `TagUser`, `UntagInstanceProfile`, `UntagOpenIDConnectProvider`, `UntagUser`, `UpdateAccessKey`, `UpdateAccountPasswordPolicy`, `UpdateAssumeRolePolicy`, `UpdateGroup`, `UpdateLoginProfile`, `UpdateOpenIDConnectProviderThumbprint`, `UpdateRole`, `UpdateRoleDescription`, `UpdateSAMLProvider`, `UpdateSSHPublicKey`, `UpdateServiceSpecificCredential`, `UpdateSigningCertificate`, `UpdateUser`, `UploadSSHPublicKey`, `UploadServerCertificate`, `UploadSigningCertificate`.
 - [kms](#kms) (0): none.
 - [logs](#logs) (34): `CancelExportTask`, `CreateDelivery`, `CreateExportTask`, `DeleteDelivery`, `DeleteDeliveryDestination`, `DeleteDeliveryDestinationPolicy`, `DeleteDeliverySource`, `DeleteDestination`, `DeleteMetricFilter`, `DeleteResourcePolicy`, `DeleteSubscriptionFilter`, `DescribeDeliveries`, `DescribeDeliveryDestinations`, `DescribeDeliverySources`, `DescribeDestinations`, `DescribeExportTasks`, `DescribeMetricFilters`, `DescribeQueries`, `DescribeResourcePolicies`, `DescribeSubscriptionFilters`, `GetDelivery`, `GetDeliveryDestination`, `GetDeliveryDestinationPolicy`, `GetDeliverySource`, `GetQueryResults`, `PutDeliveryDestination`, `PutDeliveryDestinationPolicy`, `PutDeliverySource`, `PutDestination`, `PutDestinationPolicy`, `PutMetricFilter`, `PutResourcePolicy`, `PutSubscriptionFilter`, `StartQuery`.
 - [s3](#s3) (0): none.
@@ -161,6 +163,64 @@ Other headings of compat.md with a table row under them that names dynamodbstrea
 **Not implemented, answered 501 (0)**
 
 None.
+
+### iam
+
+Status: In progress. Operations implemented: 31 of 176.
+
+LocalStack implements 128 of the 176 operations; gostack implements 31 of those.
+
+In progress because 170 of the 180 tests LocalStack passes do not pass on gostack.
+
+Parity: [iam in parity.md](parity.md#iam), which counts its excluded tests.
+
+Persistence: state saved when `PERSIST_IAM` is on.
+
+Headings of [compat.md](compat.md) that name iam: [IAM](compat.md#iam).
+
+Other headings of compat.md with a table row under them that names iam: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+
+**Implemented (31)**
+
+- Attach (1): `AttachRolePolicy`†
+- Create (5): `CreateAccessKey`†, `CreatePolicy`†, `CreatePolicyVersion`†, `CreateRole`†, `CreateUser`†
+- Delete (6): `DeleteAccessKey`†, `DeletePolicy`†, `DeletePolicyVersion`†, `DeleteRole`†, `DeleteRolePolicy`†, `DeleteUser`†
+- Detach (1): `DetachRolePolicy`†
+- Get (4): `GetPolicy`†, `GetPolicyVersion`†, `GetRole`†, `GetRolePolicy`†
+- List (8): `ListAccessKeys`†, `ListAttachedRolePolicies`†, `ListPolicies`†, `ListPolicyTags`†, `ListPolicyVersions`†, `ListRolePolicies`†, `ListRoleTags`†, `ListRoles`†
+- Put (1): `PutRolePolicy`†
+- Set (1): `SetDefaultPolicyVersion`†
+- Tag (2): `TagPolicy`†, `TagRole`†
+- Untag (2): `UntagPolicy`†, `UntagRole`†
+
+**Not implemented, answered 501 (145)**
+
+- Accept (1): `AcceptDelegationRequest`
+- Add (3): `AddClientIDToOpenIDConnectProvider`, `AddRoleToInstanceProfile`†, `AddUserToGroup`†
+- Associate (1): `AssociateDelegationRequest`
+- Attach (2): `AttachGroupPolicy`†, `AttachUserPolicy`†
+- Change (1): `ChangePassword`
+- Create (10): `CreateAccountAlias`†, `CreateDelegationRequest`, `CreateGroup`†, `CreateInstanceProfile`†, `CreateLoginProfile`†, `CreateOpenIDConnectProvider`†, `CreateSAMLProvider`†, `CreateServiceLinkedRole`†, `CreateServiceSpecificCredential`†, `CreateVirtualMFADevice`†
+- Deactivate (1): `DeactivateMFADevice`†
+- Delete (17): `DeleteAccountAlias`†, `DeleteAccountPasswordPolicy`†, `DeleteGroup`†, `DeleteGroupPolicy`†, `DeleteInstanceProfile`†, `DeleteLoginProfile`†, `DeleteOpenIDConnectProvider`†, `DeleteRolePermissionsBoundary`†, `DeleteSAMLProvider`†, `DeleteSSHPublicKey`†, `DeleteServerCertificate`†, `DeleteServiceLinkedRole`†, `DeleteServiceSpecificCredential`†, `DeleteSigningCertificate`†, `DeleteUserPermissionsBoundary`†, `DeleteUserPolicy`†, `DeleteVirtualMFADevice`†
+- Detach (2): `DetachGroupPolicy`†, `DetachUserPolicy`†
+- Disable (3): `DisableOrganizationsRootCredentialsManagement`, `DisableOrganizationsRootSessions`, `DisableOutboundWebIdentityFederation`
+- Enable (4): `EnableMFADevice`†, `EnableOrganizationsRootCredentialsManagement`, `EnableOrganizationsRootSessions`, `EnableOutboundWebIdentityFederation`
+- Generate (3): `GenerateCredentialReport`, `GenerateOrganizationsAccessReport`, `GenerateServiceLastAccessedDetails`
+- Get (25): `GetAccessKeyLastUsed`†, `GetAccountAuthorizationDetails`†, `GetAccountPasswordPolicy`†, `GetAccountSummary`†, `GetContextKeysForCustomPolicy`, `GetContextKeysForPrincipalPolicy`, `GetCredentialReport`†, `GetDelegationRequest`, `GetGroup`†, `GetGroupPolicy`†, `GetHumanReadableSummary`, `GetInstanceProfile`†, `GetLoginProfile`†, `GetMFADevice`, `GetOpenIDConnectProvider`†, `GetOrganizationsAccessReport`, `GetOutboundWebIdentityFederationInfo`, `GetSAMLProvider`†, `GetSSHPublicKey`†, `GetServerCertificate`†, `GetServiceLastAccessedDetails`, `GetServiceLastAccessedDetailsWithEntities`, `GetServiceLinkedRoleDeletionStatus`†, `GetUser`†, `GetUserPolicy`†
+- List (28): `ListAccountAliases`†, `ListAttachedGroupPolicies`†, `ListAttachedUserPolicies`†, `ListDelegationRequests`, `ListEntitiesForPolicy`, `ListGroupPolicies`†, `ListGroups`†, `ListGroupsForUser`, `ListInstanceProfileTags`†, `ListInstanceProfiles`, `ListInstanceProfilesForRole`, `ListMFADeviceTags`, `ListMFADevices`†, `ListOpenIDConnectProviderTags`†, `ListOpenIDConnectProviders`†, `ListOrganizationsFeatures`, `ListPoliciesGrantingServiceAccess`, `ListSAMLProviderTags`, `ListSAMLProviders`†, `ListSSHPublicKeys`, `ListServerCertificateTags`, `ListServerCertificates`†, `ListServiceSpecificCredentials`†, `ListSigningCertificates`†, `ListUserPolicies`†, `ListUserTags`†, `ListUsers`†, `ListVirtualMFADevices`†
+- Put (4): `PutGroupPolicy`†, `PutRolePermissionsBoundary`†, `PutUserPermissionsBoundary`†, `PutUserPolicy`†
+- Reject (1): `RejectDelegationRequest`
+- Remove (3): `RemoveClientIDFromOpenIDConnectProvider`, `RemoveRoleFromInstanceProfile`†, `RemoveUserFromGroup`†
+- Reset (1): `ResetServiceSpecificCredential`†
+- Resync (1): `ResyncMFADevice`
+- Send (1): `SendDelegationToken`
+- Set (1): `SetSecurityTokenServicePreferences`
+- Simulate (2): `SimulateCustomPolicy`, `SimulatePrincipalPolicy`†
+- Tag (6): `TagInstanceProfile`†, `TagMFADevice`, `TagOpenIDConnectProvider`†, `TagSAMLProvider`, `TagServerCertificate`, `TagUser`†
+- Untag (6): `UntagInstanceProfile`†, `UntagMFADevice`, `UntagOpenIDConnectProvider`†, `UntagSAMLProvider`, `UntagServerCertificate`, `UntagUser`†
+- Update (15): `UpdateAccessKey`†, `UpdateAccountPasswordPolicy`†, `UpdateAssumeRolePolicy`†, `UpdateDelegationRequest`, `UpdateGroup`†, `UpdateLoginProfile`†, `UpdateOpenIDConnectProviderThumbprint`†, `UpdateRole`†, `UpdateRoleDescription`†, `UpdateSAMLProvider`†, `UpdateSSHPublicKey`†, `UpdateServerCertificate`, `UpdateServiceSpecificCredential`†, `UpdateSigningCertificate`†, `UpdateUser`†
+- Upload (3): `UploadSSHPublicKey`†, `UploadServerCertificate`†, `UploadSigningCertificate`†
 
 ### kms
 
@@ -270,7 +330,7 @@ Persistence: state saved when `PERSIST_S3` is on.
 
 Headings of [compat.md](compat.md) that name s3: [S3](compat.md#s3), [S3 versioning and Object Lock](compat.md#s3-versioning-and-object-lock), [S3 default encryption](compat.md#s3-default-encryption), [S3 where AWS is unverified](compat.md#s3-where-aws-is-unverified), [S3 limits](compat.md#s3-limits), [S3 wire details](compat.md#s3-wire-details).
 
-Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [IAM](compat.md#iam), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (90)**
 
@@ -473,7 +533,7 @@ Parity: [sts in parity.md](parity.md#sts), which counts its excluded tests.
 
 Persistence: no snapshotter is registered, so `PERSIST_STS` saves nothing.
 
-Other headings of compat.md with a table row under them that names sts: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [SSM Parameter Store](compat.md#ssm-parameter-store), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names sts: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [SSM Parameter Store](compat.md#ssm-parameter-store), [IAM](compat.md#iam), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (7)**
 
@@ -500,7 +560,6 @@ Other headings of compat.md with a table row under them that names sts: [Gateway
 - es: No code yet. The control-plane API is in scope and the real engine is deferred (docs/architecture.md, Scope).
 - events: No code yet.
 - firehose: No code yet.
-- iam: No code yet.
 - kinesis: No code yet.
 - kinesisfirehose: CloudFormation resource providers only.
 - lambda_: No code yet.

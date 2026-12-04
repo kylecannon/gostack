@@ -5,14 +5,14 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: 24e32bdbc0310036ad9f433d0aaaca8cd286320f
+verified-at: 44009a11fdc4ade8e2c59316afabe05686588df6
 ---
 # Wire layer and codegen
 AWS wire codecs, and a generator that writes each service's types, dispatcher and codecs from vendored botocore specs.
 - Entry points: `codegen/cmd/gostack-codegen/main.go` (flags `-services`, `-fixtures`, `-out`), `config.go` and `model.go`; `codegen/spec/load.go` and `patch.go`; `internal/protocol/doc.go`.
 - How it works:
   - Codecs live under `internal/protocol/`:
-    - `query`: SQS, SNS and STS forms;
+    - `query`: SQS, SNS, STS and IAM forms;
     - `awsjson`: json 1.0 and 1.1, used by DynamoDB, KMS, SSM, Secrets Manager and Logs;
     - `rest` and `restxml`: S3 is rest-xml (`restjson/` holds only generated fixtures);
     - `awschunked`.

@@ -41,6 +41,8 @@ const (
 	asiaAccount = "ASIARZPUZDIKAAAAAAAA"
 	// firstTagKeyParam is the query parameter of the key of the first session tag.
 	firstTagKeyParam = "Tags.member.1.Key"
+	// listenAddress is the gateway's listen setting in every test.
+	listenAddress = "0.0.0.0:4566"
 )
 
 func TestMain(m *testing.M) {
@@ -55,14 +57,14 @@ func TestMain(m *testing.M) {
 func newServer(t *testing.T, parity bool) *httptest.Server {
 	t.Helper()
 
-	return newServerWith(t, parity, sts.Registration(func() bool { return parity }))
+	return newServerWith(t, parity, sts.New(func() bool { return parity }).Registration())
 }
 
 func newServerWith(t *testing.T, parity bool, reg service.Registration) *httptest.Server {
 	t.Helper()
 
 	settings := func() gateway.Settings {
-		return gateway.Settings{Listen: []string{"0.0.0.0:4566"}, ParityAWSAccessKeyID: parity}
+		return gateway.Settings{Listen: []string{listenAddress}, ParityAWSAccessKeyID: parity}
 	}
 
 	g, err := gateway.New(settings, []service.Registration{reg}, nil, nil)
@@ -602,7 +604,7 @@ func Test_errorEnvelope(t *testing.T) {
 	})
 
 	t.Run("a panic", func(t *testing.T) {
-		reg := sts.Registration(nil)
+		reg := sts.New(nil).Registration()
 		reg.Serve = func(http.ResponseWriter, *request.Context) { panic("boom") }
 
 		server := newServerWith(t, false, reg)

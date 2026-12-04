@@ -1819,9 +1819,10 @@ account and region derivation call `FromRequest`.
 A service calls another one through `inproc.Client`, which builds an HTTP request
 with a credential scope for the caller's account and region and serves it
 through the gateway's own handler. Detection, account resolution, logging and
-dirty marking all apply, and a service never reaches into another's state.
+dirty marking all apply. A service reads another's state directly only in the
+four exceptions below.
 
-One exception: `dynamodbstreams` reads DynamoDB's streams through the
+The first: `dynamodbstreams` reads DynamoDB's streams through the
 `dynamodb.Streams` interface, which `registrations()` wires by handing it the
 DynamoDB provider. A stream's records are DynamoDB's state, appended by the
 table engine under the table's write lock in the order the writes applied, and
@@ -1855,6 +1856,27 @@ measures the charge at 1 to 1.5 times the live heap of records of several
 shapes, and `Test_stream_heapStaysUnderCap` holds a stream under sustained
 writes to its bound in live heap. `SizeBytes`, DynamoDB's size of keys and
 images, is what the wire carries and what a GetRecords page's 1 MB counts.
+
+The other three are wired in `cmd/gostack/services.go` (`wire`), each a
+function one provider hands another, because no AWS call returns what they
+read: the secret of an access key, or the user that owns one.
+
+- S3 reads STS's secrets (`sts.Provider.SecretOf`) to check a URL presigned
+  with a key `AssumeRole`, `AssumeRoleWithWebIdentity` or `AssumeRoleWithSAML`
+  issued.
+- S3 reads IAM's secrets (`iam.Provider.SecretOf`) to check a URL presigned with
+  a user's key from `CreateAccessKey`. LocalStack's S3 reads both from moto's
+  IAM `access_keys` (`get_secret_access_key_from_access_key_id`), and caches
+  what it read.
+- STS reads IAM's users (`iam.Provider.UserOfAccessKey`) to answer
+  `GetCallerIdentity` for a user's key, as moto's STS does.
+
+Each runs under the owner's lock, in the account the key ID decodes to: IAM's
+read lock, or the mutex of STS's session table. An expired session is not
+found. S3 and STS take plain function values and import neither package
+outside their tests; `cmd/gostack` alone joins them. A key no lookup finds is
+checked with `test`. STS reads a role's `RoleId` through the in-process client
+(`GetRole`), not through `wire`, since IAM answers it.
 
 An `inproc.Call` names the method, path, query, content type, headers and body,
 so it speaks every protocol. Its zero values are a json 1.0 call: `POST /`,
@@ -3622,6 +3644,44 @@ are under Persistence, "DynamoDB". The format: `{"v":1,"accounts":[…],
 the shard records in `dynamodbstreams/store.*`. Restore rebuilds the indexes
 from the items with `table.LoadPacked`, which sizes each partition before it
 fills it and sorts it once.
+
+### IAM (`internal/service/iam`)
+
+LocalStack's IAM is moto's (`services/iam/provider.py` at 8b9a79f, over moto's
+`iam/models.py`). gostack builds the part Lambda, Step Functions and STS callers
+use: roles with their inline and attached policies, customer managed policies
+with their versions, the tags of both, and users with their access keys. The rest
+answers 501 through the generated `Unimplemented`; `docs/features.md` lists
+both sets, and `docs/compat.md`, "IAM", what it answers differently. Nothing is
+enforced: a policy is stored and returned, never evaluated.
+
+**State.** IAM is global, so each account has one `State`, kept under the region
+`global` for every partition, as STS keeps its sessions. It holds roles and
+users by name, policies by ARN, and an index from access key ID to its user.
+Names, paths and bounded members are checked against the botocore shape before
+the call touches state (`constraints.go`); `docs/compat.md` lists the members
+held to LocalStack's checks instead. Nothing the API stores fails the checks
+Restore makes. Policy documents of
+`CreatePolicy`, `CreatePolicyVersion` and `PutRolePolicy` go through a port of
+moto's `IAMPolicyDocumentValidator` (`policy-document.go`).
+
+**Persistence.** `Snapshot` writes every account's roles, policies and users,
+each user with its access keys, in a `{"v":1}` envelope under `PERSIST_IAM`.
+`Restore` reads and checks the file whole before it changes anything: every
+role, policy and user named once, each policy's default version among at most
+five, each key with an ID and a secret, held by one user, and no user with more
+than two. A file that fails a check is refused, and IAM starts empty.
+
+**Plaintext secrets.** An access key's secret is written in the clear in
+`<PERSIST_BASE_DIR>/iam/store.json` (or `store.bin`), as localstack-persist
+pickles moto's `AccessKey`. Anyone who can read that file can sign as every IAM
+user, so the persistence directory holds secrets; the engine creates the file
+readable by its owner only (mode 0600). STS persists nothing, so the secrets of
+assumed-role keys are never on disk.
+
+**Lookups for other services.** S3 reads `SecretOf` and STS reads
+`UserOfAccessKey`, handed over by `cmd/gostack` (`wire`), as "In-process
+client" above describes.
 
 ### KMS (`internal/service/kms`)
 

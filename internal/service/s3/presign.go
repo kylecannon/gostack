@@ -216,7 +216,7 @@ func (p *Provider) checkSignatureV2(r *http.Request, args queryArgs) *refusal {
 		stringToSign := stringToSignV2(r.Method, signedHeadersV2(r, args), expires, resourceV2(r.URL.Path, args))
 		provided := strings.ReplaceAll(args.get("Signature"), " ", "+")
 
-		if !hmac.Equal([]byte(signV2(secretOf(accessKey), stringToSign)), []byte(provided)) {
+		if !hmac.Equal([]byte(signV2(p.secretOf(accessKey), stringToSign)), []byte(provided)) {
 			return refuse(s3api.NewSignatureDoesNotMatch(signatureMismatch),
 				member{paramAccessKeyV2, accessKey}, hostIDMember, member{"SignatureProvided", provided},
 				member{"StringToSign", stringToSign}, member{"StringToSignBytes", hexBytes(stringToSign)})
@@ -273,7 +273,8 @@ func (p *Provider) checkSignatureV4(r *http.Request, args queryArgs) *refusal {
 			hostIDMember, member{"HeadersNotSigned", strings.Join(req.unsigned, ", ")})
 	}
 
-	refused = req.verify(r.Method, sigv4.EscapePath(path), host, settings.GatewayPort, params)
+	refused = req.verify(r.Method, sigv4.EscapePath(path), host, settings.GatewayPort, params,
+		p.secretOf(params.accessKey))
 	if refused != nil {
 		return refused
 	}
@@ -338,9 +339,9 @@ func readV4Params(args queryArgs, credential string) (paramsV4, *refusal) {
 
 // verify checks the signature, with host and then with each of its
 // permutations; the refusal shows what was signed with host.
-func (req presignedV4) verify(method, path, host string, gatewayPort int, params paramsV4) *refusal {
+func (req presignedV4) verify(method, path, host string, gatewayPort int, params paramsV4, secret string) *refusal {
 	day := params.amzDate[:8]
-	key := sigv4.SigningKey(secretOf(params.accessKey), day, params.region, serviceName)
+	key := sigv4.SigningKey(secret, day, params.region, serviceName)
 	scope := sigv4.Scope(day, params.region, serviceName)
 
 	signs := func(host string) (string, string, bool) {
@@ -594,11 +595,20 @@ func signV2(secret, stringToSign string) string {
 	return base64.StdEncoding.EncodeToString(h.Sum(nil))
 }
 
-// secretOf is the secret a presigned request of accessKey is checked with.
-// LocalStack reads an IAM user's from moto; gostack has no IAM.
-func secretOf(accessKey string) string {
+// secretOf is the secret a presigned request of accessKey is checked with:
+// LocalStack's get_credentials_from_parameters. An internal key has the
+// internal secret; a key STS or IAM issued has its own, which LocalStack reads
+// from moto's IAM and gostack from the lookups UseSecrets gave; any other key
+// has "test".
+func (p *Provider) secretOf(accessKey string) string {
 	if slices.Contains(internalAccessKeys, accessKey) {
 		return internalSecret
+	}
+
+	for _, lookup := range p.secrets {
+		if secret, found := lookup(accessKey); found {
+			return secret
+		}
 	}
 
 	return presignSecret
