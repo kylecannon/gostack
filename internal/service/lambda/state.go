@@ -1,0 +1,256 @@
+package lambda
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strconv"
+	"sync"
+
+	lambdaapi "github.com/kylecannon/gostack/internal/api/lambda"
+)
+
+// The values of a version's State and LastUpdateStatus.
+const (
+	statePending    = "Pending"
+	stateActive     = "Active"
+	updateProgress  = "InProgress"
+	updateSucceeded = "Successful"
+	reasonCreating  = "Creating"
+	creatingMessage = "The function is being created."
+	packageZip      = "Zip"
+	packageImage    = "Image"
+)
+
+// codeRef is a zip package: the blob that holds it and what Lambda reports of
+// it. Versions published from $LATEST share it, so it is removed only once no
+// version names it.
+type codeRef struct {
+	// ID is the last segment of the Code.Location URL, random and never
+	// reused, so a URL names one package and cannot be guessed from another.
+	ID string `json:"id"`
+	// Blob is the id of the bytes in the provider's blob store.
+	Blob   string `json:"blob"`
+	Sha256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+// imageRef is a container image package.
+type imageRef struct {
+	URI    string `json:"uri"`
+	Sha256 string `json:"sha256"`
+}
+
+// status is a version's State and LastUpdateStatus with their reasons. An
+// empty field is not reported.
+type status struct {
+	State                string `json:"state,omitzero"`
+	StateReason          string `json:"stateReason,omitzero"`
+	StateReasonCode      string `json:"stateReasonCode,omitzero"`
+	LastUpdate           string `json:"lastUpdate,omitzero"`
+	LastUpdateReason     string `json:"lastUpdateReason,omitzero"`
+	LastUpdateReasonCode string `json:"lastUpdateReasonCode,omitzero"`
+}
+
+// settling reports whether the version is waiting for its transition to
+// Active or Successful.
+func (s *status) settling() bool {
+	return s.State == statePending || s.LastUpdate == updateProgress
+}
+
+// settle is the status a transition ends in: Active, and the update
+// Successful.
+func (s *status) settle() {
+	*s = status{State: stateActive, LastUpdate: updateSucceeded}
+}
+
+// version is one version of a function, $LATEST or a published one: its
+// configuration as LocalStack's VersionFunctionConfiguration holds it. Its
+// fields are the snapshot's.
+type version struct {
+	Qualifier     string                      `json:"qualifier"`
+	Description   string                      `json:"description"`
+	Role          string                      `json:"role"`
+	Timeout       int32                       `json:"timeout"`
+	Runtime       string                      `json:"runtime,omitzero"`
+	MemorySize    int32                       `json:"memorySize"`
+	Handler       string                      `json:"handler,omitzero"`
+	PackageType   string                      `json:"packageType"`
+	Environment   map[string]string           `json:"environment,omitzero"`
+	Architectures []string                    `json:"architectures,omitzero"`
+	TracingMode   string                      `json:"tracingMode"`
+	Ephemeral     int32                       `json:"ephemeral"`
+	DeadLetterARN string                      `json:"deadLetterArn,omitzero"`
+	ImageConfig   *lambdaapi.ImageConfig      `json:"imageConfig,omitzero"`
+	Logging       lambdaapi.LoggingConfig     `json:"logging"`
+	SnapStart     lambdaapi.SnapStartResponse `json:"snapStart"`
+	RuntimeARN    string                      `json:"runtimeArn,omitzero"`
+	Code          *codeRef                    `json:"code,omitzero"`
+	Image         *imageRef                   `json:"image,omitzero"`
+	LastModified  string                      `json:"lastModified"`
+	RevisionID    string                      `json:"revisionId"`
+	// Internal changes with every change to the configuration or code, and is
+	// what PublishVersion compares to tell whether $LATEST changed since the
+	// last version.
+	Internal string `json:"internal"`
+	Status   status `json:"status"`
+
+	// starting is set while a transition is armed for the version: an update
+	// of $LATEST then conflicts. gen tells the transition armed last from an
+	// older one. Neither is saved: Restore settles every version.
+	starting bool
+	gen      uint64
+}
+
+// clone copies v deeply enough that changing the copy's fields leaves v as it
+// was: the code and image records are shared, since they are never changed.
+func (v *version) clone() *version {
+	c := *v
+	c.Environment = cloneEnv(v.Environment)
+	c.Architectures = slices.Clone(v.Architectures)
+	c.starting, c.gen = false, 0
+
+	if v.ImageConfig != nil {
+		ic := *v.ImageConfig
+		c.ImageConfig = &ic
+	}
+
+	return &c
+}
+
+// cloneEnv copies an environment, keeping nil apart from empty.
+func cloneEnv(env map[string]string) map[string]string {
+	if env == nil {
+		return nil
+	}
+
+	return maps.Clone(env)
+}
+
+// codeSha256 is the CodeSha256 Lambda reports: the zip's or the image's.
+func (v *version) codeSha256() string {
+	switch {
+	case v.Code != nil:
+		return v.Code.Sha256
+	case v.Image != nil:
+		return v.Image.Sha256
+	default:
+		return ""
+	}
+}
+
+// alias is a named pointer to a version.
+type alias struct {
+	Name            string             `json:"name"`
+	FunctionVersion string             `json:"functionVersion"`
+	Description     string             `json:"description"`
+	Weights         map[string]float64 `json:"weights,omitzero"`
+	RevisionID      string             `json:"revisionId"`
+	// Seq orders the aliases of a function as they were created.
+	Seq uint64 `json:"seq"`
+}
+
+// function is a function: its versions by qualifier, $LATEST among them, its
+// aliases by name and its tags.
+type function struct {
+	Name        string
+	Seq         uint64
+	Versions    map[string]*version
+	Aliases     map[string]*alias
+	NextVersion int
+	Tags        map[string]string
+}
+
+// latest is the function's $LATEST version, which every function has.
+func (f *function) latest() *version {
+	return f.Versions[latest]
+}
+
+// orderedVersions is the function's versions in LocalStack's order: $LATEST,
+// then the published ones by number.
+func (f *function) orderedVersions() []*version {
+	out := slices.Collect(maps.Values(f.Versions))
+	slices.SortFunc(out, func(a, b *version) int {
+		return cmp.Compare(versionRank(a.Qualifier), versionRank(b.Qualifier))
+	})
+
+	return out
+}
+
+// versionRank orders a qualifier: $LATEST first, then by number.
+func versionRank(qualifier string) int {
+	n, err := strconv.Atoi(qualifier)
+	if err != nil {
+		return -1
+	}
+
+	return n
+}
+
+// orderedAliases is the function's aliases in the order they were created.
+func (f *function) orderedAliases() []*alias {
+	out := slices.Collect(maps.Values(f.Aliases))
+	slices.SortFunc(out, func(a, b *alias) int { return cmp.Compare(a.Seq, b.Seq) })
+
+	return out
+}
+
+// codeUsed reports whether any version of the function names the package.
+func (f *function) codeUsed(c *codeRef) bool {
+	for _, v := range f.Versions {
+		if v.Code != nil && v.Code.ID == c.ID {
+			return true
+		}
+	}
+
+	return false
+}
+
+// State is the functions of one account and region. Its lock guards the map
+// and everything in each function.
+type State struct {
+	mu        sync.RWMutex
+	functions map[string]*function
+	// seq numbers functions and aliases in the order they were created.
+	seq uint64
+}
+
+func newState(string, string) *State {
+	return &State{functions: map[string]*function{}}
+}
+
+// reset empties the State in place.
+func (s *State) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.functions = map[string]*function{}
+}
+
+// take empties the State and returns the functions it held. The caller
+// removes their code.
+func (s *State) take() map[string]*function {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	taken := s.functions
+	s.functions = map[string]*function{}
+
+	return taken
+}
+
+// next is the State's next sequence number. The caller holds the lock.
+func (s *State) next() uint64 {
+	s.seq++
+
+	return s.seq
+}
+
+// ordered is the State's functions in the order they were created. The
+// caller holds the lock.
+func (s *State) ordered() []*function {
+	out := slices.Collect(maps.Values(s.functions))
+	slices.SortFunc(out, func(a, b *function) int { return cmp.Compare(a.Seq, b.Seq) })
+
+	return out
+}

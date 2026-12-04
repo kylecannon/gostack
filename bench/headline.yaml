@@ -92,6 +92,14 @@ benchstat:
   - package: internal/service/logs
     benchmark: PutLogEvents/payload=128B/batch=1/stream=own/concurrency=16
 
+  # Lambda: create a function from a small zip, and read it back.
+  - package: internal/service/lambda
+    benchmark: CreateFunction/payload=1KiB/concurrency=1
+  - package: internal/service/lambda
+    benchmark: Reads/op=GetFunction/concurrency=1
+  - package: internal/service/lambda
+    benchmark: Reads/op=GetFunction/concurrency=16
+
   # STS GetCallerIdentity, query protocol with the XML answer.
   - package: internal/service/sts
     benchmark: GetCallerIdentity/proto=query/accept=xml

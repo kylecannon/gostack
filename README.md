@@ -11,14 +11,17 @@ AWS APIs on port 4566, reads the same environment variables, and keeps state
 under the same `PERSIST_*` contract as gresau/localstack-persist, so an
 existing compose file works after one line changes.
 
-Status: pre-alpha. Ten of LocalStack's services have code: DynamoDB,
-DynamoDB Streams, IAM, KMS, S3, Secrets Manager, SNS, SQS, SSM and STS. For
-every one but IAM, every LocalStack test that LocalStack itself passes also
-passes against gostack, except the exclusions in `parity/exclusions/`. IAM
-stores the roles and policies that Lambda and Step Functions tests create, and
-the users and access keys STS's tests create, and enforces none of them; it
-passes 10 of the 180 IAM tests LocalStack passes. Some operations still answer
-501.
+Status: pre-alpha. Twelve of LocalStack's services have code: CloudWatch Logs,
+DynamoDB, DynamoDB Streams, IAM, KMS, Lambda, S3, Secrets Manager, SNS, SQS,
+SSM and STS. For DynamoDB, DynamoDB Streams, KMS, SQS, SSM and STS, every
+LocalStack test that LocalStack itself passes also passes against gostack,
+except the exclusions in `parity/exclusions/`. S3, SNS and Secrets Manager fail
+only tests that need a Lambda operation gostack does not serve yet, such as
+`AddPermission` or `Invoke`. Lambda serves its control plane (functions,
+versions, aliases and tags) and invokes nothing. IAM stores the roles and
+policies that Lambda and Step Functions tests create, and the users and access
+keys STS's tests create, and enforces none of them. CloudWatch Logs serves log
+groups, streams and events. Some operations still answer 501.
 [docs/features.md](docs/features.md) lists each service's status and
 operations, and [docs/parity.md](docs/parity.md) has the test numbers. No other
 service exists yet.

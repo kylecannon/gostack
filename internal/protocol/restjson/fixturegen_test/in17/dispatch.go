@@ -157,7 +157,10 @@ func readBody(rc *request.Context) ([]byte, *awserr.Error) {
 	if errors.Is(err, protocol.ErrBusy) {
 		return nil, protocol.ThrottledJSON()
 	}
-	if err != nil || protocol.OverBody(len(body)) {
+	if protocol.OverBody(len(body)) {
+		return nil, protocol.BodyTooLarge()
+	}
+	if err != nil {
 		return nil, errMalformedBody()
 	}
 	return body, nil

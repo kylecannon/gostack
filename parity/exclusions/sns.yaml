@@ -27,16 +27,6 @@
 "tests/aws/services/sns/test_sns.py::TestSNSPlatformEndpoint::test_create_platform_endpoint_check_idempotency": hard-skipped (Test asserts wrong behaviour)
 "tests/aws/services/sns/test_sns.py::TestSNSPlatformEndpoint::test_publish_to_gcm": hard-skipped (Need to implement credentials validation when creating platform)
 
-# --- depends-on:lambda: sns -----------------------------------------------
-# Each deploys a Lambda function (create_lambda_function, directly or through the
-# create_sns_http_endpoint_and_queue fixture) and subscribes or delivers to it.
-"tests/aws/services/sns/test_sns.py::TestSNSSubscriptionLambda::test_python_lambda_subscribe_sns_topic": depends-on:lambda
-"tests/aws/services/sns/test_sns.py::TestSNSSubscriptionLambda::test_sns_topic_as_lambda_dead_letter_queue": depends-on:lambda
-"tests/aws/services/sns/test_sns.py::TestSNSSubscriptionLambda::test_redrive_policy_lambda_subscription": depends-on:lambda
-"tests/aws/services/sns/test_sns.py::TestSNSSubscriptionLambda::test_publish_lambda_verify_signature": depends-on:lambda
-"tests/aws/services/sns/test_sns.py::TestSNSSubscriptionHttp::test_subscribe_external_http_endpoint_lambda_url_sig_validation": depends-on:lambda
-"tests/aws/services/sns/test_sns.py::TestSNSPublishDelivery::test_delivery_lambda": depends-on:lambda
-
 # --- depends-on:firehose: sns ---------------------------------------------
 # Subscribes a Firehose delivery stream that writes to S3, with an IAM role.
 "tests/aws/services/sns/test_sns.py::TestSNSSubscriptionFirehose::test_publish_to_firehose_with_s3": depends-on:firehose

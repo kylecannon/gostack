@@ -1,6 +1,6 @@
 # gostack codebase map
 
-gostack is a single Go binary that replaces the LocalStack Community container: it answers the AWS wire protocols on port 4566, keeps per-account and per-region state, and persists it under localstack-persist's `PERSIST_*` contract. Eleven services are registered: sqs, sts, s3, dynamodb, dynamodbstreams, kms, sns, secretsmanager, ssm, iam, logs.
+gostack is a single Go binary that replaces the LocalStack Community container: it answers the AWS wire protocols on port 4566, keeps per-account and per-region state, and persists it under localstack-persist's `PERSIST_*` contract. Twelve services are registered: sqs, sts, s3, dynamodb, dynamodbstreams, kms, sns, secretsmanager, ssm, iam, logs, lambda.
 
 ## Areas
 
@@ -13,6 +13,7 @@ gostack is a single Go binary that replaces the LocalStack Community container: 
 - keys-and-config: KMS, Secrets Manager, SSM, STS. `map/keys-and-config.md`
 - iam: IAM roles and managed policies, stored and never enforced. `map/iam.md`
 - logs: CloudWatch Logs groups, streams and events, and `internal/logsink`. `map/logs.md`
+- lambda: Lambda's control plane: functions, versions, aliases, tags, packages. `map/lambda.md`
 - parity: LocalStack's pytest oracle, the ledger, the differential harness. `map/parity.md`
 - bench: system benchmark, CI benchmark gate, `docs/benchmarks.md`. `map/bench.md`
 - build: Makefile, images, CI workflows, scripts. `map/build.md`
@@ -20,7 +21,7 @@ gostack is a single Go binary that replaces the LocalStack Community container: 
 ## Key flows
 
 - AWS request: `internal/gateway` middleware -> `internal/route` Detect -> generated `internal/api/<svc>` dispatch and codec -> `internal/service/<svc>` provider -> MarkDirty -> `internal/persist` flush.
-- Cross-service call (SNS to SQS, S3 to SNS/SQS, S3 and DynamoDB to KMS, SSM to Secrets Manager, STS to IAM): `internal/inproc` client -> the same gateway handler chain.
+- Cross-service call (SNS to SQS, S3 to SNS/SQS, S3 and DynamoDB to KMS, SSM to Secrets Manager, STS to IAM, Lambda to S3): `internal/inproc` client -> the same gateway handler chain.
 - Startup: `cmd/gostack/start.go` providers -> `persist.New` -> Load -> bind -> listen -> start and ready hooks -> `Ready.`.
 - New operation: botocore spec in `specs/` -> `make gen` -> generated interface in `internal/api/<svc>` -> handler in `internal/service/<svc>`.
 - Parity: `make image` -> `make parity GOSTACK_IMAGE=gostack:dev` (LocalStack's pytest against the container) -> `parity/ledger` -> `make features` -> `docs/features.md`.
