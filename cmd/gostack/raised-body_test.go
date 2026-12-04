@@ -14,8 +14,10 @@ import (
 )
 
 // Test_setRequestLimits_raisedBody: with the default settings and the real
-// providers, start-up raises Lambda's zip calls to 70,167,211 bytes and fits
-// the in-flight bound to two bodies at it, while a 20 MiB body to any other
+// providers, start-up raises Lambda's zip calls to 70,167,211 bytes with a
+// raised bound of two bodies at it, and leaves the in-flight bound at 64 MiB,
+// so a dense decode has the room it has with nothing raised: 323 MiB under a
+// 512 MiB container and 105 MiB under 256 MiB. A 20 MiB body to any other
 // operation, Lambda's own included, still answers 413 naming
 // GOSTACK_MAX_REQUEST_BODY.
 func Test_setRequestLimits_raisedBody(t *testing.T) {
@@ -38,7 +40,19 @@ func Test_setRequestLimits_raisedBody(t *testing.T) {
 	assert.Equal(t, int64(lambdaRequest), protocol.RaisedBody())
 
 	bound, _ := protocol.InFlight()
-	assert.Equal(t, int64(2*(lambdaRequest+1)), bound)
+	assert.Equal(t, protocol.DefaultInFlight, bound)
+
+	raised, _ := protocol.RaisedInFlight()
+	assert.Equal(t, int64(2*(lambdaRequest+1)), raised)
+
+	for _, memory := range []int64{512 << 20, 256 << 20} {
+		old := protocol.SetMemoryCap(protocol.SoftLimit(memory))
+		room := protocol.SoftLimit(memory) - (64 << 20) - protocol.HeapSlack
+
+		require.NoError(t, protocol.CheckHeapRoom(room), "memory %d", memory)
+		require.ErrorIs(t, protocol.CheckHeapRoom(room+1), protocol.ErrNoHeapRoom, "memory %d", memory)
+		protocol.SetMemoryCap(old)
+	}
 
 	gw, err := gateway.New(settingsFunc(cfg), services.regs, nil, nil)
 	require.NoError(t, err)

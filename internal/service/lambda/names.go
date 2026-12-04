@@ -53,6 +53,8 @@ const (
 	opGetFunction    = "GetFunction"
 	// opUpdateFunctionCode carries an inline zip, as CreateFunction does.
 	opUpdateFunctionCode = "UpdateFunctionCode"
+	// opUpdateFunctionConfiguration takes Environment, as CreateFunction does.
+	opUpdateFunctionConfiguration = "UpdateFunctionConfiguration"
 )
 
 // latest is the qualifier of the unpublished version.

@@ -114,9 +114,10 @@ type Registration struct {
 	// RaisedBody is the largest cap the service raises a request's body to
 	// past protocol.MaxBody (protocol.RaiseBody), in Serve before it reads the
 	// body, for an operation whose valid requests are longer: Lambda's
-	// CreateFunction and UpdateFunctionCode. Start-up fits the in-flight bound
-	// to the largest of the services' (protocol.SetRaisedBody); a raise past
-	// it is cut to it. Zero for none.
+	// CreateFunction and UpdateFunctionCode. Start-up sizes the raised bound,
+	// which charges those bodies beside the in-flight bound, to the largest of
+	// the services' (protocol.SetRaisedBody); a raise past it is cut to it.
+	// Zero for none.
 	RaisedBody int64
 
 	// ClaimHost reports whether a request to host is the service's, before any

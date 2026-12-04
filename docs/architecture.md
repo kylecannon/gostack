@@ -524,7 +524,8 @@ or the SQS number echo reads, in every protocol, the heap one request
 allocates is at most four times its decoded size plus a constant
 (`protocol.DecodeSlack`, 16 MiB, and 8 MiB of bookkeeping), for any body up to
 `GOSTACK_MAX_REQUEST_BODY`, or up to the cap an operation raises it to; and what all requests hold at once is bounded by
-`GOSTACK_MAX_IN_FLIGHT_BODIES`, not by the number of connections. A request
+`GOSTACK_MAX_IN_FLIGHT_BODIES` and, for the raised bodies, by a bound of their
+own, not by the number of connections. A request
 that would pass a bound is refused with its protocol's own error before the
 allocation. `docs/compat.md` lists the answers.
 
@@ -582,7 +583,7 @@ Settings, all read at start-up:
 | Variable | Default | Sized for |
 |---|---|---|
 | `GOSTACK_MAX_REQUEST_BODY` | 16 MiB | The cap on a buffered body, after gzip decoding. Lambda's `CreateFunction` and `UpdateFunctionCode` raise it for their own bodies to 70,167,211 bytes (`service.Registration.RaisedBody`, `protocol.RaiseBody`), room for a 50 MiB zip as base64 json. |
-| `GOSTACK_MAX_IN_FLIGHT_BODIES` | 64 MiB, raised to 140,334,424 bytes | Bodies and decoding past their free allowances. `SetInFlight` raises it to two bodies at the largest cap any operation raises a body to, so with Lambda registered the bound is 140,334,424 bytes: one Lambda zip call at its cap with as much again for its decoding, or eight form bodies at 16 MiB. A raised body is charged all it reads, and its decoding at most the bound less its own share. It counts bytes charged and not the heap; the Go memory limit set from the container's keeps the heap inside it (see the next list). |
+| `GOSTACK_MAX_IN_FLIGHT_BODIES` | 64 MiB | Bodies and decoding past their free allowances: four form bodies at the cap, or one json or xml body at the cap with the 32 MiB of decoding it is admitted with, and room for 48 MiB of decoding at most. It counts bytes charged and not the heap; the Go memory limit set from the container's keeps the heap inside it (see the next list). A body raised past `GOSTACK_MAX_REQUEST_BODY` is charged to the raised bound instead (below), which this setting does not size; `0` turns both off. |
 | `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` | 20 s | A slow but honest client sends its next packet well within it (a stalled mobile link, a paused debugger); a client that stopped gives back its share of the pool. |
 
 How each piece is bounded, and why this way:
@@ -677,9 +678,8 @@ How each piece is bounded, and why this way:
   share, so a request alone always fits: json and query charge their whole
   cost at once, known before they build anything; rest-xml grows in 1 MiB
   steps as it decodes. A body that states its length is charged all of it, up
-  to its share (`GOSTACK_MAX_REQUEST_BODY` plus one byte, its service's
-  bound plus one byte, or the cap its operation raised it to plus one byte,
-  so a body of exactly the bound is planned for), together with the
+  to its share (`GOSTACK_MAX_REQUEST_BODY` plus one byte, or its service's
+  bound plus one byte, so a body of exactly the bound is planned for), together with the
   room its decoding is planned to hold, the first time it reads past
   `FreeBody`: all or nothing, in order behind other new bodies, so a body
   that waits holds nothing while it waits, and an admitted body never waits
@@ -736,8 +736,26 @@ How each piece is bounded, and why this way:
   place, and what its request holds, until the wait ends: a chunked body
   admitted with 6 MiB whose next step waits gives them back 5.0 s after its
   client closed. `SetInFlight` raises a bound below twice one
-  byte over `GOSTACK_MAX_REQUEST_BODY`, or over the largest raised cap
-  (`protocol.SetRaisedBody`), to that, so decoding room is never zero.
+  byte over `GOSTACK_MAX_REQUEST_BODY` to that, so decoding room is never zero.
+- **Raised bodies** (`service.Registration.RaisedBody`,
+  `protocol.RaiseBody`): Lambda's `CreateFunction` and `UpdateFunctionCode`
+  read a body past `GOSTACK_MAX_REQUEST_BODY`, up to 70,167,211 bytes. One that
+  states a length within `GOSTACK_MAX_REQUEST_BODY` is read as any other. A
+  longer one, or one of unknown length, is moved before it is read to the
+  raised bound, a pool of its own of two bodies at the largest raised cap
+  (140,334,424 bytes with Lambda registered), which charges it and its
+  decoding as the in-flight bound charges any other body, so a raised body
+  waits for and throttles only other raised bodies. The in-flight bound and
+  the heap room a dense decode weighs (`heapRoom`, next list) stay what they
+  are with nothing raised. What the raised body may hold of its pool, its
+  length (the raised cap when it states none) and the pool's room for
+  decoding, is reserved on the heap (`ReserveHeapBeside`'s account, lock
+  taken before and apart from the pool's) until its request is answered, so
+  a dense decode weighs it as another request's reservation, and only while
+  it is held. A body whose reservation passes the heap's room alone answers
+  `413`; one that fits once others are given back answers the json throttle.
+  `GOSTACK_MAX_IN_FLIGHT_BODIES=0` turns the raised bound off with the other:
+  the body is read up to its cap uncharged and reserves nothing.
 - **Idle bodies.** An armed meter sets the connection's read deadline
   `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` ahead before each read and clears it at
   the end of the body and when the charge is given back, so a request held open
@@ -1114,7 +1132,8 @@ than gostack allows") otherwise:
    (`/memory/classes/heap/objects:bytes`, never below what is live), what
    other decodes have reserved and the bound fit the Go memory limit less the
    in-flight bound (64 MiB, which every body and decode the pool admits stays
-   under) and `protocol.HeapSlack` (48 MiB: the runtime's own structures and
+   under; a raised body's reservation counts with what is reserved) and
+   `protocol.HeapSlack` (48 MiB: the runtime's own structures and
    stacks, the spans' unused room and what a handler builds). When the heap
    stands in the way and the bound and what is reserved would fit were
    nothing live, it runs a collection, only ever from the dense lane's

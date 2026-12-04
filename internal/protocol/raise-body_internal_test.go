@@ -15,10 +15,13 @@ import (
 const (
 	raiseMax   = 1 << 20
 	raiseLimit = 4 << 20
+	// raiseShare is what a raised body is charged at most, and the raised
+	// bound's room for its decoding.
+	raiseShare = raiseLimit + 1
 )
 
 // withRaised sets MaxBody to raiseMax and the raised cap to raiseLimit, and
-// the bound as start-up does, after both; it puts the defaults back.
+// the bounds as start-up does, after both; it puts the defaults back.
 func withRaised(t *testing.T, wait time.Duration) {
 	t.Helper()
 
@@ -38,7 +41,7 @@ func raisedRequest(t *testing.T, size int, length, limit int64) (*http.Request, 
 
 	m, ctx := streamBody(t, size, length)
 	if limit != 0 {
-		RaiseBody(ctx, limit)
+		require.NoError(t, RaiseBody(ctx, limit))
 	}
 
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/", http.NoBody)
@@ -49,37 +52,90 @@ func raisedRequest(t *testing.T, size int, length, limit int64) (*http.Request, 
 	return r, m
 }
 
-// Test_SetInFlight_FitsTheRaisedBody: the bound is raised to two bodies at the
-// raised cap, as it is to two at MaxBody, and with no MaxBody nothing is
-// raised.
-func Test_SetInFlight_FitsTheRaisedBody(t *testing.T) {
+// reserved is what the heap's reservations hold now.
+func reserved() int64 {
+	heap.mu.Lock()
+	defer heap.mu.Unlock()
+
+	return heap.reserved
+}
+
+// Test_SetInFlight_KeepsTheBoundBesideTheRaisedOne: the in-flight bound is
+// raised to two bodies at MaxBody only, as it is with nothing raised, and the
+// raised bound is two bodies at the raised cap. With nothing raised past
+// MaxBody, or the in-flight bound off, there is no raised bound.
+func Test_SetInFlight_KeepsTheBoundBesideTheRaisedOne(t *testing.T) {
 	withRaised(t, time.Second)
 
 	bound, _ := InFlight()
-	assert.Equal(t, int64(2*(raiseLimit+1)), bound)
+	assert.Equal(t, int64(2*(raiseMax+1)), bound)
 
-	SetRaisedBody(0)
+	raised, _ := RaisedInFlight()
+	assert.Equal(t, int64(2*raiseShare), raised)
+
+	SetRaisedBody(raiseMax)
 	SetInFlight(1)
 
-	bound, _ = InFlight()
-	assert.Equal(t, int64(2*(raiseMax+1)), bound)
+	raised, _ = RaisedInFlight()
+	assert.Zero(t, raised)
+
+	SetRaisedBody(raiseLimit)
+	SetInFlight(0)
+
+	raised, _ = RaisedInFlight()
+	assert.Zero(t, raised)
+}
+
+// Test_heapRoom_IsTheSameWithABodyRaised: start-up's bounds at the defaults,
+// with Lambda's cap raised or not, leave a dense decode the same room under a
+// 512 MiB and a 256 MiB container: the memory limit less the 64 MiB in-flight
+// bound and HeapSlack, 323 MiB and 105 MiB.
+func Test_heapRoom_IsTheSameWithABodyRaised(t *testing.T) {
+	fakeHeap(t, 0, 0)
+	t.Cleanup(func() {
+		SetRaisedBody(0)
+		SetMaxBody(DefaultMaxBody)
+		SetInFlight(0)
+	})
+
+	SetMaxBody(DefaultMaxBody)
+
+	for _, memory := range []int64{512 << 20, 256 << 20} {
+		SetMemoryCap(SoftLimit(memory))
+
+		for _, raised := range []int64{0, 70_167_211} {
+			SetRaisedBody(raised)
+			SetInFlight(DefaultInFlight)
+
+			assert.Equal(t, SoftLimit(memory)-DefaultInFlight-HeapSlack, heapRoom(), "memory %d, raised %d", memory, raised)
+		}
+	}
 }
 
 // Test_RaiseBody_ReadsAndChargesPastMaxBody: a request whose cap is raised
-// reads a body past MaxBody whole, stated or not, and is charged all of it
-// with the room for its decoding cut to what the bound leaves beside it; a
-// body past the raised cap stops one byte over it, and one that is not raised
-// one byte over MaxBody. The bound is empty once each is released.
+// reads a body past MaxBody whole, stated or not, and is charged all of it,
+// with its decoding, to the raised bound, none to the in-flight bound; what it
+// may hold there is reserved on the heap until it is released. A body past
+// the raised cap stops one byte over it, and one that is not raised one byte
+// over MaxBody. A body that states a length within MaxBody is not raised.
 func Test_RaiseBody_ReadsAndChargesPastMaxBody(t *testing.T) {
 	withRaised(t, time.Second)
 
-	bound, _ := InFlight()
+	bound, _ := RaisedInFlight()
+	base := reserved()
 
 	const size = 3 << 20
 
 	for _, length := range []int64{size, -1} {
 		r, m := raisedRequest(t, size, length, raiseLimit)
 		assert.Equal(t, int64(raiseLimit), RequestBodyLimit(r))
+
+		claim := int64(2 * raiseShare)
+		if length >= 0 {
+			claim = size + raiseShare
+		}
+
+		assert.Equal(t, base+claim, reserved(), "length %d: its claim is reserved on the heap", length)
 
 		var most int64
 
@@ -96,12 +152,17 @@ func Test_RaiseBody_ReadsAndChargesPastMaxBody(t *testing.T) {
 		require.NoError(t, err)
 		assert.Positive(t, covered)
 
-		_, held := InFlight()
+		_, held := RaisedInFlight()
 		assert.LessOrEqual(t, held, bound)
-		assert.LessOrEqual(t, c.decode.Held(), bound-(raiseLimit+1), "decoding fits beside the raised body")
+		assert.Greater(t, held, int64(raiseMax+1), "the body is charged to the raised bound")
+		assert.LessOrEqual(t, c.decode.Held(), bound-raiseShare, "decoding fits beside the raised body")
+
+		_, ordinary := InFlight()
+		assert.Zero(t, ordinary, "nothing is charged to the in-flight bound")
 
 		c.Release()
 		assertEmpty(t)
+		assert.Equal(t, base, reserved())
 	}
 
 	r, _ := raisedRequest(t, 5<<20, 5<<20, raiseLimit)
@@ -118,7 +179,14 @@ func Test_RaiseBody_ReadsAndChargesPastMaxBody(t *testing.T) {
 	assert.True(t, OverRequest(r, len(body)))
 	ChargeOf(r.Context()).Release()
 
+	r, m := raisedRequest(t, raiseMax, raiseMax, raiseLimit)
+	assert.Equal(t, int64(raiseMax), RequestBodyLimit(r), "a stated length within MaxBody is not raised")
+	assert.Same(t, inFlight.Load(), m.pool)
+	assert.Equal(t, base, reserved())
+	ChargeOf(r.Context()).Release()
+
 	assertEmpty(t)
+	assert.Equal(t, base, reserved())
 }
 
 // Test_RaiseBody_HoldsAtRaisedBody: a raise past RaisedBody is cut to it, one
@@ -129,32 +197,78 @@ func Test_RaiseBody_HoldsAtRaisedBody(t *testing.T) {
 
 	r, _ := raisedRequest(t, 0, -1, 2*raiseLimit)
 	assert.Equal(t, int64(raiseLimit), RequestBodyLimit(r))
+	ChargeOf(r.Context()).Release()
 
 	r, _ = raisedRequest(t, 0, -1, raiseMax/2)
 	assert.Equal(t, int64(raiseMax), RequestBodyLimit(r))
+	ChargeOf(r.Context()).Release()
 
 	SetMaxBody(0)
 
 	r, _ = raisedRequest(t, 0, -1, raiseLimit)
 	assert.Zero(t, RequestBodyLimit(r))
 	assert.False(t, OverRequest(r, 8*raiseLimit))
+	ChargeOf(r.Context()).Release()
+}
+
+// Test_RaiseBody_WeighsTheHeap: a raised body whose claim passes the heap's
+// room alone is refused as never fitting, and one that fits only once another
+// reservation is given back as busy; neither is raised or moved. While a
+// raised body holds its reservation a dense decode of the whole room is busy,
+// and it fits again once the body is released.
+func Test_RaiseBody_WeighsTheHeap(t *testing.T) {
+	withRaised(t, time.Second)
+	fakeHeap(t, 0, 0)
+
+	bound, _ := InFlight()
+	claim := int64(2 * raiseShare)
+
+	SetMemoryCap(bound + HeapSlack + claim - 1)
+
+	m, ctx := streamBody(t, 0, -1)
+	require.ErrorIs(t, RaiseBody(ctx, raiseLimit), ErrNoHeapRoom)
+	assert.Same(t, inFlight.Load(), m.pool, "a refused body stays where it was")
+	assert.Equal(t, int64(raiseMax), ChargeOf(ctx).bodyLimit())
+
+	const room = 4 * raiseShare
+
+	SetMemoryCap(bound + HeapSlack + room)
+
+	other, err := reserveRaised(room - claim + 1)
+	require.NoError(t, err)
+
+	m, ctx = streamBody(t, 0, -1)
+	require.ErrorIs(t, RaiseBody(ctx, raiseLimit), ErrHeapBusy)
+	assert.Same(t, inFlight.Load(), m.pool)
+
+	other()
+
+	require.NoError(t, CheckHeapRoom(room))
+
+	r, _ := raisedRequest(t, 0, -1, raiseLimit)
+	require.ErrorIs(t, CheckHeapRoom(room), ErrHeapBusy, "a dense decode sees the raised body's reservation")
+
+	ChargeOf(r.Context()).Release()
+	require.NoError(t, CheckHeapRoom(room))
 }
 
 // Test_RaiseBody_ConcurrentBodiesStayInTheBound: raised bodies read and
-// decoded at once, stated and not, never hold more than the bound between
-// them; each is read whole or refused with ErrBusy, and the bound is empty
+// decoded at once, stated and not, never hold more than the raised bound
+// between them and nothing of the in-flight bound; each is read whole or
+// refused with ErrBusy, and both bounds and the heap's reservations are empty
 // once all are released.
 func Test_RaiseBody_ConcurrentBodiesStayInTheBound(t *testing.T) {
 	withRaised(t, DefaultBodyWait)
 
-	bound, _ := InFlight()
+	bound, _ := RaisedInFlight()
+	base := reserved()
 
 	const (
 		size    = 3 << 20
 		readers = 6
 	)
 
-	var most atomic.Int64
+	var most, ordinary atomic.Int64
 
 	stop := make(chan struct{})
 	sampled := make(chan struct{})
@@ -169,8 +283,12 @@ func Test_RaiseBody_ConcurrentBodiesStayInTheBound(t *testing.T) {
 			default:
 			}
 
-			if _, h := InFlight(); h > most.Load() {
+			if _, h := RaisedInFlight(); h > most.Load() {
 				most.Store(h)
+			}
+
+			if _, h := InFlight(); h > ordinary.Load() {
+				ordinary.Store(h)
 			}
 		}
 	}()
@@ -219,16 +337,33 @@ func Test_RaiseBody_ConcurrentBodiesStayInTheBound(t *testing.T) {
 	assert.Positive(t, read.Load())
 	assert.LessOrEqual(t, most.Load(), bound)
 	assert.Greater(t, most.Load(), int64(raiseMax+1), "a body is charged past MaxBody")
+	assert.Zero(t, ordinary.Load())
 	assertEmpty(t)
+	assert.Equal(t, base, reserved())
 }
 
-// assertEmpty requires the bound to hold nothing and no one to wait on it.
+// assertEmpty requires the in-flight and raised bounds to hold nothing and no
+// one to wait on either.
 func assertEmpty(t *testing.T) {
 	t.Helper()
 
 	_, held := InFlight()
 	assert.Zero(t, held)
 	assertQueuesEmpty(t)
+
+	pool := raisedPool.Load()
+	if pool == nil {
+		return
+	}
+
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+
+	assert.Zero(t, pool.used)
+	assert.Empty(t, pool.steps)
+	assert.Empty(t, pool.growing)
+	assert.Empty(t, pool.starting)
+	assert.Empty(t, pool.growers)
 }
 
 // Test_RaiseBody_UnmeteredBodyPastMaxBody: with the bound off, a body that
@@ -251,7 +386,7 @@ func Test_RaiseBody_UnmeteredBodyPastMaxBody(t *testing.T) {
 	for _, raise := range []bool{true, false} {
 		ctx := WithCharge(t.Context(), new(Charge))
 		if raise {
-			RaiseBody(ctx, raiseLimit)
+			require.NoError(t, RaiseBody(ctx, raiseLimit))
 		}
 
 		r, err := http.NewRequestWithContext(ctx, http.MethodPost, "/", bytes.NewReader(make([]byte, size)))

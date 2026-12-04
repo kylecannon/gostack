@@ -2,9 +2,9 @@ package lambda
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -116,7 +116,7 @@ func (p *Provider) Registration() service.Registration {
 var mutatingOperations = map[string]bool{
 	opCreateFunction:              true,
 	opUpdateFunctionCode:          true,
-	"UpdateFunctionConfiguration": true,
+	opUpdateFunctionConfiguration: true,
 	opDeleteFunction:              true,
 	"PublishVersion":              true,
 	"CreateAlias":                 true,
@@ -165,14 +165,15 @@ func (p *Provider) Close(ctx context.Context) {
 
 // requestBodyLimit is LAMBDA_LIMITS_CREATE_FUNCTION_REQUEST_SIZE: the longest
 // CreateFunction body LocalStack takes, room for a zip at zippedLimit as base64
-// json. UpdateFunctionCode, which LocalStack does not limit, takes the same.
+// json.
 const requestBodyLimit = 70_167_211
 
-// serve runs a call through the generated dispatcher. CreateFunction and
+// serve runs a call through the generated dispatcher, naming its operation
+// with the generated router first when the gateway has not. CreateFunction and
 // UpdateFunctionCode carry an inline zip, so their bodies may pass
-// GOSTACK_MAX_REQUEST_BODY up to requestLimit (protocol.RaiseBody): a body
-// that states a longer length is answered before it is read, and one of
-// unknown length once it is read past requestLimit.
+// GOSTACK_MAX_REQUEST_BODY up to zipLimit (protocol.RaiseBody): a body that
+// states a longer length is answered before it is read, and one of unknown
+// length once it is read past it.
 func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
 	r := rc.Request
 	if r == nil {
@@ -181,65 +182,79 @@ func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
 		return
 	}
 
-	if op := carriesZip(r); op != "" {
-		if !p.readZipCall(r) {
-			err := tooLarge("Request must be smaller than " + strconv.FormatInt(p.requestLimit, 10) +
-				" bytes for the " + op + " operation")
-			awsjson.WriteError(w, r, rc.RequestID, err, awsjson.ErrorOptions{ContentType: "application/json"})
+	if rc.Operation == "" {
+		if op, ok := lambdaapi.Route(r); ok {
+			rc.Operation = op
+		}
+	}
+
+	if limit := p.zipLimit(rc.Operation); limit > 0 {
+		refused := readZipCall(r, rc.Operation, limit)
+		if refused != nil {
+			awsjson.WriteError(w, r, rc.RequestID, refused, awsjson.ErrorOptions{ContentType: "application/json"})
 
 			return
 		}
 	}
 
-	if carriesEnvironment(r) {
+	if rc.Operation == opCreateFunction || rc.Operation == opUpdateFunctionConfiguration {
 		keepBody(rc)
 	}
 
 	lambdaapi.Serve(p, w, rc)
 }
 
-// readZipCall raises the cap on the body of r, a call that carries an inline
-// zip, to requestLimit and reads it, putting it back for the generated
-// decoder. It is false when the body is longer than requestLimit. A body that
-// fails to read is put back with its error, which the generated decoder
-// answers.
-func (p *Provider) readZipCall(r *http.Request) bool {
-	if r.ContentLength > p.requestLimit {
-		return false
+// zipLimit is the cap on the body of a call to op when it is raised past
+// GOSTACK_MAX_REQUEST_BODY, and zero when it is not. CreateFunction is held to
+// requestLimit whatever GOSTACK_MAX_REQUEST_BODY says, as LocalStack holds it.
+// LocalStack does not limit UpdateFunctionCode, so it takes requestLimit or
+// GOSTACK_MAX_REQUEST_BODY, the larger: with no GOSTACK_MAX_REQUEST_BODY, or
+// one past requestLimit, it is read as any other call is.
+func (p *Provider) zipLimit(op string) int64 {
+	switch op {
+	case opCreateFunction:
+		return p.requestLimit
+	case opUpdateFunctionCode:
+		if most := protocol.MaxBody(); most == 0 || most >= p.requestLimit {
+			return 0
+		}
+
+		return p.requestLimit
+	default:
+		return 0
+	}
+}
+
+// readZipCall raises the cap on the body of r, a call to op that carries an
+// inline zip, to limit and reads it, putting it back for the generated
+// decoder. It answers a body longer than limit as too large, and one the heap
+// has no room for as too large when it never fits and as throttled when it
+// fits once other requests are answered. A body that fails to read is put
+// back with its error, which the generated decoder answers.
+func readZipCall(r *http.Request, op string, limit int64) *awserr.Error {
+	tooLong := tooLarge("Request must be smaller than " + strconv.FormatInt(limit, 10) +
+		" bytes for the " + op + " operation")
+
+	if r.ContentLength > limit {
+		return tooLong
 	}
 
-	protocol.RaiseBody(r.Context(), p.requestLimit)
+	err := protocol.RaiseBody(r.Context(), limit)
+	switch {
+	case errors.Is(err, protocol.ErrNoHeapRoom):
+		return tooLarge("Request body does not fit the memory gostack may use for the " + op + " operation")
+	case err != nil:
+		return protocol.ThrottledJSON()
+	}
 
 	body, err := protocol.ReadRequest(r)
 	protocol.PutBack(r, body, err)
 
-	return err != nil || int64(len(body)) <= p.requestLimit
-}
-
-// carriesZip is the operation r calls when it is one that carries an inline
-// zip, CreateFunction or UpdateFunctionCode, and "" otherwise.
-func carriesZip(r *http.Request) string {
-	path := r.URL.Path
-
-	switch {
-	case r.Method == http.MethodPost && path == "/2015-03-31/functions":
-		return opCreateFunction
-	case r.Method == http.MethodPut && strings.HasPrefix(path, "/2015-03-31/functions/") &&
-		strings.HasSuffix(path, "/code"):
-		return opUpdateFunctionCode
-	default:
-		return ""
+	if err == nil && int64(len(body)) > limit {
+		return tooLong
 	}
-}
 
-// carriesEnvironment reports whether r calls an operation that takes
-// Environment: CreateFunction or UpdateFunctionConfiguration.
-func carriesEnvironment(r *http.Request) bool {
-	path := r.URL.Path
-
-	return (r.Method == http.MethodPost && path == "/2015-03-31/functions") ||
-		(r.Method == http.MethodPut && strings.HasPrefix(path, "/2015-03-31/functions/") &&
-			strings.HasSuffix(path, "/configuration"))
+	return nil
 }
 
 // stateAt returns the State of an account and region. A place that is not

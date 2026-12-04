@@ -26,11 +26,9 @@ const (
 	// DefaultInFlight is GOSTACK_MAX_IN_FLIGHT_BODIES when it is not set: what
 	// the bodies being buffered at once and their decoding may hold in all:
 	// four form bodies at DefaultMaxBody, or one json or xml body at it with
-	// the 32 MiB of decoding it is admitted with; one request's decoding is
-	// charged the bound less one body at most. SetInFlight raises it to fit a
-	// raised cap (SetRaisedBody): with Lambda's 70,167,211-byte zip calls the
-	// bound is 140,334,424 bytes, and a request at DefaultMaxBody may charge
-	// about 118 MiB of decoding.
+	// the 32 MiB of decoding it is admitted with. One request's decoding is
+	// charged 48 MiB at most, so what a 512 MiB container holds for requests
+	// stays far below it, beside the runtime and the services' state.
 	DefaultInFlight int64 = 64 << 20
 
 	// DefaultBodyWait is how long a body waits for room under the bound before
@@ -157,25 +155,26 @@ func Meters(length int64) bool {
 
 // SetInFlight sets the in-flight bound: the bytes that the request bodies being
 // buffered at once may hold. Zero or less means no bound. A bound below twice
-// one byte more than MaxBody, or than RaisedBody when that is larger, is raised
-// to it, so that every body MaxBody or RaiseBody admits fits with at least as
-// much room again for what it decodes into: decoding is charged up to the
-// bound less one body (DecodeHold), never zero. Start-up calls it once, after
-// SetMaxBody and SetRaisedBody and before the gateway serves; a test that
-// changes it puts the old value back.
+// one byte more than MaxBody is raised to it, so that every body MaxBody admits
+// fits with at least as much room again for what it decodes into: decoding is
+// charged up to the bound less one body (DecodeHold), never zero. It also sets
+// the raised bound (setRaisedPool), which is off with the in-flight bound off.
+// Start-up calls it once, after SetMaxBody and SetRaisedBody and before the
+// gateway serves; a test that changes it puts the old value back.
 func SetInFlight(bound int64) {
 	if bound <= 0 {
 		inFlight.Store(nil)
+		raisedPool.Store(nil)
 
 		return
 	}
 
 	if limit := MaxBody(); limit > 0 {
-		limit = max(limit, RaisedBody())
 		bound = max(bound, 2*(limit+1)) //nolint:mnd // a body and as much again for its decoding
 	}
 
 	inFlight.Store(&bodyPool{capacity: bound})
+	setRaisedPool()
 }
 
 // InFlight returns the in-flight bound and what is charged against it now. Both
@@ -268,6 +267,9 @@ func SetBodyWait(wait time.Duration) {
 type bodyPool struct {
 	mu       sync.Mutex
 	capacity int64
+	// share is the most one body is charged of the raised bound
+	// (setRaisedPool), and zero for the in-flight bound (bodyShare).
+	share    int64
 	used     int64
 	steps    []*bodyWaiter
 	growing  []*bodyWaiter
@@ -718,9 +720,14 @@ func (m *BodyMeter) Init(ctx context.Context, body io.ReadCloser, length int64) 
 }
 
 // bodyShare is the most one body is charged: one byte more than MaxBody, or
-// half the bound when there is no MaxBody. SetInFlight keeps it to half the
-// bound at most, so what one request decodes always has room beside its body.
+// half the bound when there is no MaxBody, and one byte more than RaisedBody
+// of the raised bound. SetInFlight keeps it to half the bound at most, so what
+// one request decodes always has room beside its body.
 func (p *bodyPool) bodyShare() int64 {
+	if p.share > 0 {
+		return p.share
+	}
+
 	if limit := MaxBody(); limit > 0 {
 		return min(limit+1, p.capacity)
 	}
@@ -859,7 +866,7 @@ func (m *BodyMeter) trim() {
 	m.held -= release
 
 	if m.prepaid > 0 && m.decode.held == m.prepaid && !m.decode.spent {
-		room := min(m.decode.decodeRoom(m.pool, m.plan*m.read+FreeBody), m.prepaid)
+		room := min(decodeRoom(m.pool, m.plan*m.read+FreeBody), m.prepaid)
 		release += m.prepaid - room
 		m.decode.held, m.prepaid = room, room
 	}
@@ -977,7 +984,7 @@ func (m *BodyMeter) grow() error {
 
 	var room int64
 	if m.rooms {
-		room = m.decode.decodeRoom(m.pool, m.plan*body+FreeBody)
+		room = decodeRoom(m.pool, m.plan*body+FreeBody)
 	}
 
 	// The step takes only the room past what the decode hold holds now: a

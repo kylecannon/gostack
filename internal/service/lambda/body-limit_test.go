@@ -21,8 +21,8 @@ import (
 )
 
 // withLimits sets the request body limits as start-up does: maxBody, the raised
-// cap, and the in-flight bound, which SetInFlight fits to both. It puts the
-// defaults back when the test ends.
+// cap, and the in-flight bound, which SetInFlight fits to maxBody, with the
+// raised bound beside it. It puts the defaults back when the test ends.
 func withLimits(t *testing.T, maxBody, raised, bound int64) {
 	t.Helper()
 
@@ -47,11 +47,13 @@ func randomZip(t testing.TB, n int) []byte {
 	return zipOf(t, string(b))
 }
 
-// held is what the bodies in flight hold of the bound now.
+// held is what the bodies in flight hold of the in-flight and raised bounds
+// now.
 func held() int64 {
 	_, h := protocol.InFlight()
+	_, raised := protocol.RaisedInFlight()
 
-	return h
+	return h + raised
 }
 
 // TestBodyOverLimit: a body over GOSTACK_MAX_REQUEST_BODY to a Lambda
@@ -144,9 +146,10 @@ func TestOversizedZipAnswersZippedSize(t *testing.T) {
 }
 
 // TestConcurrentZipCallsStayInTheBound: CreateFunction bodies past
-// GOSTACK_MAX_REQUEST_BODY sent at once never hold more than the in-flight
-// bound between them; each is created or throttled, and the bound is empty
-// once all are answered.
+// GOSTACK_MAX_REQUEST_BODY sent at once never hold more than the raised bound
+// between them, and nothing of the in-flight bound, which stays at two bodies
+// at GOSTACK_MAX_REQUEST_BODY; each is created or throttled, and both bounds
+// are empty once all are answered.
 func TestConcurrentZipCallsStayInTheBound(t *testing.T) {
 	withLimits(t, smallMaxBody, zipLimit, 1)
 
@@ -154,11 +157,14 @@ func TestConcurrentZipCallsStayInTheBound(t *testing.T) {
 	lambda.SetRequestLimit(p, zipLimit)
 
 	bound, _ := protocol.InFlight()
-	require.Equal(t, int64(2*(zipLimit+1)), bound, "the bound fits a body at the raised cap")
+	require.Equal(t, int64(2*(smallMaxBody+1)), bound, "the in-flight bound is not raised")
+
+	raised, _ := protocol.RaisedInFlight()
+	require.Equal(t, int64(2*(zipLimit+1)), raised, "the raised bound fits a body at the raised cap")
 
 	code := randomZip(t, 600<<10)
 
-	var most atomic.Int64
+	var most, ordinary atomic.Int64
 
 	stop := make(chan struct{})
 	sampled := make(chan struct{})
@@ -173,8 +179,12 @@ func TestConcurrentZipCallsStayInTheBound(t *testing.T) {
 			default:
 			}
 
-			if h := held(); h > most.Load() {
+			if _, h := protocol.RaisedInFlight(); h > most.Load() {
 				most.Store(h)
+			}
+
+			if _, h := protocol.InFlight(); h > ordinary.Load() {
+				ordinary.Store(h)
 			}
 		}
 	}()
@@ -203,8 +213,71 @@ func TestConcurrentZipCallsStayInTheBound(t *testing.T) {
 	<-sampled
 
 	assert.Positive(t, created.Load())
-	assert.LessOrEqual(t, most.Load(), bound)
+	assert.LessOrEqual(t, most.Load(), raised)
 	assert.Greater(t, most.Load(), int64(smallMaxBody), "a body is charged past GOSTACK_MAX_REQUEST_BODY")
+	assert.Zero(t, ordinary.Load(), "no zip body is charged to the in-flight bound")
+	assert.Zero(t, held())
+}
+
+// TestUpdateFunctionCodeTakesTheLargerCap: LocalStack does not limit
+// UpdateFunctionCode, so with no GOSTACK_MAX_REQUEST_BODY it takes a body past
+// the CreateFunction cap, and with one past that cap it takes a body up to it
+// and answers one past it as any other call over GOSTACK_MAX_REQUEST_BODY.
+// CreateFunction keeps its own cap under both, stated or not.
+func TestUpdateFunctionCodeTakesTheLargerCap(t *testing.T) {
+	over := randomZip(t, 900<<10) // about 1.2 MiB as base64
+	createOver := "Request must be smaller than " + strconv.Itoa(zipLimit) + " bytes for the CreateFunction operation"
+
+	for _, maxBody := range []int64{0, 2 * zipLimit} {
+		withLimits(t, maxBody, zipLimit, 1)
+
+		p, c := newProvider(t, time.Hour)
+		lambda.SetRequestLimit(p, zipLimit)
+
+		c.create("fn", zipOf(t, "x"), nil)
+		c.active("fn")
+		c.ok(http.StatusOK, http.MethodPut, functionsPath+"/fn/code", obj{fieldZipFile: over})
+
+		c.active("fn")
+
+		status, out := c.gzipCall(http.MethodPut, functionsPath+"/fn/code", obj{fieldZipFile: over})
+		assert.Equal(t, http.StatusOK, status, "max body %d: %v", maxBody, out)
+
+		c.fail(http.StatusRequestEntityTooLarge, http.MethodPost, functionsPath, zipBody("big", over),
+			"RequestEntityTooLargeException", createOver)
+
+		status, out = c.gzipCall(http.MethodPost, functionsPath, zipBody("big", over))
+		assert.Equal(t, http.StatusRequestEntityTooLarge, status, "max body %d: %v", maxBody, out)
+		assert.Equal(t, createOver, out["message"], "max body %d: %v", maxBody, out)
+
+		if maxBody > 0 {
+			c.active("fn")
+			c.fail(http.StatusRequestEntityTooLarge, http.MethodPut, functionsPath+"/fn/code",
+				obj{fieldZipFile: randomZip(t, 1600<<10)}, // about 2.1 MiB as base64
+				"RequestEntityTooLarge", protocol.BodyTooLarge().Message)
+		}
+
+		assert.Zero(t, held())
+	}
+}
+
+// TestZipCapFollowsTheRoute: the operation the generated router names decides
+// the cap, not the path's shape: UpdateAlias on an alias named "code" keeps
+// GOSTACK_MAX_REQUEST_BODY, and CreateFunction at its path with a trailing
+// slash takes the raised cap.
+func TestZipCapFollowsTheRoute(t *testing.T) {
+	withLimits(t, smallMaxBody, zipLimit, 1)
+
+	p, c := newProvider(t, time.Hour)
+	lambda.SetRequestLimit(p, zipLimit)
+
+	c.create("fn", zipOf(t, "x"), nil)
+
+	c.fail(http.StatusRequestEntityTooLarge, http.MethodPut, functionsPath+"/fn/aliases/code",
+		obj{"Description": strings.Repeat("d", smallMaxBody)},
+		"RequestEntityTooLarge", protocol.BodyTooLarge().Message)
+
+	c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/", zipBody("slash", randomZip(t, 600<<10)))
 	assert.Zero(t, held())
 }
 

@@ -132,7 +132,8 @@ func newServices(cfg *config.Config) (*providers, *persist.Engine, error) {
 // setRequestLimits sets the request body bounds once, before anything serves:
 // GOSTACK_MAX_REQUEST_BODY, the largest cap a service in regs raises a body
 // to past it (service.Registration.RaisedBody), then
-// GOSTACK_MAX_IN_FLIGHT_BODIES, which is raised to fit both, then
+// GOSTACK_MAX_IN_FLIGHT_BODIES, which is raised to fit a body at
+// GOSTACK_MAX_REQUEST_BODY, with the raised bound beside it, then
 // GOSTACK_REQUEST_BODY_IDLE_TIMEOUT, how long those bodies may stall.
 func setRequestLimits(s *config.Settings, regs []service.Registration) {
 	var raised int64
