@@ -840,24 +840,24 @@
   benchmark: ServiceTable_Capabilities
   unit: sec/op
   max: +25%
-  reason: the first GET /_gostack/services now counts the 71 operations of SES v1, a newly registered service; about 0.14 ms once per process, off the request path
-  pr: 130
-  commit: ed9440eba2ac35487703589784481e87d9363134
+  reason: the first GET /_gostack/services now counts the 85 operations of Lambda, a newly registered service; about 0.28 ms once per process, off the request path
+  pr: 141
+  commit: 0eb01f2a47bf4a4ff5b44b735e9492aff096463c
 
 - gate: benchstat
   package: cmd/gostack
   benchmark: ServiceTable_Capabilities
   unit: B/op
   max: +25%
-  reason: the first GET /_gostack/services now counts the 71 operations of SES v1, a newly registered service; about 31 KiB more, once per process
-  pr: 130
-  commit: ed9440eba2ac35487703589784481e87d9363134
+  reason: the first GET /_gostack/services now counts the 85 operations of Lambda, a newly registered service; about 66 KiB more, once per process
+  pr: 141
+  commit: 0eb01f2a47bf4a4ff5b44b735e9492aff096463c
 
 - gate: benchstat
   package: cmd/gostack
   benchmark: ServiceTable_Capabilities
   unit: allocs/op
   max: +25%
-  reason: the first GET /_gostack/services now counts the 71 operations of SES v1, a newly registered service; once per process
-  pr: 130
-  commit: ed9440eba2ac35487703589784481e87d9363134
+  reason: the first GET /_gostack/services now counts the 85 operations of Lambda, a newly registered service; once per process
+  pr: 141
+  commit: 0eb01f2a47bf4a4ff5b44b735e9492aff096463c
