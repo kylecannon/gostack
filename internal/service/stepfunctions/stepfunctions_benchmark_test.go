@@ -1,0 +1,375 @@
+package stepfunctions_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kylecannon/gostack/internal/gateway"
+	"github.com/kylecannon/gostack/internal/persist"
+	"github.com/kylecannon/gostack/internal/service/stepfunctions"
+	"github.com/stretchr/testify/require"
+)
+
+// The Step Functions benchmark matrix (docs/standards.md, "Benchmarks"):
+// CreateStateMachine and DescribeStateMachine through the real gateway
+// handler, with no network between, and the snapshot and restore of a region.
+// Sub-benchmark names carry the axes, for example
+//
+//	BenchmarkCreateStateMachine/persist=on/definition=64KiB/publish=true/concurrency=16
+//
+// The payload axis is the definition: one Pass state, about 64 KiB of chained
+// Pass states, and AWS's largest, 1 MiB. Creating validates the whole
+// definition, so its time grows with the states. At concurrency 16 one
+// iteration is 16 simultaneous calls, so ns/op is per sixteen calls.
+// DescribeStateMachine never marks the state dirty, so it carries no
+// persistence axis.
+
+const (
+	benchEndpoint = "http://localhost:4566/"
+	benchAuth     = "AWS4-HMAC-SHA256 Credential=test/20240101/us-east-1/states/aws4_request, " +
+		"SignedHeaders=host, Signature=x"
+	// benchKeep is how many definition bytes a create cell keeps before it
+	// empties the state, untimed, so a long run does not grow the heap
+	// without bound.
+	benchKeep = 64 << 20
+	// createBudget is the most definition bytes one iteration of a create
+	// cell sends. On a 10-core Mac a create of 64 KiB took 1.5 ms alone and
+	// 5 ms at 16 callers, of 1 MiB 22 ms alone, so it keeps 64 KiB at one
+	// caller and leaves out the rest of the 64 KiB and 1 MiB cells.
+	createBudget = 512 << 10
+	// describeBudget is the most definition bytes one iteration of a describe
+	// cell reads back.
+	describeBudget = 4 << 20
+)
+
+var (
+	benchConcurrency = []int{1, 16, 64}
+	// benchDefinitions are the definition sizes, a single state and chains of
+	// Pass states near 64 KiB and near 1 MiB, AWS's limit.
+	benchDefinitions = []struct {
+		name string
+		size int
+	}{{"small", 0}, {"64KiB", 64 << 10}, {"1MiB", 1<<20 - 1<<10}}
+)
+
+// chain is a definition of Pass states, each naming the next, that is at most
+// size bytes and no smaller than one state.
+func chain(size int) string {
+	const head, tail = `{"StartAt":"S0","States":{`, `"Sx":{"Type":"Succeed"}}}`
+
+	var b strings.Builder
+
+	b.WriteString(head)
+
+	for i := 0; ; i++ {
+		state := `"S` + strconv.Itoa(i) + `":{"Type":"Pass","Next":"S` + strconv.Itoa(i+1) + `"},`
+		if i > 0 && b.Len()+len(state)+len(tail)+len(`"S":{"Type":"Pass","Next":"Sx"},`)+8 > size {
+			b.WriteString(`"S` + strconv.Itoa(i) + `":{"Type":"Pass","Next":"Sx"},`)
+
+			break
+		}
+
+		b.WriteString(state)
+	}
+
+	b.WriteString(tail)
+
+	return b.String()
+}
+
+// sink is a ResponseWriter that keeps the status and drops the body.
+type sink struct {
+	header http.Header
+	status int
+}
+
+func newSink() *sink { return &sink{header: http.Header{}, status: http.StatusOK} }
+
+func (s *sink) Header() http.Header { return s.header }
+
+func (s *sink) WriteHeader(status int) { s.status = status }
+
+func (*sink) Write(p []byte) (int, error) { return len(p), nil }
+
+// send serves one call of op with body and fails on any answer but 200.
+func send(h http.Handler, w *sink, op string, body []byte) error {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, benchEndpoint, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("build %s: %w", op, err)
+	}
+
+	req.Header = http.Header{
+		"Authorization": {benchAuth},
+		"Content-Type":  {"application/x-amz-json-1.0"},
+		"X-Amz-Target":  {"AWSStepFunctions." + op},
+	}
+	w.status = http.StatusOK
+	clear(w.header)
+	h.ServeHTTP(w, req)
+
+	if w.status != http.StatusOK {
+		return fmt.Errorf("%s answered %d", op, w.status)
+	}
+
+	return nil
+}
+
+// marshal is body as JSON, which fails the benchmark when it cannot be.
+func marshal(b *testing.B, body any) []byte {
+	b.Helper()
+
+	raw, err := json.Marshal(body)
+	require.NoError(b, err)
+
+	return raw
+}
+
+// fanOut runs fn once on each of workers goroutines and returns the first error.
+func fanOut(workers int, fn func(worker int) error) error {
+	errs := make([]error, workers)
+
+	var wg sync.WaitGroup
+
+	for worker := range workers {
+		wg.Go(func() { errs[worker] = fn(worker) })
+	}
+
+	wg.Wait()
+
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// createCell is one cell of the CreateStateMachine matrix.
+type createCell struct {
+	persisted  bool
+	definition string
+	publish    bool
+	workers    int
+}
+
+// BenchmarkCreateStateMachine creates a new machine on each call, publishing
+// its first version or not, across the definition axis, with persistence off
+// and then on.
+func BenchmarkCreateStateMachine(b *testing.B) {
+	for _, persisted := range []bool{false, true} {
+		for _, def := range benchDefinitions {
+			definition := chain(def.size)
+
+			for _, publish := range []bool{false, true} {
+				for _, workers := range benchConcurrency {
+					if len(definition)*workers > createBudget {
+						continue
+					}
+
+					name := fmt.Sprintf("definition=%s/publish=%t/concurrency=%d", def.name, publish, workers)
+					if persisted {
+						name = "persist=on/" + name
+					}
+
+					b.Run(name, func(b *testing.B) {
+						benchCreate(b, createCell{persisted, definition, publish, workers})
+					})
+				}
+			}
+		}
+	}
+}
+
+func benchCreate(b *testing.B, cell createCell) {
+	p := stepfunctions.New()
+
+	// The persisted rows go through a real engine whose save is an hour away,
+	// so they measure what a create adds by marking the state dirty, not the
+	// save.
+	var eng gateway.Dirtier
+	if cell.persisted {
+		engine := persist.New(persist.Config{
+			PersistVarSet: true, BaseDir: b.TempDir(), Frequency: time.Hour,
+			MountDetector: func(string) bool { return false },
+		})
+		engine.Register(sfnName, p.Registration().Persist)
+		b.Cleanup(func() { require.NoError(b, engine.Close(context.Background())) })
+		eng = engine
+	}
+
+	h := handlerFor(b, p, eng)
+	sinks := make([]*sink, cell.workers)
+
+	for worker := range cell.workers {
+		sinks[worker] = newSink()
+	}
+
+	// Each call names a machine of its own, so each is a create, never the
+	// idempotent answer with the machine already there. The bodies are built
+	// before the timer runs: round r of worker w names m-w-r.
+	const rounds = 256
+
+	bodies := make([][][]byte, cell.workers)
+	for worker := range cell.workers {
+		bodies[worker] = make([][]byte, rounds)
+		for r := range rounds {
+			bodies[worker][r] = marshal(b, obj{
+				kName: fmt.Sprintf("m-%d-%d", worker, r), kDefinition: cell.definition, kRoleArn: role,
+				kPublish: cell.publish,
+			})
+		}
+	}
+
+	round, kept := 0, 0
+
+	b.SetBytes(int64(len(cell.definition) * cell.workers))
+	b.ReportAllocs()
+
+	for b.Loop() {
+		err := fanOut(cell.workers, func(worker int) error {
+			return send(h, sinks[worker], opCreate, bodies[worker][round])
+		})
+		require.NoError(b, err)
+
+		round++
+		kept += len(cell.definition) * cell.workers
+
+		if round == rounds || kept > benchKeep {
+			b.StopTimer()
+			p.Reset("", "")
+			round, kept = 0, 0
+			b.StartTimer()
+		}
+	}
+}
+
+// BenchmarkDescribeStateMachine reads one machine back, each caller its own
+// or all of them the same one, across the definition axis.
+func BenchmarkDescribeStateMachine(b *testing.B) {
+	for _, def := range benchDefinitions {
+		definition := chain(def.size)
+
+		for _, machine := range []string{machineOwn, nameShared} {
+			for _, workers := range benchConcurrency {
+				if len(definition)*workers > describeBudget {
+					continue
+				}
+
+				name := fmt.Sprintf("definition=%s/machine=%s/concurrency=%d", def.name, machine, workers)
+
+				b.Run(name, func(b *testing.B) { benchDescribe(b, definition, machine, workers) })
+			}
+		}
+	}
+}
+
+// machineOwn is the machine axis's value for a machine of each caller's own.
+const machineOwn = "own"
+
+// benchDescribe reads back a machine of definition, machine being machineOwn
+// for one each caller or nameShared for one they all read.
+func benchDescribe(b *testing.B, definition, machine string, workers int) {
+	p := stepfunctions.New()
+	h := handlerFor(b, p, nil)
+
+	bodies := make([][]byte, workers)
+	sinks := make([]*sink, workers)
+
+	for worker := range workers {
+		name := nameShared
+		if machine == machineOwn {
+			name = machineOwn + "-" + strconv.Itoa(worker)
+		}
+
+		if worker == 0 || machine == machineOwn {
+			body := marshal(b, obj{kName: name, kDefinition: definition, kRoleArn: role})
+			require.NoError(b, send(h, newSink(), opCreate, body))
+		}
+
+		bodies[worker] = marshal(b, obj{kStateMachineArn: arnPrefix + name})
+		sinks[worker] = newSink()
+	}
+
+	b.SetBytes(int64(len(definition) * workers))
+	b.ReportAllocs()
+
+	for b.Loop() {
+		err := fanOut(workers, func(worker int) error {
+			return send(h, sinks[worker], opDescribe, bodies[worker])
+		})
+		require.NoError(b, err)
+	}
+}
+
+// The persistence rows: the snapshot and restore of a region holding 10 or
+// 300 machines of one small definition, each with one published version and
+// an alias to it. On a 10-core Mac 1,000 machines took 3.1 ms to snapshot and
+// 4.5 ms to restore, too close to the 8 ms a cell may take on a slower runner.
+
+// snapshotSizes are the machines a snapshot and a restore run at.
+var snapshotSizes = []int{10, 300}
+
+// filled is a provider holding count machines, each with a version and an
+// alias.
+func filled(b *testing.B, count int) *stepfunctions.Provider {
+	b.Helper()
+
+	p := stepfunctions.New()
+	h := handlerFor(b, p, nil)
+
+	for i := range count {
+		name := "m-" + strconv.Itoa(i)
+		require.NoError(b, send(h, newSink(), opCreate,
+			marshal(b, obj{kName: name, kDefinition: passResult, kRoleArn: role, kPublish: true})))
+		require.NoError(b, send(h, newSink(), opCreateAlias, marshal(b, obj{
+			kName: aliasLive, kRoutingConfiguration: []obj{{kStateMachineVersionArn: arnPrefix + name + ":1", kWeight: 100}},
+		})))
+	}
+
+	return p
+}
+
+func BenchmarkSnapshot(b *testing.B) {
+	for _, count := range snapshotSizes {
+		b.Run(fmt.Sprintf("machines=%d", count), func(b *testing.B) {
+			p := filled(b, count)
+
+			var size bytes.Buffer
+			require.NoError(b, p.Snapshot(&size))
+			b.SetBytes(int64(size.Len()))
+			b.ReportAllocs()
+
+			for b.Loop() {
+				require.NoError(b, p.Snapshot(io.Discard))
+			}
+		})
+	}
+}
+
+func BenchmarkRestore(b *testing.B) {
+	for _, count := range snapshotSizes {
+		b.Run(fmt.Sprintf("machines=%d", count), func(b *testing.B) {
+			var saved bytes.Buffer
+			require.NoError(b, filled(b, count).Snapshot(&saved))
+
+			p := stepfunctions.New()
+
+			b.SetBytes(int64(saved.Len()))
+			b.ReportAllocs()
+
+			for b.Loop() {
+				require.NoError(b, p.Restore(bytes.NewReader(saved.Bytes())))
+			}
+		})
+	}
+}

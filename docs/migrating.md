@@ -1,8 +1,9 @@
 # Migrating from LocalStack or localstack-persist
 
-gostack covers twelve services: DynamoDB, DynamoDB Streams, IAM, KMS, CloudWatch
-Logs, S3, Secrets Manager, SES, SNS, SQS, SSM and STS. Check your project
-against that list before you switch. A call to any other LocalStack service
+gostack covers thirteen services: DynamoDB, DynamoDB Streams, IAM, KMS, CloudWatch
+Logs, S3, Secrets Manager, SES, SNS, SQS, SSM, Step Functions and STS. Step
+Functions holds state machine definitions only; StartExecution answers `501`.
+Check your project against that list before you switch. A call to any other LocalStack service
 answers `501`.
 
 ## The one-line change

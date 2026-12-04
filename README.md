@@ -18,14 +18,16 @@ read it.
 
 ## What it covers
 
-gostack serves twelve services: DynamoDB, DynamoDB Streams, IAM, KMS, CloudWatch
-Logs, S3, Secrets Manager, SES, SNS, SQS, SSM and STS. No other LocalStack
-service exists yet, and a call to one answers 501. [docs/features.md](docs/features.md)
-lists each service's status and operations.
+gostack serves thirteen services: DynamoDB, DynamoDB Streams, IAM, KMS, CloudWatch
+Logs, S3, Secrets Manager, SES, SNS, SQS, SSM, Step Functions and STS. Step
+Functions stores and validates state machines but runs no executions yet. No
+other LocalStack service exists yet, and a call to one answers 501.
+[docs/features.md](docs/features.md) lists each service's status and operations.
 
 Status: pre-alpha. For most services, every LocalStack test that LocalStack
 itself passes also passes against gostack, except the exclusions in
-`parity/exclusions/`. IAM and CloudWatch Logs are the exceptions: both store
+`parity/exclusions/`. Step Functions is one exception, since most of its tests
+start an execution. IAM and CloudWatch Logs are the others: both store
 what other services' tests create and enforce little or nothing, so their
 share is lower. [docs/parity.md](docs/parity.md) has the numbers per service.
 Some operations still answer 501. The variables gostack reads are listed in

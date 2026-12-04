@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{\"QueryLanguage\":\"JSONata\",\"StartAt\":\"P\",\"States\":{\"P\":{\"Type\":\"Pass\",\"Output\":\"{% $states.input.x + 1 %}\",\"Assign\":{\"v\":\"{% $states.input %}\"},\"End\":true}}}")
+bool(false)
