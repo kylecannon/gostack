@@ -207,7 +207,7 @@ func (b *body) describe(arn, name string, created protocol.Time) *sfnapi.Describ
 		StateMachineArn: new(arn), Name: new(name), Status: new(statusActive), Definition: new(b.Definition),
 		RoleArn: new(b.RoleARN), Type: new(b.Type), CreationDate: &created, LoggingConfiguration: b.Logging.output(),
 		TracingConfiguration: &sfnapi.TracingConfiguration{Enabled: new(b.Tracing != nil && *b.Tracing)},
-		VariableReferences:   b.refs,
+		VariableReferences:   b.variableReferences(),
 	}
 
 	if b.RevisionID != "" {

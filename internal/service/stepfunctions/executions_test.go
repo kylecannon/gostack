@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/kylecannon/gostack/internal/service/stepfunctions"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -401,8 +403,17 @@ func TestVariableReferencesFollowTheDefinition(t *testing.T) {
 	require.NoError(t, restored.Restore(&saved))
 
 	r := &local{t: t, h: handlerFor(t, restored, nil)}
-	require.Equal(t, map[string]any{"P": []any{"b"}}, refs(r, machine))
-	require.Equal(t, map[string]any{"P": []any{"a"}}, refs(r, first))
+
+	// The first describes after a restore read the references at once.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			assert.Equal(t, map[string]any{"P": []any{"b"}}, refs(r, machine))
+			assert.Equal(t, map[string]any{"P": []any{"a"}}, refs(r, first))
+		})
+	}
+
+	wg.Wait()
 }
 
 func TestStartSyncExecution(t *testing.T) {

@@ -61,15 +61,36 @@ type body struct {
 	Encryption *encryption `json:"encryption,omitzero"`
 	// RevisionID is "" until UpdateStateMachine first changes the machine.
 	RevisionID string `json:"revisionId,omitzero"`
-	// refs is asl.VariableReferences of Definition, kept so a describe does
-	// not parse the definition again. withDefinition and buildState set it.
+	// refs holds the variable references of Definition, read on the first
+	// describe and kept, so neither a create nor a restore parses the
+	// definition for them and a describe parses it once. A copy of the body
+	// shares it with the definition it belongs to; withDefinition and
+	// buildState give a body a new one.
+	refs *references
+}
+
+// references is asl.VariableReferences of one definition, read once.
+type references struct {
+	once sync.Once
 	refs map[string][]string
 }
 
-// withDefinition sets b's definition and the variable references read from it.
+// withDefinition sets b's definition, with references not read yet.
 func (b *body) withDefinition(definition string) {
 	b.Definition = definition
-	b.refs = asl.VariableReferences(definition)
+	b.refs = new(references)
+}
+
+// variableReferences is asl.VariableReferences of b's definition, read on the
+// first call. Safe for concurrent use: the result is never written once read.
+func (b *body) variableReferences() map[string][]string {
+	if b.refs == nil {
+		return asl.VariableReferences(b.Definition)
+	}
+
+	b.refs.once.Do(func() { b.refs.refs = asl.VariableReferences(b.Definition) })
+
+	return b.refs.refs
 }
 
 // machine is a state machine: its current revision, the versions published from
