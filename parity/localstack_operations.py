@@ -53,7 +53,7 @@ LS_SRC = "localstack-core/localstack"
 
 # The services gostack registers. parity/features.py refuses a registered
 # service missing from the JSON, so a new service is added here first.
-SERVICES = ("dynamodb", "dynamodbstreams", "kms", "s3", "secretsmanager", "sns", "sqs", "ssm", "sts")
+SERVICES = ("dynamodb", "dynamodbstreams", "kms", "logs", "s3", "secretsmanager", "sns", "sqs", "ssm", "sts")
 
 # Bases a provider class may have besides its *Api class: none of them holds a
 # handler, so the class body is every handler the provider adds.
