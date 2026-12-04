@@ -8,7 +8,10 @@ name: bench-system
 # and compare the result with the last passing run on main that had the same
 # profile and host fingerprint. Each such run uploads its result as a workflow
 # artifact for the next one to download. The first run of a profile on a host
-# has no artifact, says so, and passes. The results committed under
+# has no artifact, says so, and passes. A manual run with the soak profile
+# measures the mixed cross-service cells and an hour's soak of gostack and
+# LocalStack each, and compares it the same way: no soak figure is compared,
+# but a soak problem fails the step like any other. The results committed under
 # bench/results are human records and no job reads them: a runner never has
 # the fingerprint of the laptop they were taken on. The scheduled job checks
 # out the full history, because the accepted list asks git whether a run holds
@@ -21,14 +24,15 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: "quick: each axis once, gostack only. full: the whole matrix, with LocalStack as reference."
+        description: "quick: each axis once, gostack only. full: the whole matrix, with LocalStack as reference. soak: the mixed cells, then an hour on one container each of gostack and LocalStack."
         type: choice
         options:
           - quick
           - full
+          - soak
         default: quick
       localstack_image:
-        description: "The LocalStack image the full profile measures as reference. Not latest: see LOCALSTACK_IMAGE below."
+        description: "The LocalStack image the full and soak profiles measure as reference. Not latest: see LOCALSTACK_IMAGE below."
         type: string
         default: localstack/localstack:4.14.0
       localstack_persist_image:
@@ -77,15 +81,17 @@ jobs:
           make image IMAGE=gostack:ci
           if [ "$PROFILE" = full ]; then
             make image-slim IMAGE=gostack:ci
-            docker pull "$LOCALSTACK_IMAGE"
             docker pull "$LOCALSTACK_PERSIST_IMAGE"
           fi
-      # The full profile measures all four images; the quick one gostack alone.
-      # LocalStack and localstack-persist are reference only. The comparison is a step of its own, below.
+          if [ "$PROFILE" != quick ]; then docker pull "$LOCALSTACK_IMAGE"; fi
+      # The full profile measures all four images, the soak profile gostack and
+      # LocalStack, the quick one gostack alone. LocalStack and
+      # localstack-persist are reference only. The comparison is a step of its own, below.
       - name: Measure
         run: |
           targets=gostack
           if [ "$PROFILE" = full ]; then targets=gostack,gostack-slim,localstack,localstack-persist; fi
+          if [ "$PROFILE" = soak ]; then targets=gostack,localstack; fi
           go run ./bench run -profile "$PROFILE" -targets "$targets" \
             -gostack-image gostack:ci -slim-image gostack:ci-slim -localstack-image "$LOCALSTACK_IMAGE" \
             -localstack-persist-image "$LOCALSTACK_PERSIST_IMAGE" \

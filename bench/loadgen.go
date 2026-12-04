@@ -19,6 +19,7 @@ import (
 
 const (
 	defaultEndpoint     = "http://127.0.0.1:4566"
+	commandCell         = "cell"
 	loadRegion          = "us-east-1"
 	dialTimeout         = 5 * time.Second
 	idleConnTimeout     = 90 * time.Second
@@ -109,7 +110,7 @@ func loadgenMain(ctx context.Context, args []string, stdout io.Writer) error {
 	)
 
 	switch args[0] {
-	case "cell":
+	case commandCell:
 		var run runResult
 
 		run, err = cellCommand(ctx, args[1:])
