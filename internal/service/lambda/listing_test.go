@@ -1,6 +1,7 @@
 package lambda_test
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -75,6 +76,23 @@ func TestListsPageWithMaxItemsOne(t *testing.T) {
 	}
 
 	assert.Equal(t, []any{"a", "b", "c"}, names)
+}
+
+// TestListFunctionsAnswersAtMost50: a MaxItems above 50 still answers 50
+// functions and a marker to the rest, as the model documents ListFunctions.
+func TestListFunctionsAnswersAtMost50(t *testing.T) {
+	_, c := newProvider(t, time.Hour)
+
+	for i := range 51 {
+		c.create(fmt.Sprintf("fn%02d", i), zipOf(t, "x"), nil)
+	}
+
+	page := c.ok(http.StatusOK, http.MethodGet, functionsPath+"?MaxItems=100", nil)
+
+	functions, ok := page["Functions"].([]any)
+	require.True(t, ok)
+	assert.Len(t, functions, 50)
+	assert.NotEmpty(t, page["NextMarker"])
 }
 
 // TestGetFunctionConfigurationResolvesAnAlias: a Qualifier that names an

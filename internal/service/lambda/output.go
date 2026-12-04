@@ -165,6 +165,21 @@ func (a *alias) out(name, accountID, region string) *lambdaapi.AliasConfiguratio
 	return c
 }
 
+// atMost50 caps a MaxItems at 50: ListFunctions and ListVersionsByFunction
+// return at most 50 items in a response even when MaxItems is higher, as the
+// model documents both members.
+func atMost50(maxItems *int32) *int32 {
+	const most int32 = 50
+
+	if maxItems != nil && *maxItems > most {
+		fifty := most
+
+		return &fifty
+	}
+
+	return maxItems
+}
+
 // page is one page of items, LocalStack's PaginatedList.get_page: the page
 // starts at the item whose token is marker (at the first when none is), holds
 // maxItems (50 when unset) and the next page starts at the token returned,

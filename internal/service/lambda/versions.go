@@ -98,7 +98,7 @@ func (p *Provider) ListVersionsByFunction(
 	s.mu.RUnlock()
 
 	shown, next := page(items, func(f lambdaapi.FunctionConfiguration) string { return *f.FunctionArn },
-		in.Marker, in.MaxItems)
+		in.Marker, atMost50(in.MaxItems))
 
 	return &lambdaapi.ListVersionsByFunctionOutput{Versions: shown, NextMarker: next}, nil
 }

@@ -553,7 +553,7 @@ func (p *Provider) ListFunctions(
 	s.mu.RUnlock()
 
 	shown, next := page(items, func(f lambdaapi.FunctionConfiguration) string { return *f.FunctionArn },
-		in.Marker, in.MaxItems)
+		in.Marker, atMost50(in.MaxItems))
 
 	return &lambdaapi.ListFunctionsOutput{Functions: shown, NextMarker: next}, nil
 }
