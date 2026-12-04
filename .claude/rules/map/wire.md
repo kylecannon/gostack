@@ -13,14 +13,14 @@ AWS wire codecs, and a generator that writes each service's types, dispatcher an
 - How it works:
   - Codecs live under `internal/protocol/`:
     - `query`: SQS, SNS and STS forms;
-    - `awsjson`: json 1.0 and 1.1, used by DynamoDB, KMS, SSM and Secrets Manager;
+    - `awsjson`: json 1.0 and 1.1, used by DynamoDB, KMS, SSM, Secrets Manager and Logs;
     - `rest` and `restxml`: S3 is rest-xml (`restjson/` holds only generated fixtures);
     - `awschunked`.
   - The top-level files (`reserve-heap.go`, `dense-queue.go`, `max-body.go`, `decode-budget.go`) account body size and decode memory. No cbor, ec2 or event-stream.
-  - `RawMembers` leaves an input member as json (`awsjson/raw.go`), as `PutItemInput.ItemJSON`, read through a generated struct holding an `awsjson.RawMember`.
+  - `RawMembers` leaves an input member as json (`awsjson/raw.go`), as `PutItemInput.ItemJSON`, read via a generated `putItemInputRaw`.
   - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` and applies the RFC 6902 patches in `specs/localstack/spec-patches.json`. SQS query uses `specs/localstack/sqs-query`.
   - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go` (the interface and an `Unimplemented` answering NotImplemented), `errors.go`, validation and REST routes.
-  - `make gen` generates the `Makefile`'s `GEN_SERVICES`. It also writes conformance tests from `testdata/botocore`. `make gen-check` fails on any change under the generated dirs.
+  - `make gen` generates `GEN_SERVICES` (every registered service) and conformance tests from `testdata/botocore`. `make gen-check` fails on any diff or untracked file under the generated dirs.
 - Touches:
   - Providers in `internal/service/<svc>` implement the generated interfaces (`<svc>.Serve`).
   - Dispatchers use these codecs and `internal/awserr`.
