@@ -2450,7 +2450,7 @@ Tests split along the same line:
   and prints each service's `state` as LocalStack's CLI does, so the output is
   the same with the compat paths on or off. `curl` is present in the full image
   for compose healthchecks that use it.
-- **Lambda (planned, not built):**
+- **Lambda invocation (planned, not built; the control plane is served):**
   - Will run `public.ecr.aws/lambda/<runtime>` containers through the Docker
     socket.
   - Will use the Go init binary from `localstack/lambda-runtime-init` (Apache-2.0),
@@ -3883,7 +3883,7 @@ patches and the moto behavior they leave in place, sized against moto-ext
 declares, so `GET /_gostack/services` and `docs/features.md` leave them out of
 the implemented operations. Rotation that needs
 Lambda ends with `ResourceNotFoundException` and the secret as it was, because
-Lambda is not a service yet. What it answers differently is in `docs/compat.md`,
+gostack's Lambda does not invoke functions. What it answers differently is in `docs/compat.md`,
 "Secrets Manager".
 
 **State.** A `State` per account and region in a `store.Bundle` holds the
@@ -3962,6 +3962,35 @@ outside client would: `internal/logsink` sends the call and, on
 `ResourceNotFoundException`, creates the group and the stream and sends it
 again. It imports nothing of the logs package.
 
+### Lambda (`internal/service/lambda`)
+
+gostack builds Lambda's control plane: `CreateFunction` from a zip in the
+request, a zip in S3 or an image URI; `GetFunction`, `GetFunctionConfiguration`,
+`ListFunctions`, `UpdateFunctionCode`, `UpdateFunctionConfiguration` and
+`DeleteFunction`; `PublishVersion` and `ListVersionsByFunction`; aliases with
+weighted routing; and tags. `Invoke` and the rest answer 501 through the
+generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
+"Lambda".
+
+**State.** A `State` per account and region in a `store.Bundle` holds the
+functions by name. A function holds `$LATEST`, its published versions and its
+aliases, under the `State`'s lock.
+
+**Transitions.** A new version is `Pending` and an updated `$LATEST` is
+`InProgress` until a timer per version settles it, 100 ms later
+(`transition.go`). A call that changes a version in transition answers
+`409 ResourceConflictException`, as AWS does. A timer whose version was
+replaced or reset does nothing; `Close` stops the timers and waits for those
+running.
+
+**Packages.** A zip is checked (a zip, at most 250 MiB unzipped), hashed for
+`CodeSha256` and stored as a blob. A zip in S3 is read with `GetObject` through
+the in-process client, in the caller's account and region. With persistence on the blob
+store is Lambda's assets (`internal/persist`); the snapshot names each package
+by id and `References` hands the engine the ids it keeps. A package is removed
+when no version of any function names it. `GetFunction` answers a
+`Code.Location` under Lambda's developer routes (`/_gostack/services/lambda/code/<id>`),
+which streams the blob.
 ### Step Functions (`internal/service/stepfunctions`)
 
 LocalStack's Step Functions is its own provider with an ANTLR parser of the

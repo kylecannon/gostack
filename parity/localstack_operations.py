@@ -53,7 +53,10 @@ LS_SRC = "localstack-core/localstack"
 
 # The services gostack registers. parity/features.py refuses a registered
 # service missing from the JSON, so a new service is added here first.
-SERVICES = ("dynamodb", "dynamodbstreams", "iam", "kms", "logs", "s3", "secretsmanager", "ses", "sns", "sqs", "ssm", "stepfunctions", "sts")
+SERVICES = ("dynamodb", "dynamodbstreams", "iam", "kms", "lambda", "logs", "s3", "secretsmanager", "ses", "sns", "sqs", "ssm", "stepfunctions", "sts")
+
+# The aws/api package of a service whose name is a Python keyword.
+API_PACKAGES = {"lambda": "lambda_"}
 
 # Bases a provider class may have besides its *Api class: none of them holds a
 # handler, so the class body is every handler the provider adds.
@@ -340,7 +343,7 @@ def derive_from(show: Callable[[str], str], coverage: str, services: tuple[str, 
     derived = {}
     for service in services:
         module, cls, fallback = registration(providers, service)
-        api_cls, api = api_class(show(f"aws/api/{service}/__init__.py"), service)
+        api_cls, api = api_class(show(f"aws/api/{API_PACKAGES.get(service, service)}/__init__.py"), service)
         provider_path = module.removeprefix("localstack.").replace(".", "/") + ".py"
         methods = provider_methods(show(provider_path), cls, api_cls, api, provider_path)
         passed = {op for op, kind in methods.items() if kind == "moto"}

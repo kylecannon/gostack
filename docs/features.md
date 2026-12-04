@@ -24,6 +24,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 - [dynamodbstreams](#dynamodbstreams)
 - [iam](#iam)
 - [kms](#kms)
+- [lambda_](#lambda_)
 - [logs](#logs)
 - [s3](#s3)
 - [secretsmanager](#secretsmanager)
@@ -57,7 +58,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [kinesis](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
-| [lambda_](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
+| [lambda_](#lambda_) | In progress | 17 of 85 | 64 | 17 of 64 | [29](parity.md#lambda) | [row](parity.md#lambda) |  |
 | [logs](#logs) | In progress | 18 of 107 | 52 | 18 of 52 | [0](parity.md#logs) | [row](parity.md#logs) |  |
 | [opensearch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
 | [redshift](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -65,12 +66,12 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [resourcegroupstaggingapi](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [route53](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [route53resolver](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [s3](#s3) | Parity done | 90 of 112 | 90 | 90 of 90 | [20](parity.md#s3) | [row](parity.md#s3) |  |
+| [s3](#s3) | In progress | 90 of 112 | 90 | 90 of 90 | [13](parity.md#s3) | [row](parity.md#s3) |  |
 | [s3control](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [scheduler](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
-| [secretsmanager](#secretsmanager) | Parity done | 21 of 23 | 21 | 21 of 21 | [7](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
+| [secretsmanager](#secretsmanager) | In progress | 21 of 23 | 21 | 21 of 21 | [4](parity.md#secretsmanager) | [row](parity.md#secretsmanager) |  |
 | [ses](#ses) | Parity done | 59 of 71 | 40 | 40 of 40 | [2](parity.md#ses) | [row](parity.md#ses) |  |
-| [sns](#sns) | Parity done | 36 of 42 | 36 | 36 of 36 | [24](parity.md#sns) | [row](parity.md#sns) |  |
+| [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [17](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
 | [stepfunctions](#stepfunctions) | In progress | 17 of 37 | 36 | 17 of 36 | [18](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
@@ -85,6 +86,7 @@ Operations LocalStack implements that gostack does not:
 - [dynamodbstreams](#dynamodbstreams) (0): none.
 - [iam](#iam) (97): `AddRoleToInstanceProfile`, `AddUserToGroup`, `AttachGroupPolicy`, `AttachUserPolicy`, `CreateAccountAlias`, `CreateGroup`, `CreateInstanceProfile`, `CreateLoginProfile`, `CreateOpenIDConnectProvider`, `CreateSAMLProvider`, `CreateServiceLinkedRole`, `CreateServiceSpecificCredential`, `CreateVirtualMFADevice`, `DeactivateMFADevice`, `DeleteAccountAlias`, `DeleteAccountPasswordPolicy`, `DeleteGroup`, `DeleteGroupPolicy`, `DeleteInstanceProfile`, `DeleteLoginProfile`, `DeleteOpenIDConnectProvider`, `DeleteRolePermissionsBoundary`, `DeleteSAMLProvider`, `DeleteSSHPublicKey`, `DeleteServerCertificate`, `DeleteServiceLinkedRole`, `DeleteServiceSpecificCredential`, `DeleteSigningCertificate`, `DeleteUserPermissionsBoundary`, `DeleteUserPolicy`, `DeleteVirtualMFADevice`, `DetachGroupPolicy`, `DetachUserPolicy`, `EnableMFADevice`, `GetAccessKeyLastUsed`, `GetAccountAuthorizationDetails`, `GetAccountPasswordPolicy`, `GetAccountSummary`, `GetCredentialReport`, `GetGroup`, `GetGroupPolicy`, `GetInstanceProfile`, `GetLoginProfile`, `GetOpenIDConnectProvider`, `GetSAMLProvider`, `GetSSHPublicKey`, `GetServerCertificate`, `GetServiceLinkedRoleDeletionStatus`, `GetUser`, `GetUserPolicy`, `ListAccountAliases`, `ListAttachedGroupPolicies`, `ListAttachedUserPolicies`, `ListGroupPolicies`, `ListGroups`, `ListInstanceProfileTags`, `ListMFADevices`, `ListOpenIDConnectProviderTags`, `ListOpenIDConnectProviders`, `ListSAMLProviders`, `ListServerCertificates`, `ListServiceSpecificCredentials`, `ListSigningCertificates`, `ListUserPolicies`, `ListUserTags`, `ListUsers`, `ListVirtualMFADevices`, `PutGroupPolicy`, `PutRolePermissionsBoundary`, `PutUserPermissionsBoundary`, `PutUserPolicy`, `RemoveRoleFromInstanceProfile`, `RemoveUserFromGroup`, `ResetServiceSpecificCredential`, `SimulatePrincipalPolicy`, `TagInstanceProfile`, `TagOpenIDConnectProvider`, `TagUser`, `UntagInstanceProfile`, `UntagOpenIDConnectProvider`, `UntagUser`, `UpdateAccessKey`, `UpdateAccountPasswordPolicy`, `UpdateAssumeRolePolicy`, `UpdateGroup`, `UpdateLoginProfile`, `UpdateOpenIDConnectProviderThumbprint`, `UpdateRole`, `UpdateRoleDescription`, `UpdateSAMLProvider`, `UpdateSSHPublicKey`, `UpdateServiceSpecificCredential`, `UpdateSigningCertificate`, `UpdateUser`, `UploadSSHPublicKey`, `UploadServerCertificate`, `UploadSigningCertificate`.
 - [kms](#kms) (0): none.
+- [lambda_](#lambda_) (47): `AddLayerVersionPermission`, `AddPermission`, `CreateCodeSigningConfig`, `CreateEventSourceMapping`, `CreateFunctionUrlConfig`, `DeleteCodeSigningConfig`, `DeleteEventSourceMapping`, `DeleteFunctionCodeSigningConfig`, `DeleteFunctionConcurrency`, `DeleteFunctionEventInvokeConfig`, `DeleteFunctionUrlConfig`, `DeleteLayerVersion`, `DeleteProvisionedConcurrencyConfig`, `GetAccountSettings`, `GetCodeSigningConfig`, `GetEventSourceMapping`, `GetFunctionCodeSigningConfig`, `GetFunctionConcurrency`, `GetFunctionEventInvokeConfig`, `GetFunctionRecursionConfig`, `GetFunctionUrlConfig`, `GetLayerVersion`, `GetLayerVersionByArn`, `GetLayerVersionPolicy`, `GetPolicy`, `GetProvisionedConcurrencyConfig`, `Invoke`, `ListCodeSigningConfigs`, `ListEventSourceMappings`, `ListFunctionEventInvokeConfigs`, `ListFunctionUrlConfigs`, `ListFunctionsByCodeSigningConfig`, `ListLayerVersions`, `ListLayers`, `ListProvisionedConcurrencyConfigs`, `PublishLayerVersion`, `PutFunctionCodeSigningConfig`, `PutFunctionConcurrency`, `PutFunctionEventInvokeConfig`, `PutFunctionRecursionConfig`, `PutProvisionedConcurrencyConfig`, `RemoveLayerVersionPermission`, `RemovePermission`, `UpdateCodeSigningConfig`, `UpdateEventSourceMapping`, `UpdateFunctionEventInvokeConfig`, `UpdateFunctionUrlConfig`.
 - [logs](#logs) (34): `CancelExportTask`, `CreateDelivery`, `CreateExportTask`, `DeleteDelivery`, `DeleteDeliveryDestination`, `DeleteDeliveryDestinationPolicy`, `DeleteDeliverySource`, `DeleteDestination`, `DeleteMetricFilter`, `DeleteResourcePolicy`, `DeleteSubscriptionFilter`, `DescribeDeliveries`, `DescribeDeliveryDestinations`, `DescribeDeliverySources`, `DescribeDestinations`, `DescribeExportTasks`, `DescribeMetricFilters`, `DescribeQueries`, `DescribeResourcePolicies`, `DescribeSubscriptionFilters`, `GetDelivery`, `GetDeliveryDestination`, `GetDeliveryDestinationPolicy`, `GetDeliverySource`, `GetQueryResults`, `PutDeliveryDestination`, `PutDeliveryDestinationPolicy`, `PutDeliverySource`, `PutDestination`, `PutDestinationPolicy`, `PutMetricFilter`, `PutResourcePolicy`, `PutSubscriptionFilter`, `StartQuery`.
 - [s3](#s3) (0): none.
 - [secretsmanager](#secretsmanager) (0): none.
@@ -278,6 +280,49 @@ Other headings of compat.md with a table row under them that names kms: [Gateway
 - List (1): `ListKeyRotations`
 - Update (2): `UpdateCustomKeyStore`, `UpdatePrimaryRegion`
 
+### lambda_
+
+Status: In progress. Operations implemented: 17 of 85.
+
+LocalStack implements 64 of the 85 operations; gostack implements 17 of those.
+
+In progress because 369 of the 486 tests LocalStack passes do not pass on gostack.
+
+Parity: [lambda in parity.md](parity.md#lambda), which counts its excluded tests.
+
+Persistence: state saved when `PERSIST_LAMBDA` is on.
+
+Headings of [compat.md](compat.md) that name lambda_: [Lambda](compat.md#lambda).
+
+Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs).
+
+**Implemented (17)**
+
+- Create (2): `CreateAlias`†, `CreateFunction`†
+- Delete (2): `DeleteAlias`†, `DeleteFunction`†
+- Get (3): `GetAlias`†, `GetFunction`†, `GetFunctionConfiguration`†
+- List (4): `ListAliases`†, `ListFunctions`†, `ListTags`†, `ListVersionsByFunction`†
+- Publish (1): `PublishVersion`†
+- Tag (1): `TagResource`†
+- Untag (1): `UntagResource`†
+- Update (3): `UpdateAlias`†, `UpdateFunctionCode`†, `UpdateFunctionConfiguration`†
+
+**Not implemented, answered 501 (68)**
+
+- Add (2): `AddLayerVersionPermission`†, `AddPermission`†
+- Checkpoint (1): `CheckpointDurableExecution`
+- Create (4): `CreateCapacityProvider`, `CreateCodeSigningConfig`†, `CreateEventSourceMapping`†, `CreateFunctionUrlConfig`†
+- Delete (9): `DeleteCapacityProvider`, `DeleteCodeSigningConfig`†, `DeleteEventSourceMapping`†, `DeleteFunctionCodeSigningConfig`†, `DeleteFunctionConcurrency`†, `DeleteFunctionEventInvokeConfig`†, `DeleteFunctionUrlConfig`†, `DeleteLayerVersion`†, `DeleteProvisionedConcurrencyConfig`†
+- Get (19): `GetAccountSettings`†, `GetCapacityProvider`, `GetCodeSigningConfig`†, `GetDurableExecution`, `GetDurableExecutionHistory`, `GetDurableExecutionState`, `GetEventSourceMapping`†, `GetFunctionCodeSigningConfig`†, `GetFunctionConcurrency`†, `GetFunctionEventInvokeConfig`†, `GetFunctionRecursionConfig`†, `GetFunctionScalingConfig`, `GetFunctionUrlConfig`†, `GetLayerVersion`†, `GetLayerVersionByArn`†, `GetLayerVersionPolicy`†, `GetPolicy`†, `GetProvisionedConcurrencyConfig`†, `GetRuntimeManagementConfig`
+- Invoke (3): `Invoke`†, `InvokeAsync`, `InvokeWithResponseStream`
+- List (11): `ListCapacityProviders`, `ListCodeSigningConfigs`†, `ListDurableExecutionsByFunction`, `ListEventSourceMappings`†, `ListFunctionEventInvokeConfigs`†, `ListFunctionUrlConfigs`†, `ListFunctionVersionsByCapacityProvider`, `ListFunctionsByCodeSigningConfig`†, `ListLayerVersions`†, `ListLayers`†, `ListProvisionedConcurrencyConfigs`†
+- Publish (1): `PublishLayerVersion`†
+- Put (7): `PutFunctionCodeSigningConfig`†, `PutFunctionConcurrency`†, `PutFunctionEventInvokeConfig`†, `PutFunctionRecursionConfig`†, `PutFunctionScalingConfig`, `PutProvisionedConcurrencyConfig`†, `PutRuntimeManagementConfig`
+- Remove (2): `RemoveLayerVersionPermission`†, `RemovePermission`†
+- Send (3): `SendDurableExecutionCallbackFailure`, `SendDurableExecutionCallbackHeartbeat`, `SendDurableExecutionCallbackSuccess`
+- Stop (1): `StopDurableExecution`
+- Update (5): `UpdateCapacityProvider`, `UpdateCodeSigningConfig`†, `UpdateEventSourceMapping`†, `UpdateFunctionEventInvokeConfig`†, `UpdateFunctionUrlConfig`†
+
 ### logs
 
 Status: In progress. Operations implemented: 18 of 107.
@@ -324,9 +369,11 @@ Other headings of compat.md with a table row under them that names logs: [Gatewa
 
 ### s3
 
-Status: Parity done. Operations implemented: 90 of 112.
+Status: In progress. Operations implemented: 90 of 112.
 
 LocalStack implements 90 of the 112 operations; gostack implements 90 of those.
+
+In progress because 4 of the 557 tests LocalStack passes do not pass on gostack.
 
 Parity: [s3 in parity.md](parity.md#s3), which counts its excluded tests.
 
@@ -334,7 +381,7 @@ Persistence: state saved when `PERSIST_S3` is on.
 
 Headings of [compat.md](compat.md) that name s3: [S3](compat.md#s3), [S3 versioning and Object Lock](compat.md#s3-versioning-and-object-lock), [S3 default encryption](compat.md#s3-default-encryption), [S3 where AWS is unverified](compat.md#s3-where-aws-is-unverified), [S3 limits](compat.md#s3-limits), [S3 wire details](compat.md#s3-wire-details).
 
-Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [IAM](compat.md#iam), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [IAM](compat.md#iam), [Lambda](compat.md#lambda), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (90)**
 
@@ -365,10 +412,12 @@ Other headings of compat.md with a table row under them that names s3: [Gateway 
 
 ### secretsmanager
 
-Status: Parity done. Operations implemented: 21 of 23.
+Status: In progress. Operations implemented: 21 of 23.
 
 LocalStack implements 21 of the 23 operations; gostack implements 21 of those.
 LocalStack's provider only passes `StopReplicationToReplica` and `ValidateResourcePolicy` to moto, whose coverage does not tick them, so LocalStack answers 501 for both too.
+
+In progress because 3 of the 62 tests LocalStack passes do not pass on gostack.
 
 Parity: [secretsmanager in parity.md](parity.md#secretsmanager), which counts its excluded tests.
 
@@ -443,9 +492,11 @@ Other headings of compat.md with a table row under them that names ses: [Where g
 
 ### sns
 
-Status: Parity done. Operations implemented: 36 of 42.
+Status: In progress. Operations implemented: 36 of 42.
 
 LocalStack implements 36 of the 42 operations; gostack implements 36 of those.
+
+In progress because 7 of the 191 tests LocalStack passes do not pass on gostack.
 
 Parity: [sns in parity.md](parity.md#sns), which counts its excluded tests.
 
@@ -573,7 +624,7 @@ Status: In progress. Operations implemented: 17 of 37.
 
 LocalStack implements 36 of the 37 operations; gostack implements 17 of those.
 
-In progress because 695 of the 890 tests LocalStack passes do not pass on gostack.
+In progress because 694 of the 890 tests LocalStack passes do not pass on gostack.
 
 Parity: [stepfunctions in parity.md](parity.md#stepfunctions), which counts its excluded tests.
 
@@ -648,7 +699,6 @@ Other headings of compat.md with a table row under them that names sts: [Gateway
 - firehose: No code yet.
 - kinesis: No code yet.
 - kinesisfirehose: CloudFormation resource providers only.
-- lambda_: No code yet.
 - opensearch: No code yet. The control-plane API is in scope and the real engine is deferred (docs/architecture.md, Scope).
 - redshift: No code yet.
 - resource_groups: No code yet.

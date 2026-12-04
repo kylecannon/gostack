@@ -265,6 +265,7 @@ var serviceTable = map[string]serviceOptions{
 		"UntagLogGroupRequest.logGroupName":             checkMin,
 		"UntagResourceRequest.resourceArn":              checkMin,
 	}}},
+	"lambda": {},
 	"s3": {
 		// LocalStack's S3 serializer writes <Error><Code/><Message/><RequestId/>
 		// with the error's own members after them, as AWS does.

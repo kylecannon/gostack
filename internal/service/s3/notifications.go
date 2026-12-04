@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -34,6 +35,11 @@ const (
 	snsContentType = "application/x-www-form-urlencoded"
 	snsTopicArn    = "TopicArn"
 
+	// lambdaService is the signing name of Lambda; GetFunction is a GET of
+	// lambdaFunctionsPath and the function's name or ARN.
+	lambdaService       = "lambda"
+	lambdaFunctionsPath = "/2015-03-31/functions/"
+
 	// queueHost is the host of the queue URLs notifications are sent to. SQS
 	// takes the region from its first label and the account and the name from the
 	// path, so one host serves every queue.
@@ -59,7 +65,7 @@ func newTarget(service, argument string) target {
 var (
 	queueTarget  = newTarget(sqsService, "Queue")
 	topicTarget  = newTarget(snsService, snsTopicArn)
-	lambdaTarget = newTarget("lambda", "LambdaFunctionArn")
+	lambdaTarget = newTarget(lambdaService, "LambdaFunctionArn")
 )
 
 // GetBucketNotificationConfiguration returns the bucket's notification
@@ -112,8 +118,9 @@ func (p *Provider) PutBucketNotificationConfiguration(
 
 	if in.SkipDestinationValidation == nil || !*in.SkipDestinationValidation {
 		verify = verifiers{
-			queue: func(arn string) error { return p.verifyQueue(ctx, b, arn) },
-			topic: func(arn string) error { return p.verifyTopic(ctx, b, arn) },
+			queue:    func(arn string) error { return p.verifyQueue(ctx, b, arn) },
+			topic:    func(arn string) error { return p.verifyTopic(ctx, b, arn) },
+			function: func(arn string) error { return p.verifyFunction(ctx, arn) },
 		}
 	}
 
@@ -134,11 +141,13 @@ func (p *Provider) PutBucketNotificationConfiguration(
 	return &s3api.PutBucketNotificationConfigurationOutput{}, nil
 }
 
-// verifiers check that the target of a queue or a topic ARN exists and takes a
-// test message. A nil one leaves that kind of target unchecked.
+// verifiers check that the target of a queue, topic or function ARN exists, and
+// that a queue or a topic takes a test message. A nil one leaves that kind of
+// target unchecked.
 type verifiers struct {
-	queue func(arn string) error
-	topic func(arn string) error
+	queue    func(arn string) error
+	topic    func(arn string) error
+	function func(arn string) error
 }
 
 // checkNotifications validates the configurations in the order LocalStack does:
@@ -167,7 +176,7 @@ func checkNotifications(cfg *s3api.GetBucketNotificationConfigurationOutput, ver
 	for i := range cfg.LambdaFunctionConfigurations {
 		fn := &cfg.LambdaFunctionConfigurations[i]
 
-		err := checkConfiguration(lambdaTarget, &fn.Id, deref(fn.LambdaFunctionArn), fn.Filter, nil)
+		err := checkConfiguration(lambdaTarget, &fn.Id, deref(fn.LambdaFunctionArn), fn.Filter, verify.function)
 		if err != nil {
 			return err
 		}
@@ -339,6 +348,41 @@ func (p *Provider) verifyTopic(ctx context.Context, b *Bucket, arn string) error
 
 	return nil
 }
+
+// verifyFunction asks Lambda whether the function exists, as the owner of its
+// ARN, through the gateway. A gateway that does not serve Lambda, or no gateway,
+// leaves the target unchecked, as LocalStack's is when its Lambda is not
+// enabled. A 4xx answer is a function that does not exist, as any ClientError is
+// in LocalStack; a 5xx is a check that could not be made. LocalStack then
+// invokes the function with DryRun to check that S3 may call it; gostack has no
+// Invoke and no resource policy, so a function that exists passes.
+func (p *Provider) verifyFunction(ctx context.Context, arn string) error {
+	f := parseARN(arn)
+	if f.err != nil {
+		return invalidArgument("The ARN could not be parsed", lambdaTarget.argument, &arn)
+	}
+
+	resp, err := p.client.Do(ctx, inproc.Call{
+		Account: f.account, Region: f.region, Service: lambdaService, Method: http.MethodGet,
+		Path: lambdaFunctionsPath + arn,
+	})
+
+	switch {
+	case errors.Is(err, inproc.ErrNotBound), err == nil && resp.NotEnabled():
+		return nil
+	case err != nil:
+		return notifyInternal(err)
+	case resp.Status >= http.StatusInternalServerError:
+		return notifyInternal(fmt.Errorf("%w: Lambda answered %d", errFunctionCheck, resp.Status))
+	case !resp.OK():
+		return invalidArgument(destinationMessage, arn, new("The destination Lambda does not exist"))
+	}
+
+	return nil
+}
+
+// errFunctionCheck is a Lambda target whose existence Lambda could not tell.
+var errFunctionCheck = errors.New("the destination Lambda could not be checked")
 
 // topicCall is the query call of an SNS action to the region the topic's ARN
 // names, as account. params go in the form next to the action.

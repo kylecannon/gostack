@@ -199,8 +199,9 @@ class AffectedServicesTest(ServedTestCase):
         self.assertEqual(ledger.GATEWAY_NAMESPACES, ("/_aws/", "/_gostack/", "/_localstack/"))
         for path in ("internal/service/s3/object.go", "internal/service/sqs/routes.go", "internal/api/s3/types.go", "internal/api/sqs/types.go"):
             with self.subTest(path=path):
-                self.assertEqual(ledger.affected_services([path], KNOWN), KNOWN | {"s3"})
-        self.assertEqual(ledger.affected_services([REGISTRATION], KNOWN, registration={"s3"}), KNOWN | {"s3"})
+                self.assertEqual(ledger.affected_services([path], KNOWN), KNOWN | {"s3", "lambda"})
+        # lambda's tests read packages from s3, so lambda follows s3.
+        self.assertEqual(ledger.affected_services([REGISTRATION], KNOWN, registration={"s3"}), KNOWN | {"s3", "lambda"})
 
     def test_a_change_to_sts_selects_every_service_because_every_test_session_calls_it(self) -> None:
         # SQ-181 S4: LocalStack's account_id and secondary_account_id session
@@ -210,7 +211,8 @@ class AffectedServicesTest(ServedTestCase):
         known = KNOWN | {"s3"}
         for path in ("internal/service/sts/operations.go", "internal/api/sts/types.go"):
             with self.subTest(path=path):
-                self.assertEqual(ledger.affected_services([path], known), known)
+                # lambda has no row yet, and its tests read packages from s3.
+                self.assertEqual(ledger.affected_services([path], known), known | {"lambda"})
         # Every known service, plus a service selected beside it that has no row yet.
         self.assertEqual(ledger.affected_services(["internal/service/sts/a.go", "internal/service/lambda/a.go"], known), known | {"lambda"})
 

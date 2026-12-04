@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kylecannon/gostack/internal/persist"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +33,7 @@ func Test_providers_useAssets_logsWhyS3IsNotPersisted(t *testing.T) {
 	loadErr := eng.Load(t.Context())
 	require.Error(t, loadErr, "the startup load refuses S3's state file")
 
-	(&providers{}).useAssets(eng, assets, loadErr)
+	(&providers{}).useAssets(eng, map[string]*persist.Assets{s3Service: assets}, loadErr)
 
 	text := logs.String()
 	assert.Contains(t, text, "s3 bodies are not persisted: the startup load refused s3")
