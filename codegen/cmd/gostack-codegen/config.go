@@ -206,6 +206,52 @@ var serviceTable = map[string]serviceOptions{
 	}}},
 	"secretsmanager": {},
 	"ssm":            {Unions: true},
+	// CloudWatch Logs reports a broken constraint as InvalidParameterException,
+	// not ValidationException.
+	"logs": {Validation: &validation{Code: "InvalidParameterException", Checks: map[string]check{
+		// test_logs_events.py::TestLogsEvents::test_get_log_events_limit_validation.
+		"GetLogEventsRequest.limit": checkMin | checkMax,
+		// test_logs_filter_events.py::TestFilterLogEvents::test_filter_log_events_limit_validation.
+		"FilterLogEventsRequest.limit": checkMin | checkMax,
+		// botocore bounds a filter pattern at 1,024 characters. The pattern
+		// parser recurses per parenthesis, so the bound also keeps its depth
+		// small; without it one request of a million '(' ends the process.
+		"FilterLogEventsRequest.filterPattern": checkMax,
+		// botocore bounds both limits to 1..50. moto's describe_log_streams
+		// raises the same InvalidParameterException over 50; LocalStack's own
+		// describe_log_groups reads no limit (docs/compat.md).
+		"DescribeLogGroupsRequest.limit":  checkMin | checkMax,
+		"DescribeLogStreamsRequest.limit": checkMin | checkMax,
+		// botocore gives every name, prefix, identifier and ARN a min length
+		// of 1, and AWS refuses an empty one before it looks for the group.
+		// moto reads them unchecked; CreateLogGroup and CreateLogStream check
+		// the name they create in the handler, and refuseEmpty checks tag keys
+		// and list elements, which these checks do not reach (docs/compat.md).
+		"CreateLogStreamRequest.logGroupName":           checkMin,
+		"DeleteLogGroupRequest.logGroupName":            checkMin,
+		"DeleteLogStreamRequest.logGroupName":           checkMin,
+		"DeleteLogStreamRequest.logStreamName":          checkMin,
+		"DeleteRetentionPolicyRequest.logGroupName":     checkMin,
+		"DescribeLogGroupsRequest.logGroupNamePrefix":   checkMin,
+		"DescribeLogStreamsRequest.logGroupName":        checkMin,
+		"DescribeLogStreamsRequest.logGroupIdentifier":  checkMin,
+		"DescribeLogStreamsRequest.logStreamNamePrefix": checkMin,
+		"FilterLogEventsRequest.logGroupName":           checkMin,
+		"FilterLogEventsRequest.logGroupIdentifier":     checkMin,
+		"FilterLogEventsRequest.logStreamNamePrefix":    checkMin,
+		"GetLogEventsRequest.logGroupName":              checkMin,
+		"GetLogEventsRequest.logGroupIdentifier":        checkMin,
+		"GetLogEventsRequest.logStreamName":             checkMin,
+		"ListTagsForResourceRequest.resourceArn":        checkMin,
+		"ListTagsLogGroupRequest.logGroupName":          checkMin,
+		"PutLogEventsRequest.logGroupName":              checkMin,
+		"PutLogEventsRequest.logStreamName":             checkMin,
+		"PutRetentionPolicyRequest.logGroupName":        checkMin,
+		"TagLogGroupRequest.logGroupName":               checkMin,
+		"TagResourceRequest.resourceArn":                checkMin,
+		"UntagLogGroupRequest.logGroupName":             checkMin,
+		"UntagResourceRequest.resourceArn":              checkMin,
+	}}},
 	"s3": {
 		// LocalStack's S3 serializer writes <Error><Code/><Message/><RequestId/>
 		// with the error's own members after them, as AWS does.

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/kylecannon/gostack/codegen/spec"
@@ -65,6 +66,13 @@ func (g *generator) buildExceptions() error {
 // of a rest error, beside __type in a json one, and after RequestId in a query
 // ErrorResponse. It is nil for an error with no other member.
 func (g *generator) exceptionMembers(name string, shape *spec.Shape) (*structType, error) {
+	// An error that carries nothing beside its message has no struct, so it
+	// may share its name with a shape the model also uses as a member: Logs'
+	// InternalStreamingException is a member of an event stream as well.
+	if !slices.ContainsFunc(shape.Members, func(m spec.Member) bool { return !strings.EqualFold(m.Name, "message") }) {
+		return nil, nil //nolint:nilnil // an error with no members has no struct, and that is not a failure
+	}
+
 	goName := shapeName(name)
 	if _, taken := g.structs[goName]; taken {
 		return nil, fmt.Errorf("the Go type %s of its members is another shape's as well", goName)

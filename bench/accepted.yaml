@@ -834,3 +834,30 @@
   reason: without unsafe.String, Pack copies an item of 32 KiB or more into its own string instead of aliasing the encode buffer, one extra item-sized copy per put with time unchanged; the project owner accepted it as the price of no unsafe in product code
   pr: 114
   commit: da6ec575dee8fdeb8967167c53990b37ea911fa7
+
+- gate: benchstat
+  package: cmd/gostack
+  benchmark: ServiceTable_Capabilities
+  unit: sec/op
+  max: +60%
+  reason: the first GET /_gostack/services now counts the 107 operations of CloudWatch Logs, a newly registered service; 1.2 ms once per process
+  pr: 132
+  commit: 57befe2b589d956a0f0231e8385a73a3bd9b07f4
+
+- gate: benchstat
+  package: cmd/gostack
+  benchmark: ServiceTable_Capabilities
+  unit: B/op
+  max: +50%
+  reason: the first GET /_gostack/services now counts the 107 operations of CloudWatch Logs, a newly registered service; 85 KiB more, once per process
+  pr: 132
+  commit: 57befe2b589d956a0f0231e8385a73a3bd9b07f4
+
+- gate: benchstat
+  package: cmd/gostack
+  benchmark: ServiceTable_Capabilities
+  unit: allocs/op
+  max: +50%
+  reason: the first GET /_gostack/services now counts the 107 operations of CloudWatch Logs, a newly registered service; 1,850 more allocations, once per process
+  pr: 132
+  commit: 57befe2b589d956a0f0231e8385a73a3bd9b07f4
