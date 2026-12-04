@@ -194,6 +194,43 @@ func (n Number) String() string {
 	return b.String()
 }
 
+// canonicalShape reports whether b has the shape String writes: an optional
+// minus, an integer part with no leading zero, and a fraction, when there is
+// one, that does not end in zero. A number String writes has it; text that has
+// it can still be out of range, or "-0", which ParseNumber and String decide.
+func canonicalShape(b []byte) bool {
+	i := 0
+	if i < len(b) && b[i] == '-' {
+		i++
+	}
+
+	start := i
+	for i < len(b) && '0' <= b[i] && b[i] <= '9' {
+		i++
+	}
+
+	if i == start || (b[start] == '0' && i-start > 1) {
+		return false
+	}
+
+	if i == len(b) {
+		return true
+	}
+
+	if b[i] != '.' {
+		return false
+	}
+
+	i++
+
+	frac := i
+	for i < len(b) && '0' <= b[i] && b[i] <= '9' {
+		i++
+	}
+
+	return i == len(b) && i > frac && b[i-1] != '0'
+}
+
 // Compare orders numbers by value: -1 when n < o, 0 when equal, 1 when n > o.
 func (n Number) Compare(o Number) int {
 	if c := n.sign() - o.sign(); c != 0 {

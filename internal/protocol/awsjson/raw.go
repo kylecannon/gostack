@@ -66,7 +66,8 @@ func (r *RawMember) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // one beside them. Where the body is an object that gives the member once, as
 // an object, under a name with no escape, and no other member's name has
 // one, the member's json is not read by the decoder at all: only its end is
-// found, and the rest of the body decoded with null in its place. The field
+// found, and the rest of the body decoded into the T with null in its place,
+// with no W around it, since no RawMember need see the member. The field
 // then holds json that is not checked to be valid, which a caller checks as
 // it reads it (DecodeMember answers json that is not valid as a body that is
 // not), so a body whose member a caller packs is read once.
@@ -87,7 +88,7 @@ func decodeRaw[T, W any](body []byte, name string, split func(*W) (*T, *RawMembe
 
 	start, end, ok := memberSpan(body, name)
 	if !ok {
-		return decodeRawMember(body, split, nil)
+		return decodeRawMember(body, split)
 	}
 
 	const null = "null"
@@ -97,15 +98,32 @@ func decodeRaw[T, W any](body []byte, name string, split func(*W) (*T, *RawMembe
 	rest = append(rest, null...)
 	rest = append(rest, body[end:]...)
 
-	return decodeRawMember(rest, split, body[start:end])
+	// The rest is decoded into the T itself: the body gives the member once,
+	// as null now, so no RawMember need see it.
+	w := new(W)
+	in, _, field := split(w)
+
+	usedLenient := false
+	if json.Unmarshal(rest, in, strict) != nil {
+		usedLenient = true
+
+		var zero T
+
+		*in = zero
+
+		if json.Unmarshal(rest, in, lenient) != nil {
+			return nil, true, errSerialization()
+		}
+	}
+
+	*field = body[start:end]
+
+	return in, usedLenient, nil
 }
 
 // decodeRawMember decodes body into a W, strictly and then leniently, and
-// returns its T with the member's json in the field split names: the json the
-// body gives, or given, the json of a member the body holds null in place of.
-func decodeRawMember[T, W any](
-	body []byte, split func(*W) (*T, *RawMember, *[]byte), given []byte,
-) (*T, bool, *awserr.Error) {
+// returns its T with the member's json in the field split names.
+func decodeRawMember[T, W any](body []byte, split func(*W) (*T, *RawMember, *[]byte)) (*T, bool, *awserr.Error) {
 	usedLenient := false
 
 	w := new(W)
@@ -125,9 +143,6 @@ func decodeRawMember[T, W any](
 	}
 
 	*field = member.JSON
-	if given != nil {
-		*field = given
-	}
 
 	return in, usedLenient, nil
 }

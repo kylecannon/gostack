@@ -861,6 +861,12 @@ func (sc *jsonScan) number() (int, bool) {
 
 	text := sc.quoted[1 : len(sc.quoted)-1]
 
+	// Text String could not have written is refused before it is parsed, so
+	// a number written another way, 1.0 say, costs no allocation to refuse.
+	if !canonicalShape(text) {
+		return 0, false
+	}
+
 	n, err := ParseNumber(string(text))
 	if err != nil || n.String() != string(text) {
 		return 0, false
