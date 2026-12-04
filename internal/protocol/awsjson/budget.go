@@ -21,7 +21,7 @@ import (
 // more than its budget. A caller answers it as it answers a body over
 // protocol.MaxBody; the value is only compared, never written.
 var ErrTooLarge = &awserr.Error{
-	Code:       "SerializationException",
+	Code:       codeSerialization,
 	Message:    "The request body decodes into more than gostack allows.",
 	StatusCode: http.StatusBadRequest,
 	Fault:      awserr.FaultSender,
@@ -64,6 +64,13 @@ var ErrTooLarge = &awserr.Error{
 // reservation lasts until the request is answered when hold keeps it
 // (HeapKeeper.KeepHeap), and until the body is decoded otherwise.
 func DecodeWithin[T any](body []byte, budget int64, hold protocol.DecodeHolder) (*T, bool, *awserr.Error) {
+	return decodeCharged(body, budget, hold, DecodeLenient[T])
+}
+
+// decodeCharged is DecodeWithin with the decoding it ends in given.
+func decodeCharged[T any](
+	body []byte, budget int64, hold protocol.DecodeHolder, decode func([]byte) (*T, bool, *awserr.Error),
+) (*T, bool, *awserr.Error) {
 	p := planOf(reflect.TypeFor[T]())
 
 	bound := decodePasses * int64(len(body)) * p.perByte
@@ -77,7 +84,7 @@ func DecodeWithin[T any](body []byte, budget int64, hold protocol.DecodeHolder) 
 		}
 	}
 
-	return DecodeLenient[T](body)
+	return decode(body)
 }
 
 // reservations is what one DecodeWithin holds past the in-flight bound: the

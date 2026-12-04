@@ -83,6 +83,9 @@ type field struct {
 	// encoded is the sibling that holds the member's value already encoded
 	// as json, or nil: see markEncoded.
 	encoded *encodedField
+	// raw is the sibling that holds the member's json as the request had it,
+	// or nil: see markRaw.
+	raw *rawField
 }
 
 // structType is one generated struct.
@@ -313,7 +316,12 @@ func (g *generator) build() error {
 		return err
 	}
 
-	return g.markEncoded()
+	err = g.markEncoded()
+	if err != nil {
+		return err
+	}
+
+	return g.markRaw()
 }
 
 // unionMethod is the method a union struct gets. No member of one may have

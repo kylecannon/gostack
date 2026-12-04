@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
 )
@@ -22,9 +23,12 @@ import (
 // key, so ns/op and the byte rate are per sixteen calls. The largest payload
 // keeps the item just under DynamoDB's 400 KB limit.
 //
-// GetItem also has a text axis, at concurrency 1: the item's string is
-// non-ASCII or escape-dense text, which json quotes differently from the
-// ASCII of the other cells. Its value changes nothing else a call does.
+// PutItem and GetItem also have a text axis, at concurrency 1: the item's
+// string is non-ASCII or escape-dense text, which json quotes differently from
+// the ASCII of the other cells. Its value changes nothing else a call does.
+// PutItem has a body axis at concurrency 1 too, for example
+//
+//	BenchmarkPutItem/payload=399KiB/concurrency=1/body=ascii
 //
 // A family runs its cells at concurrency 1 before its cells at 16 and 64. The
 // json encoder keeps the large response buffers (over 256 KiB) that a burst of
@@ -55,7 +59,8 @@ type itemText struct {
 
 // itemTexts are two-byte Latin among ASCII, three-byte CJK, four-byte emoji,
 // json text, a third of it escaped quotes, Vietnamese, CJK and ASCII
-// alternating, and pretty-printed json, escaped quotes among newlines.
+// alternating, pretty-printed json, escaped quotes among newlines, and log
+// lines, a newline every 76 bytes with no quote between.
 var itemTexts = []itemText{
 	{"latin", "caf\u00e9 na\u00efve "},
 	{"cjk", "\u65e5\u672c\u8a9e\u30c6\u30ad\u30b9\u30c8"},
@@ -64,6 +69,7 @@ var itemTexts = []itemText{
 	{"viet", "Ti\u1ebfng Vi\u1ec7t c\u00f3 nhi\u1ec1u d\u1ea5u thanh \u0111i\u1ec7u "},
 	{"cjkascii", "\u65e5a\u672cb\u8a9ec"},
 	{"jsonpretty", "{\n  \"name\": \"value\",\n  \"count\": 12\n}\n"},
+	{"lines", "2026-12-02T18:00:00Z INFO request served path=/items/42 status=200 took=3ms\n"},
 }
 
 // itemTextPayloads are the sizes of the text cells.
@@ -176,6 +182,8 @@ func (s *stack) fanOut(b *testing.B, operation string, workers int, body func(wo
 
 func BenchmarkPutItem(b *testing.B) {
 	itemMatrix(b, maxIterationPutBytes, benchPut)
+	benchPutTexts(b)
+	benchPutBodies(b)
 	b.Run(persistOn, func(b *testing.B) {
 		itemMatrixOn(b, persistedStack, itemConcurrency, maxIterationPutBytes, benchPut)
 	})
@@ -194,6 +202,108 @@ func benchPut(b *testing.B, s *stack, p itemPayload, workers int) {
 
 	for b.Loop() {
 		require.NoError(b, s.fanOut(b, opPut, workers, func(worker int) string { return bodies[worker] }))
+	}
+}
+
+// benchPutTexts is BenchmarkPutItem's text axis: the item's d is each of
+// itemTexts, so a put reads multi-byte text and escaped strings as well as
+// ASCII.
+func benchPutTexts(b *testing.B) {
+	b.Helper()
+
+	for _, p := range itemTextPayloads {
+		for _, text := range itemTexts {
+			b.Run(fmt.Sprintf("payload=%s/concurrency=1/text=%s", p.name, text.name), func(b *testing.B) {
+				s := newStack(b)
+				s.ok(b, opCreate, hashTable(benchTable))
+
+				benchPutOne(b, s, putValue(0, text.value(p.size)), p.size)
+			})
+		}
+	}
+}
+
+// indexedBenchTable is bench, keyed by id, with a global index on g that
+// projects every attribute.
+const indexedBenchTable = `{"TableName":"bench","BillingMode":"PAY_PER_REQUEST",` +
+	`"KeySchema":[{"AttributeName":"id","KeyType":"HASH"}],` +
+	`"AttributeDefinitions":[{"AttributeName":"id","AttributeType":"S"},{"AttributeName":"g","AttributeType":"S"}],` +
+	`"GlobalSecondaryIndexes":[{"IndexName":"gall","KeySchema":[{"AttributeName":"g","KeyType":"HASH"}],` +
+	`"Projection":{"ProjectionType":"ALL"}}]}`
+
+// putBodies are the request shapes a put reads other than compact json of a
+// plain item: boto3's separators, an item the packer refuses at once and so
+// decodes (a number not written canonically, first), CJK text escaped as
+// \uXXXX as boto3 writes non-ASCII, which the packer refuses at its first
+// escape after the request's reader has read the whole item, and a table with
+// an index the item is in.
+var putBodies = []struct {
+	name  string
+	table string
+	body  func(size int) string
+}{
+	{"spaced", hashTable(benchTable), func(size int) string {
+		return strings.NewReplacer(`":`, `": `, `,"`, `, "`).Replace(putBody(0, size))
+	}},
+	{"fallback", hashTable(benchTable), func(size int) string {
+		return strings.Replace(putBody(0, size), `"Item":{`, `"Item":{"n":{"N":"1.0"},`, 1)
+	}},
+	{"ascii", hashTable(benchTable), func(size int) string {
+		return fmt.Sprintf(`{"TableName":%q,"Item":{"id":{"S":"k-0"},"d":{"S":"%s"}}}`,
+			benchTable, asciiEscaped(itemTexts[1].value(size)))
+	}},
+	{"gsi", indexedBenchTable, func(size int) string {
+		return strings.Replace(putBody(0, size), `"Item":{`, `"Item":{"g":{"S":"group"},`, 1)
+	}},
+}
+
+// asciiEscaped writes each rune of s above 0x7f as json's ensure_ascii does,
+// as \uXXXX or a surrogate pair above 0xFFFF, and every other byte as it is.
+// It is for text with no quote, backslash or control byte, which ensure_ascii
+// would escape too.
+func asciiEscaped(s string) string {
+	var out strings.Builder
+
+	for _, r := range s {
+		switch {
+		case r < 0x80:
+			out.WriteRune(r)
+		case r <= 0xFFFF:
+			fmt.Fprintf(&out, `\u%04x`, r)
+		default:
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&out, `\u%04x\u%04x`, hi, lo)
+		}
+	}
+
+	return out.String()
+}
+
+// benchPutBodies is BenchmarkPutItem's body axis, at concurrency 1.
+func benchPutBodies(b *testing.B) {
+	b.Helper()
+
+	for _, p := range itemTextPayloads {
+		for _, shape := range putBodies {
+			b.Run(fmt.Sprintf("payload=%s/concurrency=1/body=%s", p.name, shape.name), func(b *testing.B) {
+				s := newStack(b)
+				s.ok(b, opCreate, shape.table)
+
+				benchPutOne(b, s, shape.body(p.size), p.size)
+			})
+		}
+	}
+}
+
+// benchPutOne puts body, an item of size bytes, on each iteration.
+func benchPutOne(b *testing.B, s *stack, body string, size int) {
+	b.Helper()
+
+	b.SetBytes(int64(size))
+	b.ReportAllocs()
+
+	for b.Loop() {
+		s.ok(b, opPut, body)
 	}
 }
 

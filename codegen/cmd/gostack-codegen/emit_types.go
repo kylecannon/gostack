@@ -38,6 +38,13 @@ func (g *generator) typesFile() (string, error) {
 			if e := f.encoded; e != nil {
 				p.f("\t%s %s `json:\"-\"`", e.goName, e.typ)
 			}
+
+			// The reader leaves a raw member as json, a view of the body.
+			if r := f.raw; r != nil {
+				p.f("\t// %s is the json of %s, a view of the request body; %s is nil when it is set.",
+					r.goName, f.goName, f.goName)
+				p.f("\t%s []byte `json:\"-\"`", r.goName)
+			}
 		}
 
 		p.f("}")
