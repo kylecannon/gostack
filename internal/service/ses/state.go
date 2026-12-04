@@ -87,6 +87,15 @@ type State struct {
 	identityOrder []string
 	notifications map[string]*notifications
 	mailFrom      map[string]mailFrom
+	// policies are the authorization policies of each identity, by name.
+	policies map[string]map[string]string
+	// dkim is the DkimEnabled an identity was set to; an identity not in it
+	// has DKIM enabled.
+	dkim map[string]bool
+	// sendingPaused is set by UpdateAccountSendingEnabled(false).
+	sendingPaused bool
+	// filters are the IP address filters, in the order they were made.
+	filters       []api.ReceiptFilter
 	templates     map[string]*template
 	templateOrder []string
 	configSets    map[string]*configSet
@@ -122,6 +131,10 @@ func (s *State) clear() {
 	s.identityOrder = nil
 	s.notifications = map[string]*notifications{}
 	s.mailFrom = map[string]mailFrom{}
+	s.policies = map[string]map[string]string{}
+	s.dkim = map[string]bool{}
+	s.sendingPaused = false
+	s.filters = nil
 	s.templates = map[string]*template{}
 	s.templateOrder = nil
 	s.configSets = map[string]*configSet{}
@@ -150,6 +163,8 @@ func (s *State) removeIdentity(name string) {
 	}
 
 	delete(s.identities, name)
+	delete(s.policies, name)
+	delete(s.dkim, name)
 	s.identityOrder = slices.DeleteFunc(s.identityOrder, func(n string) bool { return n == name })
 }
 

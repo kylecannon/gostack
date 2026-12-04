@@ -419,3 +419,92 @@ func (p *Provider) DeleteReceiptRule(
 
 	return &api.DeleteReceiptRuleOutput{}, nil
 }
+
+// ReorderReceiptRuleSet puts the rules of a rule set in the order given,
+// which must name every rule once.
+func (p *Provider) ReorderReceiptRuleSet(
+	ctx context.Context, in *api.ReorderReceiptRuleSetInput,
+) (*api.ReorderReceiptRuleSetOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	setName := deref(in.RuleSetName)
+	s := c.state
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	set, ok := s.ruleSets[setName]
+	if !ok {
+		return nil, errNoRuleSet(setName)
+	}
+
+	ordered := make([]api.ReceiptRule, 0, len(in.RuleNames))
+
+	for _, name := range in.RuleNames {
+		i, ok := set.rule(name)
+		if !ok {
+			return nil, errNoRule(name)
+		}
+
+		if slices.ContainsFunc(ordered, func(r api.ReceiptRule) bool { return deref(r.Name) == name }) {
+			return nil, invalidParameter("Rule " + name + " appears more than once in RuleNames.")
+		}
+
+		ordered = append(ordered, set.Rules[i])
+	}
+
+	if len(ordered) != len(set.Rules) {
+		return nil, invalidParameter("RuleNames must name every rule of the rule set " + setName + ".")
+	}
+
+	set.Rules = ordered
+
+	return &api.ReorderReceiptRuleSetOutput{}, nil
+}
+
+// SetReceiptRulePosition moves a rule to the start of its rule set, or after
+// the rule After names.
+func (p *Provider) SetReceiptRulePosition(
+	ctx context.Context, in *api.SetReceiptRulePositionInput,
+) (*api.SetReceiptRulePositionOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	setName, ruleName, after := deref(in.RuleSetName), deref(in.RuleName), deref(in.After)
+	s := c.state
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	set, ok := s.ruleSets[setName]
+	if !ok {
+		return nil, errNoRuleSet(setName)
+	}
+
+	i, ok := set.rule(ruleName)
+	if !ok {
+		return nil, errNoRule(ruleName)
+	}
+
+	rule := set.Rules[i]
+	rest := &ruleSet{Rules: slices.Delete(slices.Clone(set.Rules), i, i+1)}
+	at := 0
+
+	if after != "" {
+		j, ok := rest.rule(after)
+		if !ok {
+			return nil, errNoRule(after)
+		}
+
+		at = j + 1
+	}
+
+	set.Rules = slices.Insert(rest.Rules, at, rule)
+
+	return &api.SetReceiptRulePositionOutput{}, nil
+}
