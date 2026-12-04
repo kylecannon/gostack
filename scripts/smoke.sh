@@ -131,7 +131,7 @@ render() {
   # The image and the host port are the two lines that change.
   sed -E \
     -e "s|image: ghcr.io/kylecannon/gostack.*|image: $image|" \
-    -e 's|"4566:4566"|"127.0.0.1::4566"|' \
+    -e 's|"(127\.0\.0\.1:)?4566:4566"|"127.0.0.1::4566"|' \
     "$base.in" >"$base"
   grep -qF "image: $image" "$base" || { echo "image line not substituted"; return 1; }
   grep -q '127.0.0.1::4566' "$base" || { echo "port line not substituted"; return 1; }
