@@ -101,6 +101,10 @@ type settings struct {
 	PersistFrequency int `json:"persist_frequency_seconds,omitempty"`
 	Cycles           int `json:"cycles"`
 	CycleConcurrency int `json:"cycle_concurrency"`
+	// SoakSegments and SoakSegmentSeconds are the soak of a result whose profile
+	// soaked (soak.go), and absent from any other.
+	SoakSegments       int     `json:"soak_segments,omitempty"`
+	SoakSegmentSeconds float64 `json:"soak_segment_seconds,omitempty"`
 }
 
 // persistFrequency is the save interval the persistence-on cells of the result ran at.
@@ -399,7 +403,9 @@ type targetResult struct {
 	// FirstUse is by service: the time to its first use on a container that has
 	// just started, one run for each container, with the runs kept whole.
 	FirstUse map[string]startupResult `json:"first_use,omitempty"`
-	Problems []string                 `json:"problems,omitempty"`
+	// Soaks is the soak of each soak workload, in a result of the soak profile.
+	Soaks    []soakRun `json:"soaks,omitempty"`
+	Problems []string  `json:"problems,omitempty"`
 }
 
 // startupResult is the runs of a timing taken once for each container, in
@@ -583,6 +589,12 @@ func (r report) markdown() string {
 	}
 
 	r.agenticTable(&b)
+
+	if slices.ContainsFunc(r.Targets, func(t targetResult) bool { return len(t.Soaks) > 0 }) {
+		b.WriteString("## Soak\n\n")
+		soakTables(&b, r.Targets)
+	}
+
 	r.firstUseTable(&b)
 	r.notes(&b)
 	r.flags(&b)
