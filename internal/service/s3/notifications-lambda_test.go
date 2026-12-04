@@ -12,6 +12,7 @@ import (
 
 	"github.com/kylecannon/gostack/internal/blob"
 	"github.com/kylecannon/gostack/internal/gateway"
+	"github.com/kylecannon/gostack/internal/request"
 	"github.com/kylecannon/gostack/internal/service"
 	"github.com/kylecannon/gostack/internal/service/lambda"
 	"github.com/kylecannon/gostack/internal/service/s3"
@@ -30,6 +31,14 @@ func lambdaConfig(arn string) string {
 func newLambdaStack(t *testing.T) *notifyStack {
 	t.Helper()
 
+	return newLambdaStackWith(t, nil)
+}
+
+// newLambdaStackWith is newLambdaStack with Lambda's calls answered by serve
+// when it is set.
+func newLambdaStackWith(t *testing.T, serve func(http.ResponseWriter, *request.Context)) *notifyStack {
+	t.Helper()
+
 	provider := s3.New(func() s3.Settings { return s3.Settings{LocalstackHost: localstackHost} },
 		blob.NewEphemeral(t.TempDir()))
 	functions := lambda.New(func() lambda.Settings { return lambda.Settings{} }, func(string) {})
@@ -37,9 +46,14 @@ func newLambdaStack(t *testing.T) *notifyStack {
 	t.Cleanup(func() { provider.Close(context.WithoutCancel(t.Context())) })
 	t.Cleanup(func() { functions.Close(context.WithoutCancel(t.Context())) })
 
+	lambdaReg := functions.Registration()
+	if serve != nil {
+		lambdaReg.Serve = serve
+	}
+
 	gw, err := gateway.New(
 		func() gateway.Settings { return gateway.Settings{Listen: []string{benchListen}} },
-		[]service.Registration{provider.Registration(), functions.Registration()}, nil, nil,
+		[]service.Registration{provider.Registration(), lambdaReg}, nil, nil,
 	)
 	require.NoError(t, err)
 
@@ -107,4 +121,23 @@ func TestNotificationConfigurationChecksTheFunction(t *testing.T) {
 
 	present := n.putConfig(lambdaConfig(lambdaFunctionARN + "present"))
 	require.Equal(t, http.StatusOK, present.status, string(present.body))
+}
+
+// TestNotificationConfigurationReportsAFailedFunctionCheck: a Lambda that
+// answers 5xx to the existence check is a check that could not be made, an
+// InternalError, and not a function that does not exist.
+func TestNotificationConfigurationReportsAFailedFunctionCheck(t *testing.T) {
+	n := newLambdaStackWith(t, func(w http.ResponseWriter, _ *request.Context) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"__type":"ServiceException","message":"boom"}`))
+	})
+
+	created := n.s3Call(http.MethodPut, notifyBucket, "", nil)
+	require.Equal(t, http.StatusOK, created.status, string(created.body))
+
+	got := n.putConfig(lambdaConfig(lambdaFunctionARN + "my-lambda"))
+	require.Equal(t, http.StatusInternalServerError, got.status, string(got.body))
+	assert.Contains(t, string(got.body), "<Code>InternalError</Code>")
+	assert.NotContains(t, string(got.body), "does not exist")
 }

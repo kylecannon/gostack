@@ -9,10 +9,11 @@ import (
 )
 
 // transitions are the armed timers that turn a version Active and its update
-// Successful. Lock order: a State's lock, then transitions.mu.
+// Successful, each with the function it runs. Lock order: a State's lock, then
+// transitions.mu.
 type transitions struct {
 	mu     sync.Mutex
-	armed  map[*time.Timer]struct{}
+	armed  map[*time.Timer]func()
 	closed bool
 	// running counts the callbacks armed and not yet stopped or ended.
 	running sync.WaitGroup
@@ -30,7 +31,7 @@ func (t *transitions) stop(ctx context.Context) {
 		}
 	}
 
-	t.armed = map[*time.Timer]struct{}{}
+	t.armed = map[*time.Timer]func(){}
 	t.mu.Unlock()
 
 	done := make(chan struct{})
@@ -72,7 +73,30 @@ func (t *transitions) arm(delay time.Duration, fn func()) {
 			fn()
 		}
 	})
-	t.armed[timer] = struct{}{}
+	t.armed[timer] = fn
+}
+
+// fire stops every armed timer and runs, now, the function of each one it
+// stopped before it ran: what the timers would do when they ran out. A timer
+// that already ran is left to finish.
+func (t *transitions) fire() {
+	t.mu.Lock()
+
+	var due []func()
+
+	for timer, fn := range t.armed {
+		if timer.Stop() {
+			due = append(due, fn)
+		}
+	}
+
+	clear(t.armed)
+	t.mu.Unlock()
+
+	for _, fn := range due {
+		fn()
+		t.running.Done()
+	}
 }
 
 // UUID version 4 bits, as Python's uuid4 sets them.

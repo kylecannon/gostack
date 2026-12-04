@@ -50,9 +50,11 @@ func member(t testing.TB, o obj, key string) obj {
 // The members of a request or a response the tests name most.
 const (
 	fieldCode            = "Code"
+	fieldDescription     = "Description"
 	fieldFunctionName    = "FunctionName"
 	fieldFunctionVersion = "FunctionVersion"
 	fieldHandler         = "Handler"
+	fieldImageURI        = "ImageUri"
 	fieldName            = "Name"
 	fieldRole            = "Role"
 	fieldTimeout         = "Timeout"
@@ -270,19 +272,18 @@ func (c *client) create(name string, code []byte, extra obj) obj {
 	return c.ok(http.StatusCreated, http.MethodPost, functionsPath, body)
 }
 
-// active waits for $LATEST to turn Active with its update Successful.
+// active ends every armed transition now, as its timer would, and requires
+// $LATEST to be Active with its update Successful. A test whose provider
+// waits an hour never sees a transition end on its own, so what it reads
+// between two calls is what the calls left.
 func (c *client) active(name string) obj {
 	c.t.Helper()
 
-	path := functionsPath + "/" + name + "/configuration"
+	lambda.SettleAll(c.p)
 
-	var out obj
-
-	require.Eventually(c.t, func() bool {
-		out = c.ok(http.StatusOK, http.MethodGet, path, nil)
-
-		return out["State"] == "Active" && out["LastUpdateStatus"] == "Successful"
-	}, 5*time.Second, 5*time.Millisecond)
+	out := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/"+name+"/configuration", nil)
+	require.Equal(c.t, "Active", out["State"])
+	require.Equal(c.t, "Successful", out["LastUpdateStatus"])
 
 	return out
 }

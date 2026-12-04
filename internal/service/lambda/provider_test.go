@@ -39,7 +39,7 @@ func Test_implemented(t *testing.T) {
 // it and deletes it.
 func TestFunctionLifecycle(t *testing.T) {
 	blobs := newTrackedBlobs(t)
-	p, c := newProvider(t, 20*time.Millisecond)
+	p, c := newProvider(t, time.Hour)
 	p.UseBlobs(blobs)
 
 	first := zipOf(t, "return 1")
@@ -72,12 +72,12 @@ func TestFunctionLifecycle(t *testing.T) {
 	c.active("fn")
 	assert.Equal(t, 1, blobs.count(), "the first package went with its last version")
 
-	v1 := c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/fn/versions", obj{"Description": "one"})
+	v1 := c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/fn/versions", obj{fieldDescription: "one"})
 	assert.Equal(t, "1", v1["Version"])
 	assert.Equal(t, "Active", v1["State"])
 	assert.Equal(t, "Successful", v1["LastUpdateStatus"])
 	assert.Equal(t, arnPrefix+"fn:1", v1["FunctionArn"])
-	assert.Equal(t, "one", v1["Description"])
+	assert.Equal(t, "one", v1[fieldDescription])
 
 	again := c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/fn/versions", nil)
 	assert.Equal(t, "1", again["Version"], "an unchanged $LATEST publishes no new version")
@@ -85,7 +85,7 @@ func TestFunctionLifecycle(t *testing.T) {
 	alias := c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/fn/aliases",
 		obj{fieldName: aliasLive, fieldFunctionVersion: "1"})
 	assert.Equal(t, arnPrefix+"fn:live", alias["AliasArn"])
-	assert.Empty(t, alias["Description"])
+	assert.Empty(t, alias[fieldDescription])
 
 	byAlias := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/fn?Qualifier=live", nil)
 	assert.Equal(t, arnPrefix+"fn:live", member(t, byAlias, "Configuration")["FunctionArn"])
@@ -123,7 +123,7 @@ func TestFunctionLifecycle(t *testing.T) {
 // TestValidation holds the answers LocalStack's tests pin for requests it
 // refuses.
 func TestValidation(t *testing.T) {
-	_, c := newProvider(t, time.Millisecond)
+	_, c := newProvider(t, time.Hour)
 	code := zipOf(t, "x")
 
 	base := func(extra obj) obj {
@@ -204,7 +204,7 @@ func TestValidation(t *testing.T) {
 // TestTagsBumpRevision: a tag change gives $LATEST a new RevisionId, as
 // LocalStack's does.
 func TestTagsBumpRevision(t *testing.T) {
-	_, c := newProvider(t, time.Millisecond)
+	_, c := newProvider(t, time.Hour)
 	c.create("t", zipOf(t, "x"), nil)
 	before := c.active("t")["RevisionId"]
 

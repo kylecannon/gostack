@@ -70,6 +70,11 @@ func (p *Provider) ListVersionsByFunction(
 		return nil, err
 	}
 
+	err = checkMaxItems(in.MaxItems)
+	if err != nil {
+		return nil, err
+	}
+
 	t, err := c.resolve(str(in.FunctionName), nil)
 	if err != nil {
 		return nil, err

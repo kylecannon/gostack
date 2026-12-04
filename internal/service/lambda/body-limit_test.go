@@ -12,7 +12,7 @@ import (
 // answered 413 RequestEntityTooLarge, naming the variable, as a json
 // service's is, never as a body that does not parse.
 func TestBodyOverLimit(t *testing.T) {
-	_, c := newProvider(t, time.Millisecond)
+	_, c := newProvider(t, time.Hour)
 
 	old := protocol.MaxBody()
 	protocol.SetMaxBody(1 << 10)

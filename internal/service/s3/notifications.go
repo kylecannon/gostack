@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -351,9 +352,10 @@ func (p *Provider) verifyTopic(ctx context.Context, b *Bucket, arn string) error
 // verifyFunction asks Lambda whether the function exists, as the owner of its
 // ARN, through the gateway. A gateway that does not serve Lambda, or no gateway,
 // leaves the target unchecked, as LocalStack's is when its Lambda is not
-// enabled. LocalStack then invokes the function with DryRun to check that S3 may
-// call it; gostack has no Invoke and no resource policy, so a function that
-// exists passes.
+// enabled. A 4xx answer is a function that does not exist, as any ClientError is
+// in LocalStack; a 5xx is a check that could not be made. LocalStack then
+// invokes the function with DryRun to check that S3 may call it; gostack has no
+// Invoke and no resource policy, so a function that exists passes.
 func (p *Provider) verifyFunction(ctx context.Context, arn string) error {
 	f := parseARN(arn)
 	if f.err != nil {
@@ -370,12 +372,17 @@ func (p *Provider) verifyFunction(ctx context.Context, arn string) error {
 		return nil
 	case err != nil:
 		return notifyInternal(err)
+	case resp.Status >= http.StatusInternalServerError:
+		return notifyInternal(fmt.Errorf("%w: Lambda answered %d", errFunctionCheck, resp.Status))
 	case !resp.OK():
 		return invalidArgument(destinationMessage, arn, new("The destination Lambda does not exist"))
 	}
 
 	return nil
 }
+
+// errFunctionCheck is a Lambda target whose existence Lambda could not tell.
+var errFunctionCheck = errors.New("the destination Lambda could not be checked")
 
 // topicCall is the query call of an SNS action to the region the topic's ARN
 // names, as account. params go in the form next to the action.

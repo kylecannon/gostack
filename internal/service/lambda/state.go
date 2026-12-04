@@ -97,7 +97,8 @@ type version struct {
 
 	// starting is set while a transition is armed for the version: an update
 	// of $LATEST then conflicts. gen tells the transition armed last from an
-	// older one. Neither is saved: Restore settles every version.
+	// older one. Neither is saved: Restore starts again the transition of a
+	// version saved in one.
 	starting bool
 	gen      uint64
 }

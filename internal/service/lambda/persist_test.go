@@ -40,12 +40,13 @@ func Test_Restore_loadsVersion1(t *testing.T) {
 }
 
 // TestRestoredTransitionsEnd: a version the snapshot caught Pending or
-// InProgress turns Active and Successful after a restore.
+// InProgress has its transition armed again by a restore, and turns Active and
+// Successful when it ends.
 func TestRestoredTransitionsEnd(t *testing.T) {
 	saved, err := os.ReadFile("testdata/snapshot-v1.json")
 	require.NoError(t, err)
 
-	p, c := newProvider(t, time.Millisecond)
+	p, c := newProvider(t, time.Hour)
 	require.NoError(t, p.Restore(bytes.NewReader(saved)))
 
 	c.active("imgfn")
@@ -84,7 +85,7 @@ func TestRestoreRefusesABrokenSnapshot(t *testing.T) {
 		"empty region": strings.Replace(string(saved), `"region":"us-east-1"`, `"region":""`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			p, c := newProvider(t, time.Millisecond)
+			p, c := newProvider(t, time.Hour)
 			c.create("before", zipOf(t, "x"), nil)
 
 			require.Error(t, p.Restore(strings.NewReader(broken)))
@@ -109,7 +110,7 @@ func engineAt(t *testing.T, dir string) (*persist.Engine, *client) {
 
 	c := &client{t: t}
 	p := lambda.New(func() lambda.Settings { return lambda.Settings{Host: c.host} }, func(string) {})
-	lambda.SetTransitionDelay(p, time.Millisecond)
+	lambda.SetTransitionDelay(p, time.Hour)
 	t.Cleanup(func() { p.Close(t.Context()) })
 
 	eng.Register(lambdaName, p.Registration().Persist)
@@ -184,7 +185,7 @@ func TestPersistedFunctionsSurviveARestart(t *testing.T) {
 // removes its packages.
 func TestResetRemovesPackages(t *testing.T) {
 	blobs := newTrackedBlobs(t)
-	p, c := newProvider(t, time.Millisecond)
+	p, c := newProvider(t, time.Hour)
 	p.UseBlobs(blobs)
 
 	c.create("a", zipOf(t, "a"), nil)

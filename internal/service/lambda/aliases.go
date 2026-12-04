@@ -42,7 +42,7 @@ func checkRouting(fn *function, t target, to string, weights map[string]float64)
 			"'routingConfig.additionalVersionWeights' failed to satisfy constraint: "
 
 		switch {
-		case w < 0 || w >= 1:
+		case w < 0 || w > 1:
 			return validation(value + "Map value must satisfy constraint: [Member must have value less than or " +
 				"equal to 1.0, Member must have value greater than or equal to 0.0, Member must not be null]")
 		case key == to:
@@ -270,6 +270,11 @@ func (p *Provider) ListAliases(
 	ctx context.Context, in *lambdaapi.ListAliasesInput,
 ) (*lambdaapi.ListAliasesOutput, error) {
 	c, err := callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkMaxItems(in.MaxItems)
 	if err != nil {
 		return nil, err
 	}

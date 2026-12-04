@@ -9,6 +9,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 
@@ -334,4 +335,39 @@ func checkPublishTo(publishTo *string) error {
 
 	return validation("1 validation error detected: Value '" + *publishTo + "' at 'publishTo' failed to satisfy " +
 		"constraint: Member must satisfy enum value set: [LATEST_PUBLISHED]")
+}
+
+// maxListItems is the bounds of the model's MaxListItems, the MaxItems of
+// every list operation.
+const (
+	minListItems = 1
+	maxListItems = 10000
+)
+
+// maxItemsFailure is the failed check of a MaxItems outside MaxListItems, as
+// AWS words a member constraint, or "" when it holds or is not set.
+func maxItemsFailure(maxItems *int32) string {
+	if maxItems == nil {
+		return ""
+	}
+
+	value := "Value '" + strconv.Itoa(int(*maxItems)) + "' at 'maxItems' failed to satisfy constraint: "
+
+	switch {
+	case *maxItems < minListItems:
+		return value + "Member must have value greater than or equal to " + strconv.Itoa(minListItems)
+	case *maxItems > maxListItems:
+		return value + "Member must have value less than or equal to " + strconv.Itoa(maxListItems)
+	default:
+		return ""
+	}
+}
+
+// checkMaxItems refuses a MaxItems outside MaxListItems.
+func checkMaxItems(maxItems *int32) error {
+	if f := maxItemsFailure(maxItems); f != "" {
+		return validation(validationMessage([]string{f}))
+	}
+
+	return nil
 }

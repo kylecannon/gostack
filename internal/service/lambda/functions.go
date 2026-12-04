@@ -404,30 +404,12 @@ func (p *Provider) GetFunction(
 		return nil, notFoundARN(arnOf(t.name, t.qualifier, t.account, t.region))
 	}
 
-	qualifier, aliasName := t.qualifier, ""
-
-	if qualifier != "" && isAlias(qualifier) {
-		a := fn.Aliases[qualifier]
-		if a == nil {
-			return nil, notFoundARN(qualifiedARN(t.name, qualifier, t.account, t.region))
-		}
-
-		aliasName, qualifier = qualifier, a.FunctionVersion
+	v, o, err := fn.qualified(t)
+	if err != nil {
+		return nil, err
 	}
 
-	v := fn.Versions[orLatest(qualifier)]
-	if v == nil {
-		return nil, notFoundARN(arnOf(t.name, qualifier, t.account, t.region))
-	}
-
-	form := arnUnqualified
-	if qualifier != "" {
-		form = arnQualified
-	}
-
-	out := &lambdaapi.GetFunctionOutput{
-		Configuration: v.out(t.name, t.account, t.region, outOptions{arn: form, alias: aliasName}),
-	}
+	out := &lambdaapi.GetFunctionOutput{Configuration: v.out(t.name, t.account, t.region, o)}
 
 	out.Code = p.codeLocation(v)
 
@@ -462,8 +444,9 @@ func orLatest(s string) string {
 	return s
 }
 
-// GetFunctionConfiguration answers a version's configuration. As in
-// LocalStack, a qualifier is looked up as a version only.
+// GetFunctionConfiguration answers a version's configuration. A qualifier
+// names a version or an alias, as AWS documents; LocalStack looks it up as a
+// version only and answers an alias 404 (docs/compat.md).
 func (p *Provider) GetFunctionConfiguration(
 	ctx context.Context, in *lambdaapi.GetFunctionConfigurationInput,
 ) (*lambdaapi.FunctionConfiguration, error) {
@@ -483,22 +466,44 @@ func (p *Provider) GetFunctionConfiguration(
 	defer s.mu.RUnlock()
 
 	fn := s.functions[t.name]
-
-	var v *version
-	if fn != nil {
-		v = fn.Versions[orLatest(t.qualifier)]
-	}
-
-	if v == nil {
+	if fn == nil {
 		return nil, notFoundARN(arnOf(t.name, t.qualifier, t.account, t.region))
 	}
 
-	form := arnUnqualified
-	if t.qualifier != "" {
-		form = arnQualified
+	v, o, err := fn.qualified(t)
+	if err != nil {
+		return nil, err
 	}
 
-	return v.out(t.name, t.account, t.region, outOptions{arn: form}), nil
+	return v.out(t.name, t.account, t.region, o), nil
+}
+
+// qualified is the version t's qualifier names, $LATEST when it names none
+// and the version an alias points at when it names an alias, with the
+// options that print its ARN as the qualifier was given: unqualified without
+// one, ending in the alias for an alias.
+func (fn *function) qualified(t target) (*version, outOptions, error) {
+	qualifier, o := t.qualifier, outOptions{arn: arnUnqualified}
+
+	if qualifier != "" {
+		o.arn = arnQualified
+	}
+
+	if qualifier != "" && isAlias(qualifier) {
+		a := fn.Aliases[qualifier]
+		if a == nil {
+			return nil, o, notFoundARN(qualifiedARN(t.name, qualifier, t.account, t.region))
+		}
+
+		o.alias, qualifier = qualifier, a.FunctionVersion
+	}
+
+	v := fn.Versions[orLatest(qualifier)]
+	if v == nil {
+		return nil, o, notFoundARN(arnOf(t.name, qualifier, t.account, t.region))
+	}
+
+	return v, o, nil
 }
 
 // ListFunctions answers the functions of the call's account and region: their
@@ -511,16 +516,22 @@ func (p *Provider) ListFunctions(
 		return nil, err
 	}
 
-	all := false
+	var failed []string
 
-	if in.FunctionVersion != nil {
-		if *in.FunctionVersion != "ALL" {
-			return nil, validation("1 validation error detected: Value '" + *in.FunctionVersion + "' at " +
-				"'functionVersion' failed to satisfy constraint: Member must satisfy enum value set: [ALL]")
-		}
-
-		all = true
+	if in.FunctionVersion != nil && *in.FunctionVersion != "ALL" {
+		failed = append(failed, "Value '"+*in.FunctionVersion+"' at 'functionVersion' failed to satisfy "+
+			"constraint: Member must satisfy enum value set: [ALL]")
 	}
+
+	if f := maxItemsFailure(in.MaxItems); f != "" {
+		failed = append(failed, f)
+	}
+
+	if len(failed) > 0 {
+		return nil, validation(validationMessage(failed))
+	}
+
+	all := in.FunctionVersion != nil
 
 	s := p.stateAt(c.account, c.region)
 	s.mu.RLock()

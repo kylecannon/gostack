@@ -471,7 +471,7 @@ func BenchmarkPublishVersion(b *testing.B) {
 
 					for worker := range workers {
 						l.must(b, http.MethodPut, functionsPath+"/"+workerName(worker)+"/configuration",
-							obj{"Description": strconv.Itoa(round)}, http.StatusOK)
+							obj{fieldDescription: strconv.Itoa(round)}, http.StatusOK)
 					}
 
 					lambda.SettleAll(l.p)

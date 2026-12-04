@@ -78,7 +78,7 @@ func New(settings func() Settings, changed func(name string)) *Provider {
 		client:   inproc.New(),
 		now:      time.Now,
 		delay:    transitionDelay,
-		timers:   transitions{armed: map[*time.Timer]struct{}{}},
+		timers:   transitions{armed: map[*time.Timer]func(){}},
 	}
 }
 
