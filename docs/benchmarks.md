@@ -9,6 +9,7 @@ A reduction is how much lower gostack's p50 latency is than LocalStack's, as a p
 | Result | Commit | Host | Profile | Method | Services |
 |---|---|---|---|---|---|
 | [`2026-12-02-36310290`](../bench/results/2026-12-02-36310290.md) | `36310290` | linux/x86_64, 4 CPUs, Docker 29.4.2, OrbStack false, CPU AMD EPYC 7763 64-Core Processor | full, clean tree | first cycle untimed; c=1 with persistence off to 1000 timings or 15 s, the rest 2 s; persistence on saves every 1 s | dynamodb, kms, s3, secretsmanager, sns, sqs, ssm |
+| [`2026-12-03-c6c0679b`](../bench/results/2026-12-03-c6c0679b.md) | `c6c0679b` | linux/x86_64, 4 CPUs, Docker 29.4.2, OrbStack false, CPU AMD EPYC 7763 64-Core Processor | soak, clean tree | first cycle untimed; c=1 with persistence off to 1000 timings or 15 s, the rest 2 s; persistence on saves every 1 s | mixed, soak |
 
 Not drawn on:
 
@@ -25,6 +26,7 @@ A reduction column is the median of the reductions of the comparisons counted be
 |---|---|---:|---|---|---:|---|---|---:|---:|---:|
 | dynamodb | 2026-12-02 | 98.4% (27) | 99.4% `dynamodb/transact/persist=off/payload=100B/c=64` transact | 85.4% `dynamodb/item/persist=off/payload=399KiB/c=1` get | 96.7% (23) | 98.6% `dynamodb/transact/persist=off/payload=100B/c=16` transact | 86.7% `dynamodb/item/persist=off/payload=399KiB/c=1` get | 134.0 MiB / 676.1 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
 | kms | 2026-12-02 | 96.1% (27) | 99.8% `kms/sign/persist=off/payload=32B/spec=RSA_2048/c=64` verify | 77.5% `kms/sign/persist=off/payload=32B/spec=ECC_NIST_P256/c=1` verify | 84.6% (23) | 99.2% `kms/sign/persist=off/payload=32B/spec=RSA_2048/c=1` verify | 76.2% `kms/crypt/persist=off/payload=4KiB/c=1` decrypt | 14.5 MiB / 159.1 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
+| mixed | 2026-12-03 | 97.8% (28) | 99.8% `mixed/traffic/persist=off/c=64` dynamodb-put | 94.5% `mixed/traffic/persist=off/c=64` sqs-delete | n/a | n/a | n/a | 22.5 MiB / 467.0 MiB | n/a / n/a | n/a / n/a |
 | s3 | 2026-12-02 | 90.8% (42) | 99.2% `s3/listing/persist=off/keys=10000/mode=delimiter/c=64` list | 2.1% `s3/multipart/persist=off/payload=64MiB/c=1` part | 77.1% (31) | 97.8% `s3/listing/persist=off/keys=10000/mode=delimiter/c=64` list | -20.0% `s3/objects/persist=off/payload=1MiB/c=64` put | 73.8 MiB / 256.1 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
 | secretsmanager | 2026-12-02 | 92.5% (12) | 97.7% `secretsmanager/value/persist=off/payload=256B/c=64` get-secret-value | 73.2% `secretsmanager/value/persist=off/payload=64KiB/c=1` put-secret-value | 85.4% (12) | 93.0% `secretsmanager/value/persist=off/payload=256B/c=64` put-secret-value | 73.1% `secretsmanager/value/persist=off/payload=64KiB/c=1` put-secret-value | 32.1 MiB / 198.9 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
 | sns | 2026-12-02 | 93.8% (99) | 99.4% `sns/publish/persist=off/payload=256B/subs=1/topic=fifo/delivery=envelope/filter=off/c=64` receive | 57.0% `sns/publish/persist=off/payload=256B/subs=1/topic=fifo/delivery=raw/filter=off/c=64` delete | 94.2% (88) | 99.4% `sns/publish/persist=off/payload=256B/subs=10/topic=standard/delivery=envelope/filter=off/c=64` receive | 31.3% `sns/publish/persist=off/payload=256B/subs=1/topic=fifo/delivery=raw/filter=on/c=64` publish | 73.6 MiB / 258.2 MiB | 0.16 s / 1.69 s | 5.7 MiB / 90.0 MiB |
@@ -351,6 +353,66 @@ Headline cell: payload=32B, spec=RSA_2048. Concurrency is c.
 | 64 | 13.4 MiB | 161.6 MiB |
 
 ### Flags: kms
+
+The three things the bench flags, as `bench/flags.go` states them.
+
+**A gostack cell ten times slower than LocalStack**
+
+none (or LocalStack was not measured)
+
+**Memory that grows with object size**
+
+none
+
+**CPU while idle**
+
+none
+
+## mixed
+
+Result [`2026-12-03-c6c0679b`](../bench/results/2026-12-03-c6c0679b.md), 2026-12-03. Every other cell is in the full report.
+
+### mixed/traffic
+
+Headline cell: no axis but concurrency. Concurrency is c.
+
+| Operation | c | gostack p50 | gostack p99 | LocalStack p50 | LocalStack p99 | p50 reduction | p99 reduction |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| s3-put | 16 | 0.98 | 4.84 | 48.67 | max 74.16 | 98.0% | n/a |
+| s3-put | 64 | 3.23 | 16.76 | 125.31 | max 178.58 | 97.4% | n/a |
+| s3-get | 16 | 0.90 | 4.25 | 35.19 | max 64.86 | 97.4% | n/a |
+| s3-get | 64 | 2.96 | 16.08 | 78.36 | max 224.10 | 96.2% | n/a |
+| dynamodb-put | 16 | 0.90 | 4.19 | 63.57 | max 96.75 | 98.6% | n/a |
+| dynamodb-put | 64 | 3.01 | 15.50 | 1294.07 | max 1531.13 | 99.8% | n/a |
+| dynamodb-get | 16 | 0.89 | 3.88 | 50.85 | max 83.28 | 98.3% | n/a |
+| dynamodb-get | 64 | 2.75 | 16.39 | 196.31 | max 345.01 | 98.6% | n/a |
+| kms-encrypt | 16 | 0.86 | 3.96 | 35.33 | max 77.60 | 97.6% | n/a |
+| kms-encrypt | 64 | 2.95 | 16.23 | 154.08 | max 296.10 | 98.1% | n/a |
+| ssm-get | 16 | 0.90 | 4.06 | 39.28 | max 65.10 | 97.7% | n/a |
+| ssm-get | 64 | 2.94 | 15.48 | 162.18 | max 311.73 | 98.2% | n/a |
+| secret-get | 16 | 0.87 | 4.07 | 38.35 | max 77.14 | 97.7% | n/a |
+| secret-get | 64 | 2.96 | 16.76 | 161.49 | max 313.21 | 98.2% | n/a |
+| sqs-send | 16 | 1.05 | 4.52 | 35.13 | max 72.81 | 97.0% | n/a |
+| sqs-send | 64 | 3.17 | 16.31 | 143.84 | max 347.38 | 97.8% | n/a |
+| sns-publish | 16 | 0.92 | 4.21 | 42.33 | max 79.01 | 97.8% | n/a |
+| sns-publish | 64 | 3.18 | 16.52 | 127.87 | max 265.33 | 97.5% | n/a |
+| sqs-receive | 16 | 1.11 | 4.78 | 35.79 | max 80.92 | 96.9% | n/a |
+| sqs-receive | 64 | 3.41 | 17.42 | 295.66 | max 364.15 | 98.8% | n/a |
+| sqs-delete | 16 | 1.02 | 4.41 | 32.54 | max 72.19 | 96.9% | n/a |
+| sqs-delete | 64 | 3.21 | 17.09 | 58.69 | max 135.38 | 94.5% | n/a |
+| churn-create | 16 | 7.75 | 13.87 | 455.13 | max 472.10 | 98.3% | n/a |
+| churn-create | 64 | 28.02 | 52.89 | 626.35 | max 652.13 | 95.5% | n/a |
+| churn-use | 16 | 9.04 | 16.76 | 355.95 | max 416.69 | 97.5% | n/a |
+| churn-use | 64 | 31.91 | 60.15 | 972.80 | max 1244.23 | 96.7% | n/a |
+| churn-delete | 16 | 6.19 | 13.69 | 334.16 | max 366.10 | 98.1% | n/a |
+| churn-delete | 64 | 23.07 | 44.89 | 1105.81 | max 1233.79 | 97.9% | n/a |
+
+| c | gostack peak RSS | LocalStack peak RSS |
+|---:|---:|---:|
+| 16 | 13.1 MiB | 446.4 MiB |
+| 64 | 22.5 MiB | 467.0 MiB |
+
+### Flags: mixed
 
 The three things the bench flags, as `bench/flags.go` states them.
 
@@ -909,6 +971,102 @@ Cycles of creating, using and deleting a service's resources, at the concurrency
 | s3 | localstack | 200 | 16 | 10.37 s | 535.2 / 3728.1 ms | 0 | 88.9 MiB | 403.2 MiB |
 | sqs | gostack | 200 | 16 | 0.28 s | 21.2 / 32.0 ms | 0 | 5.5 MiB | 10.3 MiB |
 | sqs | localstack | 200 | 16 | 8.79 s | 436.6 / 3352.1 ms | 0 | 88.9 MiB | 384.1 MiB |
+
+## Soak
+
+Result [`2026-12-03-c6c0679b`](../bench/results/2026-12-03-c6c0679b.md), 2026-12-03. `mixed/traffic/persist=off/c=16`, 30 segments of 2 min asked for, back to back on one container of each target; Segments counts those that completed, and last is the last of them. The cell deletes what it made at the end of each segment and fails the segment when it cannot, so memory that keeps rising across segments is the target's own. RSS growth is the least-squares slope of the RSS at the end of each segment from the end of the first on; the first holds the target warming up.
+
+| Target | Segments | Cycles/s, first / last | RSS, end of first / end of last | RSS growth | CPU, first / last | Errors |
+|---|---:|---:|---:|---:|---:|---:|
+| gostack | 30 | 1252.1 / 1274.8 | 16.7 MiB / 20.4 MiB | +0.8 MiB/h | 199.5% / 201.4% | 0 |
+| localstack | 30 | 27.5 / 23.1 | 489.0 MiB / 1838.2 MiB | +1400.0 MiB/h | 134.0% / 140.5% | 1 |
+
+Latency of each operation in the first segment and the last, p50 / p99 in milliseconds.
+
+| Operation | gostack segment 1 | gostack segment 30 | localstack segment 1 | localstack segment 30 |
+|---|---:|---:|---:|---:|
+| s3-put | 0.83 / 3.94 | 0.81 / 3.66 | 41.26 / 79.68 | 49.22 / 92.21 |
+| s3-get | 0.80 / 3.87 | 0.79 / 3.59 | 34.48 / 72.15 | 41.98 / 85.81 |
+| dynamodb-put | 0.79 / 3.68 | 0.78 / 3.42 | 63.10 / 99.94 | 77.36 / 136.16 |
+| dynamodb-get | 0.78 / 3.53 | 0.77 / 3.41 | 48.17 / 88.11 | 59.26 / 119.00 |
+| kms-encrypt | 0.77 / 3.56 | 0.76 / 3.35 | 40.23 / 83.00 | 45.82 / 89.46 |
+| ssm-get | 0.77 / 3.50 | 0.76 / 3.35 | 42.89 / 85.56 | 50.44 / 100.17 |
+| secret-get | 0.77 / 3.56 | 0.76 / 3.37 | 39.51 / 82.99 | 47.40 / 92.34 |
+| sqs-send | 0.94 / 4.18 | 0.96 / 4.36 | 38.44 / 82.03 | 45.48 / 92.54 |
+| sns-publish | 0.79 / 3.67 | 0.77 / 3.46 | 45.79 / 91.99 | 52.27 / 102.10 |
+| sqs-receive | 0.99 / 4.51 | 1.00 / 4.55 | 41.24 / 88.89 | 50.12 / 112.14 |
+| sqs-delete | 0.93 / 4.24 | 0.94 / 4.28 | 35.68 / 70.29 | 42.69 / 81.92 |
+| churn-create | 7.31 / 13.94 | 7.47 / 13.92 | 416.84 / 642.30 | 519.63 / 619.77 |
+| churn-use | 7.95 / 15.05 | 7.68 / 14.41 | 377.38 / 580.01 | 453.96 / 566.97 |
+| churn-delete | 5.57 / 11.53 | 5.50 / 11.17 | 374.73 / 582.50 | 498.18 / 612.95 |
+
+<details>
+<summary>Every segment</summary>
+
+| Target | Segment | End | Cycles/s | RSS at end | Peak RSS | CPU | Errors |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| gostack | 1 | 2 min | 1252.1 | 16.7 MiB | 21.6 MiB | 199.5% | 0 |
+| gostack | 2 | 4 min | 1289.5 | 20.3 MiB | 23.1 MiB | 201.6% | 0 |
+| gostack | 3 | 6 min | 1289.1 | 19.7 MiB | 23.1 MiB | 201.6% | 0 |
+| gostack | 4 | 8 min | 1286.7 | 18.4 MiB | 23.7 MiB | 201.9% | 0 |
+| gostack | 5 | 10 min | 1269.3 | 19.2 MiB | 23.2 MiB | 200.9% | 0 |
+| gostack | 6 | 12 min | 1281.7 | 19.8 MiB | 24.2 MiB | 201.5% | 0 |
+| gostack | 7 | 14 min | 1264.5 | 20.3 MiB | 23.8 MiB | 201.6% | 0 |
+| gostack | 8 | 16 min | 1271.5 | 19.8 MiB | 23.0 MiB | 201.0% | 0 |
+| gostack | 9 | 18 min | 1290.1 | 18.5 MiB | 23.2 MiB | 201.3% | 0 |
+| gostack | 10 | 20 min | 1273.5 | 20.1 MiB | 23.8 MiB | 201.7% | 0 |
+| gostack | 11 | 22 min | 1271.0 | 18.0 MiB | 24.1 MiB | 201.1% | 0 |
+| gostack | 12 | 24 min | 1294.0 | 18.8 MiB | 23.8 MiB | 201.3% | 0 |
+| gostack | 13 | 26 min | 1307.9 | 19.5 MiB | 23.9 MiB | 201.3% | 0 |
+| gostack | 14 | 28 min | 1312.4 | 20.1 MiB | 24.5 MiB | 201.3% | 0 |
+| gostack | 15 | 30 min | 1323.6 | 19.8 MiB | 24.0 MiB | 201.3% | 0 |
+| gostack | 16 | 32 min | 1327.0 | 18.7 MiB | 24.4 MiB | 201.3% | 0 |
+| gostack | 17 | 34 min | 1323.6 | 19.3 MiB | 23.7 MiB | 201.4% | 0 |
+| gostack | 18 | 36 min | 1316.9 | 19.9 MiB | 23.7 MiB | 201.4% | 0 |
+| gostack | 19 | 38 min | 1309.1 | 20.6 MiB | 24.9 MiB | 201.5% | 0 |
+| gostack | 20 | 40 min | 1303.2 | 20.5 MiB | 23.8 MiB | 201.5% | 0 |
+| gostack | 21 | 42 min | 1310.5 | 21.2 MiB | 24.0 MiB | 201.5% | 0 |
+| gostack | 22 | 44 min | 1300.9 | 18.6 MiB | 24.0 MiB | 201.4% | 0 |
+| gostack | 23 | 46 min | 1307.4 | 21.3 MiB | 24.9 MiB | 201.4% | 0 |
+| gostack | 24 | 48 min | 1298.4 | 20.4 MiB | 23.8 MiB | 201.4% | 0 |
+| gostack | 25 | 50 min | 1285.3 | 19.6 MiB | 23.8 MiB | 201.5% | 0 |
+| gostack | 26 | 52 min | 1289.6 | 19.9 MiB | 23.3 MiB | 201.5% | 0 |
+| gostack | 27 | 54 min | 1278.4 | 19.4 MiB | 23.8 MiB | 201.6% | 0 |
+| gostack | 28 | 56 min | 1283.1 | 20.0 MiB | 24.5 MiB | 201.5% | 0 |
+| gostack | 29 | 58 min | 1274.7 | 19.4 MiB | 23.5 MiB | 201.6% | 0 |
+| gostack | 30 | 60 min | 1274.8 | 20.4 MiB | 23.5 MiB | 201.4% | 0 |
+| localstack | 1 | 2 min | 27.5 | 489.0 MiB | 520.9 MiB | 134.0% | 0 |
+| localstack | 2 | 4 min | 27.1 | 529.7 MiB | 559.9 MiB | 126.1% | 0 |
+| localstack | 3 | 6 min | 28.5 | 577.7 MiB | 611.5 MiB | 125.7% | 0 |
+| localstack | 4 | 8 min | 26.0 | 624.6 MiB | 655.8 MiB | 126.0% | 0 |
+| localstack | 5 | 10 min | 29.6 | 674.4 MiB | 707.9 MiB | 126.2% | 0 |
+| localstack | 6 | 12 min | 29.7 | 723.6 MiB | 756.6 MiB | 127.1% | 0 |
+| localstack | 7 | 14 min | 29.4 | 775.6 MiB | 803.7 MiB | 127.8% | 0 |
+| localstack | 8 | 16 min | 29.9 | 827.4 MiB | 861.8 MiB | 128.4% | 0 |
+| localstack | 9 | 18 min | 31.0 | 880.2 MiB | 911.9 MiB | 127.8% | 0 |
+| localstack | 10 | 20 min | 31.0 | 932.2 MiB | 963.3 MiB | 128.3% | 0 |
+| localstack | 11 | 22 min | 30.8 | 991.6 MiB | 1023.3 MiB | 129.7% | 0 |
+| localstack | 12 | 24 min | 30.4 | 1034.7 MiB | 1066.4 MiB | 130.0% | 0 |
+| localstack | 13 | 26 min | 30.2 | 1087.0 MiB | 1120.4 MiB | 132.0% | 0 |
+| localstack | 14 | 28 min | 31.2 | 1143.0 MiB | 1172.9 MiB | 130.5% | 1 |
+| localstack | 15 | 30 min | 28.3 | 1192.7 MiB | 1223.9 MiB | 132.6% | 0 |
+| localstack | 16 | 32 min | 24.8 | 1236.5 MiB | 1269.6 MiB | 134.8% | 0 |
+| localstack | 17 | 34 min | 23.2 | 1269.5 MiB | 1301.5 MiB | 133.5% | 0 |
+| localstack | 18 | 36 min | 24.6 | 1337.9 MiB | 1342.8 MiB | 134.8% | 0 |
+| localstack | 19 | 38 min | 25.4 | 1351.3 MiB | 1385.3 MiB | 135.5% | 0 |
+| localstack | 20 | 40 min | 24.7 | 1402.6 MiB | 1436.6 MiB | 135.6% | 0 |
+| localstack | 21 | 42 min | 27.9 | 1449.0 MiB | 1483.2 MiB | 136.9% | 0 |
+| localstack | 22 | 44 min | 27.7 | 1491.9 MiB | 1524.7 MiB | 136.7% | 0 |
+| localstack | 23 | 47 min | 28.5 | 1535.7 MiB | 1567.8 MiB | 137.3% | 0 |
+| localstack | 24 | 49 min | 26.6 | 1590.2 MiB | 1624.9 MiB | 138.3% | 0 |
+| localstack | 25 | 51 min | 26.5 | 1628.0 MiB | 1660.3 MiB | 138.5% | 0 |
+| localstack | 26 | 53 min | 26.2 | 1668.0 MiB | 1699.5 MiB | 139.0% | 0 |
+| localstack | 27 | 55 min | 28.0 | 1729.2 MiB | 1764.0 MiB | 140.2% | 0 |
+| localstack | 28 | 57 min | 26.4 | 1760.4 MiB | 1792.3 MiB | 140.8% | 0 |
+| localstack | 29 | 59 min | 24.4 | 1806.5 MiB | 1840.2 MiB | 140.3% | 0 |
+| localstack | 30 | 61 min | 23.1 | 1838.2 MiB | 1872.0 MiB | 140.5% | 0 |
+
+</details>
 
 ## Micro benchmarks
 

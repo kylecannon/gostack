@@ -133,6 +133,9 @@ type profileSpec struct {
 	// other profile runs them. Its cells run under a memory limit, which -memory
 	// replaces.
 	large bool
+	// soak is whether the profile runs the soak workloads' cells and no others,
+	// then soaks each on one container of each target (soak.go).
+	soak bool
 }
 
 var profileSpecs = []profileSpec{
@@ -165,6 +168,18 @@ var profileSpecs = []profileSpec{
 		settle:  fullSettle,
 		idle:    fullIdle,
 		large:   true,
+	},
+	// The soak profile measures the mixed workload alone: its cells, as the full
+	// profile has them, then the soak, for each target. It measures no startup,
+	// idle, first use or agentic cycles; settle and idle are the full profile's.
+	{
+		name: profileSoak,
+		about: "the mixed workload's cells, then that workload for -soak-segments segments of -soak-segment " +
+			"on one container of each target",
+		targets: targetGostack + "," + targetLocalstack,
+		settle:  fullSettle,
+		idle:    fullIdle,
+		soak:    true,
 	},
 }
 
@@ -251,6 +266,8 @@ type options struct {
 	duration         time.Duration
 	cycles           int
 	cycleConcurrency int
+	soakSegments     int
+	soakSegment      time.Duration
 }
 
 func parseOptions(args []string) (options, error) {
@@ -467,6 +484,8 @@ func (o *options) bind(flags *flag.FlagSet) {
 	flags.DurationVar(&o.duration, "duration", defaultLoadDuration, "length of each run of a cell")
 	flags.IntVar(&o.cycles, "cycles", defaultCycles, "agentic cycles")
 	flags.IntVar(&o.cycleConcurrency, "cycle-concurrency", defaultCycleConc, "agentic concurrency")
+	flags.IntVar(&o.soakSegments, "soak-segments", defaultSoakSegments, "segments of the soak profile's soak")
+	flags.DurationVar(&o.soakSegment, "soak-segment", defaultSoakSegment, "length of each segment of a soak")
 }
 
 // check refuses a setting no run can use.
@@ -481,8 +500,12 @@ func (o *options) check() error {
 		return err
 	}
 
-	if o.reps < 1 || o.startupRuns < 1 || o.idleRuns < 1 {
-		return errors.New("-reps, -startup-runs and -idle-runs must be at least 1")
+	if o.reps < 1 || o.startupRuns < 1 || o.idleRuns < 1 || o.soakSegments < 1 {
+		return errors.New("-reps, -startup-runs, -idle-runs and -soak-segments must be at least 1")
+	}
+
+	if o.soakSegment <= 0 {
+		return fmt.Errorf("-soak-segment %s: want a length above zero", o.soakSegment)
 	}
 
 	if o.firstUseRuns < minFirstUseRuns {
@@ -740,8 +763,9 @@ func (r *runner) header(ctx context.Context) (report, error) {
 }
 
 // settings are the options a result records, the ones its figures depend on.
+// The soak's are recorded only by a profile that soaks.
 func (o *options) settings() settings {
-	return settings{
+	s := settings{
 		Profile: o.profile, Services: o.services, Notes: o.notes,
 		StartupRuns: o.startupRuns, FirstUseRuns: o.firstUseRuns, IdleRuns: o.idleRuns,
 		SettleSeconds: o.settle.Seconds(), IdleSeconds: o.idle.Seconds(),
@@ -749,6 +773,12 @@ func (o *options) settings() settings {
 		C1MinOps: c1MinOps, C1MaxSeconds: c1MaxDuration.Seconds(),
 		Cycles: o.cycles, CycleConcurrency: o.cycleConcurrency,
 	}
+
+	if profile, _ := profileOf(o.profile); profile.soak {
+		s.SoakSegments, s.SoakSegmentSeconds = o.soakSegments, o.soakSegment.Seconds()
+	}
+
+	return s
 }
 
 // buildLoadgen cross-compiles this program for the daemon's architecture and
@@ -854,6 +884,10 @@ func (r *runner) measureSides(ctx context.Context, sides []target) []targetResul
 
 	if sides[0].runsAgentic(profile) {
 		r.agenticAll(ctx, sides, res)
+	}
+
+	if profile.soak && !sides[0].persistOnly && ctx.Err() == nil {
+		r.soakAll(ctx, sides, res)
 	}
 
 	return res
@@ -1160,8 +1194,11 @@ func (c cellSpec) containerArgs() []string {
 
 // timeout is how long the load generator may take to run the cell: its clock,
 // the slack, and the time the workload needs to fill what it loads.
-func (r *runner) timeout(spec cellSpec) time.Duration {
-	timeout := max(r.opts.duration, spec.runLimit(r.opts.duration)) + loadgenSlack
+func (r *runner) timeout(spec cellSpec) time.Duration { return timeoutFor(spec, r.opts.duration) }
+
+// timeoutFor is timeout for a run of the cell that lasts duration.
+func timeoutFor(spec cellSpec, duration time.Duration) time.Duration {
+	timeout := max(duration, spec.runLimit(duration)) + loadgenSlack
 
 	wl, err := findWorkload(spec.Service, spec.Workload)
 	if err != nil {
@@ -1189,7 +1226,7 @@ func (r *runner) cellRun(ctx context.Context, t target, spec cellSpec) (runResul
 	var run runResult
 
 	used, err := r.sampled(ctx, inst.name, func(ctx context.Context) error {
-		args := append([]string{"cell"}, spec.loadgenArgs()...)
+		args := append([]string{commandCell}, spec.loadgenArgs()...)
 
 		return r.loadgen(ctx, inst.name, r.timeout(spec), &run,
 			append(append(args, "-duration", r.opts.duration.String()), spec.loadLimitArgs()...)...)

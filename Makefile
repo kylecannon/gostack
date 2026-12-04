@@ -128,6 +128,11 @@ IMAGE_BUILD_ARGS = --build-arg GOTOOLCHAIN=$(GOTOOLCHAIN) --build-arg VERSION=$(
 #                            bin/bench-system-large and compares with nothing. Takes over an hour. To
 #                            measure two images in alternation add -base-image <image> -base-commit
 #                            <sha> -base-out <dir> to BENCH_LARGE_ARGS.
+#   make bench-system-soak   the soak profile for gostack and the LocalStack image: the mixed
+#                            cross-service cells, then the mixed workload on one container of each
+#                            for BENCH_SOAK_ARGS' -soak-segments of -soak-segment (bench/doc.go, "The
+#                            soak profile", has the defaults: an hour a target). Writes under
+#                            bin/bench-system-soak and compares with nothing.
 # BENCH_SYSTEM_ARGS passes flags to `bench run`, e.g. "-reps 1". A -duration of 1s or less leaves
 # persistence-on cells with no save in them (they save every second). Container names and
 # the load generator image carry the tag of IMAGE, so runs of different tags do not collide.
@@ -158,9 +163,11 @@ BENCH_RUN = $(BENCH_IMAGE_FLAGS) -slim-image $(IMAGE_SLIM) -localstack-image $(L
 # measures. BENCH_LARGE_MEMORY, when set, is the container limit; when not, the bench's own default.
 BENCH_LARGE_MEMORY ?=
 BENCH_LARGE_ARGS ?= -reps 1 -duration 30s
+# bench-system-soak passes these to `bench run`, e.g. "-soak-segments 3 -soak-segment 1m".
+BENCH_SOAK_ARGS ?=
 
 
-.PHONY: fmt lint vulncheck fix fix-check test build tidy-check toolchain packages gen gen-check features features-check features-localstack features-localstack-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check smoke release-check bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large
+.PHONY: fmt lint vulncheck fix fix-check test build tidy-check toolchain packages gen gen-check features features-check features-localstack features-localstack-check benchmarks benchmarks-check fuzz parity parity-diff parity-baseline parity-check parity-prune image image-slim licenses-check smoke release-check bench bench-ab bench-build bench-select bench-system bench-system-quick bench-system-large bench-system-soak
 
 fmt:
 	$(LINT) fmt $(FMT_ARGS)
@@ -487,3 +494,8 @@ bench-system-quick: image
 bench-system-large: image
 	go run ./bench run -profile large -out bin/bench-system-large $(BENCH_IMAGE_FLAGS) \
 		$(if $(BENCH_LARGE_MEMORY),-memory $(BENCH_LARGE_MEMORY)) $(BENCH_LARGE_ARGS)
+
+# No -compare-dir: no committed result holds a soak to compare with.
+bench-system-soak: image
+	go run ./bench run -profile soak -out bin/bench-system-soak $(BENCH_IMAGE_FLAGS) \
+		-localstack-image $(LOCALSTACK_IMAGE) $(BENCH_SOAK_ARGS)
