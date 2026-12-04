@@ -47,6 +47,21 @@ func (c Config) mountLookup() lookup {
 		return func(path string) (mount, bool) { return mount{}, c.MountDetector(path) }
 	}
 
+	table := c.mountTable()
+	if table == nil {
+		return nil
+	}
+
+	return func(path string) (mount, bool) {
+		m, ok := table[path]
+
+		return m, ok
+	}
+}
+
+// mountTable returns the mounts of the mountinfo file keyed by mount point, or
+// nil when the file is missing, unreadable or fails to read.
+func (c Config) mountTable() map[string]mount {
 	f, err := os.Open(cmp.Or(c.mountinfo, mountinfoPath))
 	if err != nil {
 		return nil
@@ -59,11 +74,27 @@ func (c Config) mountLookup() lookup {
 		return nil
 	}
 
-	return func(path string) (mount, bool) {
-		m, ok := table[path]
+	return table
+}
 
-		return m, ok
+// mountedAtOrUnder reports whether a mount point is dir or a directory under it,
+// so that a volume at /persisted-data/s3 counts as one at /persisted-data. A
+// MountDetector answers for dir alone. It is false where the mounts cannot be
+// read.
+func (c Config) mountedAtOrUnder(dir string) bool {
+	if c.MountDetector != nil {
+		return c.MountDetector(dir)
 	}
+
+	under := strings.TrimRight(dir, "/") + "/"
+
+	for point := range c.mountTable() {
+		if point == dir || strings.HasPrefix(point, under) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // parseMountinfo returns the mounts in the mountinfo text in r, keyed by mount
@@ -237,6 +268,50 @@ func (e *Engine) warnUnmounted() {
 			e.log.Warn(e.cfg.warning(p), "dir", e.dir, "services", strings.Join(services, ","))
 		}
 	}
+}
+
+// warnStartup logs, at the startup Load, where saved state may not last or may
+// not be read.
+func (e *Engine) warnStartup() {
+	e.warnUnmounted()
+	e.warnMoved()
+}
+
+// warnMoved logs both directories when PERSISTENCE=1 is set, the base dir is
+// elsewhere, because a PERSIST_* variable or a /persisted-data mount moved it,
+// and the PERSISTENCE=1 dir holds a state file of a registered service: that
+// state is neither loaded nor saved, and looks lost.
+func (e *Engine) warnMoved() {
+	other := e.cfg.persistenceDir()
+	if !e.cfg.Persistence || filepath.Clean(other) == filepath.Clean(e.dir) {
+		return
+	}
+
+	e.mu.Lock()
+	names := slices.Sorted(maps.Keys(e.services))
+	e.mu.Unlock()
+
+	var held []string
+
+	for _, name := range names {
+		for _, f := range knownFormats {
+			_, err := os.Stat(filepath.Join(other, name, f.fileName()))
+			if err == nil {
+				held = append(held, name)
+
+				break
+			}
+		}
+	}
+
+	if len(held) == 0 {
+		return
+	}
+
+	e.log.Warn("persist: PERSISTENCE=1 state is in the other dir, but a PERSIST_* variable or a /persisted-data "+
+		"mount moved the base dir, so gostack loads and saves only the base dir; "+
+		"move the state, or mount its volume at the base dir",
+		"dir", e.dir, "other_dir", other, "services", strings.Join(held, ","))
 }
 
 // warning returns the message for state saved in the placement p.

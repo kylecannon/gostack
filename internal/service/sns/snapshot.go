@@ -818,3 +818,9 @@ func unmarshalKeys[V any](dec *jsontext.Decoder, m *map[string]V) error {
 
 	return nil
 }
+
+// SnapshotVersion implements persist.Versioned: Load leaves a file of a later
+// version where it is, and never gives it to Restore.
+func (*Provider) SnapshotVersion() int {
+	return snapshotVersion
+}

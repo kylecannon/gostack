@@ -199,20 +199,23 @@ func liveSettings[T any](cfg *config.Config, mapTo func(*config.Settings) T) fun
 	}
 }
 
-// persist hands eng the services whose state is saved. The engine leaves out
-// the ones PERSIST_* does not enable. A persisted S3's assets are opened here:
-// after S3 is registered and before its state loads, so the load can sweep
-// them. It returns them, nil when S3 is not persisted or its assets directory
-// is unsafe or impossible to make, such as on a read-only base dir: the engine
-// has logged it and neither loads nor saves S3. Only an S3 the engine cannot
-// give assets to at all, a wiring error, stops the start.
-func (p *providers) persist(eng *persist.Engine) (*persist.Assets, error) {
+// register hands eng the services whose state is saved. The engine leaves out
+// the ones PERSIST_* does not enable.
+func (p *providers) register(eng *persist.Engine) {
 	for i := range p.regs {
 		if snapshotter := p.regs[i].Persist; snapshotter != nil {
 			eng.Register(p.regs[i].Metadata.Name, snapshotter)
 		}
 	}
+}
 
+// persist opens a persisted S3's assets: after S3 is registered and its dir
+// locked, and before its state loads, so the load can sweep them. It returns
+// them, nil when S3 is not persisted or its assets directory is unsafe or
+// impossible to make, such as on a read-only base dir: the engine has logged it
+// and neither loads nor saves S3. Only an S3 the engine cannot give assets to at
+// all, a wiring error, stops the start.
+func (*providers) persist(eng *persist.Engine) (*persist.Assets, error) {
 	assets, err := eng.Assets(s3Service)
 
 	switch {
