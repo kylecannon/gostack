@@ -97,6 +97,12 @@ func (t *Table) CheckItem(item value.Item) error {
 // leaves out the index keys, since an index added over stored items leaves out
 // the ones its key does not fit (indexed) and keeps them in the table.
 func (t *Table) checkStored(item value.Item) error {
+	return t.checkStoredSize(item, value.ItemSize(item))
+}
+
+// checkStoredSize is checkStored for an item of size bytes, which item need
+// not hold whole.
+func (t *Table) checkStoredSize(item value.Item, size int) error {
 	for _, attr := range t.keyAttributes() {
 		if _, ok := item[attr.Name]; !ok {
 			return value.Invalid(msgKeyMissing)
@@ -108,11 +114,49 @@ func (t *Table) checkStored(item value.Item) error {
 		return err
 	}
 
-	if value.ItemSize(item) > value.MaxItemSize {
+	if size > value.MaxItemSize {
 		return value.Invalid(msgItemTooLarge)
 	}
 
 	return nil
+}
+
+// PackedKeys is the key attributes of a packed item, of the table and of the
+// indexes CheckPacked saw, for WritePackedKeys.
+type PackedKeys struct {
+	// Item is the key attributes. Its strings may be views of the packed
+	// item: a holder past the request copies them (as a stream record does).
+	Item value.Item
+	// list is the index list Item was read for.
+	list *[]*index
+}
+
+// CheckPacked is CheckItem for an item given packed, which ValidateItem has
+// accepted: it reads the key attributes of the table and of its indexes from
+// the item in place, and checks them as CheckItem does.
+func (t *Table) CheckPacked(p value.Packed) (PackedKeys, error) {
+	// The list is read before the names, which publish sets first: names
+	// newer than the list come with a newer list, which WritePackedKeys sees.
+	list := t.indexes.Load()
+	names := *t.published.Load()
+
+	keys := p.Attrs(names)
+
+	err := t.checkStoredSize(keys, p.Size())
+	if err != nil {
+		return PackedKeys{}, err
+	}
+
+	if list != nil {
+		for _, idx := range *list {
+			err := checkIndexKey(&idx.spec, keys)
+			if err != nil {
+				return PackedKeys{}, err
+			}
+		}
+	}
+
+	return PackedKeys{Item: keys, list: list}, nil
 }
 
 func (t *Table) keyAttributes() []KeyAttribute {

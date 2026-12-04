@@ -1563,6 +1563,46 @@ written by hand.
   json with v2's for the typed value. `BenchmarkEncode*` in
   `internal/api/dynamodb` writes GetItem, Query, BatchGetItem and
   TransactGetItems outputs in both forms.
+- **Raw input members:** a json service's `RawMembers` option in
+  `codegen/cmd/gostack-codegen/config.go` names members of an operation input,
+  "Input.Member", that the generated reader leaves as json. DynamoDB names
+  `PutItemInput.Item`. The input gets a sibling, the member's Go name with
+  `JSON` appended and tagged `json:"-"` (`PutItemInput.ItemJSON []byte`), that
+  holds the member's json as a view of the request body, valid json and UTF-8
+  but with its types unchecked, and the member itself stays nil. The reader is
+  `awsjson.DecodeRawWithin`: the same budget, strict pass and lenient pass as
+  `DecodeWithin`, into a generated struct (`putItemInputRaw` in `dispatch.go`)
+  that embeds the input beside an `awsjson.RawMember` of the member's json
+  name. That field is nearer the top than the input's own, so json fills it in
+  place of the input's, and another member of the same Go type
+  (`ExpressionAttributeValues`) is decoded as ever. `RawMember` takes the json
+  with its own `UnmarshalJSONFrom`, so the decode adds no caller-supplied
+  unmarshaler and keeps v2's cached arshalers. An absent or null member leaves
+  both nil. A member given twice, both times not null, is merged when the body
+  is decoded, so such a body is decoded whole instead, and the input is the
+  typed one. The json is a view of the body, so a handler uses it before it
+  returns and keeps no byte of it. A handler that does not pack the json reads
+  it with `awsjson.DecodeMember`, which gives what decoding the whole body
+  gave, or the same SerializationException. Codegen refuses a raw member that
+  a `Validation` check reaches, a second one in an input, and one in an input
+  with json methods.
+  `PutItem` calls `value.JSONPacker.PackRequest` first: it packs the json as it
+  is, one allocation of the item's size, when the json is what `Pack` would
+  write for an item `ValidateItem` accepts, apart from white space between
+  tokens, which it drops, and a member name given twice in one map, which it
+  refuses. Any other json, a number not in canonical form, a string escaped
+  another way than the encoder escapes it (Python's `json.dumps` writes a
+  non-ASCII character as `\uXXXX`), goes through `DecodeMember` and the typed
+  path as before. A put packed from json checks the item's keys in the packed
+  item (`Table.CheckPacked`) and writes through `Table.WritePackedKeys`, whose
+  `Change.New` holds only the key attributes of the table and its indexes
+  (`Change.NewKeys`); an index published between the two has the keys read
+  again under the lock. Whether such a put changed the stored item is decided
+  by the two packed lengths, which are one for equal items, and then by
+  comparing the two packed items in place (`value.SamePacked`); only items
+  whose json differs where equal items can, members in another order or a
+  set's elements, unpack the new one. Only `PutItem` reads its item this way:
+  BatchWriteItem, TransactWriteItems and PartiQL decode theirs.
 - **Response buffers.** The json and query protocols each write a response
   into a reused buffer, given back only after the body's `Write` returned, so
   that a large body called for again does not grow its buffer from nothing
