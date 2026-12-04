@@ -286,7 +286,7 @@ Status: In progress. Operations implemented: 17 of 85.
 
 LocalStack implements 64 of the 85 operations; gostack implements 17 of those.
 
-In progress because 369 of the 486 tests LocalStack passes do not pass on gostack.
+In progress because 368 of the 486 tests LocalStack passes do not pass on gostack.
 
 Parity: [lambda in parity.md](parity.md#lambda), which counts its excluded tests.
 

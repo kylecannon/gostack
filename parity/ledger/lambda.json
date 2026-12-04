@@ -373,7 +373,7 @@
 "tests/aws/services/lambda_/test_lambda_api.py::TestLambdaSizeLimits::test_large_lambda": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/lambda_/test_lambda_api.py::TestLambdaSizeLimits::test_oversized_request_create_lambda": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/lambda_/test_lambda_api.py::TestLambdaSizeLimits::test_oversized_unzipped_lambda": {"gostack": "pass", "localstack": "pass", "reason": ""},
-"tests/aws/services/lambda_/test_lambda_api.py::TestLambdaSizeLimits::test_oversized_zipped_create_lambda": {"gostack": "fail", "localstack": "pass", "reason": ""},
+"tests/aws/services/lambda_/test_lambda_api.py::TestLambdaSizeLimits::test_oversized_zipped_create_lambda": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/lambda_/test_lambda_api.py::TestLambdaSnapStart::test_snapstart_exceptions": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/lambda_/test_lambda_api.py::TestLambdaSnapStart::test_snapstart_lifecycle[dotnet10]": {"gostack": "fail", "localstack": "fail", "reason": "failed on setup with \"Exception: Failed to build multiruntime scenario='echo' for runtime=<Runtime.dotnet10: 'dotnet10'> with error code: 2\""},
 "tests/aws/services/lambda_/test_lambda_api.py::TestLambdaSnapStart::test_snapstart_lifecycle[dotnet8]": {"gostack": "fail", "localstack": "fail", "reason": "failed on setup with \"Exception: Failed to build multiruntime scenario='echo' for runtime=<Runtime.dotnet8: 'dotnet8'> with error code: 2\""},
