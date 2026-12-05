@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/kylecannon/gostack/internal/inproc"
 )
@@ -28,21 +29,37 @@ const (
 	functionsPath = "/2015-03-31/functions"
 )
 
-// sendToQueue sends body to the queue arn names, with attributes when not
-// nil.
-func (p *Provider) sendToQueue(ctx context.Context, arn, body string, attributes map[string]any) error {
+// attribute is a message attribute: its name, its data type and its value.
+type attribute struct {
+	name, dataType, value string
+}
+
+// sendToQueue sends body to the queue arn names, with attributes.
+func (p *Provider) sendToQueue(ctx context.Context, arn, body string, attributes []attribute) error {
 	in := map[string]any{fieldQueueURL: queueURL(arn), "MessageBody": body}
-	if attributes != nil {
-		in["MessageAttributes"] = attributes
+	if len(attributes) > 0 {
+		values := make(map[string]any, len(attributes))
+		for _, a := range attributes {
+			values[a.name] = map[string]any{"DataType": a.dataType, "StringValue": a.value}
+		}
+
+		in["MessageAttributes"] = values
 	}
 
 	return p.do(ctx, arn, sqsService, sqsTargetPrefix+"SendMessage", in, nil, nil)
 }
 
-// publishToTopic publishes body to the topic arn names.
-func (p *Provider) publishToTopic(ctx context.Context, arn, body string) error {
+// publishToTopic publishes body to the topic arn names, with attributes.
+func (p *Provider) publishToTopic(ctx context.Context, arn, body string, attributes []attribute) error {
 	form := url.Values{
 		"Action": {"Publish"}, "Version": {snsVersion}, "TopicArn": {arn}, "Message": {body},
+	}
+
+	for i, a := range attributes {
+		entry := "MessageAttributes.entry." + strconv.Itoa(i+1) + "."
+		form.Set(entry+"Name", a.name)
+		form.Set(entry+"Value.DataType", a.dataType)
+		form.Set(entry+"Value.StringValue", a.value)
 	}
 
 	resp, err := p.client.Do(ctx, inproc.Call{

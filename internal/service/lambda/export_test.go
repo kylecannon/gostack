@@ -26,6 +26,12 @@ func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
 	p.connect = connect
 }
 
+// FireRetries runs, now, every retry of an Event invocation still waiting on
+// its timer.
+func FireRetries(p *Provider) {
+	p.later.fire()
+}
+
 // WaitWork waits for p's starts, removals and Event invocations in flight.
 func WaitWork(p *Provider) {
 	p.envs.work.Wait()

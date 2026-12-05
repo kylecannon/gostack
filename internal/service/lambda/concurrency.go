@@ -141,16 +141,3 @@ func (p *Provider) DeleteFunctionConcurrency(
 
 	return &lambdaapi.DeleteFunctionConcurrencyOutput{}, nil
 }
-
-// reservedNone reports whether the function t names reserved no
-// concurrency at all.
-func (p *Provider) reservedNone(t target) bool {
-	s := p.stateAt(t.account, t.region)
-
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	fn := s.functions[t.name]
-
-	return fn != nil && fn.Reserved != nil && *fn.Reserved == 0
-}

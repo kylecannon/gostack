@@ -24,6 +24,7 @@ import (
 	"github.com/kylecannon/gostack/internal/service/dynamodbstreams"
 	"github.com/kylecannon/gostack/internal/service/lambda"
 	"github.com/kylecannon/gostack/internal/service/logs"
+	"github.com/kylecannon/gostack/internal/service/sns"
 	"github.com/kylecannon/gostack/internal/service/sqs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,7 +41,7 @@ const (
 )
 
 // newMapper is a Provider whose functions run on fake, served beside SQS,
-// DynamoDB, DynamoDB Streams and CloudWatch Logs, with its pollers paced
+// SNS, DynamoDB, DynamoDB Streams and CloudWatch Logs, with its pollers paced
 // fast and the function the tests map created and active.
 func newMapper(t testing.TB, fake *fakeEngine) (*lambda.Provider, *client) {
 	t.Helper()
@@ -78,7 +79,7 @@ func newMapperWith(t testing.TB, fake *fakeEngine, retryDelay time.Duration) (*l
 	ddb := dynamodb.New(func() dynamodb.Settings { return dynamodb.Settings{} }, func(string) {})
 	regs := []service.Registration{
 		p.Registration(), logs.New().Registration(), sqs.New(nil, func(string) {}).Registration(),
-		ddb.Registration(), dynamodbstreams.New(ddb).Registration(),
+		ddb.Registration(), dynamodbstreams.New(ddb).Registration(), sns.New(nil, nil).Registration(),
 	}
 
 	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{listenAddr}} }
@@ -273,7 +274,7 @@ func TestMappingLifecycle(t *testing.T) {
 		"InvalidParameterValueException", "Error occurred while ReceiveMessage. SQS Error Code: "+
 			"AWS.SimpleQueueService.NonExistentQueue. SQS Error Message: The specified queue does not exist.")
 
-	created := c.mapping(obj{fieldFunctionName: mappedFunction, fieldEventSourceARN: present, "BatchSize": 5})
+	created := c.mapping(obj{fieldFunctionName: mappedFunction, fieldEventSourceARN: present, fieldBatchSize: 5})
 	uuid, _ := created["UUID"].(string)
 	assert.Equal(t, "Creating", created["State"])
 	assert.Equal(t, "USER_INITIATED", created["StateTransitionReason"])
@@ -291,13 +292,13 @@ func TestMappingLifecycle(t *testing.T) {
 	listed := c.ok(http.StatusOK, http.MethodGet, strings.TrimSuffix(mappingsPath, "/"), nil)
 	require.Len(t, listed["EventSourceMappings"], 1)
 
-	disabled := c.ok(http.StatusAccepted, http.MethodPut, mappingsPath+uuid, obj{"Enabled": false})
+	disabled := c.ok(http.StatusAccepted, http.MethodPut, mappingsPath+uuid, obj{fieldEnabled: false})
 	assert.Equal(t, "Disabling", disabled["State"])
 	c.waitState(uuid, "Disabled")
 	require.Eventually(t, func() bool { return lambda.LivePollers(p) == 0 }, pollWait, pollTick,
 		"a disabled mapping keeps no poller")
 
-	enabled := c.ok(http.StatusAccepted, http.MethodPut, mappingsPath+uuid, obj{"Enabled": true})
+	enabled := c.ok(http.StatusAccepted, http.MethodPut, mappingsPath+uuid, obj{fieldEnabled: true})
 	assert.Equal(t, "Enabling", enabled["State"])
 	c.waitState(uuid, "Enabled")
 
@@ -440,4 +441,86 @@ func TestMappingOutlivesItsFunction(t *testing.T) {
 	}, pollWait, pollTick, "the poller never received the message")
 
 	assert.Equal(t, 1, lambda.LivePollers(p))
+}
+
+// TestUpdateMappingConcurrently: updates of one mapping that run at once,
+// each giving another member, all keep theirs.
+func TestUpdateMappingConcurrently(t *testing.T) {
+	_, c := newMapper(t, newFakeEngine())
+
+	_, arn := c.queue("updated")
+	uuid, _ := c.mapFunction(arn, nil)["UUID"].(string)
+
+	updates := []obj{
+		{fieldBatchSize: 7},
+		{"MaximumBatchingWindowInSeconds": 3},
+		{"FunctionResponseTypes": []string{"ReportBatchItemFailures"}},
+		{"FilterCriteria": obj{"Filters": []obj{{"Pattern": `{"body": {"keep": [true]}}`}}}},
+		{"ScalingConfig": obj{"MaximumConcurrency": 5}},
+	}
+
+	start := make(chan struct{})
+
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		statuses []int
+	)
+
+	for _, update := range updates {
+		wg.Go(func() {
+			<-start
+
+			status, _ := c.call(http.MethodPut, mappingsPath+uuid, update)
+
+			mu.Lock()
+			statuses = append(statuses, status)
+			mu.Unlock()
+		})
+	}
+
+	close(start)
+	wg.Wait()
+
+	for _, status := range statuses {
+		require.Equal(t, http.StatusAccepted, status)
+	}
+
+	got := c.ok(http.StatusOK, http.MethodGet, mappingsPath+uuid, nil)
+	assert.InDelta(t, 7, got["BatchSize"], 0)
+	assert.InDelta(t, 3, got["MaximumBatchingWindowInSeconds"], 0)
+	assert.Equal(t, []any{"ReportBatchItemFailures"}, got["FunctionResponseTypes"])
+	assert.Contains(t, got, "FilterCriteria")
+	assert.Equal(t, obj{"MaximumConcurrency": float64(5)}, got["ScalingConfig"])
+}
+
+// TestDisableMidBatch: a batch the function is handling when its mapping is
+// disabled is finished and deleted, as LocalStack's poller finishes the batch
+// it took.
+func TestDisableMidBatch(t *testing.T) {
+	fake := newFakeEngine()
+	_, c := newMapper(t, fake)
+
+	queueURL, arn := c.queue("interrupted")
+	uuid, _ := c.mapFunction(arn, nil)["UUID"].(string)
+
+	hold := make(chan struct{})
+
+	fake.mu.Lock()
+	fake.hold = hold
+	fake.mu.Unlock()
+
+	c.send(queueURL, `{"n": 1}`)
+
+	select {
+	case <-fake.started:
+	case <-time.After(pollWait):
+		t.Fatal("the batch never reached the function")
+	}
+
+	c.ok(http.StatusAccepted, http.MethodPut, mappingsPath+uuid, obj{fieldEnabled: false})
+	close(hold)
+
+	c.invokedWith(`\"n\": 1`)
+	c.drained(queueURL)
 }

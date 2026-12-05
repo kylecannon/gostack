@@ -47,6 +47,10 @@ type Engine interface {
 // runSpec is what an environment starts from: a version as it was read under
 // its State's lock, so nothing reads the version after the lock is released.
 type runSpec struct {
+	// fn is the function the version belongs to, which an asynchronous
+	// invocation is tied to. Only its identity is compared once the lock is
+	// released, never its fields.
+	fn                    *function
 	account, region, name string
 	// qualifier is the version's: $LATEST or a number.
 	qualifier string

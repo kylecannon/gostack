@@ -52,6 +52,10 @@ type mapping struct {
 	// poll is the poller of the mapping while it is enabled, nil otherwise.
 	// It is not saved: a restored enabled mapping gets a new one.
 	poll *poller
+	// rev counts the updates that replaced Config, so an update finds out
+	// that another replaced it while it validated outside the lock. It is
+	// not saved.
+	rev uint64
 }
 
 // uuid is the mapping's UUID.
@@ -453,19 +457,37 @@ func (p *Provider) UpdateEventSourceMapping(
 	uuid := str(in.UUID)
 	s := p.stateAt(c.account, c.region)
 
-	base := s.mappingConfig(uuid)
+	// The update is validated outside the lock, since validation calls the
+	// source's service; it starts again when another update replaced the
+	// configuration meanwhile, so neither loses the other's members.
+	for {
+		out, done, err := p.updateMapping(ctx, c, s, uuid, in)
+		if done || err != nil {
+			return out, err
+		}
+	}
+}
+
+// updateMapping is one pass of UpdateEventSourceMapping: it overlays and
+// validates the update on the configuration it reads, then applies it unless
+// another update replaced that configuration first, when it reports not
+// done.
+func (p *Provider) updateMapping(
+	ctx context.Context, c call, s *State, uuid string, in *lambdaapi.UpdateEventSourceMappingInput,
+) (*lambdaapi.EventSourceMappingConfiguration, bool, error) {
+	base, rev := s.mappingConfig(uuid)
 	if base == nil {
-		return nil, notFound(mappingNotFound)
+		return nil, true, notFound(mappingNotFound)
 	}
 
 	cfg, err := overlay(base, in)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 
 	fnARN, err := p.validateMapping(ctx, c, cfg, cmp.Or(str(in.FunctionName), str(base.FunctionArn)))
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 
 	cfg.FunctionArn = new(fnARN)
@@ -478,8 +500,14 @@ func (p *Provider) UpdateEventSourceMapping(
 
 	m := s.mappings[uuid]
 	if m == nil {
-		return nil, notFound(mappingNotFound)
+		return nil, true, notFound(mappingNotFound)
 	}
+
+	if m.rev != rev {
+		return nil, false, nil
+	}
+
+	m.rev++
 
 	state := passing(m, in.Enabled)
 
@@ -496,21 +524,21 @@ func (p *Provider) UpdateEventSourceMapping(
 		m.Config.State = new(mappingDisabled)
 	}
 
-	return out, nil
+	return out, true, nil
 }
 
 // mappingConfig is a copy of the configuration of the mapping uuid, nil when
-// there is none.
-func (s *State) mappingConfig(uuid string) *lambdaapi.EventSourceMappingConfiguration {
+// there is none, and the count of updates that replaced it.
+func (s *State) mappingConfig(uuid string) (*lambdaapi.EventSourceMappingConfiguration, uint64) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	m := s.mappings[uuid]
 	if uuid == "" || m == nil {
-		return nil
+		return nil, 0
 	}
 
-	return m.out()
+	return m.out(), m.rev
 }
 
 // passing is the state an update leaves m passing through, as LocalStack's

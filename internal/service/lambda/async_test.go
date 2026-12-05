@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/service/lambda"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -127,7 +128,7 @@ func TestAsyncInvokeDeadLetterQueue(t *testing.T) {
 	dlqURL, dlqARN := c.queue("dead")
 
 	c.ok(http.StatusOK, http.MethodPut, functionsPath+"/"+mappedFunction+"/configuration",
-		obj{"DeadLetterConfig": obj{"TargetArn": dlqARN}})
+		obj{fieldDeadLetterConfig: obj{fieldTargetARN: dlqARN}})
 	c.active(mappedFunction)
 	c.ok(http.StatusOK, http.MethodPut, invokeConfigPath, obj{fieldMaxRetries: 0})
 
@@ -213,9 +214,9 @@ func TestCloseDropsPendingRetries(t *testing.T) {
 
 // TestReservedConcurrency: a reservation is put, read and removed, and an
 // Event invocation of a function that reserved none fails at once, with no
-// response in its record.
+// response in its record and nothing in its dead-letter queue.
 func TestReservedConcurrency(t *testing.T) {
-	_, c := newMapper(t, newFakeEngine())
+	p, c := newMapper(t, newFakeEngine())
 
 	concurrencyPath := "/2017-10-31/functions/" + mappedFunction + "/concurrency"
 	getPath := "/2019-09-30/functions/" + mappedFunction + "/concurrency"
@@ -234,7 +235,7 @@ func TestReservedConcurrency(t *testing.T) {
 
 	dlqURL, dlqARN := c.queue("zero-dead")
 	c.ok(http.StatusOK, http.MethodPut, functionsPath+"/"+mappedFunction+"/configuration",
-		obj{"DeadLetterConfig": obj{"TargetArn": dlqARN}})
+		obj{fieldDeadLetterConfig: obj{fieldTargetARN: dlqARN}})
 	c.active(mappedFunction)
 
 	got := c.invoke(mappedFunction, `{"n": 1}`, "X-Amz-Invocation-Type", "Event")
@@ -248,9 +249,10 @@ func TestReservedConcurrency(t *testing.T) {
 	assert.NotContains(t, failure, "responseContext")
 	assert.Empty(t, c.logLines(mappedFunction), "the function never ran")
 
-	dead, attributes := c.received(dlqURL)
-	assert.Equal(t, `{"n": 1}`, dead)
-	assert.Equal(t, obj{"DataType": "String", "StringValue": "hi"}, attributes["ErrorMessage"])
+	// LocalStack's json.loads of the missing response raises before the
+	// dead-letter message is written.
+	lambda.WaitWork(p)
+	c.empty(dlqURL, "a function that reserved no concurrency sends nothing to its dead-letter queue")
 
 	c.ok(http.StatusNoContent, http.MethodDelete, concurrencyPath, nil)
 	assert.Equal(t, obj{}, c.ok(http.StatusOK, http.MethodGet, getPath, nil))

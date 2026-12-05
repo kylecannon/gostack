@@ -370,31 +370,3 @@ func (p *Provider) DeleteFunctionEventInvokeConfig(
 
 	return &lambdaapi.DeleteFunctionEventInvokeConfigOutput{}, nil
 }
-
-// invokeSettings is what an asynchronous invocation of a qualifier reads at
-// each attempt: its configuration, nil when it has none, and the dead-letter
-// queue of the version that ran.
-func (p *Provider) invokeSettings(t target, executed string) (*invokeConfig, string) {
-	s := p.stateAt(t.account, t.region)
-
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	fn := s.functions[t.name]
-	if fn == nil {
-		return nil, ""
-	}
-
-	var ic *invokeConfig
-	if found := fn.InvokeConfigs[orLatest(t.qualifier)]; found != nil {
-		copied := *found
-		ic = &copied
-	}
-
-	dlq := ""
-	if v := fn.Versions[executed]; v != nil {
-		dlq = v.DeadLetterARN
-	}
-
-	return ic, dlq
-}

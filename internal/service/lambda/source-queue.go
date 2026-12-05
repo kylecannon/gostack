@@ -135,6 +135,12 @@ func (q *queueSource) poll(ctx context.Context) error {
 		return errEmptyPoll
 	}
 
+	// A batch taken from the queue is finished, and what the function
+	// processed deleted, even when the mapping is disabled meanwhile, as
+	// LocalStack's poller finishes the batch it received. Only shutdown
+	// stops it.
+	work := q.p.pollers.ctx
+
 	for start := 0; start < len(out.Messages); start += sqsMiniBatch {
 		batch := out.Messages[start:min(start+sqsMiniBatch, len(out.Messages))]
 
@@ -144,8 +150,8 @@ func (q *queueSource) poll(ctx context.Context) error {
 		}
 
 		for _, group := range groups {
-			err = q.handle(ctx, group)
-			if ctx.Err() != nil {
+			err = q.handle(work, group) //nolint:contextcheck // the batch outlives the mapping's poller
+			if work.Err() != nil {
 				return nil //nolint:nilerr // shutting down
 			}
 

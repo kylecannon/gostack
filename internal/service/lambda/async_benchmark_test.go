@@ -113,7 +113,7 @@ func benchQueueMapping(b *testing.B, batch, size int) {
 
 	queueURL, queueARN := c.queue("source")
 	mapped := c.mapping(obj{
-		"FunctionName": mappedFunction, fieldEventSourceARN: queueARN, "BatchSize": batch,
+		"FunctionName": mappedFunction, fieldEventSourceARN: queueARN, fieldBatchSize: batch,
 	})
 	uuid, _ := mapped["UUID"].(string)
 	c.waitState(uuid, "Enabled")

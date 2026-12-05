@@ -344,7 +344,11 @@ func (s *streamSource) forward(ctx context.Context, shard string, records []json
 			return
 		}
 
-		err = s.target.send(ctx, payload)
+		// A batch handed to the function is finished even when the mapping is
+		// disabled meanwhile, as LocalStack's StreamPoller lets the
+		// invocation it started end and only stops retrying. Only shutdown
+		// stops it.
+		err = s.target.send(s.p.pollers.ctx, payload) //nolint:contextcheck // the batch outlives the mapping's poller
 
 		switch e := err.(type) { //nolint:errorlint // the target's own types
 		case nil:
@@ -487,7 +491,7 @@ func (s *streamSource) sendFailure(
 			return s.p.sendToQueue(ctx, s.onFailure, body, nil)
 		}
 
-		return s.p.publishToTopic(ctx, s.onFailure, body)
+		return s.p.publishToTopic(ctx, s.onFailure, body, nil)
 	case destinationS3:
 		record.Payload = &streamPayload{Records: events}
 

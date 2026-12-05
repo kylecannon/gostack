@@ -12,16 +12,17 @@ import (
 	"time"
 )
 
-// How an asynchronous invocation is retried, as LocalStack's event manager
-// does: twice after the function fails, unless its configuration says
-// otherwise, for as long as the event is younger than six hours; and after
-// Lambda itself fails, without counting, waiting twice as long each time up
-// to five minutes.
+// How an asynchronous invocation is retried: twice after the function fails,
+// unless its configuration says otherwise, for as long as the event is
+// younger than six hours, as LocalStack's event manager does; and after
+// Lambda itself fails, without counting, waiting twice as long each time from
+// 1 s up to five minutes, as AWS documents it. LocalStack waits 1 s each
+// time; docs/compat.md has the divergence.
 const (
-	asyncRetries      = 2
-	asyncMaxAge       = 6 * time.Hour
-	systemRetryMax    = 5 * time.Minute
-	systemRetryGrowth = 2
+	asyncRetries     = 2
+	asyncMaxAge      = 6 * time.Hour
+	systemRetryFirst = time.Second
+	systemRetryMax   = 5 * time.Minute
 )
 
 // The conditions an invocation record's requestContext names.
@@ -33,9 +34,19 @@ const (
 )
 
 // asyncEvent is an asynchronous invocation: the function as it was invoked,
-// its payload, and how often it has been tried.
+// the version its first try was routed to, its payload, and how often it has
+// been tried.
 type asyncEvent struct {
-	t          target
+	t target
+	// fn is the function the event was queued for. A try finds the event's
+	// function gone when the State holds another under its name, or none, as
+	// LocalStack's stop_version drops the queue of a version deleted with its
+	// function or by a reset.
+	fn *function
+	// version is the version every try runs, which an alias routed the first
+	// to, and invokedARN the ARN the function sees it invoked by.
+	version    string
+	invokedARN string
 	payload    []byte
 	requestID  string
 	invokedAt  time.Time
@@ -57,6 +68,52 @@ func (p *Provider) retry(ev *asyncEvent, delay time.Duration) {
 	p.later.arm(delay, func() { p.enqueue(ev) })
 }
 
+// asyncTry is what one try of an asynchronous invocation reads before it
+// runs, under one lock, as LocalStack's Poller.handle_message reads the
+// version's configuration as the event comes off its queue.
+type asyncTry struct {
+	spec *runSpec
+	// config is the configuration of the version that runs, nil when it has
+	// none.
+	config *invokeConfig
+	// dlq is the version's dead-letter queue.
+	dlq string
+	// zeroReserved is set when the function reserved no concurrency.
+	zeroReserved bool
+}
+
+// tryOf reads what the next try of ev runs, nil when its function was
+// deleted or reset, or its version removed, since it was queued. The
+// configuration is the executed version's, as LocalStack's event manager
+// reads it by the version's qualifier, never the alias's.
+func (p *Provider) tryOf(ev *asyncEvent) *asyncTry {
+	s := p.stateAt(ev.t.account, ev.t.region)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	fn := s.functions[ev.t.name]
+	if fn == nil || fn != ev.fn {
+		return nil
+	}
+
+	v := fn.Versions[ev.version]
+	if v == nil || v.Code == nil {
+		return nil
+	}
+
+	tr := &asyncTry{
+		spec: specFrom(ev.t, fn, v), dlq: v.DeadLetterARN, zeroReserved: fn.Reserved != nil && *fn.Reserved == 0,
+	}
+
+	if found := fn.InvokeConfigs[ev.version]; found != nil {
+		copied := *found
+		tr.config = &copied
+	}
+
+	return tr
+}
+
 // attempt runs one try of an asynchronous invocation, as LocalStack's
 // Poller.handle_message does: a success goes to the on-success destination;
 // a failure is tried again until its retries or its age run out, then goes
@@ -65,14 +122,13 @@ func (p *Provider) retry(ev *asyncEvent, delay time.Duration) {
 func (p *Provider) attempt(ev *asyncEvent) {
 	ctx := context.Background()
 
-	spec, invokedARN, err := p.specOf(ev.t)
-	if err != nil || spec.code == nil {
+	tr := p.tryOf(ev)
+	if tr == nil {
 		return
 	}
 
-	if p.reservedNone(ev.t) {
-		ic, dlq := p.invokeSettings(ev.t, spec.qualifier)
-		p.failed(ctx, &attempted{ev: ev, spec: spec, config: ic}, dlq, conditionZeroReserved)
+	if tr.zeroReserved {
+		p.failed(ctx, &attempted{ev: ev, spec: tr.spec, config: tr.config}, tr.dlq, conditionZeroReserved)
 
 		return
 	}
@@ -82,40 +138,57 @@ func (p *Provider) attempt(ev *asyncEvent) {
 	eng, h, err := p.engineAndHost(ctx)
 	if err == nil {
 		r, err = p.run(ctx, &invocationRun{
-			spec: spec, eng: eng, host: h, payload: ev.payload, invokedARN: invokedARN, requestID: ev.requestID,
-			trace: ev.trace,
+			spec: tr.spec, eng: eng, host: h, payload: ev.payload, invokedARN: ev.invokedARN,
+			requestID: ev.requestID, trace: ev.trace,
 		})
 	}
 
-	ic, dlq := p.invokeSettings(ev.t, spec.qualifier)
-	done := &attempted{ev: ev, spec: spec, config: ic, payload: r.payload}
+	done := &attempted{ev: ev, spec: tr.spec, config: tr.config, payload: r.payload}
 
 	switch {
 	case errors.Is(err, errShutdown):
 	case err != nil:
-		if !p.timeForRetry(ev, ic) {
-			p.failed(ctx, done, dlq, conditionEventAgeExceeded)
+		if !p.timeForRetry(ev, tr.config) {
+			// LocalStack has no response to report for a try Lambda
+			// itself failed.
+			done.payload = nil
+			p.failed(ctx, done, tr.dlq, conditionEventAgeExceeded)
 
 			return
 		}
 
-		delay := min(systemRetryMax, time.Duration(math.Pow(systemRetryGrowth, float64(ev.systemRuns)))*time.Second)
+		delay := systemRetryDelay(ev.systemRuns)
 		ev.systemRuns++
 
-		slog.Debug("Lambda could not run an asynchronous invocation", "function", invokedARN, "error", err)
+		slog.Debug("Lambda could not run an asynchronous invocation", "function", ev.invokedARN, "error", err)
 		p.retry(ev, delay)
 	case !r.failed:
 		p.toDestination(ctx, done, conditionSuccess)
-	case ev.retries >= maxRetries(ic):
-		p.failed(ctx, done, dlq, conditionRetriesExhausted)
-	case !p.timeForRetry(ev, ic):
-		p.failed(ctx, done, dlq, conditionEventAgeExceeded)
+	case ev.retries >= maxRetries(tr.config):
+		p.failed(ctx, done, tr.dlq, conditionRetriesExhausted)
+	case !p.timeForRetry(ev, tr.config):
+		p.failed(ctx, done, tr.dlq, conditionEventAgeExceeded)
 	default:
 		ev.retries++
 		ev.systemRuns = 0
 
 		p.retry(ev, time.Duration(ev.retries)*p.settings().RetryBaseDelay)
 	}
+}
+
+// systemRetryDelay is how long the try after the nth in a row that Lambda
+// itself failed waits: 1 s, doubling each time, up to five minutes.
+func systemRetryDelay(n int) time.Duration {
+	delay := systemRetryFirst
+
+	for range n {
+		delay *= 2
+		if delay >= systemRetryMax {
+			return systemRetryMax
+		}
+	}
+
+	return delay
 }
 
 // maxRetries is MaximumRetryAttempts, 2 when the configuration sets none.
@@ -150,13 +223,22 @@ type attempted struct {
 	payload []byte
 }
 
-// failed sends an invocation that will not be tried again to its on-failure
-// destination and its version's dead-letter queue. A function that reserved
-// no concurrency never ran, and its dead-letter message says "hi" as
-// LocalStack's does; one whose runtime could not start until the event aged
-// out has no answer to send, and LocalStack sends it nowhere.
+// failed sends an invocation that will not be tried again where LocalStack's
+// event manager sends it. A function that reserved no concurrency never ran:
+// its record goes to the on-failure destination, and nothing to its
+// dead-letter queue, where LocalStack's json.loads of the missing response
+// raises before a message is written. A try with no response, whose runtime
+// could not start until the event aged out, goes nowhere: the same json.loads
+// raises before the record is written. Any other goes to the on-failure
+// destination and the version's dead-letter queue.
 func (p *Provider) failed(ctx context.Context, a *attempted, dlq, condition string) {
-	if a.payload == nil && condition != conditionZeroReserved {
+	if condition == conditionZeroReserved {
+		p.toDestination(ctx, a, condition)
+
+		return
+	}
+
+	if a.payload == nil {
 		return
 	}
 
@@ -273,7 +355,7 @@ func (p *Provider) sendRecord(ctx context.Context, accountID, destination string
 			return err
 		}
 
-		return p.publishToTopic(ctx, destination, string(body))
+		return p.publishToTopic(ctx, destination, string(body), nil)
 	case destinationLambda:
 		body, err := pyDumps(raw)
 		if err != nil {
@@ -286,43 +368,74 @@ func (p *Provider) sendRecord(ctx context.Context, accountID, destination string
 	}
 }
 
+// errNoErrorMessage is a response LocalStack sends no dead-letter message
+// for: JSON that is not an object, whose errorMessage raises a TypeError in
+// _prepare_messages_to_dlq, or whose errorMessage is not a string.
+var errNoErrorMessage = errors.New("the response has no errorMessage a dead-letter message can carry")
+
 // toDeadLetterQueue sends the event of a failed invocation to the queue or
 // topic dlq names, as LocalStack's _send_to_dead_letter_queue does for a
 // function: the event as json.dumps writes it, with the attributes
-// RequestID, ErrorCode and ErrorMessage.
+// RequestID, ErrorCode and ErrorMessage, the response's errorMessage or
+// "hi" when it has none.
 func (p *Provider) toDeadLetterQueue(ctx context.Context, a *attempted, dlq string) error {
 	body, err := pyDumps(a.ev.payload)
 	if err != nil {
 		return err
 	}
 
-	message := "hi"
-
-	var answer struct {
-		ErrorMessage *string `json:"errorMessage"`
+	message, err := deadLetterMessage(a.payload)
+	if err != nil {
+		return err
 	}
 
-	if json.Unmarshal(a.payload, &answer) == nil && answer.ErrorMessage != nil {
-		message = *answer.ErrorMessage
-	}
-
-	attributes := map[string]any{
-		"RequestID":    messageAttribute("String", randomUUID()),
-		"ErrorCode":    messageAttribute("Number", "200"),
-		"ErrorMessage": messageAttribute("String", message),
+	attributes := []attribute{
+		{name: "RequestID", dataType: "String", value: randomUUID()},
+		{name: "ErrorCode", dataType: "Number", value: "200"},
+		{name: "ErrorMessage", dataType: "String", value: message},
 	}
 
 	switch arnPart(dlq, arnServicePart) {
 	case destinationSQS:
 		return p.sendToQueue(ctx, dlq, string(body), attributes)
 	case destinationSNS:
-		return p.publishToTopic(ctx, dlq, string(body))
+		return p.publishToTopic(ctx, dlq, string(body), attributes)
 	default:
 		return errors.New("Lambda sends no failed invocation to " + dlq)
 	}
 }
 
-// messageAttribute is an SQS message attribute of a type with a value.
-func messageAttribute(dataType, value string) map[string]any {
-	return map[string]any{"DataType": dataType, "StringValue": value}
+// deadLetterMessage is the ErrorMessage of a dead-letter message, as
+// _prepare_messages_to_dlq reads json.loads(result)["errorMessage"]: "hi"
+// when the response is not JSON or has no errorMessage, errNoErrorMessage
+// when LocalStack sends nothing.
+func deadLetterMessage(response []byte) (string, error) {
+	if !jsontext.Value(response).IsValid() {
+		return "hi", nil
+	}
+
+	var answer any
+
+	err := json.Unmarshal(response, &answer)
+	if err != nil {
+		return "", fmt.Errorf("read the response: %w", err)
+	}
+
+	fields, ok := answer.(map[string]any)
+	if !ok {
+		return "", errNoErrorMessage
+	}
+
+	message, found := fields["errorMessage"]
+	if !found {
+		return "hi", nil
+	}
+
+	// boto3 refuses a StringValue that is not a string, and nothing is sent.
+	text, isString := message.(string)
+	if !isString {
+		return "", errNoErrorMessage
+	}
+
+	return text, nil
 }
