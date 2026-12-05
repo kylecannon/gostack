@@ -275,12 +275,30 @@ func (c *Config) build(overrides map[string]any) (*Settings, error) {
 		return nil, err
 	}
 
-	err = parseLambda(func(name string) string { return strings.TrimSpace(v.GetString(name)) }, s)
+	err = parseLambda(func(name string) string { return strings.TrimSpace(v.GetString(name)) }, func(name string) bool {
+		return isSet(overrides, name)
+	}, s)
 	if err != nil {
 		return nil, err
 	}
 
 	return s, nil
+}
+
+// isSet is whether variable name is set, by a runtime update or by any of its
+// environment names, an empty value included, which viper reads as unset.
+func isSet(overrides map[string]any, name string) bool {
+	if _, ok := overrides[name]; ok {
+		return true
+	}
+
+	for _, env := range (variable{name: name}).envNames() {
+		if _, ok := os.LookupEnv(env); ok {
+			return true
+		}
+	}
+
+	return false
 }
 
 // newViper registers every variable with its lookup order and default, then

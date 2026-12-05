@@ -238,53 +238,100 @@ func incomingTrace(ctx context.Context) string {
 // LocalStack's execution_environment.py makes it from the caller's
 // (trace_header.py): its Root and Parent, a new one of each where it has
 // none, always Sampled=1, which lambda-runtime-init needs, then its Lineage
-// and its other fields but Self. A field without = makes the whole header
-// malformed, read as none.
+// and its other fields but Self, a later field of a key over an earlier one
+// in its place. A Root or Parent given empty stays empty and is left out, as
+// trace_header.py writes only one that is set; a Lineage given empty is
+// written. A field without = but Self makes the whole header malformed, read
+// as none.
 func traceHeader(incoming string) string {
-	var root, parent, lineage string
+	t := parseTrace(incoming)
 
-	var data []string
+	if t.root == nil {
+		root := "1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes)
+		t.root = &root
+	}
 
-	if incoming = strings.TrimSpace(incoming); incoming != "" {
-		for part := range strings.SplitSeq(incoming, ";") {
-			key, value, ok := strings.Cut(part, "=")
-			if !ok {
-				root, parent, lineage, data = "", "", "", nil
+	if t.parent == nil {
+		parent := randomHex(traceParentBytes)
+		t.parent = &parent
+	}
 
-				break
+	var parts []string
+	if *t.root != "" {
+		parts = append(parts, "Root="+*t.root)
+	}
+
+	if *t.parent != "" {
+		parts = append(parts, "Parent="+*t.parent)
+	}
+
+	parts = append(parts, "Sampled=1")
+	if t.lineage != nil {
+		parts = append(parts, "Lineage="+*t.lineage)
+	}
+
+	for _, key := range t.keys {
+		parts = append(parts, key+"="+t.data[key])
+	}
+
+	return strings.Join(parts, ";")
+}
+
+// trace is a caller's trace header as trace_header.py reads it: nil is a
+// field not given.
+type trace struct {
+	root, parent, lineage *string
+	// keys are the other fields' keys in the order first given, and data
+	// their last values.
+	keys []string
+	data map[string]string
+}
+
+// parseTrace reads a caller's trace header, the zero trace when it has none
+// or is malformed.
+func parseTrace(incoming string) trace {
+	var t trace
+
+	incoming = strings.TrimSpace(incoming)
+	if incoming == "" {
+		return t
+	}
+
+	for part := range strings.SplitSeq(incoming, ";") {
+		key, value, ok := strings.Cut(part, "=")
+		if key == "Self" {
+			continue
+		}
+
+		if !ok {
+			return trace{}
+		}
+
+		// trace_header.py keeps what follows the key up to a second =.
+		value, _, _ = strings.Cut(value, "=")
+
+		switch key {
+		case "Root":
+			t.root = &value
+		case "Parent":
+			t.parent = &value
+		case "Lineage":
+			t.lineage = &value
+		case "Sampled":
+		default:
+			if t.data == nil {
+				t.data = map[string]string{}
 			}
 
-			// trace_header.py keeps what follows the key up to a second =.
-			value, _, _ = strings.Cut(value, "=")
-
-			switch key {
-			case "Root":
-				root = value
-			case "Parent":
-				parent = value
-			case "Lineage":
-				lineage = value
-			case "Sampled", "Self":
-			default:
-				data = append(data, key+"="+value)
+			if _, seen := t.data[key]; !seen {
+				t.keys = append(t.keys, key)
 			}
+
+			t.data[key] = value
 		}
 	}
 
-	if root == "" {
-		root = "1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes)
-	}
-
-	if parent == "" {
-		parent = randomHex(traceParentBytes)
-	}
-
-	parts := []string{"Root=" + root, "Parent=" + parent, "Sampled=1"}
-	if lineage != "" {
-		parts = append(parts, "Lineage="+lineage)
-	}
-
-	return strings.Join(append(parts, data...), ";")
+	return t
 }
 
 // specOf reads what an invocation of t runs: the version its qualifier names,
@@ -418,8 +465,8 @@ func (p *Provider) environmentOf(
 // LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES as
 // LOCALSTACK_MAX_PAYLOAD_SIZE, each only when set.
 func initSettings(env map[string]string, set Settings) {
-	if set.InitUser != "" {
-		env["LOCALSTACK_USER"] = set.InitUser
+	if set.InitUser != nil {
+		env["LOCALSTACK_USER"] = *set.InitUser
 	}
 
 	if set.MaxPayloadSize != 0 {

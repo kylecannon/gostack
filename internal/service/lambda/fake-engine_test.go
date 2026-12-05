@@ -36,6 +36,9 @@ type fakeEngine struct {
 	// failCreates is how many of the next creates fail, as with the daemon
 	// gone.
 	failCreates int
+	// response, when set, is every invocation's result in place of its
+	// payload.
+	response []byte
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -262,7 +265,12 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 
 	c.engine.mu.Lock()
 	c.traces = append(c.traces, in.TraceID)
+	response := c.engine.response
 	c.engine.mu.Unlock()
+
+	if response == nil {
+		response = []byte(in.Payload)
+	}
 
 	_, _ = w.Write([]byte("OK"))
 
@@ -280,7 +288,7 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		c.post(ctx, "/invocations/"+in.InvokeID+"/response", []byte(in.Payload))
+		c.post(ctx, "/invocations/"+in.InvokeID+"/response", response)
 	})
 }
 

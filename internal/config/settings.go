@@ -174,6 +174,16 @@ func (s *Settings) CustomCORSDisabled() []string {
 	return services
 }
 
+// orNil is the string p points to, or nil, which reports as null, as
+// LocalStack reports a variable it read as None.
+func orNil(p *string) any {
+	if p == nil {
+		return nil
+	}
+
+	return *p
+}
+
 // values returns the settings by their LocalStack names, as GET
 // /_localstack/config reports them.
 func (s *Settings) values() map[string]any {
@@ -232,7 +242,7 @@ func (s *Settings) values() map[string]any {
 		varLambdaInitBinPath:               s.Lambda.InitBinPath,
 		varLambdaDockerFlags:               s.Lambda.DockerFlags,
 		varLambdaIgnoreArchitecture:        s.Lambda.IgnoreArchitecture,
-		varLambdaInitUser:                  s.Lambda.InitUser,
+		varLambdaInitUser:                  orNil(s.Lambda.InitUser),
 		varLambdaMaxPayloadSize:            s.Lambda.MaxPayloadSize,
 	}
 }

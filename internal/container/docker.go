@@ -97,13 +97,18 @@ func (d *Docker) Close() {
 	_ = d.cli.Close()
 }
 
-// Platform is an os/arch pair, as "linux/arm64".
+// Platform is an os/arch pair, as "linux/arm64", with an optional variant,
+// as "linux/arm/v7".
 type Platform struct {
-	OS, Arch string
+	OS, Arch, Variant string
 }
 
 // String is the platform as Docker writes it.
 func (p Platform) String() string {
+	if p.Variant != "" {
+		return p.OS + "/" + p.Arch + "/" + p.Variant
+	}
+
 	return p.OS + "/" + p.Arch
 }
 
@@ -112,7 +117,7 @@ func (p Platform) oci() *ocispec.Platform {
 		return nil
 	}
 
-	return &ocispec.Platform{OS: p.OS, Architecture: p.Arch}
+	return &ocispec.Platform{OS: p.OS, Architecture: p.Arch, Variant: p.Variant}
 }
 
 // EnsureImage pulls image for platform unless the daemon has it. Concurrent

@@ -103,7 +103,7 @@ func dockerFlagsOf(s string) (*dockerFlags, error) {
 		}
 
 		if !w.hasValue {
-			if i+1 == len(words) {
+			if i+1 == len(words) || !isValue(words[i+1]) {
 				return nil, fmt.Errorf("LAMBDA_DOCKER_FLAGS: %s expects one argument", words[i])
 			}
 
@@ -132,6 +132,30 @@ func dockerFlagsOf(s string) (*dockerFlags, error) {
 	}
 
 	return f, nil
+}
+
+// negativeNumber is argparse's pattern of a word that, starting with -, is
+// still a value.
+var negativeNumber = regexp.MustCompile(`^-\d+$|^-\d*\.\d+$`)
+
+// errAmbiguous is a long flag cut to a prefix more than one flag starts with.
+var errAmbiguous = errors.New("ambiguous option")
+
+// isValue is whether argparse takes word as a flag's value: a word that does
+// not start with -, or is - alone, a negative number, or holds a blank
+// without naming a flag. Any other word starting with - is read as a flag,
+// and the flag before it is left without its value.
+func isValue(word string) bool {
+	if word == "" || word == "-" || !strings.HasPrefix(word, "-") {
+		return true
+	}
+
+	_, err := flagOf(word)
+	if err == nil || errors.Is(err, errAmbiguous) {
+		return false
+	}
+
+	return negativeNumber.MatchString(word) || strings.Contains(word, " ")
 }
 
 // flagOf is the flag a word names and the value written in it, after = or
@@ -166,7 +190,7 @@ func flagOf(word string) (flagWord, error) {
 	for long, kind := range flagNames {
 		if strings.HasPrefix(long, "--") && strings.HasPrefix(long, flag) {
 			if match != 0 && match != kind {
-				return flagWord{}, fmt.Errorf("LAMBDA_DOCKER_FLAGS: ambiguous option: %s", flag)
+				return flagWord{}, fmt.Errorf("LAMBDA_DOCKER_FLAGS: %w: %s", errAmbiguous, flag)
 			}
 
 			match = kind
@@ -189,7 +213,7 @@ func (f *dockerFlags) set(kind flagKind, value string) error {
 			return fmt.Errorf("--add-host %q is not host:ip", value)
 		}
 
-		f.extraHosts = append(f.extraHosts, parts[0]+":"+parts[1])
+		f.addHost(parts[0], parts[1])
 	case flagLabel:
 		key, v, _ := strings.Cut(value, "=")
 		if key != "" {
@@ -202,12 +226,12 @@ func (f *dockerFlags) set(kind flagKind, value string) error {
 	case flagNetwork:
 		f.network = value
 	case flagPlatform:
-		switch value {
-		case "linux/amd64", "linux/arm64":
-			system, arch, _ := strings.Cut(value, "/")
-			f.platform = &container.Platform{OS: system, Arch: arch}
-		default:
-			return fmt.Errorf("--platform %q is neither linux/amd64 nor linux/arm64", value)
+		// Docker reads the platform, os[/arch[/variant]]; an empty one is
+		// none.
+		if value != "" {
+			parts := strings.SplitN(value, "/", 3) //nolint:mnd // os, arch and variant
+			parts = append(parts, "", "")
+			f.platform = &container.Platform{OS: parts[0], Arch: parts[1], Variant: parts[2]}
 		}
 	case flagPublish:
 		return f.publish(value)
@@ -231,6 +255,22 @@ func (f *dockerFlags) set(kind flagKind, value string) error {
 	}
 
 	return nil
+}
+
+// addHost adds an --add-host line; a later one of the same host replaces the
+// earlier in its place, as parse_additional_flags keeps them in a dict.
+func (f *dockerFlags) addHost(name, addr string) {
+	line := name + ":" + addr
+
+	for i, h := range f.extraHosts {
+		if existing, _, _ := strings.Cut(h, ":"); existing == name {
+			f.extraHosts[i] = line
+
+			return
+		}
+	}
+
+	f.extraHosts = append(f.extraHosts, line)
 }
 
 // publish reads a -p value: host:container or ip:host:container, the ip
@@ -367,7 +407,8 @@ func (f *dockerFlags) readEnv(envFiles, composeFiles, envs []string) error {
 }
 
 // envLines is the lines of an env file, trimmed, without # comments and
-// blank lines. Neither format expands variables.
+// blank lines. gostack expands no variables in either format, where
+// LocalStack's python-dotenv expands ${VAR} in a compose env file.
 func envLines(path string) ([]string, error) {
 	file, err := os.Open(path) //nolint:gosec // the path is the user's LAMBDA_DOCKER_FLAGS
 	if err != nil {

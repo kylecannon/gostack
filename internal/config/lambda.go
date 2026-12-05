@@ -36,8 +36,10 @@ type Lambda struct {
 	// architecture.
 	IgnoreArchitecture bool
 	// InitUser is LAMBDA_INIT_USER: the user lambda-runtime-init runs the
-	// function as. Empty is lambda-runtime-init's own choice.
-	InitUser string
+	// function as. Nil, the variable unset, is lambda-runtime-init's own
+	// choice; set empty, it is passed on empty, as LocalStack's
+	// os.environ.get reads it.
+	InitUser *string
 	// MaxPayloadSize is LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES,
 	// 6 MiB and 100 bytes by default: the largest result lambda-runtime-init
 	// takes from a function. Zero leaves the limit to lambda-runtime-init.
@@ -53,9 +55,10 @@ const (
 	defaultLambdaMaxPayload = 6*1024*1024 + 100
 )
 
-// parseLambda reads the Lambda settings into out. A number Python's int()
-// refuses stops the start, as it stops LocalStack's.
-func parseLambda(get lookup, out *Settings) error {
+// parseLambda reads the Lambda settings into out; isSet is whether a
+// variable is set at all, empty included. A number Python's int() refuses
+// stops the start, as it stops LocalStack's.
+func parseLambda(get lookup, isSet func(name string) bool, out *Settings) error {
 	out.Lambda = Lambda{
 		MainContainerName:  get(varMainContainerName),
 		DockerNetwork:      get(varLambdaDockerNetwork),
@@ -63,7 +66,10 @@ func parseLambda(get lookup, out *Settings) error {
 		InitBinPath:        get(varLambdaInitBinPath),
 		DockerFlags:        get(varLambdaDockerFlags),
 		IgnoreArchitecture: isTrue(get(varLambdaIgnoreArchitecture)),
-		InitUser:           get(varLambdaInitUser),
+	}
+
+	if user := get(varLambdaInitUser); user != "" || isSet(varLambdaInitUser) {
+		out.Lambda.InitUser = &user
 	}
 
 	if out.Lambda.MainContainerName == "" {

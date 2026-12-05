@@ -66,8 +66,8 @@ type Settings struct {
 	// the Docker host's platform, whatever its function's architecture.
 	IgnoreArchitecture bool
 	// InitUser is LAMBDA_INIT_USER: lambda-runtime-init's LOCALSTACK_USER,
-	// unset when empty.
-	InitUser string
+	// unset when nil and empty when set empty, as LocalStack sets it.
+	InitUser *string
 	// MaxPayloadSize is LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES:
 	// lambda-runtime-init's LOCALSTACK_MAX_PAYLOAD_SIZE, unset when zero.
 	MaxPayloadSize int64

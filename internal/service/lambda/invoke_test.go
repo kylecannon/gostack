@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -306,26 +307,37 @@ func TestInvokeRetire(t *testing.T) {
 
 // TestInvokeKeepAliveReuse: a second invocation within LAMBDA_KEEPALIVE_MS
 // reuses the container, and the container is gone once the keep-alive after
-// it ends.
+// it ends. The keep-alive is read when a container is handed back, so the
+// first invocation's is an hour, which no load outlasts, and the second's is
+// short. Run it with -race -count=20.
 func TestInvokeKeepAliveReuse(t *testing.T) {
+	var keepAlive atomic.Int64
+
+	keepAlive.Store(int64(time.Hour))
+
 	fake := newFakeEngine()
-	_, c := newInvoker(t, fake, time.Second)
+	_, c, _ := newInvokerTuned(t, fake, 0, func(s *lambda.Settings) {
+		s.KeepAlive = time.Duration(keepAlive.Load())
+	})
 
 	c.create("fn", zipOf(t, "x"), nil)
 	c.active("fn")
 
-	for range 2 {
-		got := c.invoke("fn", `{}`)
-		require.Equal(t, http.StatusOK, got.status, got.body)
-		require.Equal(t, 1, fake.live())
-	}
+	got := c.invoke("fn", `{}`)
+	require.Equal(t, http.StatusOK, got.status, got.body)
+	require.Equal(t, 1, fake.live())
+
+	keepAlive.Store(int64(10 * time.Millisecond))
+
+	got = c.invoke("fn", `{}`)
+	require.Equal(t, http.StatusOK, got.status, got.body)
 
 	assert.Equal(t, 1, fake.createdCount(), "the second invocation reuses the container")
 	require.Eventually(t, func() bool { return fake.live() == 0 }, 5*time.Second, 5*time.Millisecond,
 		"the keep-alive ends")
 }
 
-// TestInvokeKeepAliveZero:LAMBDA_KEEPALIVE_MS=0 removes the container right
+// TestInvokeKeepAliveZero: LAMBDA_KEEPALIVE_MS=0 removes the container right
 // after each invocation, so the next one starts another.
 func TestInvokeKeepAliveZero(t *testing.T) {
 	fake := newFakeEngine()
