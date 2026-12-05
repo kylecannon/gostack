@@ -99,3 +99,14 @@
 # nothing, starts no server and reads no store; config.external_service_url() only
 # builds the target's URL.
 "tests/aws/services/sns/test_sns.py::TestSNSSMS::test_opt_out_phone_number_via_endpoint": "marker-only: opts a number out through the developer endpoint and reads it back through the API; read tests/aws/services/sns/test_sns.py:4993-5005"
+
+# lambda, config kind: each patches only localstack.config LAMBDA_* settings,
+# which the bridge forwards; every default is a value the undo restores (none is
+# None). test_ignore_architecture reads the runner's architecture, which is the
+# Docker host's. LAMBDA_INIT_USER defaults to None, so test_lambda_init_environment
+# stays excluded.
+"tests/aws/services/lambda_/test_lambda.py::TestLambdaBaseFeatures::test_lambda_too_large_response_but_with_custom_limit": LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES
+"tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_ignore_architecture": LAMBDA_IGNORE_ARCHITECTURE
+"tests/aws/services/lambda_/test_lambda.py::TestLambdaErrors::test_lambda_runtime_startup_timeout": LAMBDA_DOCKER_FLAGS, LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT
+"tests/aws/services/lambda_/test_lambda.py::TestLambdaErrors::test_lambda_runtime_startup_error": LAMBDA_DOCKER_FLAGS
+"tests/aws/services/lambda_/test_lambda_developer_tools.py::TestDockerFlags::test_additional_docker_flags": LAMBDA_DOCKER_FLAGS

@@ -45,8 +45,13 @@ type fakeEngine struct {
 var loopback = &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 64}}
 
 type fakeContainer struct {
-	name    string
-	env     map[string]string
+	name string
+	env  map[string]string
+	spec container.Spec
+	// traces is the trace-id of each invocation, in order, under the
+	// engine's mu.
+	traces  []string
+	engine  *fakeEngine
 	server  *httptest.Server
 	posting sync.WaitGroup
 	stop    chan struct{}
@@ -89,7 +94,9 @@ func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, err
 	}
 
 	f.created++
-	f.containers[spec.Name] = &fakeContainer{name: spec.Name, env: env, stop: make(chan struct{})}
+	f.containers[spec.Name] = &fakeContainer{
+		name: spec.Name, env: env, spec: spec, engine: f, stop: make(chan struct{}),
+	}
 
 	return spec.Name, nil
 }
@@ -216,6 +223,31 @@ func (f *fakeEngine) container(id string) *fakeContainer {
 type invokeBody struct {
 	InvokeID string `json:"invoke-id"`
 	Payload  string `json:"payload"`
+	TraceID  string `json:"trace-id"`
+}
+
+// specOf is the spec the one live container was created with.
+func (f *fakeEngine) specOf() container.Spec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for _, c := range f.containers {
+		return c.spec
+	}
+
+	return container.Spec{}
+}
+
+// tracesOf is the trace-id of each invocation of the one live container.
+func (f *fakeEngine) tracesOf() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for _, c := range f.containers {
+		return append([]string(nil), c.traces...)
+	}
+
+	return nil
 }
 
 // serveInvoke answers at once and reports the invocation's logs and result
@@ -227,6 +259,10 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 
 		return
 	}
+
+	c.engine.mu.Lock()
+	c.traces = append(c.traces, in.TraceID)
+	c.engine.mu.Unlock()
 
 	_, _ = w.Write([]byte("OK"))
 

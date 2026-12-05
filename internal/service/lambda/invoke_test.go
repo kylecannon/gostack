@@ -46,6 +46,16 @@ func newInvokerWithLogs(
 ) (*lambda.Provider, *client, *logs.Provider) {
 	t.Helper()
 
+	return newInvokerTuned(t, fake, keepAlive, nil)
+}
+
+// newInvokerTuned is newInvokerWithLogs whose settings tune changes on every
+// read; a nil tune changes nothing.
+func newInvokerTuned(
+	t testing.TB, fake *fakeEngine, keepAlive time.Duration, tune func(*lambda.Settings),
+) (*lambda.Provider, *client, *logs.Provider) {
+	t.Helper()
+
 	initPath := filepath.Join(t.TempDir(), "init")
 	require.NoError(t, os.WriteFile(initPath, []byte("#!/bin/true\n"), 0o600))
 
@@ -60,10 +70,15 @@ func newInvokerWithLogs(
 		host, port, _ := net.SplitHostPort(c.host)
 		n, _ := strconv.Atoi(port)
 
-		return lambda.Settings{
+		s := lambda.Settings{
 			Host: c.host, GatewayPort: n, HostnameFromLambda: host, KeepAlive: keepAlive,
 			StartupTimeout: 5 * time.Second, InitPath: initPath,
 		}
+		if tune != nil {
+			tune(&s)
+		}
+
+		return s
 	}, func(string) {})
 	lambda.SetTransitionDelay(p, time.Hour)
 	lambda.SetConnect(p, func(context.Context) (lambda.Engine, error) { return fake, nil })
@@ -289,7 +304,28 @@ func TestInvokeRetire(t *testing.T) {
 		"DeleteFunction removes the container")
 }
 
-// TestInvokeKeepAliveZero: LAMBDA_KEEPALIVE_MS=0 removes the container right
+// TestInvokeKeepAliveReuse: a second invocation within LAMBDA_KEEPALIVE_MS
+// reuses the container, and the container is gone once the keep-alive after
+// it ends.
+func TestInvokeKeepAliveReuse(t *testing.T) {
+	fake := newFakeEngine()
+	_, c := newInvoker(t, fake, time.Second)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	for range 2 {
+		got := c.invoke("fn", `{}`)
+		require.Equal(t, http.StatusOK, got.status, got.body)
+		require.Equal(t, 1, fake.live())
+	}
+
+	assert.Equal(t, 1, fake.createdCount(), "the second invocation reuses the container")
+	require.Eventually(t, func() bool { return fake.live() == 0 }, 5*time.Second, 5*time.Millisecond,
+		"the keep-alive ends")
+}
+
+// TestInvokeKeepAliveZero:LAMBDA_KEEPALIVE_MS=0 removes the container right
 // after each invocation, so the next one starts another.
 func TestInvokeKeepAliveZero(t *testing.T) {
 	fake := newFakeEngine()

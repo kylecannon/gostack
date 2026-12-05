@@ -20,5 +20,9 @@ func lambdaSettings(current *config.Settings) lambda.Settings {
 		KeepAlive:          l.KeepAlive,
 		StartupTimeout:     l.StartupTimeout,
 		InitPath:           l.InitBinPath,
+		DockerFlags:        l.DockerFlags,
+		IgnoreArchitecture: l.IgnoreArchitecture,
+		InitUser:           l.InitUser,
+		MaxPayloadSize:     l.MaxPayloadSize,
 	}
 }

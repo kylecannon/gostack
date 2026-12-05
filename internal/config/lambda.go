@@ -28,6 +28,20 @@ type Lambda struct {
 	// InitBinPath is LAMBDA_INIT_BIN_PATH: lambda-runtime-init, which is
 	// copied into every function's container. Empty means the image's own.
 	InitBinPath string
+	// DockerFlags is LAMBDA_DOCKER_FLAGS: docker run flags added to every
+	// function's container, read when the container is made.
+	DockerFlags string
+	// IgnoreArchitecture is LAMBDA_IGNORE_ARCHITECTURE: a function's
+	// container runs on the Docker host's platform, whatever its
+	// architecture.
+	IgnoreArchitecture bool
+	// InitUser is LAMBDA_INIT_USER: the user lambda-runtime-init runs the
+	// function as. Empty is lambda-runtime-init's own choice.
+	InitUser string
+	// MaxPayloadSize is LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES,
+	// 6 MiB and 100 bytes by default: the largest result lambda-runtime-init
+	// takes from a function. Zero leaves the limit to lambda-runtime-init.
+	MaxPayloadSize int64
 }
 
 // The defaults of the Lambda settings.
@@ -35,6 +49,8 @@ const (
 	defaultMainContainerName = "localstack-main"
 	defaultLambdaKeepAliveMS = 600_000
 	defaultLambdaStartup     = 20
+	// defaultLambdaMaxPayload is config.py's 6 * 1024 * 1024 + 100.
+	defaultLambdaMaxPayload = 6*1024*1024 + 100
 )
 
 // parseLambda reads the Lambda settings into out. A number Python's int()
@@ -45,6 +61,9 @@ func parseLambda(get lookup, out *Settings) error {
 		DockerNetwork:      get(varLambdaDockerNetwork),
 		HostnameFromLambda: get(varHostnameFromLambda),
 		InitBinPath:        get(varLambdaInitBinPath),
+		DockerFlags:        get(varLambdaDockerFlags),
+		IgnoreArchitecture: isTrue(get(varLambdaIgnoreArchitecture)),
+		InitUser:           get(varLambdaInitUser),
 	}
 
 	if out.Lambda.MainContainerName == "" {
@@ -61,12 +80,18 @@ func parseLambda(get lookup, out *Settings) error {
 		return err
 	}
 
+	maxPayload, err := intOr(get, varLambdaMaxPayloadSize, defaultLambdaMaxPayload)
+	if err != nil {
+		return err
+	}
+
 	if startup == 0 {
 		startup = defaultLambdaStartup
 	}
 
 	out.Lambda.KeepAlive = time.Duration(keepAlive) * time.Millisecond
 	out.Lambda.StartupTimeout = time.Duration(startup) * time.Second
+	out.Lambda.MaxPayloadSize = maxPayload
 
 	return nil
 }

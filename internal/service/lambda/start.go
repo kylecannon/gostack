@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +57,9 @@ const (
 // startContainer makes e's container: pulls the runtime image when Docker
 // lacks it, then starts the container within the startup timeout.
 func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec, h host, e *environment) error {
-	timeout := p.settings().StartupTimeout
+	set := p.settings()
+
+	timeout := set.StartupTimeout
 	if timeout <= 0 {
 		timeout = defaultStartupTimeout
 	}
@@ -64,7 +69,20 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 		return err
 	}
 
+	flags, err := dockerFlagsOf(set.DockerFlags)
+	if err != nil {
+		return err
+	}
+
 	platform := platformOf(spec.arch)
+
+	switch {
+	case flags.platform != nil:
+		platform = *flags.platform
+	case set.IgnoreArchitecture:
+		platform = container.Platform{}
+	default:
+	}
 
 	// The pull is outside the startup timeout, as LocalStack pulls before it
 	// starts the clock. Shutdown ends the wait for it.
@@ -82,7 +100,7 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 	startCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	err = p.createAndStart(startCtx, eng, spec, h, e, image)
+	err = p.createAndStart(startCtx, eng, spec, e, p.containerSpec(ctx, spec, h, e, set, flags, image, platform))
 	if err != nil {
 		return timedOut(startCtx, err)
 	}
@@ -101,16 +119,50 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 	}
 }
 
+// localstackDomain is the name LocalStack's DNS server answers with its own
+// address to a function's container; gostack, which serves no DNS, adds it to
+// the container's hosts file.
+const localstackDomain = "localhost.localstack.cloud"
+
+// containerSpec is the container e runs in: the runtime image with
+// lambda-runtime-init as entrypoint, on gostack's network, with
+// LAMBDA_DOCKER_FLAGS applied over it.
+func (p *Provider) containerSpec(
+	ctx context.Context, spec *runSpec, h host, e *environment, set Settings, flags *dockerFlags,
+	image string, platform container.Platform,
+) container.Spec {
+	labels := map[string]string{}
+	maps.Copy(labels, flags.labels)
+	labels["gostack.lambda.function"] = spec.name
+
+	network := h.network
+	if flags.network != "" {
+		network = flags.network
+	}
+
+	// The first line of a name in the hosts file wins, so the flags' come
+	// first.
+	extraHosts := slices.Clone(flags.extraHosts)
+
+	ip, err := netip.ParseAddr(hostOnly(h.address))
+	if err == nil {
+		extraHosts = append(extraHosts, localstackDomain+":"+ip.String())
+	}
+
+	return container.Spec{
+		Name: e.name, Image: image, Platform: platform, Entrypoint: []string{"/" + initEntrypoint},
+		Env: p.environmentOf(ctx, spec, h, e, set, flags.env), Network: network, Labels: labels,
+		User: flags.user, Privileged: flags.privileged, ExtraHosts: extraHosts, DNS: flags.dns,
+		Ulimits: flags.ulimits, Binds: flags.binds, Ports: flags.ports,
+	}
+}
+
 // createAndStart creates e's container with lambda-runtime-init and the code
 // copied in, starts it and finds its address.
 func (p *Provider) createAndStart(
-	ctx context.Context, eng Engine, spec *runSpec, h host, e *environment, image string,
+	ctx context.Context, eng Engine, spec *runSpec, e *environment, cs container.Spec,
 ) error {
-	id, err := eng.Create(ctx, container.Spec{
-		Name: e.name, Image: image, Platform: platformOf(spec.arch), Entrypoint: []string{"/" + initEntrypoint},
-		Env: p.environmentOf(ctx, spec, h, e), Network: h.network,
-		Labels: map[string]string{"gostack.lambda.function": spec.name},
-	})
+	id, err := eng.Create(ctx, cs)
 	if err != nil {
 		return fmt.Errorf("create the container: %w", err)
 	}
@@ -133,7 +185,7 @@ func (p *Provider) createAndStart(
 		return fmt.Errorf("start the container: %w", err)
 	}
 
-	ep, err := eng.Inspect(ctx, id, h.network)
+	ep, err := eng.Inspect(ctx, id, cs.Network)
 	if err != nil {
 		return fmt.Errorf("inspect the container: %w", err)
 	}

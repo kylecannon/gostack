@@ -92,6 +92,10 @@ var variables = []variable{
 	{name: varLambdaKeepAliveMS},
 	{name: varLambdaRuntimeEnvTimeout},
 	{name: varLambdaInitBinPath},
+	{name: varLambdaDockerFlags},
+	{name: varLambdaIgnoreArchitecture},
+	{name: varLambdaInitUser},
+	{name: varLambdaMaxPayloadSize},
 }
 
 // envNames lists the environment variables that feed the setting, in lookup

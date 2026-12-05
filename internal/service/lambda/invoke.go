@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -139,6 +140,7 @@ func (p *Provider) prepare(ctx context.Context, in *lambdaapi.InvokeInput) (*inv
 
 	return &invocationRun{
 		spec: spec, eng: eng, host: h, payload: payload, invokedARN: invokedARN, requestID: id,
+		trace: incomingTrace(ctx),
 	}, t, nil
 }
 
@@ -183,6 +185,9 @@ type invocationRun struct {
 	payload    []byte
 	invokedARN string
 	requestID  string
+	// trace is the caller's X-Amzn-Trace-Id, which the invocation's trace
+	// header keeps.
+	trace string
 }
 
 // run takes an environment, runs the invocation in it, writes its logs and
@@ -200,7 +205,7 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 
 	res, err := p.send(ctx, e, invokeRequest{
 		InvokeID: r.requestID, FunctionARN: r.invokedARN, Payload: string(r.payload),
-		TraceID: traceHeader(),
+		TraceID: traceHeader(r.trace),
 	}, time.Duration(r.spec.timeout)*time.Second)
 	if err != nil {
 		p.discard(ctx, r.eng, e)
@@ -215,11 +220,71 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 	return res, nil
 }
 
-// traceHeader is a sampled X-Ray trace header with a new root and parent,
-// which lambda-runtime-init needs whole.
-func traceHeader() string {
-	return "Root=1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes) +
-		";Parent=" + randomHex(traceParentBytes) + ";Sampled=1"
+// headerTrace is the request header of the caller's X-Ray trace.
+const headerTrace = "X-Amzn-Trace-Id"
+
+// incomingTrace is the X-Amzn-Trace-Id of the call in ctx, empty when it has
+// none.
+func incomingTrace(ctx context.Context) string {
+	rc, ok := request.From(ctx)
+	if !ok || rc.Request == nil {
+		return ""
+	}
+
+	return rc.Request.Header.Get(headerTrace)
+}
+
+// traceHeader is the X-Ray trace header an invocation runs with, as
+// LocalStack's execution_environment.py makes it from the caller's
+// (trace_header.py): its Root and Parent, a new one of each where it has
+// none, always Sampled=1, which lambda-runtime-init needs, then its Lineage
+// and its other fields but Self. A field without = makes the whole header
+// malformed, read as none.
+func traceHeader(incoming string) string {
+	var root, parent, lineage string
+
+	var data []string
+
+	if incoming = strings.TrimSpace(incoming); incoming != "" {
+		for part := range strings.SplitSeq(incoming, ";") {
+			key, value, ok := strings.Cut(part, "=")
+			if !ok {
+				root, parent, lineage, data = "", "", "", nil
+
+				break
+			}
+
+			// trace_header.py keeps what follows the key up to a second =.
+			value, _, _ = strings.Cut(value, "=")
+
+			switch key {
+			case "Root":
+				root = value
+			case "Parent":
+				parent = value
+			case "Lineage":
+				lineage = value
+			case "Sampled", "Self":
+			default:
+				data = append(data, key+"="+value)
+			}
+		}
+	}
+
+	if root == "" {
+		root = "1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes)
+	}
+
+	if parent == "" {
+		parent = randomHex(traceParentBytes)
+	}
+
+	parts := []string{"Root=" + root, "Parent=" + parent, "Sampled=1"}
+	if lineage != "" {
+		parts = append(parts, "Lineage="+lineage)
+	}
+
+	return strings.Join(append(parts, data...), ";")
 }
 
 // specOf reads what an invocation of t runs: the version its qualifier names,
@@ -286,8 +351,11 @@ func (p *Provider) specOf(t target) (*runSpec, string, error) {
 
 // environmentOf is the environment of e's container, as LocalStack's
 // execution_environment.py sets it: AWS's reserved variables, the
-// lambda-runtime-init settings, then the function's own, which win.
-func (p *Provider) environmentOf(ctx context.Context, spec *runSpec, h host, e *environment) []string {
+// lambda-runtime-init settings, then the function's own, and over every one
+// of them the -e variables of LAMBDA_DOCKER_FLAGS, flagEnv.
+func (p *Provider) environmentOf(
+	ctx context.Context, spec *runSpec, h host, e *environment, set Settings, flagEnv map[string]string,
+) []string {
 	creds := p.credentials(ctx, spec)
 	endpoint := "http://" + h.address
 
@@ -333,7 +401,9 @@ func (p *Provider) environmentOf(ctx context.Context, spec *runSpec, h host, e *
 		env["AWS_EXECUTION_ENV"] = "AWS_Lambda_rapid"
 	}
 
+	initSettings(env, set)
 	maps.Copy(env, spec.env)
+	maps.Copy(env, flagEnv)
 
 	out := make([]string, 0, len(env))
 	for _, k := range slices.Sorted(maps.Keys(env)) {
@@ -341,6 +411,20 @@ func (p *Provider) environmentOf(ctx context.Context, spec *runSpec, h host, e *
 	}
 
 	return out
+}
+
+// initSettings adds the lambda-runtime-init settings LocalStack sets from its
+// configuration: LAMBDA_INIT_USER as LOCALSTACK_USER and
+// LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES as
+// LOCALSTACK_MAX_PAYLOAD_SIZE, each only when set.
+func initSettings(env map[string]string, set Settings) {
+	if set.InitUser != "" {
+		env["LOCALSTACK_USER"] = set.InitUser
+	}
+
+	if set.MaxPayloadSize != 0 {
+		env["LOCALSTACK_MAX_PAYLOAD_SIZE"] = strconv.FormatInt(set.MaxPayloadSize, 10)
+	}
 }
 
 // capitalize is Python's str.capitalize for ASCII: the first letter upper

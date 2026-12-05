@@ -145,28 +145,15 @@ func pullKey(image string, platform Platform) string {
 	return image + "|" + platform.String()
 }
 
-// Spec is a container to create.
-type Spec struct {
-	Name       string
-	Image      string
-	Platform   Platform
-	Entrypoint []string
-	Env        []string
-	Labels     map[string]string
-	// Network is the network the container joins; empty is the default
-	// bridge.
-	Network string
-}
-
 // Create creates the container spec describes and returns its id.
 func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
+	config, host, err := createConfig(spec)
+	if err != nil {
+		return "", fmt.Errorf("create %s: %w", spec.Name, err)
+	}
+
 	opts := client.ContainerCreateOptions{
-		Name: spec.Name,
-		Config: &containerapi.Config{
-			Image: spec.Image, Entrypoint: spec.Entrypoint, Env: spec.Env, Labels: spec.Labels,
-		},
-		HostConfig: &containerapi.HostConfig{NetworkMode: containerapi.NetworkMode(spec.Network)},
-		Platform:   spec.Platform.oci(),
+		Name: spec.Name, Config: config, HostConfig: host, Platform: spec.Platform.oci(),
 	}
 
 	res, err := d.cli.ContainerCreate(ctx, opts)
