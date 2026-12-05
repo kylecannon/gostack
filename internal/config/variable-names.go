@@ -51,4 +51,9 @@ const (
 	varLambdaKeepAliveMS               = "LAMBDA_KEEPALIVE_MS"
 	varLambdaRuntimeEnvTimeout         = "LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT"
 	varLambdaInitBinPath               = "LAMBDA_INIT_BIN_PATH"
+	// varLambdaRetryBaseDelay is the name config.py gives the setting, which
+	// POST /_localstack/config sets; its environment variable is
+	// envLambdaRetryBaseDelay.
+	varLambdaRetryBaseDelay = "LAMBDA_RETRY_BASE_DELAY_SECONDS"
+	envLambdaRetryBaseDelay = "LAMBDA_RETRY_BASE_DELAY"
 )

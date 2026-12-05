@@ -292,7 +292,9 @@ DEPENDS_ON = {
     "dynamodbstreams": ("dynamodb", "kms"),
     # CreateFunction and UpdateFunctionCode read a package from S3 with GetObject;
     # Invoke assumes the function's role with sts and writes its output to logs.
-    "lambda": ("logs", "s3", "sts"),
+    # Event source mappings poll sqs and dynamodbstreams; asynchronous results
+    # and failed batches go to sqs, sns and s3, with sns's JSON string writer.
+    "lambda": ("dynamodbstreams", "logs", "s3", "sns", "sqs", "sts"),
     "s3": ("kms", "sns", "sqs"),
     # test_cross_account_access_non_default_key makes a key with kms.
     "secretsmanager": ("kms",),

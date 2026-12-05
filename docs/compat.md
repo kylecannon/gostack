@@ -100,8 +100,9 @@ start, as LocalStack's `config.py` does. DynamoDB Local's own JVM settings
 | `LAMBDA_KEEPALIVE_MS` | How long a container waits idle for the next invocation of its version before it is removed; 600000 when unset. `0` removes the container right after each invocation, as LocalStack does. |
 | `LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT` | Seconds a new container has to report ready; 20 by default. Past it, `Invoke` answers `500 ServiceException`, "Timeout while starting up lambda environment". |
 | `LAMBDA_INIT_BIN_PATH` | The lambda-runtime-init binary copied into each container; the image's `/usr/lib/gostack/lambda-runtime-init/init` by default. |
+| `LAMBDA_RETRY_BASE_DELAY` | Seconds between an asynchronous invocation that failed and its first retry; the second retry waits twice it. 60 by default. `POST /_localstack/config` sets it as `LAMBDA_RETRY_BASE_DELAY_SECONDS`, the name LocalStack's `config.py` gives it. |
 
-A value of `LAMBDA_KEEPALIVE_MS` or `LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT` that
+A value of `LAMBDA_KEEPALIVE_MS`, `LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT` or `LAMBDA_RETRY_BASE_DELAY` that
 does not parse as an integer refuses start, as LocalStack's `config.py` does.
 Every container is removed when gostack stops.
 

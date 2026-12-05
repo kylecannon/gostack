@@ -59,6 +59,9 @@ type Settings struct {
 	// which is copied into every function's container as its entrypoint.
 	// Empty is DefaultInitPath.
 	InitPath string
+	// RetryBaseDelay is LAMBDA_RETRY_BASE_DELAY_SECONDS: the n-th retry of an
+	// asynchronous invocation waits n times it.
+	RetryBaseDelay time.Duration
 }
 
 // Provider implements Lambda's control plane, functions, their code,

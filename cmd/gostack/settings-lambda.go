@@ -20,5 +20,6 @@ func lambdaSettings(current *config.Settings) lambda.Settings {
 		KeepAlive:          l.KeepAlive,
 		StartupTimeout:     l.StartupTimeout,
 		InitPath:           l.InitBinPath,
+		RetryBaseDelay:     l.RetryBaseDelay,
 	}
 }
