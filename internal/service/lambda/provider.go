@@ -173,7 +173,8 @@ const requestBodyLimit = 70_167_211
 // UpdateFunctionCode carry an inline zip, so their bodies may pass
 // GOSTACK_MAX_REQUEST_BODY up to zipLimit (protocol.RaiseBody): a body that
 // states a longer length is answered before it is read, and one of unknown
-// length once it is read past it.
+// length once it is read past its cap, which is GOSTACK_MAX_REQUEST_BODY when
+// the heap had no room to raise it.
 func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
 	r := rc.Request
 	if r == nil {
@@ -227,10 +228,12 @@ func (p *Provider) zipLimit(op string) int64 {
 
 // readZipCall raises the cap on the body of r, a call to op that carries an
 // inline zip, to limit and reads it, putting it back for the generated
-// decoder. It answers a body longer than limit as too large, and one the heap
-// has no room for as too large when it never fits and as throttled when it
-// fits once other requests are answered. A body that fails to read is put
-// back with its error, which the generated decoder answers.
+// decoder. It answers a body longer than limit as too large, and one that
+// states its length and that the heap has no room for as too large when it
+// never fits and as throttled when it fits once other requests are answered.
+// One that states no length and does not fit is read under MaxBody, as any
+// other call is. A body that fails to read is put back with its error, which
+// the generated decoder answers, BodyTooLarge for one past MaxBody.
 func readZipCall(r *http.Request, op string, limit int64) *awserr.Error {
 	tooLong := tooLarge("Request must be smaller than " + strconv.FormatInt(limit, 10) +
 		" bytes for the " + op + " operation")
