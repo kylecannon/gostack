@@ -21,12 +21,6 @@ import (
 // is mounted, or nothing answers on it.
 var ErrUnavailable = errors.New("docker is not available")
 
-// ErrNotCreated marks a Create error after which the container certainly does
-// not exist: the daemon refused the create, or the connection to it never
-// opened. Any other Create error may leave the container behind, made by a
-// daemon whose answer was lost.
-var ErrNotCreated = errors.New("the container was not created")
-
 // Docker is a client of one Docker daemon. It is safe for concurrent use.
 type Docker struct {
 	cli *client.Client
@@ -188,10 +182,6 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 	}
 
 	if err != nil {
-		if cerrdefs.IsNotFound(err) || cerrdefs.IsInvalidArgument(err) || client.IsErrConnectionFailed(err) {
-			return "", fmt.Errorf("create %s: %w: %w", spec.Name, ErrNotCreated, err)
-		}
-
 		return "", fmt.Errorf("create %s: %w", spec.Name, err)
 	}
 

@@ -144,10 +144,6 @@ type environment struct {
 	// retired marks an environment whose version changed or went away: it is
 	// removed when its invocation ends.
 	retired bool
-	// notCreated is set when its create failed with container.ErrNotCreated:
-	// the container certainly does not exist, so a removal that fails is not
-	// kept for Close. It is set and read by the goroutine that starts it.
-	notCreated bool
 }
 
 // startup is what lambda-runtime-init reported at startup: ready, or failed
@@ -245,7 +241,7 @@ func (p *Provider) acquire(ctx context.Context, eng Engine, spec *runSpec, h hos
 		delete(envs.byID, e.id)
 		envs.mu.Unlock()
 
-		envs.removeStarting(ctx, eng, e)
+		envs.remove(ctx, eng, e.name)
 
 		return nil, err
 	}
@@ -464,21 +460,6 @@ func (envs *environments) remove(ctx context.Context, eng Engine, name string) {
 	envs.mu.Unlock()
 }
 
-// removeStarting removes the container of e, whose start failed. A removal
-// that fails is kept for Close unless the create certainly made nothing
-// (notCreated), with the daemon gone for one: keeping that name would grow the
-// list by one for each failed Invoke. A create whose answer was lost may have
-// made the container, so its name is kept.
-func (envs *environments) removeStarting(ctx context.Context, eng Engine, e *environment) {
-	if e.notCreated {
-		tryRemove(ctx, eng, e.name)
-
-		return
-	}
-
-	envs.remove(ctx, eng, e.name)
-}
-
 // tryRemove removes a container by name within removeTimeout, apart from
 // ctx's cancellation, and reports whether it is gone. With no engine there is
 // nothing to remove.
@@ -582,11 +563,13 @@ func removeNow(ctx context.Context, eng Engine, names []string) {
 	slots := make(chan struct{}, removeFanOut)
 
 	for _, name := range names {
-		if ctx.Err() != nil {
-			break
-		}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			removing.Wait()
 
-		slots <- struct{}{}
+			return
+		}
 
 		removing.Go(func() {
 			defer func() { <-slots }()

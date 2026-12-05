@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -34,11 +33,9 @@ type fakeEngine struct {
 	// failRemoves is how many of the next removals fail, leaving their
 	// container.
 	failRemoves int
-	// failCreates is how many of the next creates fail with createErr.
+	// failCreates is how many of the next creates fail, as with the daemon
+	// gone.
 	failCreates int
-	// createErr is the error of a failed create: by default one that made
-	// nothing, as with the daemon gone.
-	createErr error
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -71,14 +68,9 @@ func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, err
 	f.mu.Lock()
 	if f.failCreates > 0 {
 		f.failCreates--
-		err := f.createErr
 		f.mu.Unlock()
 
-		if err == nil {
-			err = fmt.Errorf("%w: cannot connect to the Docker daemon", container.ErrNotCreated)
-		}
-
-		return "", err
+		return "", errors.New("cannot connect to the Docker daemon")
 	}
 	f.mu.Unlock()
 

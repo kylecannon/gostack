@@ -4011,11 +4011,13 @@ with no goroutine, or is removed at once when it is `0`. One whose version
 changed is replaced at the next invoke; `DeleteFunction`, reset and restore
 remove theirs, and a start that read its version before such a retire finds
 it gone once the environment is listed and removes its container after the
-invocation. `Close` removes every container at once, with those whose removal
-failed before, and waits for the starts and `Event` invocations in flight. An
-image is pulled once for all its first invocations, on a goroutine of the
-Docker client that no one caller's cancellation ends and `Close` does; a
-create that finds the image removed pulls it again and creates once more.
+invocation. A container whose removal fails, a failed start's among them, is
+kept, and `Close` removes it with every other, eight at a time, and waits for
+the starts and `Event` invocations in flight. An image is pulled once for all
+its first invocations, on a goroutine of the Docker client that no one
+caller's cancellation ends and `Close` does; a create that finds no image
+pulls again without the inspect, which below Docker API 1.49 cannot tell
+another platform's image under the tag apart, and creates once more.
 Without a Docker socket, `Invoke` answers LocalStack's `409` "Failed" state
 error.
 

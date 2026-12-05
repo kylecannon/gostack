@@ -227,33 +227,13 @@ func Test_Create_replacesUnforcedPull(t *testing.T) {
 	d.pulls[key] = &pull{done: make(chan struct{})}
 	d.mu.Unlock()
 
-	id, err := d.Create(t.Context(), Spec{Name: "c", Image: fnImage, Platform: arm})
-	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	id, err := d.Create(ctx, Spec{Name: "c", Image: fnImage, Platform: arm})
+	require.NoError(t, err, "joining the planted pull waits until ctx ends")
 	assert.Equal(t, "c1", id)
 	assert.Equal(t, 1, f.pullCount())
-}
-
-// Test_Create_notCreated: a create whose connection never opened is marked
-// ErrNotCreated; one whose context ended is not. Test_Create_imageStillMissing
-// covers a create the daemon refused.
-func Test_Create_notCreated(t *testing.T) {
-	gone := httptest.NewServer(&fakeDaemon{version: oldAPI, present: true})
-
-	d, err := dial(t.Context(), client.WithHost("tcp://"+gone.Listener.Addr().String()))
-	require.NoError(t, err)
-	t.Cleanup(d.Close)
-
-	gone.Close()
-
-	_, err = d.Create(t.Context(), Spec{Name: "c", Image: fnImage, Platform: arm})
-	require.ErrorIs(t, err, ErrNotCreated, "nothing listens any more")
-
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	_, err = connectTo(t, &fakeDaemon{version: oldAPI, present: true}).Create(ctx, Spec{Name: "c", Image: fnImage})
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, ErrNotCreated, "a create cut off may have reached the daemon")
 }
 
 // Test_Create_imageStillMissing: a create that still finds no image after
@@ -279,7 +259,7 @@ func Test_Create_imageStillMissing(t *testing.T) {
 	t.Cleanup(d.Close)
 
 	_, err = d.Create(t.Context(), Spec{Name: "c", Image: fnImage, Platform: arm})
-	require.ErrorIs(t, err, ErrNotCreated, "the daemon refused it")
+	require.Error(t, err)
 	assert.Len(t, f.queries(http.MethodPost, "/containers/create"), 2)
 }
 

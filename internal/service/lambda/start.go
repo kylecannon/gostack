@@ -112,8 +112,6 @@ func (p *Provider) createAndStart(
 		Labels: map[string]string{"gostack.lambda.function": spec.name},
 	})
 	if err != nil {
-		e.notCreated = errors.Is(err, container.ErrNotCreated)
-
 		return fmt.Errorf("create the container: %w", err)
 	}
 
