@@ -42,12 +42,11 @@ import (
 // The axes with no key keep the names of the first cells: a queue as the
 // destination, a standard queue without filters.
 //
-// Cells left out: 64 KiB in batches of 10 (10 ms on an M1 Max, and a 4 CPU
-// runner is slower); the 64 KiB cells at batch 1 cover the payload axis. The
-// gate's runners decide the rest (docs/standards.md, "Benchmarks"): on an M1
-// Max the 64 KiB destination cells at concurrency 16 took 6.1 ms to a queue,
-// 11.2 ms to a topic and 10.0 ms to a function, and they stay until a runner
-// measures them over the limit.
+// Every cell runs. The gate's runners decide which stay (docs/standards.md,
+// "Benchmarks"): on an M1 Max the 64 KiB destination cells at concurrency 16
+// took 6.1 ms to a queue, 11.2 ms to a topic and 10.0 ms to a function, and
+// the 64 KiB mapping cells in batches of 10 come near that; they stay until
+// a runner measures them over the limit.
 
 // deliveryPayloads are the payload axis of the delivery benchmarks: an SQS
 // message holds at most 256 KiB, and a record wraps its payload.
@@ -221,10 +220,6 @@ func BenchmarkQueueMapping(b *testing.B) {
 	for _, cell := range cells {
 		for _, batch := range []int{1, 10} {
 			for _, size := range deliveryPayloads {
-				if size.size > 1<<10 && batch > 1 {
-					continue
-				}
-
 				b.Run(cell.name(batch, size.name), func(b *testing.B) {
 					benchQueueMapping(b, cell, batch, size.size)
 				})
@@ -326,10 +321,6 @@ func sendBody(b *testing.B, queueURL, body string) []byte {
 func BenchmarkStreamMapping(b *testing.B) {
 	for _, batch := range []int{1, 10} {
 		for _, size := range deliveryPayloads {
-			if size.size > 1<<10 && batch > 1 {
-				continue
-			}
-
 			b.Run(fmt.Sprintf("batch=%d/payload=%s", batch, size.name), func(b *testing.B) {
 				benchStreamMapping(b, batch, size.size)
 			})
