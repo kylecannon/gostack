@@ -54,6 +54,7 @@ func (p *Provider) Invoke(ctx context.Context, in *lambdaapi.InvokeInput) (*lamb
 		// The invocation outlives the call, so it keeps none of its
 		// cancellation; Close waits for it.
 		detached := context.WithoutCancel(ctx)
+		run.trace = run.trace.queued()
 		if !p.envs.goTracked(func() { _, _ = p.run(detached, run) }) {
 			return nil, invokeFailure(errShutdown, t, run.requestID)
 		}
@@ -140,7 +141,7 @@ func (p *Provider) prepare(ctx context.Context, in *lambdaapi.InvokeInput) (*inv
 
 	return &invocationRun{
 		spec: spec, eng: eng, host: h, payload: payload, invokedARN: invokedARN, requestID: id,
-		trace: incomingTrace(ctx),
+		trace: parseTrace(incomingTrace(ctx)),
 	}, t, nil
 }
 
@@ -187,7 +188,7 @@ type invocationRun struct {
 	requestID  string
 	// trace is the caller's X-Amzn-Trace-Id, which the invocation's trace
 	// header keeps.
-	trace string
+	trace trace
 }
 
 // run takes an environment, runs the invocation in it, writes its logs and
@@ -205,7 +206,7 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 
 	res, err := p.send(ctx, e, invokeRequest{
 		InvokeID: r.requestID, FunctionARN: r.invokedARN, Payload: string(r.payload),
-		TraceID: traceHeader(r.trace),
+		TraceID: r.trace.header(),
 	}, time.Duration(r.spec.timeout)*time.Second)
 	if err != nil {
 		p.discard(ctx, r.eng, e)
@@ -244,25 +245,32 @@ func incomingTrace(ctx context.Context) string {
 // written. A field without = but Self makes the whole header malformed, read
 // as none.
 func traceHeader(incoming string) string {
-	t := parseTrace(incoming)
+	return parseTrace(incoming).header()
+}
 
+// header is the trace header an invocation of t runs with, as traceHeader
+// says.
+func (t trace) header() string {
+	var root, parent string
 	if t.root == nil {
-		root := "1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes)
-		t.root = &root
+		root = "1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes)
+	} else {
+		root = *t.root
 	}
 
 	if t.parent == nil {
-		parent := randomHex(traceParentBytes)
-		t.parent = &parent
+		parent = randomHex(traceParentBytes)
+	} else {
+		parent = *t.parent
 	}
 
 	var parts []string
-	if *t.root != "" {
-		parts = append(parts, "Root="+*t.root)
+	if root != "" {
+		parts = append(parts, "Root="+root)
 	}
 
-	if *t.parent != "" {
-		parts = append(parts, "Parent="+*t.parent)
+	if parent != "" {
+		parts = append(parts, "Parent="+parent)
 	}
 
 	parts = append(parts, "Sampled=1")
@@ -285,6 +293,19 @@ type trace struct {
 	// their last values.
 	keys []string
 	data map[string]string
+}
+
+// queued is t as an Event invocation runs with it: LocalStack writes the
+// header out when it queues the invocation, leaving out an empty Root or
+// Parent, and reads it back when it runs, so an empty Parent is then not
+// given and one is made. An empty Root stays left out, as the header the
+// invocation is queued with never gets one.
+func (t trace) queued() trace {
+	if t.parent != nil && *t.parent == "" {
+		t.parent = nil
+	}
+
+	return t
 }
 
 // parseTrace reads a caller's trace header, the zero trace when it has none

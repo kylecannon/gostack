@@ -332,12 +332,14 @@ func (d *Docker) forget(key string, p *pull) {
 }
 
 // pull pulls image unless the daemon has it for platform. A daemon older
-// than API 1.49 inspects an image without a platform, so there an image of
-// another platform counts as present until a create fails and Create pulls
-// with pullAlways.
+// than API 1.49 inspects an image without a platform, and so does every
+// daemon for a platform without both an OS and an architecture, which its
+// inspect refuses; there an image of another platform counts as present until
+// a create fails and Create pulls with pullAlways.
 func (d *Docker) pull(ctx context.Context, image string, platform Platform) error {
 	var opts []client.ImageInspectOption
-	if p := platform.oci(); p != nil && !versions.LessThan(d.cli.ClientVersion(), platformInspectAPI) {
+	if p := platform.oci(); p != nil && p.OS != "" && p.Architecture != "" &&
+		!versions.LessThan(d.cli.ClientVersion(), platformInspectAPI) {
 		opts = append(opts, client.ImageInspectWithPlatform(p))
 	}
 

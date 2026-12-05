@@ -104,10 +104,10 @@ func Test_dockerFlagsOf_addHost(t *testing.T) {
 // argparse reads the word as a value: a negative number, - alone, or a word
 // with a blank that names no flag.
 func Test_dockerFlagsOf_dashValue(t *testing.T) {
-	f, err := dockerFlagsOf(`-u -1 -l - -e "-x y"`)
+	f, err := dockerFlagsOf(`-u -1 -l - -e "-x y" -e "--help x"`)
 	require.NoError(t, err)
 	assert.Equal(t, "-1", f.user)
-	assert.Equal(t, map[string]string{"-x y": ""}, f.env)
+	assert.Equal(t, map[string]string{"-x y": "", "--help x": ""}, f.env)
 	assert.Equal(t, map[string]string{"-": ""}, f.labels)
 }
 
@@ -136,6 +136,10 @@ func Test_dockerFlagsOf_refused(t *testing.T) {
 		// A value that argparse reads as a flag leaves the flag before it
 		// without one.
 		"-e -x=1", "--user --privileged", "-u --priv", "-e -ux", `-e "-ux y"`, "-l --", "-u -1x",
+		// argparse's own -h and --help, and - before =, name flags too.
+		`-e "-h x"`, `-e "-=a b"`, `-e "--h=a b"`,
+		// Docker refuses a platform with an empty part or a fourth one.
+		"--platform /arm64", "--platform linux/amd64/", "--platform linux//v7", "--platform a/b/c/d",
 	} {
 		t.Run(give, func(t *testing.T) {
 			_, err := dockerFlagsOf(give)
@@ -179,4 +183,15 @@ func Test_traceHeader(t *testing.T) {
 		"an empty Parent stays empty and an empty Lineage is written")
 	assert.Equal(t, "Root=r;Parent=p;Sampled=1;A=3;B=2", traceHeader("Root=r;Parent=p;A=1;B=2;A=3"),
 		"a repeated key keeps its first place and its last value")
+}
+
+// Test_trace_queued: an Event invocation reads its header back from what
+// LocalStack queued, which leaves out an empty Parent, so one is made; an
+// empty Root stays left out and a given Parent stays.
+func Test_trace_queued(t *testing.T) {
+	assert.Regexp(t, `^Root=r;Parent=[0-9a-f]{16};Sampled=1$`, parseTrace("Root=r;Parent=").queued().header())
+	assert.Regexp(t, `^Parent=[0-9a-f]{16};Sampled=1$`, parseTrace("Root=;Parent=").queued().header())
+	assert.Equal(t, "Root=r;Parent=p;Sampled=1", parseTrace("Root=r;Parent=p").queued().header())
+	assert.Equal(t, "Root=r;Sampled=1", parseTrace("Root=r;Parent=").header(),
+		"a RequestResponse invocation keeps the empty Parent left out")
 }

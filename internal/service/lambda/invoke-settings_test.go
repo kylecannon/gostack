@@ -215,3 +215,23 @@ func TestInvokeKeepsTraceHeader(t *testing.T) {
 	assert.Regexp(t, `^Root=1-[0-9a-f]{8}-[0-9a-f]{24};Parent=[0-9a-f]{16};Sampled=1$`, traces[1])
 	assert.NotContains(t, traces[1], "3152b799")
 }
+
+// TestInvokeEventMakesEmptyParent: an Event invocation given an empty Parent
+// runs with a new one, as LocalStack's queued header leaves the empty one
+// out.
+func TestInvokeEventMakesEmptyParent(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	got := c.invoke("fn", `{}`, "X-Amz-Invocation-Type", "Event", "X-Amzn-Trace-Id", "Root=1-a-b;Parent=")
+	require.Equal(t, http.StatusAccepted, got.status, got.body)
+
+	lambda.WaitWork(p)
+
+	traces := fake.tracesOf()
+	require.Len(t, traces, 1)
+	assert.Regexp(t, `^Root=1-a-b;Parent=[0-9a-f]{16};Sampled=1$`, traces[0])
+}

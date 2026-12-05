@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -141,21 +142,40 @@ var negativeNumber = regexp.MustCompile(`^-\d+$|^-\d*\.\d+$`)
 // errAmbiguous is a long flag cut to a prefix more than one flag starts with.
 var errAmbiguous = errors.New("ambiguous option")
 
+// errPlatform is a --platform Docker refuses: an empty part, or more than
+// os, arch and variant.
+var errPlatform = errors.New("invalid platform")
+
 // isValue is whether argparse takes word as a flag's value: a word that does
 // not start with -, or is - alone, a negative number, or holds a blank
 // without naming a flag. Any other word starting with - is read as a flag,
-// and the flag before it is left without its value.
+// and the flag before it is left without its value. argparse's own -h and
+// --help name a flag too, and so does - before =, a prefix of every flag.
 func isValue(word string) bool {
 	if word == "" || word == "-" || !strings.HasPrefix(word, "-") {
 		return true
 	}
 
 	_, err := flagOf(word)
-	if err == nil || errors.Is(err, errAmbiguous) {
+	if err == nil || errors.Is(err, errAmbiguous) || namesHelp(word) || strings.HasPrefix(word, "-=") {
 		return false
 	}
 
 	return negativeNumber.MatchString(word) || strings.Contains(word, " ")
+}
+
+// namesHelp is whether word names argparse's own help flag: -h with or
+// without a value after it, or a prefix of --help before any =.
+func namesHelp(word string) bool {
+	if strings.HasPrefix(word, "-h") {
+		return true
+	}
+
+	name, _, _ := strings.Cut(word, "=")
+
+	const help = "--help"
+
+	return len(name) > len("--") && len(name) <= len(help) && help[:len(name)] == name
 }
 
 // flagOf is the flag a word names and the value written in it, after = or
@@ -226,10 +246,14 @@ func (f *dockerFlags) set(kind flagKind, value string) error {
 	case flagNetwork:
 		f.network = value
 	case flagPlatform:
-		// Docker reads the platform, os[/arch[/variant]]; an empty one is
-		// none.
+		// Docker reads the platform, os[/arch[/variant]], and refuses one
+		// with an empty or a fourth part; an empty one is none.
 		if value != "" {
-			parts := strings.SplitN(value, "/", 3) //nolint:mnd // os, arch and variant
+			parts := strings.Split(value, "/")
+			if len(parts) > 3 || slices.Contains(parts, "") {
+				return fmt.Errorf("LAMBDA_DOCKER_FLAGS: --platform %q: %w", value, errPlatform)
+			}
+
 			parts = append(parts, "", "")
 			f.platform = &container.Platform{OS: parts[0], Arch: parts[1], Variant: parts[2]}
 		}
