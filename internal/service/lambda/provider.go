@@ -232,8 +232,9 @@ func (p *Provider) zipLimit(op string) int64 {
 // states its length and that the heap has no room for as too large when it
 // never fits and as throttled when it fits once other requests are answered.
 // One that states no length and does not fit is read under MaxBody, as any
-// other call is. A body that fails to read is put back with its error, which
-// the generated decoder answers, BodyTooLarge for one past MaxBody.
+// other call is: when it is longer, it is put back whole and the generated
+// decoder answers BodyTooLarge for its length. A body that fails to read is
+// put back with its error, which the generated decoder answers.
 func readZipCall(r *http.Request, op string, limit int64) *awserr.Error {
 	tooLong := tooLarge("Request must be smaller than " + strconv.FormatInt(limit, 10) +
 		" bytes for the " + op + " operation")

@@ -78,9 +78,9 @@ const (
 )
 
 // TestZipCallsTakeTheirOwnCap: CreateFunction and UpdateFunctionCode take a
-// body past GOSTACK_MAX_REQUEST_BODY up to their own cap, and answer one past
-// it, stated or not, with LocalStack's RequestEntityTooLargeException naming
-// the operation. Every other operation keeps GOSTACK_MAX_REQUEST_BODY, and the
+// body past GOSTACK_MAX_REQUEST_BODY up to their own cap, and, with the heap
+// room to raise it, answer one past it, stated or not, with LocalStack's
+// RequestEntityTooLargeException naming the operation. Every other operation keeps GOSTACK_MAX_REQUEST_BODY, and the
 // bound is empty once each call is answered.
 func TestZipCallsTakeTheirOwnCap(t *testing.T) {
 	withLimits(t, smallMaxBody, zipLimit, 1)
