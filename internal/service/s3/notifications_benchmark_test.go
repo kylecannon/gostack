@@ -2,6 +2,7 @@ package s3_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,24 +10,31 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/request"
+	"github.com/kylecannon/gostack/internal/service"
+	"github.com/kylecannon/gostack/internal/service/lambda"
 	"github.com/kylecannon/gostack/internal/service/sns"
 	"github.com/stretchr/testify/require"
 )
 
 // The notification benchmark matrix (docs/standards.md, "Benchmarks"): a
-// PutObject whose event is delivered to a queue, or published to a topic the
-// queue is subscribed to, across the payload axis and at concurrency 1 and 16,
-// for example
+// PutObject whose event is delivered to a queue, published to a topic the
+// queue is subscribed to, or sent to a function as an Event invocation, across
+// the payload axis and at concurrency 1 and 16, for example
 //
 //	BenchmarkPutObjectNotified/target=topic-raw/payload=1KiB/concurrency=16
 //
 // The targets are the queue itself, a topic whose subscription takes the message
 // raw (topic-raw), and a topic whose subscription is left at its default, so
 // that SNS signs an envelope for each message (topic-envelope, about a
-// millisecond of the topic's lane per event).
+// millisecond of the topic's lane per event). A function target ends at
+// Lambda's front door: a stub in Lambda's place in the gateway counts each
+// Invoke and answers 202, as Lambda does once it queued the event, so the cell
+// times S3's side of the delivery and Lambda's async benchmarks time the rest.
 //
 // One iteration is the PUTs of every worker at once. Delivery is asynchronous,
 // so the events a run raised and has not delivered are part of its cost: the
@@ -40,6 +48,7 @@ const (
 	notifiedTargetQueue         = "queue"
 	notifiedTargetTopicRaw      = "topic-raw"
 	notifiedTargetTopicEnvelope = "topic-envelope"
+	notifiedTargetFunction      = "function"
 	notifiedPollInterval        = time.Millisecond
 	// notifiedStall is how long the queue's depth may stand still before the
 	// wait gives up: a backlog takes as long as it takes, a delivery that has
@@ -51,16 +60,16 @@ const (
 	benchSkipHeader = "X-Amz-Skip-Destination-Validation"
 )
 
-// postTo sends one request to service, which is how the gateway tells whose it
+// postTo sends one request to svc, which is how the gateway tells whose it
 // is, and returns the answer's body, requiring a 200. A non-empty target is the
 // X-Amz-Target of a json call.
-func (s *objectBenchServer) postTo(b *testing.B, service, contentType, target string, body []byte) []byte {
+func (s *objectBenchServer) postTo(b *testing.B, svc, contentType, target string, body []byte) []byte {
 	b.Helper()
 
 	req, err := http.NewRequestWithContext(b.Context(), http.MethodPost, s.url+"/", bytes.NewReader(body))
 	require.NoError(b, err)
 
-	req.Header.Set("Authorization", benchScope+service+benchScopeEnd)
+	req.Header.Set("Authorization", benchScope+svc+benchScopeEnd)
 	req.Header.Set("Content-Type", contentType)
 
 	if target != "" {
@@ -118,13 +127,16 @@ func (s *objectBenchServer) queueDepth(b *testing.B) int {
 	return depth
 }
 
-// notifiedServer serves S3, SQS and SNS, with the bucket's notifications going to
-// target: the queue itself, or a topic the queue is subscribed to with raw
-// delivery or with the default one, an envelope.
-func notifiedServer(b *testing.B, target string) *objectBenchServer {
+// notifiedServer serves S3, SQS, SNS and a Lambda stub, with the bucket's
+// notifications going to target: the queue itself, a topic the queue is
+// subscribed to with raw delivery or with the default one, an envelope, or a
+// function. It returns how many events the target holds.
+func notifiedServer(b *testing.B, target string) (*objectBenchServer, func(*testing.B) int) {
 	b.Helper()
 
-	_, serverURL := serveNotifyGateway(b, nil, sns.New(nil, nil))
+	var invoked atomic.Int64
+
+	_, serverURL := serveNotifyGateway(b, nil, sns.New(nil, nil), lambdaStub(b, &invoked))
 
 	transport := &http.Transport{MaxIdleConnsPerHost: 64}
 	b.Cleanup(transport.CloseIdleConnections)
@@ -153,6 +165,13 @@ func notifiedServer(b *testing.B, target string) *objectBenchServer {
 		config = topicConfig(notifyTopicARN, "")
 	}
 
+	held := s.queueDepth
+
+	if target == notifiedTargetFunction {
+		config = lambdaConfig(lambdaFunctionARN + "notified")
+		held = func(*testing.B) int { return int(invoked.Load()) }
+	}
+
 	// The configuration is put without the destination check, so no test event
 	// is on the queue to throw its depth off.
 	req, err := http.NewRequestWithContext(b.Context(), http.MethodPut, s.url+"/bucket?notification",
@@ -167,7 +186,29 @@ func notifiedServer(b *testing.B, target string) *objectBenchServer {
 	require.NoError(b, resp.Body.Close())
 	require.Equal(b, http.StatusOK, resp.StatusCode)
 
-	return s
+	return s, held
+}
+
+// lambdaStub is Lambda's registration with its calls answered by a stub that
+// counts each one in invoked and answers 202, as Lambda answers an Event
+// invocation it queued.
+func lambdaStub(b *testing.B, invoked *atomic.Int64) service.Registration {
+	b.Helper()
+
+	functions := lambda.New(func() lambda.Settings { return lambda.Settings{} }, func(string) {})
+	b.Cleanup(func() { functions.Close(context.WithoutCancel(b.Context())) })
+
+	reg := functions.Registration()
+	reg.Serve = func(w http.ResponseWriter, rc *request.Context) {
+		_, _ = io.Copy(io.Discard, rc.Request.Body)
+
+		rc.Operation = "Invoke"
+
+		invoked.Add(1)
+		w.WriteHeader(http.StatusAccepted)
+	}
+
+	return reg
 }
 
 // notifiedTooSlowToGate is tooSlowToGate for PutObjectNotified, and it leaves
@@ -180,7 +221,9 @@ func notifiedTooSlowToGate(target string, payload benchPayload, workers int) boo
 }
 
 func BenchmarkPutObjectNotified(b *testing.B) {
-	for _, target := range []string{notifiedTargetQueue, notifiedTargetTopicRaw, notifiedTargetTopicEnvelope} {
+	targets := []string{notifiedTargetQueue, notifiedTargetTopicRaw, notifiedTargetTopicEnvelope, notifiedTargetFunction}
+
+	for _, target := range targets {
 		for _, payload := range benchPayloads[:2] {
 			for _, workers := range benchConcurrency {
 				if notifiedTooSlowToGate(target, payload, workers) {
@@ -190,7 +233,7 @@ func BenchmarkPutObjectNotified(b *testing.B) {
 				name := fmt.Sprintf("target=%s/payload=%s/concurrency=%d", target, payload.name, workers)
 
 				b.Run(name, func(b *testing.B) {
-					s := notifiedServer(b, target)
+					s, held := notifiedServer(b, target)
 					body := bytes.Repeat([]byte("x"), payload.size)
 
 					b.SetBytes(int64(payload.size * workers))
@@ -215,22 +258,22 @@ func BenchmarkPutObjectNotified(b *testing.B) {
 					// Loop stopped the timer. The wait for the last event is part of the
 					// run, and the only one: the loop itself polls nothing.
 					b.StartTimer()
-					waitForDepth(b, s, delivered)
+					waitForDepth(b, held, delivered)
 				})
 			}
 		}
 	}
 }
 
-// waitForDepth polls the queue until it holds want messages, and fails when its
-// depth has not moved for notifiedStall.
-func waitForDepth(b *testing.B, s *objectBenchServer, want int) {
+// waitForDepth polls the target until it holds want events, and fails when
+// what it holds has not moved for notifiedStall.
+func waitForDepth(b *testing.B, held func(*testing.B) int, want int) {
 	b.Helper()
 
 	last, movedAt := -1, time.Now()
 
 	for {
-		depth := s.queueDepth(b)
+		depth := held(b)
 		if depth >= want {
 			return
 		}
@@ -240,7 +283,7 @@ func waitForDepth(b *testing.B, s *objectBenchServer, want int) {
 		}
 
 		if time.Since(movedAt) > notifiedStall {
-			require.FailNow(b, "events did not reach the queue", "want %d, have %d", want, depth)
+			require.FailNow(b, "events did not reach the target", "want %d, have %d", want, depth)
 		}
 
 		time.Sleep(notifiedPollInterval)

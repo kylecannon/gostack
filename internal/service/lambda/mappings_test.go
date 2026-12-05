@@ -31,10 +31,19 @@ import (
 )
 
 const (
-	mappingsPath        = "/2015-03-31/event-source-mappings/"
-	mappedFunction      = "fn"
-	fieldEventSourceARN = "EventSourceArn"
-	fieldQueueURL       = "QueueUrl"
+	mappingsPath             = "/2015-03-31/event-source-mappings/"
+	mappedFunction           = "fn"
+	fieldQueueName           = "QueueName"
+	fieldFilters             = "Filters"
+	fieldTableName           = "TableName"
+	fieldAttributeName       = "AttributeName"
+	fieldStartingPosition    = "StartingPosition"
+	fieldReservedConcurrency = "ReservedConcurrentExecutions"
+	headerAuthorization      = "Authorization"
+	fieldFilterCriteria      = "FilterCriteria"
+	streamedTable            = "items"
+	fieldEventSourceARN      = "EventSourceArn"
+	fieldQueueURL            = "QueueUrl"
 	// pollWait is how long a test waits for a poller to act.
 	pollWait = 20 * time.Second
 	pollTick = 20 * time.Millisecond
@@ -155,7 +164,7 @@ func (c *client) aws(signing, target string, body any) (int, obj) {
 func (c *client) queue(name string) (string, string) {
 	c.t.Helper()
 
-	status, got := c.aws("sqs", "AmazonSQS.CreateQueue", obj{"QueueName": name})
+	status, got := c.aws("sqs", "AmazonSQS.CreateQueue", obj{fieldQueueName: name})
 	require.Equal(c.t, http.StatusOK, status, got)
 
 	queueURL, _ := got[fieldQueueURL].(string)
@@ -356,7 +365,7 @@ func TestSQSMappingFilter(t *testing.T) {
 	_, c := newMapper(t, newFakeEngine())
 
 	queueURL, arn := c.queue("filtered")
-	c.mapFunction(arn, obj{"FilterCriteria": obj{"Filters": []obj{{"Pattern": `{"body": {"keep": [true]}}`}}}})
+	c.mapFunction(arn, obj{fieldFilterCriteria: keepFilter()})
 
 	c.send(queueURL, `{"keep": false, "n": 1}`)
 	c.send(queueURL, `{"keep": true, "n": 2}`)
@@ -368,30 +377,46 @@ func TestSQSMappingFilter(t *testing.T) {
 	}
 }
 
+// keepFilter is the FilterCriteria of a mapping that takes the messages whose
+// body has keep set to true.
+func keepFilter() obj {
+	return obj{fieldFilters: []obj{{"Pattern": `{"body": {"keep": [true]}}`}}}
+}
+
+// streamTable creates the table streamedTable, keyed by id, with a stream of
+// new and old images, and returns the stream's ARN.
+func (c *client) streamTable() string {
+	c.t.Helper()
+
+	status, table := c.aws("dynamodb", "DynamoDB_20120810.CreateTable", obj{
+		fieldTableName:         streamedTable,
+		"KeySchema":            []obj{{fieldAttributeName: "id", "KeyType": "HASH"}},
+		"AttributeDefinitions": []obj{{fieldAttributeName: "id", "AttributeType": "S"}},
+		"BillingMode":          "PAY_PER_REQUEST",
+		"StreamSpecification":  obj{"StreamEnabled": true, "StreamViewType": "NEW_AND_OLD_IMAGES"},
+	})
+	require.Equal(c.t, http.StatusOK, status, table)
+
+	streamARN, _ := member(c.t, table, "TableDescription")["LatestStreamArn"].(string)
+
+	return streamARN
+}
+
 // TestDynamoDBStreamMapping: a put on a table whose stream is mapped invokes
 // the function with the record.
 func TestDynamoDBStreamMapping(t *testing.T) {
 	_, c := newMapper(t, newFakeEngine())
 
-	status, table := c.aws("dynamodb", "DynamoDB_20120810.CreateTable", obj{
-		"TableName":            "items",
-		"KeySchema":            []obj{{"AttributeName": "id", "KeyType": "HASH"}},
-		"AttributeDefinitions": []obj{{"AttributeName": "id", "AttributeType": "S"}},
-		"BillingMode":          "PAY_PER_REQUEST",
-		"StreamSpecification":  obj{"StreamEnabled": true, "StreamViewType": "NEW_AND_OLD_IMAGES"},
-	})
-	require.Equal(t, http.StatusOK, status, table)
-
-	streamARN, _ := member(t, table, "TableDescription")["LatestStreamArn"].(string)
+	streamARN := c.streamTable()
 
 	c.fail(http.StatusBadRequest, http.MethodPost, strings.TrimSuffix(mappingsPath, "/"),
-		obj{fieldFunctionName: mappedFunction, fieldEventSourceARN: streamARN + "x", "StartingPosition": "LATEST"},
+		obj{fieldFunctionName: mappedFunction, fieldEventSourceARN: streamARN + "x", fieldStartingPosition: "LATEST"},
 		"InvalidParameterValueException", "Stream not found: "+streamARN+"x")
 
-	c.mapFunction(streamARN, obj{"StartingPosition": "TRIM_HORIZON"})
+	c.mapFunction(streamARN, obj{fieldStartingPosition: "TRIM_HORIZON"})
 
 	status, put := c.aws("dynamodb", "DynamoDB_20120810.PutItem", obj{
-		"TableName": "items", "Item": obj{"id": obj{"S": "first"}},
+		fieldTableName: streamedTable, "Item": obj{"id": obj{"S": "first"}},
 	})
 	require.Equal(t, http.StatusOK, status, put)
 
@@ -455,7 +480,7 @@ func TestUpdateMappingConcurrently(t *testing.T) {
 		{fieldBatchSize: 7},
 		{"MaximumBatchingWindowInSeconds": 3},
 		{"FunctionResponseTypes": []string{"ReportBatchItemFailures"}},
-		{"FilterCriteria": obj{"Filters": []obj{{"Pattern": `{"body": {"keep": [true]}}`}}}},
+		{"FilterCriteria": obj{fieldFilters: []obj{{"Pattern": `{"body": {"keep": [true]}}`}}}},
 		{"ScalingConfig": obj{"MaximumConcurrency": 5}},
 	}
 

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/kylecannon/gostack/internal/container"
 )
@@ -39,6 +40,9 @@ type fakeEngine struct {
 	// response, when set, is every invocation's result in place of its
 	// payload.
 	response []byte
+	// finished counts the invocations whose result was reported, and
+	// records the event records they carried, for the delivery benchmarks.
+	finished, records atomic.Int64
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -304,6 +308,8 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 		}
 
 		c.post(ctx, "/invocations/"+in.InvokeID+"/response", response)
+		c.engine.records.Add(int64(strings.Count(in.Payload, `"eventSource":`)))
+		c.engine.finished.Add(1)
 	})
 }
 

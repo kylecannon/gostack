@@ -222,11 +222,11 @@ func TestReservedConcurrency(t *testing.T) {
 	getPath := "/2019-09-30/functions/" + mappedFunction + "/concurrency"
 
 	assert.Equal(t, obj{}, c.ok(http.StatusOK, http.MethodGet, getPath, nil))
-	c.fail(http.StatusBadRequest, http.MethodPut, concurrencyPath, obj{"ReservedConcurrentExecutions": 901},
+	c.fail(http.StatusBadRequest, http.MethodPut, concurrencyPath, obj{fieldReservedConcurrency: 901},
 		"InvalidParameterValueException", "Specified ReservedConcurrentExecutions for function decreases "+
 			"account's UnreservedConcurrentExecution below its minimum value of [100].")
 
-	put := c.ok(http.StatusOK, http.MethodPut, concurrencyPath, obj{"ReservedConcurrentExecutions": 0})
+	put := c.ok(http.StatusOK, http.MethodPut, concurrencyPath, obj{fieldReservedConcurrency: 0})
 	assert.InDelta(t, 0, put["ReservedConcurrentExecutions"], 0)
 
 	failureURL, failureARN := c.queue("zero")
