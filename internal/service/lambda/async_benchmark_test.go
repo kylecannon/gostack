@@ -56,6 +56,12 @@ const (
 	// deliveryWait is how long the delivery benchmarks wait for a run's
 	// messages.
 	deliveryWait = 2 * time.Minute
+	// streamBacklog is how many records BenchmarkStreamMapping lets wait
+	// undelivered before it puts more. A shard trims its oldest records past
+	// stream.MaxBytes, 256 MiB, which is about 4,000 records of 64 KiB, so an
+	// unbounded run on a slow runner wrote past the poller and lost records
+	// to the trim. 1,024 records of 64 KiB is 64 MiB.
+	streamBacklog = 1024
 	// pollScaleBench paces the pollers of the mapping benchmarks.
 	pollScaleBench = 0.001
 
@@ -345,6 +351,8 @@ func benchStreamMapping(b *testing.B, batch, size int) {
 	b.ReportAllocs()
 
 	for b.Loop() {
+		c.backlogUnder(fake, &put, streamBacklog)
+
 		err := fanOut(batch, func(int) error {
 			item := `{"TableName":"` + streamedTable + `","Item":{"id":{"S":"` + strconv.FormatInt(put.Add(1), 10) +
 				`"},"pad":{"S":"` + pad + `"}}}`
@@ -423,6 +431,22 @@ func (c *client) finished(fake *fakeEngine, want int) {
 	for fake.finished.Load() < int64(want) {
 		if time.Now().After(deadline) {
 			c.t.Fatalf("%d of %d invocations finished", fake.finished.Load(), want)
+		}
+
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// backlogUnder waits until fewer than most of the records put are still to
+// be delivered to fake's functions.
+func (c *client) backlogUnder(fake *fakeEngine, put *atomic.Int64, most int64) {
+	c.t.Helper()
+
+	deadline := time.Now().Add(deliveryWait)
+
+	for put.Load()-fake.records.Load() >= most {
+		if time.Now().After(deadline) {
+			c.t.Fatalf("%d of %d records delivered", fake.records.Load(), put.Load())
 		}
 
 		time.Sleep(time.Millisecond)
