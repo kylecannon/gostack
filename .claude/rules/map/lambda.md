@@ -2,7 +2,7 @@
 paths:
   - "internal/service/lambda/**"
   - "internal/container/**"
-verified-at: f9a644ea501f0983ea154adb641f66456f4a8952
+verified-at: 436de1a83fd87221f70d59f93682343f55bd5f83
 ---
 # Lambda
 Functions, versions, aliases, tags, Invoke in Docker, event source mappings (SQS, DynamoDB Streams), async invocation with destinations, reserved concurrency and resource policies.
@@ -17,6 +17,6 @@ Functions, versions, aliases, tags, Invoke in Docker, event source mappings (SQS
 - Touches: wire (`internal/api/lambda`), state (`UseBlobs`), s3 (GetObject; S3 notifications invoke with Event), messaging (SQS, SNS), dynamodb (streams), parity (`lambda_`).
 - Watch out:
   - Lock order: `transfer`, then `State.mu`, then `pollers.mu`. Close: pollers, `later`, timers, envs.
-  - Policies and reserved concurrency are kept and answered, never enforced on invoke.
-  - Async config is looked up by the invoked qualifier, as AWS documents.
+  - Policies and reserved concurrency are kept and answered, never enforced on invoke; only a reservation of 0 fails an Event invoke at once.
+  - An Event invoke's version is picked once; each try reads that version's invoke config, as LocalStack does, and is dropped when its function (`asyncEvent.fn`) is gone.
   - Settings: `cmd/gostack/settings-lambda.go` (`RetryBaseDelay`, `DockerFlags`, `Host`). An Event invoke keeps the caller's trace as LocalStack queues it (`trace.queued`).

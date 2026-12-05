@@ -112,7 +112,7 @@ Persistence: state saved when `PERSIST_DYNAMODB` is on.
 
 Headings of [compat.md](compat.md) that name dynamodb: [DynamoDB](compat.md#dynamodb), [DynamoDB operations](compat.md#dynamodb-operations), [DynamoDB and KMS](compat.md#dynamodb-and-kms), [DynamoDB expressions and reads](compat.md#dynamodb-expressions-and-reads), [DynamoDB batches and transactions](compat.md#dynamodb-batches-and-transactions).
 
-Other headings of compat.md with a table row under them that names dynamodb: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [DynamoDB Streams](compat.md#dynamodb-streams).
+Other headings of compat.md with a table row under them that names dynamodb: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [DynamoDB Streams](compat.md#dynamodb-streams), [Lambda](compat.md#lambda).
 
 **Implemented (36)**
 
@@ -184,7 +184,7 @@ Persistence: state saved when `PERSIST_IAM` is on.
 
 Headings of [compat.md](compat.md) that name iam: [IAM](compat.md#iam).
 
-Other headings of compat.md with a table row under them that names iam: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names iam: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Lambda](compat.md#lambda), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (31)**
 
