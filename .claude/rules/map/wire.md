@@ -5,19 +5,19 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: ca924895ece49c2c0bd57f2e6362ad92301464bd
+verified-at: 66e34bf7c91fca6789c73dbbc6559243feeb57a1
 ---
 # Wire layer and codegen
 AWS wire codecs, and a generator writing each service's types, dispatcher and codecs from vendored botocore specs.
-- Entry points: `codegen/cmd/gostack-codegen/main.go` (flags `-services`, `-fixtures`, `-out`), `config.go` and `model.go`; `codegen/spec/load.go` and `patch.go`; `internal/protocol/doc.go`.
+- Entry points: `codegen/cmd/gostack-codegen/main.go` `config.go` and `model.go`; `codegen/spec/load.go` and `patch.go`; `internal/protocol/doc.go`.
 - How it works:
   - Codecs live under `internal/protocol/`:
     - `query`: SQS, SNS, STS, IAM, SES forms;
     - `awsjson`: json 1.0 and 1.1, DynamoDB, KMS, SSM, Secrets Manager, Logs, Step Functions;
-    - `rest` and `restxml`: S3 is rest-xml (`restjson/` holds only generated fixtures);
+    - `rest`, with `awsjson` for Lambda's rest-json and `restxml` for S3 (`restjson/` is fixtures only);
     - `awschunked`.
-  - The top-level files (`reserve-heap.go`, `dense-queue.go`, `max-body.go`, `decode-budget.go`) account body size and decode memory. No cbor, ec2 or event-stream.
-  - `RawMembers` leaves an input member as json (`awsjson/raw.go`), as `PutItemInput.ItemJSON`, read via a generated `putItemInputRaw`.
+  - Top-level files (`charge.go`, `in-flight.go`, `max-body.go`, `raise-body.go`, `reserve-heap.go`, `dense-queue.go`) account body size and decode memory; `RaiseBody` lifts the cap for Lambda zips. No cbor, ec2, event-stream.
+  - `RawMembers` keeps an input member as json (`awsjson/raw.go`): `PutItemInput.ItemJSON`.
   - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` and applies the RFC 6902 patches in `specs/localstack/spec-patches.json`. SQS query uses `specs/localstack/sqs-query`.
   - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go` (the interface and an `Unimplemented` answering NotImplemented), `errors.go`, validation and REST routes.
   - `make gen` generates `GEN_SERVICES` (every registered service) and conformance tests from `testdata/botocore`. `make gen-check` fails on a diff or untracked file in the generated dirs.
