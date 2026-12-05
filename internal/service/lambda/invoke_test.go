@@ -329,6 +329,28 @@ func TestInvokeFailedRemovalRetriedAtClose(t *testing.T) {
 	assert.Zero(t, fake.live(), "Close removes it")
 }
 
+// TestInvokeFailedCreateKeepsNoRemoval: with the daemon gone, each Invoke's
+// create and its removal fail; a container whose create never answered is not
+// kept for Close, so the list does not grow with each failed Invoke.
+func TestInvokeFailedCreateKeepsNoRemoval(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	fake.mu.Lock()
+	fake.failCreates, fake.failRemoves = 3, 3
+	fake.mu.Unlock()
+
+	for range 3 {
+		assert.NotEqual(t, http.StatusOK, c.invoke("fn", `{}`).status)
+	}
+
+	lambda.WaitWork(p)
+	assert.Zero(t, lambda.Leftover(p))
+}
+
 // TestInvokeRacesDeleteFunction: a cold start whose version is read before
 // DeleteFunction of that version and whose environment is made after it,
 // when the delete found nothing to retire, removes its container once its

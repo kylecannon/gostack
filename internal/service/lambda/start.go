@@ -115,6 +115,8 @@ func (p *Provider) createAndStart(
 		return fmt.Errorf("create the container: %w", err)
 	}
 
+	e.created.Store(true)
+
 	p.envs.mu.Lock()
 	closed := p.envs.closed
 	p.envs.mu.Unlock()

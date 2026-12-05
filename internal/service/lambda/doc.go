@@ -10,7 +10,8 @@
 // reports to the /_localstack_lambda/ routes (callbacks.go): ready at start,
 // then each invocation's logs and result. A container serves one invocation
 // at a time and waits idle for the next, on a timer, until
-// LAMBDA_KEEPALIVE_MS ends; Close removes every one. The output goes to the
+// LAMBDA_KEEPALIVE_MS ends, or is removed at once when it is 0; Close removes
+// every one. The output goes to the
 // log group /aws/lambda/<name> through CloudWatch Logs in this process.
 // Without Docker, Invoke answers ResourceConflictException, as LocalStack
 // does for a function whose runtime cannot start.

@@ -115,39 +115,7 @@ func (p Platform) oci() *ocispec.Platform {
 // one caller: each waits for it until its own ctx ends. A failed pull is
 // tried again by the next call.
 func (d *Docker) EnsureImage(ctx context.Context, image string, platform Platform) error {
-	key := pullKey(image, platform)
-
-	d.mu.Lock()
-
-	if d.closed {
-		d.mu.Unlock()
-
-		return errClosed
-	}
-
-	p := d.pulls[key]
-	if p == nil {
-		p = &pull{done: make(chan struct{})}
-		d.pulls[key] = p
-
-		d.pulling.Go(func() {
-			p.err = d.pull(d.life, image, platform)
-			if p.err != nil {
-				d.forget(key, p)
-			}
-
-			close(p.done)
-		})
-	}
-
-	d.mu.Unlock()
-
-	select {
-	case <-p.done:
-		return p.err
-	case <-ctx.Done():
-		return fmt.Errorf("wait for the pull of %s: %w", image, ctx.Err())
-	}
+	return d.ensure(ctx, image, platform, d.pull)
 }
 
 // pullKey names the pull of image for platform.
@@ -181,11 +149,13 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 
 	res, err := d.cli.ContainerCreate(ctx, opts)
 	if cerrdefs.IsNotFound(err) {
-		// The image went after it was pulled, by docker rmi for one: pull it
-		// again and create once more, as LocalStack does.
+		// The image went after it was pulled, by docker rmi for one, or below
+		// API 1.49 the tag holds another platform's image, which the inspect
+		// cannot tell apart: pull it again without the inspect and create
+		// once more, as LocalStack pulls before every first use.
 		d.forgetDone(spec.Image, spec.Platform)
 
-		err = d.EnsureImage(ctx, spec.Image, spec.Platform)
+		err = d.ensure(ctx, spec.Image, spec.Platform, d.pullAlways)
 		if err == nil {
 			res, err = d.cli.ContainerCreate(ctx, opts)
 		}
@@ -274,6 +244,47 @@ func (d *Docker) Inspect(ctx context.Context, idOrName, networkName string) (End
 	return out, nil
 }
 
+// ensure is EnsureImage, a pull it starts running fetch: d.pull, or
+// d.pullAlways to pull whatever the daemon has.
+func (d *Docker) ensure(
+	ctx context.Context, image string, platform Platform,
+	fetch func(ctx context.Context, image string, platform Platform) error,
+) error {
+	key := pullKey(image, platform)
+
+	d.mu.Lock()
+
+	if d.closed {
+		d.mu.Unlock()
+
+		return errClosed
+	}
+
+	p := d.pulls[key]
+	if p == nil {
+		p = &pull{done: make(chan struct{})}
+		d.pulls[key] = p
+
+		d.pulling.Go(func() {
+			p.err = fetch(d.life, image, platform)
+			if p.err != nil {
+				d.forget(key, p)
+			}
+
+			close(p.done)
+		})
+	}
+
+	d.mu.Unlock()
+
+	select {
+	case <-p.done:
+		return p.err
+	case <-ctx.Done():
+		return fmt.Errorf("wait for the pull of %s: %w", image, ctx.Err())
+	}
+}
+
 // forget drops p as the pull of key, so the next EnsureImage asks the daemon
 // again.
 func (d *Docker) forget(key string, p *pull) {
@@ -304,8 +315,8 @@ func (d *Docker) forgetDone(image string, platform Platform) {
 
 // pull pulls image unless the daemon has it for platform. A daemon older
 // than API 1.49 inspects an image without a platform, so there an image of
-// another platform counts as present; the pull itself takes the platform on
-// every version.
+// another platform counts as present until a create fails and Create pulls
+// with pullAlways.
 func (d *Docker) pull(ctx context.Context, image string, platform Platform) error {
 	var opts []client.ImageInspectOption
 	if p := platform.oci(); p != nil && !versions.LessThan(d.cli.ClientVersion(), platformInspectAPI) {
@@ -321,6 +332,12 @@ func (d *Docker) pull(ctx context.Context, image string, platform Platform) erro
 		return fmt.Errorf("inspect %s: %w", image, err)
 	}
 
+	return d.pullAlways(ctx, image, platform)
+}
+
+// pullAlways pulls image for platform whatever the daemon has; the pull takes
+// the platform on every API version.
+func (d *Docker) pullAlways(ctx context.Context, image string, platform Platform) error {
 	pullOpts := client.ImagePullOptions{}
 	if p := platform.oci(); p != nil {
 		pullOpts.Platforms = []ocispec.Platform{*p}

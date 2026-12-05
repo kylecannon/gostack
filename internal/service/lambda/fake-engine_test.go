@@ -33,6 +33,9 @@ type fakeEngine struct {
 	// failRemoves is how many of the next removals fail, leaving their
 	// container.
 	failRemoves int
+	// failCreates is how many of the next creates fail, creating nothing, as
+	// with the daemon gone.
+	failCreates int
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -62,6 +65,15 @@ func (f *fakeEngine) EnsureImage(context.Context, string, container.Platform) er
 }
 
 func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, error) {
+	f.mu.Lock()
+	if f.failCreates > 0 {
+		f.failCreates--
+		f.mu.Unlock()
+
+		return "", errors.New("cannot connect to the Docker daemon")
+	}
+	f.mu.Unlock()
+
 	env := map[string]string{}
 
 	for _, kv := range spec.Env {

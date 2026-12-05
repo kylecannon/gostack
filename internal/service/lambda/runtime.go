@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kylecannon/gostack/internal/container"
@@ -142,6 +144,9 @@ type environment struct {
 	// retired marks an environment whose version changed or went away: it is
 	// removed when its invocation ends.
 	retired bool
+	// created is set once the engine answered its create, so a container
+	// whose create never answered is not kept for Close to remove again.
+	created atomic.Bool
 }
 
 // startup is what lambda-runtime-init reported at startup: ready, or failed
@@ -239,7 +244,7 @@ func (p *Provider) acquire(ctx context.Context, eng Engine, spec *runSpec, h hos
 		delete(envs.byID, e.id)
 		envs.mu.Unlock()
 
-		envs.remove(ctx, eng, e.name)
+		envs.removeStarting(ctx, eng, e)
 
 		return nil, err
 	}
@@ -449,20 +454,45 @@ func (envs *environments) removeAll(ctx context.Context, eng Engine, gone []*env
 // call that started it may have ended. A removal that fails is kept for
 // Close to try again.
 func (envs *environments) remove(ctx context.Context, eng Engine, name string) {
-	if eng == nil {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
-	defer cancel()
-
-	if eng.Remove(ctx, name) == nil {
+	if tryRemove(ctx, eng, name) == nil {
 		return
 	}
 
 	envs.mu.Lock()
 	envs.leftover = append(envs.leftover, name)
 	envs.mu.Unlock()
+}
+
+// removeStarting removes the container of e, whose start failed. A removal
+// that fails is kept for Close only once its create answered: a create that
+// never did, with the daemon gone for one, left nothing to remove, and keeping
+// its name would grow the list by one for each failed Invoke.
+func (envs *environments) removeStarting(ctx context.Context, eng Engine, e *environment) {
+	if e.created.Load() {
+		envs.remove(ctx, eng, e.name)
+
+		return
+	}
+
+	_ = tryRemove(ctx, eng, e.name)
+}
+
+// tryRemove removes a container by name within removeTimeout, apart from
+// ctx's cancellation. With no engine there is nothing to remove.
+func tryRemove(ctx context.Context, eng Engine, name string) error {
+	if eng == nil {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
+	defer cancel()
+
+	err := eng.Remove(ctx, name)
+	if err != nil {
+		return fmt.Errorf("remove %s: %w", name, err)
+	}
+
+	return nil
 }
 
 // goTracked runs fn on a goroutine that Close waits for, unless Close has
@@ -541,7 +571,7 @@ func (envs *environments) close(ctx context.Context, eng Engine) {
 	}
 }
 
-// removeNow removes the containers names, all at once, within ctx.
+// removeNow removes the containers names, removeFanOut at a time, within ctx.
 func removeNow(ctx context.Context, eng Engine, names []string) {
 	if eng == nil {
 		return
@@ -549,9 +579,20 @@ func removeNow(ctx context.Context, eng Engine, names []string) {
 
 	var removing sync.WaitGroup
 
+	slots := make(chan struct{}, removeFanOut)
+
 	for _, name := range names {
-		removing.Go(func() { _ = eng.Remove(ctx, name) })
+		slots <- struct{}{}
+
+		removing.Go(func() {
+			defer func() { <-slots }()
+
+			_ = eng.Remove(ctx, name)
+		})
 	}
 
 	removing.Wait()
 }
+
+// removeFanOut is how many removals Close sends the daemon at once.
+const removeFanOut = 8

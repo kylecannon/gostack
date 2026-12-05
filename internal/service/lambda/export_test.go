@@ -31,6 +31,14 @@ func WaitWork(p *Provider) {
 	p.envs.work.Wait()
 }
 
+// Leftover is how many container removals p keeps for Close to try again.
+func Leftover(p *Provider) int {
+	p.envs.mu.Lock()
+	defer p.envs.mu.Unlock()
+
+	return len(p.envs.leftover)
+}
+
 // RemoveIdle removes every idle container of p and waits until they are
 // gone, so the next invocation of each version starts a container.
 func RemoveIdle(p *Provider) {

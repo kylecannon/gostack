@@ -20,16 +20,22 @@ import (
 type fakeDaemon struct {
 	version string
 
-	mu       sync.Mutex
-	present  bool
-	requests []string
-	pulls    int
+	mu      sync.Mutex
+	present bool
+	// otherPlatform is an image of another platform under the tag: an
+	// inspect finds it and a create for the platform does not, until a pull.
+	otherPlatform bool
+	requests      []string
+	pulls         int
 	// gate, when set, holds every pull until it is closed or the pull's
 	// request ends.
 	gate chan struct{}
 	// pulling receives a value as each pull begins.
 	pulling chan struct{}
 }
+
+// fnImage is the image the tests pull and create from.
+const fnImage = "fn:1"
 
 var versionPrefix = regexp.MustCompile(`^/v[0-9.]+`)
 
@@ -38,7 +44,7 @@ func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	f.mu.Lock()
 	f.requests = append(f.requests, r.Method+" "+path+"?"+r.URL.RawQuery)
-	present, gate := f.present, f.gate
+	present, other, gate := f.present, f.otherPlatform, f.gate
 	f.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -48,7 +54,7 @@ func (f *fakeDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Api-Version", f.version)
 		_, _ = w.Write([]byte("OK"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/images/") && strings.HasSuffix(path, "/json"):
-		if !present {
+		if !present && !other {
 			http.Error(w, `{"message":"No such image"}`, http.StatusNotFound)
 
 			return
@@ -160,7 +166,7 @@ func Test_EnsureImage_platformByAPIVersion(t *testing.T) {
 			f := &fakeDaemon{version: tt.version}
 			d := connectTo(t, f)
 
-			require.NoError(t, d.EnsureImage(t.Context(), "fn:1", arm))
+			require.NoError(t, d.EnsureImage(t.Context(), fnImage, arm))
 
 			inspects := f.queries(http.MethodGet, "/images/fn:1/json")
 			require.Len(t, inspects, 1)
@@ -179,15 +185,33 @@ func Test_Create_imageRemovedAfterPull(t *testing.T) {
 	f := &fakeDaemon{version: oldAPI, present: true}
 	d := connectTo(t, f)
 
-	require.NoError(t, d.EnsureImage(t.Context(), "fn:1", arm))
+	require.NoError(t, d.EnsureImage(t.Context(), fnImage, arm))
 	assert.Zero(t, f.pullCount(), "a present image is not pulled")
 
 	f.setPresent(false)
 
-	id, err := d.Create(t.Context(), Spec{Name: "c", Image: "fn:1", Platform: arm})
+	id, err := d.Create(t.Context(), Spec{Name: "c", Image: fnImage, Platform: arm})
 	require.NoError(t, err)
 	assert.Equal(t, "c1", id)
 	assert.Equal(t, 1, f.pullCount())
+	assert.Len(t, f.queries(http.MethodPost, "/containers/create"), 2)
+}
+
+// Test_Create_otherPlatformBelowAPI149: below API 1.49 an inspect cannot ask
+// for a platform, so another platform's image under the tag counts as
+// present; the create that then finds no image for the function's platform
+// pulls without the inspect and creates once more.
+func Test_Create_otherPlatformBelowAPI149(t *testing.T) {
+	f := &fakeDaemon{version: oldAPI, otherPlatform: true}
+	d := connectTo(t, f)
+
+	require.NoError(t, d.EnsureImage(t.Context(), fnImage, arm))
+	assert.Zero(t, f.pullCount(), "the other platform's image passes the inspect")
+
+	id, err := d.Create(t.Context(), Spec{Name: "c", Image: fnImage, Platform: arm})
+	require.NoError(t, err)
+	assert.Equal(t, "c1", id)
+	assert.Equal(t, 1, f.pullCount(), "the retry pulls whatever the inspect says")
 	assert.Len(t, f.queries(http.MethodPost, "/containers/create"), 2)
 }
 
@@ -213,7 +237,7 @@ func Test_Create_imageStillMissing(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(d.Close)
 
-	_, err = d.Create(t.Context(), Spec{Name: "c", Image: "fn:1", Platform: arm})
+	_, err = d.Create(t.Context(), Spec{Name: "c", Image: fnImage, Platform: arm})
 	require.Error(t, err)
 	assert.Len(t, f.queries(http.MethodPost, "/containers/create"), 2)
 }
@@ -227,13 +251,13 @@ func Test_EnsureImage_firstCallerGoesAway(t *testing.T) {
 	first, cancel := context.WithCancel(t.Context())
 	firstDone := make(chan error, 1)
 
-	go func() { firstDone <- d.EnsureImage(first, "fn:1", arm) }()
+	go func() { firstDone <- d.EnsureImage(first, fnImage, arm) }()
 
 	<-f.pulling
 
 	secondDone := make(chan error, 1)
 
-	go func() { secondDone <- d.EnsureImage(t.Context(), "fn:1", arm) }()
+	go func() { secondDone <- d.EnsureImage(t.Context(), fnImage, arm) }()
 
 	cancel()
 	require.ErrorIs(t, <-firstDone, context.Canceled)
@@ -262,11 +286,11 @@ func Test_Close_endsPull(t *testing.T) {
 
 	done := make(chan error, 1)
 
-	go func() { done <- d.EnsureImage(t.Context(), "fn:1", arm) }()
+	go func() { done <- d.EnsureImage(t.Context(), fnImage, arm) }()
 
 	<-f.pulling
 	d.Close()
 
 	require.Error(t, <-done)
-	require.ErrorIs(t, d.EnsureImage(t.Context(), "fn:1", arm), errClosed)
+	require.ErrorIs(t, d.EnsureImage(t.Context(), fnImage, arm), errClosed)
 }
