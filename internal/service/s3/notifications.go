@@ -354,8 +354,8 @@ func (p *Provider) verifyTopic(ctx context.Context, b *Bucket, arn string) error
 // leaves the target unchecked, as LocalStack's is when its Lambda is not
 // enabled. A 4xx answer is a function that does not exist, as any ClientError is
 // in LocalStack; a 5xx is a check that could not be made. LocalStack then
-// invokes the function with DryRun to check that S3 may call it; gostack has no
-// Invoke and no resource policy, so a function that exists passes.
+// invokes the function with DryRun to check that S3 may call it; gostack keeps
+// no resource policy that could refuse it, so a function that exists passes.
 func (p *Provider) verifyFunction(ctx context.Context, arn string) error {
 	f := parseARN(arn)
 	if f.err != nil {
@@ -383,6 +383,16 @@ func (p *Provider) verifyFunction(ctx context.Context, arn string) error {
 
 // errFunctionCheck is a Lambda target whose existence Lambda could not tell.
 var errFunctionCheck = errors.New("the destination Lambda could not be checked")
+
+// invokeCall is the asynchronous Invoke of the function arn names with payload,
+// in the function's account and region.
+func invokeCall(f arnParts, arn string, payload []byte) inproc.Call {
+	return inproc.Call{
+		Account: f.account, Region: f.region, Service: lambdaService, Method: http.MethodPost,
+		Path: lambdaFunctionsPath + arn + "/invocations", ContentType: "application/json", Body: payload,
+		Header: http.Header{"X-Amz-Invocation-Type": {"Event"}},
+	}
+}
 
 // topicCall is the query call of an SNS action to the region the topic's ARN
 // names, as account. params go in the form next to the action.

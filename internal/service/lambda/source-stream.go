@@ -451,7 +451,7 @@ func (s *streamSource) failed(ctx context.Context, shard string, events []stream
 			EndSequenceNumber: sequenceOf(events[len(events)-1]), ShardID: shard,
 			StartSequenceNumber: sequenceOf(events[0]), StreamARN: s.arn,
 		},
-		Timestamp: now.Format("2006-01-02T15:04:05.000") + "Z", Version: "1.0",
+		Timestamp: now.Format(millisTimestamp), Version: "1.0",
 	}
 
 	if last != nil {

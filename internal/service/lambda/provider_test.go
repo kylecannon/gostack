@@ -33,7 +33,7 @@ func Test_implemented(t *testing.T) {
 		"DeleteEventSourceMapping", "ListEventSourceMappings", "PutFunctionEventInvokeConfig",
 		"GetFunctionEventInvokeConfig", "UpdateFunctionEventInvokeConfig", "DeleteFunctionEventInvokeConfig",
 		"ListFunctionEventInvokeConfigs", "PutFunctionConcurrency", "GetFunctionConcurrency",
-		"DeleteFunctionConcurrency",
+		"DeleteFunctionConcurrency", "AddPermission", "RemovePermission", "GetPolicy",
 	}, implemented)
 }
 

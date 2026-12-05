@@ -184,6 +184,8 @@ var mutatingOperations = map[string]bool{
 	"DeleteFunctionEventInvokeConfig": true,
 	"PutFunctionConcurrency":          true,
 	"DeleteFunctionConcurrency":       true,
+	"AddPermission":                   true,
+	"RemovePermission":                true,
 }
 
 // mutating is the persistence rule of Lambda: only the operations it

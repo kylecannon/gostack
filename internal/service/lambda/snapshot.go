@@ -60,6 +60,8 @@ type functionData struct {
 	// were first put.
 	InvokeConfigs []*invokeConfig `json:"invokeConfigs,omitzero"`
 	Reserved      *int32          `json:"reservedConcurrency,omitzero"`
+	// Policies are the resource-based policies' statements by qualifier.
+	Policies map[string][]*statement `json:"policies,omitzero"`
 }
 
 // Snapshot writes every function to w as json. It implements
@@ -99,6 +101,7 @@ func (s *State) save(account, region string) stateData {
 	for _, fn := range s.ordered() {
 		one := functionData{
 			Name: fn.Name, Seq: fn.Seq, NextVersion: fn.NextVersion, Tags: maps.Clone(fn.Tags), Reserved: fn.Reserved,
+			Policies: maps.Clone(fn.Policies),
 			Versions: make([]*version, 0, len(fn.Versions)), Aliases: make([]*alias, 0, len(fn.Aliases)),
 		}
 
@@ -354,6 +357,7 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 
 		fn := &function{
 			Name: data.Name, Seq: data.Seq, NextVersion: data.NextVersion, Tags: data.Tags, Reserved: data.Reserved,
+			Policies: data.Policies,
 			Versions: make(map[string]*version, len(data.Versions)), Aliases: make(map[string]*alias, len(data.Aliases)),
 		}
 

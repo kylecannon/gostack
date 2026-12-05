@@ -147,12 +147,18 @@ type attempted struct {
 }
 
 // failed sends an invocation that will not be tried again to its on-failure
-// destination and its version's dead-letter queue. One that never ran has no
-// answer, and LocalStack sends it to no dead-letter queue.
+// destination and its version's dead-letter queue. A function that reserved
+// no concurrency never ran, and its dead-letter message says "hi" as
+// LocalStack's does; one whose runtime could not start until the event aged
+// out has no answer to send, and LocalStack sends it nowhere.
 func (p *Provider) failed(ctx context.Context, a *attempted, dlq, condition string) {
+	if a.payload == nil && condition != conditionZeroReserved {
+		return
+	}
+
 	p.toDestination(ctx, a, condition)
 
-	if dlq == "" || a.payload == nil {
+	if dlq == "" {
 		return
 	}
 
@@ -162,10 +168,13 @@ func (p *Provider) failed(ctx context.Context, a *attempted, dlq, condition stri
 	}
 }
 
+// millisTimestamp is LocalStack's timestamp_millis: UTC, to the millisecond.
+const millisTimestamp = "2006-01-02T15:04:05.000Z"
+
 // invocationRecord is what a destination receives, in LocalStack's order.
 type invocationRecord struct {
 	Version         string          `json:"version"`
-	Timestamp       int64           `json:"timestamp"`
+	Timestamp       string          `json:"timestamp"`
 	RequestContext  recordRequest   `json:"requestContext"`
 	RequestPayload  jsontext.Value  `json:"requestPayload"`
 	ResponseContext *recordResponse `json:"responseContext,omitzero"`
@@ -202,7 +211,7 @@ func (p *Provider) toDestination(ctx context.Context, a *attempted, condition st
 	}
 
 	record := invocationRecord{
-		Version: "1.0", Timestamp: p.now().UnixMilli(),
+		Version: "1.0", Timestamp: p.now().UTC().Format(millisTimestamp),
 		RequestContext: recordRequest{
 			RequestID:              a.ev.requestID,
 			FunctionARN:            qualifiedARN(a.spec.name, a.spec.qualifier, a.spec.account, a.spec.region),

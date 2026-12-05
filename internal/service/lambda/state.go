@@ -166,6 +166,10 @@ type function struct {
 	// Reserved is the function's ReservedConcurrentExecutions, nil when it
 	// reserves none.
 	Reserved *int32
+	// Policies are the resource-based policies' statements by qualifier,
+	// $LATEST for the unqualified function. A slice is never changed once
+	// stored: a change stores a new one.
+	Policies map[string][]*statement
 }
 
 // latest is the function's $LATEST version, which every function has.

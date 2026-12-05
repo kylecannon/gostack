@@ -1,10 +1,12 @@
 package lambda_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,6 +88,8 @@ func TestAsyncInvokeDestinations(t *testing.T) {
 	successContext, _ := success["requestContext"].(obj)
 	requestID := successContext["requestId"]
 	assert.Equal(t, obj{"n": float64(1)}, success["requestPayload"])
+	assert.Regexp(t, `^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`, success["timestamp"],
+		"timestamp_millis writes a date to the millisecond")
 	assert.Equal(t, obj{
 		"requestId": requestID, "functionArn": arnPrefix + mappedFunction + ":$LATEST",
 		"condition": "Success", "approximateInvokeCount": float64(1),
@@ -174,6 +178,39 @@ func TestEventInvokeConfigLifecycle(t *testing.T) {
 		"The function "+arnPrefix+mappedFunction+":$LATEST doesn't have an EventInvokeConfig")
 }
 
+// TestCloseDropsPendingRetries: Close returns at once with a retry waiting on
+// its timer, and the retry never runs.
+func TestCloseDropsPendingRetries(t *testing.T) {
+	p, c := newMapperWith(t, newFakeEngine(), time.Hour)
+
+	got := c.invoke(mappedFunction, `{"fail": 1}`, "X-Amz-Invocation-Type", "Event")
+	require.Equal(t, http.StatusAccepted, got.status, got.body)
+
+	tries := func() int {
+		n := 0
+
+		for _, line := range c.logLines(mappedFunction) {
+			if strings.Contains(line, `"fail"`) {
+				n++
+			}
+		}
+
+		return n
+	}
+
+	require.Eventually(t, func() bool { return tries() == 1 }, pollWait, pollTick, "the first try never ran")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	started := time.Now()
+
+	p.Close(ctx)
+	require.NoError(t, ctx.Err(), "Close waited for the pending retry")
+	assert.Less(t, time.Since(started), 5*time.Second)
+	assert.Equal(t, 1, tries(), "the retry ran after Close")
+}
+
 // TestReservedConcurrency: a reservation is put, read and removed, and an
 // Event invocation of a function that reserved none fails at once, with no
 // response in its record.
@@ -195,6 +232,11 @@ func TestReservedConcurrency(t *testing.T) {
 	c.ok(http.StatusOK, http.MethodPut, invokeConfigPath,
 		obj{fieldDestinationConfig: obj{fieldOnFailure: obj{fieldDestination: failureARN}}})
 
+	dlqURL, dlqARN := c.queue("zero-dead")
+	c.ok(http.StatusOK, http.MethodPut, functionsPath+"/"+mappedFunction+"/configuration",
+		obj{"DeadLetterConfig": obj{"TargetArn": dlqARN}})
+	c.active(mappedFunction)
+
 	got := c.invoke(mappedFunction, `{"n": 1}`, "X-Amz-Invocation-Type", "Event")
 	require.Equal(t, http.StatusAccepted, got.status, got.body)
 
@@ -205,6 +247,10 @@ func TestReservedConcurrency(t *testing.T) {
 	assert.InDelta(t, 0, requestContext["approximateInvokeCount"], 0)
 	assert.NotContains(t, failure, "responseContext")
 	assert.Empty(t, c.logLines(mappedFunction), "the function never ran")
+
+	dead, attributes := c.received(dlqURL)
+	assert.Equal(t, `{"n": 1}`, dead)
+	assert.Equal(t, obj{"DataType": "String", "StringValue": "hi"}, attributes["ErrorMessage"])
 
 	c.ok(http.StatusNoContent, http.MethodDelete, concurrencyPath, nil)
 	assert.Equal(t, obj{}, c.ok(http.StatusOK, http.MethodGet, getPath, nil))

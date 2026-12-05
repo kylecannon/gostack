@@ -45,6 +45,13 @@ const (
 func newMapper(t testing.TB, fake *fakeEngine) (*lambda.Provider, *client) {
 	t.Helper()
 
+	return newMapperWith(t, fake, 0)
+}
+
+// newMapperWith is newMapper with LAMBDA_RETRY_BASE_DELAY set to retryDelay.
+func newMapperWith(t testing.TB, fake *fakeEngine, retryDelay time.Duration) (*lambda.Provider, *client) {
+	t.Helper()
+
 	initPath := filepath.Join(t.TempDir(), "init")
 	require.NoError(t, os.WriteFile(initPath, []byte("#!/bin/true\n"), 0o600))
 
@@ -61,7 +68,7 @@ func newMapper(t testing.TB, fake *fakeEngine) (*lambda.Provider, *client) {
 
 		return lambda.Settings{
 			Host: c.host, GatewayPort: n, HostnameFromLambda: host, KeepAlive: time.Hour,
-			StartupTimeout: 5 * time.Second, InitPath: initPath,
+			StartupTimeout: 5 * time.Second, InitPath: initPath, RetryBaseDelay: retryDelay,
 		}
 	}, func(string) {})
 	lambda.SetTransitionDelay(p, time.Hour)

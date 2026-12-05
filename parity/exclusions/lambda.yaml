@@ -1,0 +1,13 @@
+# lambda tests the parity runner does not run. Format and reasons: README.md here.
+
+# --- depends-on:cloudformation: lambda ------------------------------------
+# Each deploys its resources with a CloudFormation stack: the event source
+# mapping, and the EventBridge bus a destination sends to.
+"tests/aws/services/lambda_/event_source_mapping/test_cfn_resource.py::test_adding_tags": depends-on:cloudformation
+"tests/aws/services/lambda_/test_lambda_destinations.py::TestLambdaDestinationEventbridge::test_invoke_lambda_eventbridge": depends-on:cloudformation+events
+
+# --- depends-on:kinesis: lambda -------------------------------------------
+# Each creates a Kinesis stream as the mapping's source. gostack answers
+# CreateEventSourceMapping for a Kinesis ARN but has no Kinesis to read.
+"tests/aws/services/lambda_/event_source_mapping/test_lambda_integration_kinesis.py::*": depends-on:kinesis
+"tests/aws/services/lambda_/test_lambda_api.py::TestLambdaEventSourceMappings::test_create_event_source_validation_kinesis": depends-on:kinesis

@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kylecannon/gostack/internal/blob"
 	"github.com/kylecannon/gostack/internal/gateway"
@@ -140,4 +142,69 @@ func TestNotificationConfigurationReportsAFailedFunctionCheck(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, got.status, string(got.body))
 	assert.Contains(t, string(got.body), "<Code>InternalError</Code>")
 	assert.NotContains(t, string(got.body), "does not exist")
+}
+
+// invocation is a call Lambda received.
+type invocation struct {
+	path, invocationType string
+	body                 []byte
+}
+
+// TestObjectCreatedInvokesTheFunction: a put on a bucket that notifies a
+// function invokes it asynchronously with the event's record, as LocalStack's
+// LambdaNotifier does.
+func TestObjectCreatedInvokesTheFunction(t *testing.T) {
+	invoked := make(chan invocation, 1)
+
+	n := newLambdaStackWith(t, func(w http.ResponseWriter, rc *request.Context) {
+		if rc.Request.Method != http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+
+			return
+		}
+
+		body, _ := io.ReadAll(rc.Request.Body)
+		invoked <- invocation{
+			path: rc.Request.URL.Path, invocationType: rc.Request.Header.Get("X-Amz-Invocation-Type"), body: body,
+		}
+
+		w.WriteHeader(http.StatusAccepted)
+	})
+
+	created := n.s3Call(http.MethodPut, notifyBucket, "", nil)
+	require.Equal(t, http.StatusOK, created.status, string(created.body))
+
+	arn := lambdaFunctionARN + "on-put"
+	got := n.putConfig(lambdaConfig(arn))
+	require.Equal(t, http.StatusOK, got.status, string(got.body))
+
+	put := n.s3Call(http.MethodPut, notifyBucket+"/key.txt", "hello", nil)
+	require.Equal(t, http.StatusOK, put.status, string(put.body))
+
+	var call invocation
+
+	select {
+	case call = <-invoked:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the function was not invoked")
+	}
+
+	assert.Equal(t, "/2015-03-31/functions/"+arn+"/invocations", call.path)
+	assert.Equal(t, "Event", call.invocationType)
+
+	var payload map[string]any
+
+	require.NoError(t, json.Unmarshal(call.body, &payload), string(call.body))
+
+	records, _ := payload["Records"].([]any)
+	require.Len(t, records, 1)
+
+	record, _ := records[0].(map[string]any)
+	s3Part, _ := record["s3"].(map[string]any)
+	object, _ := s3Part["object"].(map[string]any)
+
+	assert.Equal(t, "ObjectCreated:Put", record["eventName"])
+	assert.Equal(t, "cfg-1", s3Part["configurationId"])
+	assert.Equal(t, "key.txt", object["key"])
 }
