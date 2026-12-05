@@ -21,6 +21,12 @@ import (
 // is mounted, or nothing answers on it.
 var ErrUnavailable = errors.New("docker is not available")
 
+// ErrNotCreated marks a Create error after which the container certainly does
+// not exist: the daemon refused the create, or the connection to it never
+// opened. Any other Create error may leave the container behind, made by a
+// daemon whose answer was lost.
+var ErrNotCreated = errors.New("the container was not created")
+
 // Docker is a client of one Docker daemon. It is safe for concurrent use.
 type Docker struct {
 	cli *client.Client
@@ -44,7 +50,12 @@ type Docker struct {
 type pull struct {
 	done chan struct{}
 	err  error
+	// forced marks a pull that skips the inspect (pullAlways).
+	forced bool
 }
+
+// fetch brings an image for a platform to the daemon: pull or pullAlways.
+type fetch func(ctx context.Context, image string, platform Platform) error
 
 // errClosed is a pull asked for after Close.
 var errClosed = errors.New("the docker client is closed")
@@ -115,7 +126,24 @@ func (p Platform) oci() *ocispec.Platform {
 // one caller: each waits for it until its own ctx ends. A failed pull is
 // tried again by the next call.
 func (d *Docker) EnsureImage(ctx context.Context, image string, platform Platform) error {
-	return d.ensure(ctx, image, platform, d.pull)
+	key := pullKey(image, platform)
+
+	d.mu.Lock()
+
+	if d.closed {
+		d.mu.Unlock()
+
+		return errClosed
+	}
+
+	p := d.pulls[key]
+	if p == nil {
+		p = d.launch(key, image, platform, &pull{done: make(chan struct{})}, d.pull)
+	}
+
+	d.mu.Unlock()
+
+	return p.wait(ctx, image)
 }
 
 // pullKey names the pull of image for platform.
@@ -153,15 +181,17 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 		// API 1.49 the tag holds another platform's image, which the inspect
 		// cannot tell apart: pull it again without the inspect and create
 		// once more, as LocalStack pulls before every first use.
-		d.forgetDone(spec.Image, spec.Platform)
-
-		err = d.ensure(ctx, spec.Image, spec.Platform, d.pullAlways)
+		err = d.repull(ctx, spec.Image, spec.Platform)
 		if err == nil {
 			res, err = d.cli.ContainerCreate(ctx, opts)
 		}
 	}
 
 	if err != nil {
+		if cerrdefs.IsNotFound(err) || cerrdefs.IsInvalidArgument(err) || client.IsErrConnectionFailed(err) {
+			return "", fmt.Errorf("create %s: %w: %w", spec.Name, ErrNotCreated, err)
+		}
+
 		return "", fmt.Errorf("create %s: %w", spec.Name, err)
 	}
 
@@ -244,12 +274,12 @@ func (d *Docker) Inspect(ctx context.Context, idOrName, networkName string) (End
 	return out, nil
 }
 
-// ensure is EnsureImage, a pull it starts running fetch: d.pull, or
-// d.pullAlways to pull whatever the daemon has.
-func (d *Docker) ensure(
-	ctx context.Context, image string, platform Platform,
-	fetch func(ctx context.Context, image string, platform Platform) error,
-) error {
+// repull pulls image for platform without the inspect, sharing a forced pull
+// in flight. A pull that is not forced, or has finished, is replaced in the
+// same hold of d.mu that looks it up, so a create that found no image never
+// waits on an inspect that answers with another platform's image; the callers
+// of the replaced pull still get its outcome.
+func (d *Docker) repull(ctx context.Context, image string, platform Platform) error {
 	key := pullKey(image, platform)
 
 	d.mu.Lock()
@@ -261,27 +291,50 @@ func (d *Docker) ensure(
 	}
 
 	p := d.pulls[key]
-	if p == nil {
-		p = &pull{done: make(chan struct{})}
-		d.pulls[key] = p
-
-		d.pulling.Go(func() {
-			p.err = fetch(d.life, image, platform)
-			if p.err != nil {
-				d.forget(key, p)
-			}
-
-			close(p.done)
-		})
+	if p == nil || !p.forced || p.finished() {
+		p = d.launch(key, image, platform, &pull{done: make(chan struct{}), forced: true}, d.pullAlways)
 	}
 
 	d.mu.Unlock()
 
+	return p.wait(ctx, image)
+}
+
+// launch starts p, a pull of image for platform with fetch, on d.life, as the
+// pull of key, and returns it. A failed pull is forgotten, so the next caller
+// tries again. The caller holds d.mu.
+func (d *Docker) launch(key, image string, platform Platform, p *pull, fetch fetch) *pull {
+	d.pulls[key] = p
+
+	d.pulling.Go(func() {
+		p.err = fetch(d.life, image, platform)
+		if p.err != nil {
+			d.forget(key, p)
+		}
+
+		close(p.done)
+	})
+
+	return p
+}
+
+// wait waits for p until ctx ends.
+func (p *pull) wait(ctx context.Context, image string) error {
 	select {
 	case <-p.done:
 		return p.err
 	case <-ctx.Done():
 		return fmt.Errorf("wait for the pull of %s: %w", image, ctx.Err())
+	}
+}
+
+// finished reports whether p has ended.
+func (p *pull) finished() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -293,23 +346,6 @@ func (d *Docker) forget(key string, p *pull) {
 
 	if d.pulls[key] == p {
 		delete(d.pulls, key)
-	}
-}
-
-// forgetDone drops the finished pull of image for platform; one in flight is
-// kept.
-func (d *Docker) forgetDone(image string, platform Platform) {
-	key := pullKey(image, platform)
-
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if p := d.pulls[key]; p != nil {
-		select {
-		case <-p.done:
-			delete(d.pulls, key)
-		default:
-		}
 	}
 }
 

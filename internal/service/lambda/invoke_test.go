@@ -351,6 +351,26 @@ func TestInvokeFailedCreateKeepsNoRemoval(t *testing.T) {
 	assert.Zero(t, lambda.Leftover(p))
 }
 
+// TestInvokeLostCreateAnswerKeepsRemoval: a create whose answer was lost,
+// its deadline ending after the daemon took it, may have made the container;
+// when its removal fails too, the name is kept for Close.
+func TestInvokeLostCreateAnswerKeepsRemoval(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	fake.mu.Lock()
+	fake.failCreates, fake.failRemoves, fake.createErr = 1, 1, context.DeadlineExceeded
+	fake.mu.Unlock()
+
+	assert.NotEqual(t, http.StatusOK, c.invoke("fn", `{}`).status)
+
+	lambda.WaitWork(p)
+	assert.Equal(t, 1, lambda.Leftover(p))
+}
+
 // TestInvokeRacesDeleteFunction: a cold start whose version is read before
 // DeleteFunction of that version and whose environment is made after it,
 // when the delete found nothing to retire, removes its container once its
