@@ -29,7 +29,8 @@ func Test_implemented(t *testing.T) {
 		"CreateFunction", "GetFunction", "GetFunctionConfiguration", "ListFunctions", "UpdateFunctionCode",
 		"UpdateFunctionConfiguration", "DeleteFunction", "PublishVersion", "ListVersionsByFunction",
 		"CreateAlias", "GetAlias", "UpdateAlias", "DeleteAlias", "ListAliases", "TagResource", "UntagResource",
-		"ListTags", "Invoke",
+		"ListTags", "Invoke", "CreateEventSourceMapping", "GetEventSourceMapping", "UpdateEventSourceMapping",
+		"DeleteEventSourceMapping", "ListEventSourceMappings",
 	}, implemented)
 }
 

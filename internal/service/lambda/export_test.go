@@ -39,6 +39,17 @@ func Leftover(p *Provider) int {
 	return len(p.envs.leftover)
 }
 
+// SetPollScale multiplies every wait of p's pollers by scale, so a test
+// reads a source without waiting out LocalStack's pacing.
+func SetPollScale(p *Provider, scale float64) {
+	p.pollers.scale = scale
+}
+
+// LivePollers is how many of p's pollers run.
+func LivePollers(p *Provider) int {
+	return int(p.pollers.live.Load())
+}
+
 // RemoveIdle removes every idle container of p and waits until they are
 // gone, so the next invocation of each version starts a container.
 func RemoveIdle(p *Provider) {

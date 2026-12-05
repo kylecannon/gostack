@@ -97,6 +97,14 @@ type Provider struct {
 	// gen numbers the transitions armed (start).
 	gen atomic.Uint64
 
+	// pollers run the event source mappings' pollers, which start once bound
+	// is set: bind sets it once the in-process client can reach the sources.
+	pollers *pollers
+	bound   atomic.Bool
+	// later holds the timers of asynchronous invocations waiting to be
+	// retried. It is apart from timers, which tests fire to settle versions.
+	later transitions
+
 	// envs are the containers functions run in.
 	envs *environments
 	// connect reaches the container engine, Docker unless a test replaces it.
@@ -123,6 +131,8 @@ func New(settings func() Settings, changed func(name string)) *Provider {
 		now:      time.Now,
 		delay:    transitionDelay,
 		timers:   transitions{armed: map[*time.Timer]func(){}},
+		pollers:  newPollers(),
+		later:    transitions{armed: map[*time.Timer]func(){}},
 		envs:     newEnvironments(),
 		connect:  connectDocker,
 	}
@@ -146,7 +156,7 @@ func (p *Provider) Registration() service.Registration {
 		Mutating:       mutating,
 		Persist:        p,
 		Reset:          p.Reset,
-		Shutdown:       p.envs.shutdown,
+		Shutdown:       p.shutdown,
 		Close:          p.Close,
 		Bind:           p.bind,
 		Handler:        p,
@@ -166,6 +176,9 @@ var mutatingOperations = map[string]bool{
 	"DeleteAlias":                 true,
 	"TagResource":                 true,
 	"UntagResource":               true,
+	"CreateEventSourceMapping":    true,
+	"UpdateEventSourceMapping":    true,
+	"DeleteEventSourceMapping":    true,
 }
 
 // mutating is the persistence rule of Lambda: only the operations it
@@ -186,7 +199,13 @@ func (p *Provider) Reset(accountID, region string) {
 			return true
 		}
 
-		for name, fn := range s.take() {
+		functions, mappings := s.take()
+
+		for _, m := range mappings {
+			p.disarm(m)
+		}
+
+		for name, fn := range functions {
 			p.dropCode(fn)
 			p.retire(context.Background(), functionKey(a, r, name))
 		}
@@ -195,10 +214,12 @@ func (p *Provider) Reset(accountID, region string) {
 	})
 }
 
-// Close stops the transitions still armed, removes every function's
-// container and lets go of the packages the store holds, when it is one that
-// can be closed.
+// Close stops the pollers, the transitions and retries still armed, removes
+// every function's container and lets go of the packages the store holds,
+// when it is one that can be closed.
 func (p *Provider) Close(ctx context.Context) {
+	p.pollers.close(ctx)
+	p.later.stop(ctx)
 	p.timers.stop(ctx)
 
 	eng := p.engineIfConnected()
@@ -215,10 +236,19 @@ func (p *Provider) Close(ctx context.Context) {
 	}
 }
 
+// shutdown stops the pollers and ends every wait for a container, so neither
+// holds the gateway's drain.
+func (p *Provider) shutdown() {
+	p.pollers.shutdown()
+	p.envs.shutdown()
+}
+
 // bind gives Lambda's in-process clients the gateway's handler.
 func (p *Provider) bind(h http.Handler) {
 	p.client.Bind(h)
 	p.sink.Bind(h)
+	p.bound.Store(true)
+	p.armAll()
 }
 
 // createRequestLimit is LAMBDA_LIMITS_CREATE_FUNCTION_REQUEST_SIZE: the

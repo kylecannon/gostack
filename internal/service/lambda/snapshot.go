@@ -43,6 +43,8 @@ type stateData struct {
 	Region    string         `json:"region"`
 	Seq       uint64         `json:"seq"`
 	Functions []functionData `json:"functions"`
+	// Mappings are the event source mappings in the order they were created.
+	Mappings []*mapping `json:"mappings,omitzero"`
 }
 
 // functionData is a function with its versions by qualifier and its aliases
@@ -64,7 +66,7 @@ func (p *Provider) Snapshot(w io.Writer) error {
 	file := snapshotFile{Version: snapshotVersion, Data: snapshotData{States: []stateData{}}}
 
 	p.states.Range(func(account, region string, s *State) bool {
-		if saved := s.save(account, region); len(saved.Functions) > 0 {
+		if saved := s.save(account, region); len(saved.Functions) > 0 || len(saved.Mappings) > 0 {
 			file.Data.States = append(file.Data.States, saved)
 		}
 
@@ -109,6 +111,12 @@ func (s *State) save(account, region string) stateData {
 		saved.Functions = append(saved.Functions, one)
 	}
 
+	for _, m := range s.orderedMappings() {
+		saved.Mappings = append(saved.Mappings, &mapping{
+			Config: m.out(), Enabled: m.Enabled, Tags: maps.Clone(m.Tags), Seq: m.Seq,
+		})
+	}
+
 	return saved
 }
 
@@ -117,6 +125,7 @@ type builtState struct {
 	account, region string
 	seq             uint64
 	functions       map[string]*function
+	mappings        map[string]*mapping
 }
 
 // Restore replaces every function with what r holds. It implements
@@ -150,7 +159,12 @@ func (p *Provider) Restore(r io.Reader) error {
 	var replaced []*function
 
 	p.states.Range(func(_, _ string, s *State) bool {
-		replaced = slices.AppendSeq(replaced, maps.Values(s.take()))
+		functions, mappings := s.take()
+		replaced = slices.AppendSeq(replaced, maps.Values(functions))
+
+		for _, m := range mappings {
+			p.disarm(m)
+		}
 
 		return true
 	})
@@ -189,13 +203,19 @@ func (p *Provider) install(b *builtState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.functions, s.seq = b.functions, b.seq
+	s.functions, s.mappings, s.seq = b.functions, b.mappings, b.seq
 
 	for _, fn := range s.functions {
 		for _, v := range fn.Versions {
 			if v.Status.settling() {
 				p.start(s, fn, v)
 			}
+		}
+	}
+
+	for _, m := range s.orderedMappings() {
+		if m.Enabled {
+			p.arm(s, b.account, b.region, m)
 		}
 	}
 }
@@ -272,12 +292,40 @@ func readSnapshot(r io.Reader) ([]builtState, error) {
 			return nil, fmt.Errorf("%w: account %q region %q: %w", errSnapshot, saved.Account, saved.Region, err)
 		}
 
+		mappings, err := buildMappings(saved)
+		if err != nil {
+			return nil, fmt.Errorf("%w: account %q region %q: %w", errSnapshot, saved.Account, saved.Region, err)
+		}
+
 		built = append(built, builtState{
-			account: saved.Account, region: saved.Region, seq: saved.Seq, functions: functions,
+			account: saved.Account, region: saved.Region, seq: saved.Seq, functions: functions, mappings: mappings,
 		})
 	}
 
 	return built, nil
+}
+
+// buildMappings checks the saved mappings of one State and builds them. A
+// mapping comes back in the state its being enabled says, Creating until its
+// poller starts or Disabled: one saved Deleting was already gone.
+func buildMappings(saved *stateData) (map[string]*mapping, error) {
+	mappings := make(map[string]*mapping, len(saved.Mappings))
+
+	for _, m := range saved.Mappings {
+		if m == nil || m.Config == nil || m.uuid() == "" || mappings[m.uuid()] != nil || m.Seq > saved.Seq {
+			return nil, errors.New("an event source mapping is not valid or appears twice")
+		}
+
+		state := mappingDisabled
+		if m.Enabled {
+			state = mappingCreating
+		}
+
+		m.Config.State = new(state)
+		mappings[m.uuid()] = m
+	}
+
+	return mappings, nil
 }
 
 // buildFunctions checks the saved functions of one State and builds them.
