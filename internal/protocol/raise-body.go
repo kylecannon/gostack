@@ -75,8 +75,10 @@ func RaisedInFlight() (bound, held int64) {
 // there, its body and the bound's room for decoding, is reserved on the heap
 // (ReserveHeapBeside's account) until the request is released, so a dense
 // decode weighs it as another request's reservation. When the heap has no room
-// for it RaiseBody moves nothing, raises nothing, and fails as reserveRaised
-// does. The heap's lock is taken before and apart from the pool's.
+// for it RaiseBody moves nothing and raises nothing; it fails as reserveRaised
+// does for a body that states its length, and for one that states none, whose
+// claim is the whole cap whatever its size, returns nil and leaves it under
+// MaxBody. The heap's lock is taken before and apart from the pool's.
 func RaiseBody(ctx context.Context, limit int64) error {
 	limit = min(limit, RaisedBody())
 
@@ -114,6 +116,14 @@ func RaiseBody(ctx context.Context, limit int64) error {
 
 	release, err := reserveRaised(body + pool.capacity - pool.bodyShare())
 	if err != nil {
+		if m.length < 0 {
+			// A body that states no length claims the whole cap before its
+			// first byte, whatever its size: rather than refuse it, read it
+			// as every body was read before RaiseBody, on the in-flight
+			// bound under MaxBody.
+			return nil
+		}
+
 		return err
 	}
 

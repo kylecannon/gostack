@@ -122,6 +122,31 @@ func TestZipCallsTakeTheirOwnCap(t *testing.T) {
 	assert.Zero(t, held())
 }
 
+// TestUnstatedZipCallWithNoHeapRoom: under a memory cap that leaves no room
+// for a raised body's claim, a gzip CreateFunction, which states no length and
+// so claims the whole cap, is read as every call was before its cap was
+// raised: one within GOSTACK_MAX_REQUEST_BODY creates its function, and one
+// past it answers the 413 naming GOSTACK_MAX_REQUEST_BODY, not the memory
+// refusal.
+func TestUnstatedZipCallWithNoHeapRoom(t *testing.T) {
+	withLimits(t, smallMaxBody, zipLimit, 1)
+
+	bound, _ := protocol.InFlight()
+	old := protocol.SetMemoryCap(bound + protocol.HeapSlack + 1)
+	t.Cleanup(func() { protocol.SetMemoryCap(old) })
+
+	_, c := newProvider(t, time.Hour)
+
+	status, out := c.gzipCall(http.MethodPost, functionsPath, zipBody("small", randomZip(t, 1<<10)))
+	assert.Equal(t, http.StatusCreated, status, "%v", out)
+
+	status, out = c.gzipCall(http.MethodPost, functionsPath, zipBody("big", randomZip(t, smallMaxBody)))
+	assert.Equal(t, http.StatusRequestEntityTooLarge, status, "%v", out)
+	assert.Equal(t, protocol.BodyTooLarge().Message, out["message"], "%v", out)
+
+	assert.Zero(t, held())
+}
+
 // TestOversizedZipAnswersZippedSize is LocalStack's
 // test_oversized_zipped_create_lambda at its own sizes, under the limits
 // start-up sets by default: a zip one byte over 52,428,800 bytes, about 70 MB

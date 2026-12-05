@@ -744,16 +744,21 @@ How each piece is bounded, and why this way:
   longer one, or one of unknown length, is moved before it is read to the
   raised bound, a pool of its own of two bodies at the largest raised cap
   (140,334,424 bytes with Lambda registered), which charges it and its
-  decoding as the in-flight bound charges any other body, so a raised body
-  waits for and throttles only other raised bodies. The in-flight bound and
+  decoding as the in-flight bound charges any other body, so on the pool a
+  raised body waits for and throttles only other raised bodies. The in-flight
+  bound and
   the heap room a dense decode weighs (`heapRoom`, next list) stay what they
   are with nothing raised. What the raised body may hold of its pool, its
   length (the raised cap when it states none) and the pool's room for
   decoding, is reserved on the heap (`ReserveHeapBeside`'s account, lock
   taken before and apart from the pool's) until its request is answered, so
   a dense decode weighs it as another request's reservation, and only while
-  it is held. A body whose reservation passes the heap's room alone answers
-  `413`; one that fits once others are given back answers the json throttle.
+  it is held: a dense decode and a raised body each throttle the other there.
+  A body that states its length and whose reservation passes the heap's room
+  alone answers `413`; one that fits once others are given back answers the
+  json throttle. A body that states no length claims the whole cap, so when
+  its reservation does not fit it is not raised and is read under
+  `GOSTACK_MAX_REQUEST_BODY` as before.
   `GOSTACK_MAX_IN_FLIGHT_BODIES=0` turns the raised bound off with the other:
   the body is read up to its cap uncharged and reserves nothing.
 - **Idle bodies.** An armed meter sets the connection's read deadline

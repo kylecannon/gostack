@@ -211,24 +211,31 @@ func Test_RaiseBody_HoldsAtRaisedBody(t *testing.T) {
 	ChargeOf(r.Context()).Release()
 }
 
-// Test_RaiseBody_WeighsTheHeap: a raised body whose claim passes the heap's
-// room alone is refused as never fitting, and one that fits only once another
-// reservation is given back as busy; neither is raised or moved. While a
-// raised body holds its reservation a dense decode of the whole room is busy,
-// and it fits again once the body is released.
+// Test_RaiseBody_WeighsTheHeap: a raised body that states its length and whose
+// claim passes the heap's room alone is refused as never fitting, and one that
+// fits only once another reservation is given back as busy; neither is raised
+// or moved. A body that states no length, whose claim is the whole cap, is in
+// both cases left under MaxBody on the in-flight bound, as before RaiseBody,
+// and reserves nothing. While a raised body holds its reservation a dense
+// decode of the whole room is busy, and it fits again once the body is
+// released.
 func Test_RaiseBody_WeighsTheHeap(t *testing.T) {
 	withRaised(t, time.Second)
 	fakeHeap(t, 0, 0)
 
 	bound, _ := InFlight()
-	claim := int64(2 * raiseShare)
+	// A body stating raiseLimit claims its length and the pool's room for
+	// decoding.
+	claim := int64(raiseLimit + raiseShare)
 
 	SetMemoryCap(bound + HeapSlack + claim - 1)
 
-	m, ctx := streamBody(t, 0, -1)
+	m, ctx := streamBody(t, 0, raiseLimit)
 	require.ErrorIs(t, RaiseBody(ctx, raiseLimit), ErrNoHeapRoom)
 	assert.Same(t, inFlight.Load(), m.pool, "a refused body stays where it was")
 	assert.Equal(t, int64(raiseMax), ChargeOf(ctx).bodyLimit())
+
+	unstatedStaysUnderMaxBody(t)
 
 	const room = 4 * raiseShare
 
@@ -237,9 +244,13 @@ func Test_RaiseBody_WeighsTheHeap(t *testing.T) {
 	other, err := reserveRaised(room - claim + 1)
 	require.NoError(t, err)
 
-	m, ctx = streamBody(t, 0, -1)
+	m, ctx = streamBody(t, 0, raiseLimit)
 	require.ErrorIs(t, RaiseBody(ctx, raiseLimit), ErrHeapBusy)
 	assert.Same(t, inFlight.Load(), m.pool)
+
+	held := reserved()
+	unstatedStaysUnderMaxBody(t)
+	assert.Equal(t, held, reserved(), "an unstated body left under MaxBody reserves nothing")
 
 	other()
 
@@ -258,6 +269,18 @@ func Test_RaiseBody_WeighsTheHeap(t *testing.T) {
 
 	r, _ = raisedRequest(t, 0, -1, raiseLimit)
 	ChargeOf(r.Context()).Release()
+}
+
+// unstatedStaysUnderMaxBody checks that a body stating no length, which the
+// heap has no room to raise, is neither refused nor raised: it stays on the
+// in-flight bound under MaxBody.
+func unstatedStaysUnderMaxBody(t *testing.T) {
+	t.Helper()
+
+	m, ctx := streamBody(t, 0, -1)
+	require.NoError(t, RaiseBody(ctx, raiseLimit))
+	assert.Same(t, inFlight.Load(), m.pool, "an unstated body with no room stays on the in-flight bound")
+	assert.Equal(t, int64(raiseMax), ChargeOf(ctx).bodyLimit(), "and keeps MaxBody")
 }
 
 // Test_reserveRaised_TwoBodiesAtLambdasCapUnder512MiB: under a 512 MiB
