@@ -97,13 +97,18 @@ func (d *Docker) Close() {
 	_ = d.cli.Close()
 }
 
-// Platform is an os/arch pair, as "linux/arm64".
+// Platform is an os/arch pair, as "linux/arm64", with an optional variant,
+// as "linux/arm/v7".
 type Platform struct {
-	OS, Arch string
+	OS, Arch, Variant string
 }
 
 // String is the platform as Docker writes it.
 func (p Platform) String() string {
+	if p.Variant != "" {
+		return p.OS + "/" + p.Arch + "/" + p.Variant
+	}
+
 	return p.OS + "/" + p.Arch
 }
 
@@ -112,7 +117,7 @@ func (p Platform) oci() *ocispec.Platform {
 		return nil
 	}
 
-	return &ocispec.Platform{OS: p.OS, Architecture: p.Arch}
+	return &ocispec.Platform{OS: p.OS, Architecture: p.Arch, Variant: p.Variant}
 }
 
 // EnsureImage pulls image for platform unless the daemon has it. Concurrent
@@ -145,28 +150,15 @@ func pullKey(image string, platform Platform) string {
 	return image + "|" + platform.String()
 }
 
-// Spec is a container to create.
-type Spec struct {
-	Name       string
-	Image      string
-	Platform   Platform
-	Entrypoint []string
-	Env        []string
-	Labels     map[string]string
-	// Network is the network the container joins; empty is the default
-	// bridge.
-	Network string
-}
-
 // Create creates the container spec describes and returns its id.
 func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
+	config, host, err := createConfig(spec)
+	if err != nil {
+		return "", fmt.Errorf("create %s: %w", spec.Name, err)
+	}
+
 	opts := client.ContainerCreateOptions{
-		Name: spec.Name,
-		Config: &containerapi.Config{
-			Image: spec.Image, Entrypoint: spec.Entrypoint, Env: spec.Env, Labels: spec.Labels,
-		},
-		HostConfig: &containerapi.HostConfig{NetworkMode: containerapi.NetworkMode(spec.Network)},
-		Platform:   spec.Platform.oci(),
+		Name: spec.Name, Config: config, HostConfig: host, Platform: spec.Platform.oci(),
 	}
 
 	res, err := d.cli.ContainerCreate(ctx, opts)
@@ -340,12 +332,14 @@ func (d *Docker) forget(key string, p *pull) {
 }
 
 // pull pulls image unless the daemon has it for platform. A daemon older
-// than API 1.49 inspects an image without a platform, so there an image of
-// another platform counts as present until a create fails and Create pulls
-// with pullAlways.
+// than API 1.49 inspects an image without a platform, and so does every
+// daemon for a platform without both an OS and an architecture, which its
+// inspect refuses; there an image of another platform counts as present until
+// a create fails and Create pulls with pullAlways.
 func (d *Docker) pull(ctx context.Context, image string, platform Platform) error {
 	var opts []client.ImageInspectOption
-	if p := platform.oci(); p != nil && !versions.LessThan(d.cli.ClientVersion(), platformInspectAPI) {
+	if p := platform.oci(); p != nil && p.OS != "" && p.Architecture != "" &&
+		!versions.LessThan(d.cli.ClientVersion(), platformInspectAPI) {
 		opts = append(opts, client.ImageInspectWithPlatform(p))
 	}
 

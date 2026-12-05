@@ -41,6 +41,9 @@ type asyncEvent struct {
 	invokedAt  time.Time
 	retries    int
 	systemRuns int
+	// trace is the caller's trace header as LocalStack queues it, which
+	// every try runs with.
+	trace trace
 }
 
 // enqueue runs an asynchronous invocation on a goroutine that Close waits
@@ -80,6 +83,7 @@ func (p *Provider) attempt(ev *asyncEvent) {
 	if err == nil {
 		r, err = p.run(ctx, &invocationRun{
 			spec: spec, eng: eng, host: h, payload: ev.payload, invokedARN: invokedARN, requestID: ev.requestID,
+			trace: ev.trace,
 		})
 	}
 

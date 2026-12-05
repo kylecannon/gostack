@@ -21,8 +21,19 @@ import (
 )
 
 // callbackLimit bounds a callback's body: the largest payload
-// lambda-runtime-init sends (LOCALSTACK_MAX_PAYLOAD_SIZE) and room for logs.
-const callbackLimit = 16 << 20
+// lambda-runtime-init sends by default (LOCALSTACK_MAX_PAYLOAD_SIZE) and room
+// for logs. callbackRoom is that room over a larger
+// LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES.
+const (
+	callbackLimit = 16 << 20
+	callbackRoom  = 1 << 20
+)
+
+// callbackBodyLimit is the most of a callback's body read: callbackLimit, or the
+// payload limit and callbackRoom when that is more.
+func (p *Provider) callbackBodyLimit() int64 {
+	return max(callbackLimit, p.settings().MaxPayloadSize+callbackRoom)
+}
 
 // mount adds the routes lambda-runtime-init reports to, as LocalStack's
 // executor_endpoint.py serves them: the startup status of an environment, and
@@ -34,7 +45,7 @@ func (p *Provider) mount(r chi.Router) {
 
 // serveStatus takes an environment's startup status.
 func (p *Provider) serveStatus(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(io.LimitReader(r.Body, callbackLimit))
+	body, _ := io.ReadAll(io.LimitReader(r.Body, p.callbackBodyLimit()))
 
 	e := p.envs.find(chi.URLParam(r, "env"))
 	if e != nil {
@@ -58,7 +69,7 @@ type logsBody struct {
 // invocation. A callback for an invocation the environment no longer runs is
 // dropped.
 func (p *Provider) serveInvocation(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(io.LimitReader(r.Body, callbackLimit))
+	body, _ := io.ReadAll(io.LimitReader(r.Body, p.callbackBodyLimit()))
 	w.WriteHeader(http.StatusAccepted)
 
 	e := p.envs.find(chi.URLParam(r, "env"))

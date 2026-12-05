@@ -58,7 +58,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [kinesis](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
-| [lambda_](#lambda_) | In progress | 34 of 85 | 64 | 34 of 64 | [57](parity.md#lambda) | [row](parity.md#lambda) |  |
+| [lambda_](#lambda_) | In progress | 34 of 85 | 64 | 34 of 64 | [52](parity.md#lambda) | [row](parity.md#lambda) |  |
 | [logs](#logs) | In progress | 18 of 107 | 52 | 18 of 52 | [0](parity.md#logs) | [row](parity.md#logs) |  |
 | [opensearch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
 | [redshift](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -286,7 +286,7 @@ Status: In progress. Operations implemented: 34 of 85.
 
 LocalStack implements 64 of the 85 operations; gostack implements 34 of those.
 
-In progress because 78 of the 458 tests LocalStack passes do not pass on gostack.
+In progress because 77 of the 463 tests LocalStack passes do not pass on gostack.
 
 Parity: [lambda in parity.md](parity.md#lambda), which counts its excluded tests.
 

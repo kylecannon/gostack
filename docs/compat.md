@@ -24,7 +24,7 @@ change applies from the next one.
 | `FAIL_FAST` | A recovered panic answers 501 instead of 500. |
 | `DEBUG` | Mounts `/_localstack/diagnose`. `LS_LOG=trace` or `trace-internal` count as `DEBUG=1`. |
 | `LOCALSTACK_RESPONSE_HEADER_ENABLED` | The `x-localstack` and `x-gostack` response headers, on unless set to a false value. |
-| `ENABLE_CONFIG_UPDATES` | Mounts `GET` and `POST /_localstack/config`. |
+| `ENABLE_CONFIG_UPDATES` | Mounts `GET` and `POST /_localstack/config`, and logs LocalStack's warning that the endpoint can expose sensitive information. With the Docker socket mounted, any caller that reaches the endpoint can set `LAMBDA_DOCKER_FLAGS`, and with it flags such as `--privileged` or `-v /:/host` on every function's container, as in LocalStack. |
 | `GOSTACK_COMPAT_PATHS` | `0` turns off the `/_localstack` and `/_aws` developer aliases. Only the `GOSTACK_` form exists. |
 | `GOSTACK_MAX_REQUEST_BODY` | The most bytes of a request body that is not streamed gostack reads: a form, a json body, an XML document. A number of bytes, or a number with a `KiB`, `MiB` or `GiB` suffix (`16MiB` and `16777216` are equal). Defaults to 16 MiB; `0` means no limit, which is LocalStack's behavior. A value that does not parse logs a warning and keeps the default. Read at start-up only: `POST /_localstack/config` does not change it. A streamed payload (an S3 object body) is never limited. Over the limit, S3 answers `400 MaxMessageLengthExceeded`, DynamoDB answers `413` with `{"__type":"413"}`, the json services other than DynamoDB and SQS, and Lambda, answer `413 RequestEntityTooLarge`, and SQS json answers `400 MalformedQueryString`. A query form (SQS, STS, SNS) answers `400 MalformedQueryString` whether its Action is in the URL, in the body, or its path is an SQS queue URL; when the bodies in flight leave it no room, or the shutdown stops its wait, it answers `400 Throttling`, at an SQS queue URL too. A form that carries the Action in its body is read by the gateway to find it, and when that read fails (the body is over the limit, cannot be read, holds more pairs than the decode budget allows, or finds no room) the Action may be lost with it. The service the SigV4 `Authorization` header names, or that the `Host` alone names (`sqs.<region>.localhost.localstack.cloud`), then writes the answer, in its namespace: SNS answers `text/xml` and nothing else, and STS and SQS answer JSON when the client asks with `Accept: application/json`. When no service is named, the gateway writes it in the query protocol, in XML with no namespace. These answers stay as they were: a call for a service LocalStack has and gostack does not serve, or signed for a service neither knows (`501`, see [Services gostack does not build](#services-gostack-does-not-build)), a preflight while `DISABLE_PREFLIGHT_PROCESSING` is set (`200`), an internal path (`404`), a call signed for the `dynamodb` scope, which DynamoDB and DynamoDB Streams share, with no `X-Amz-Target` (`404`), a call signed for KMS, SSM or Secrets Manager with no target (`400 InvalidAction` in `application/x-amz-json-1.1`, written by that service), and an unsigned form whose call S3 claims by its fallback: with an aws-cli `User-Agent` or an `AWS ` authorization S3 answers `405 MethodNotAllowed`, and with presign parameters in the URL it answers `400 AuthorizationQueryParametersError`. A body that is only not UTF-8 is not a failed read: with no Action it answers as any other form with none. Only the `GOSTACK_` form exists. |
 | `GOSTACK_MAX_IN_FLIGHT_BODIES` | The most bytes the request bodies being read at once, and what decoding them holds past 1 MiB each, may take in all. Same units as `GOSTACK_MAX_REQUEST_BODY`. Defaults to 64 MiB. A value below twice one byte over `GOSTACK_MAX_REQUEST_BODY` is raised to that, so a body at the cap always fits with as much room again for decoding it; `0` means no bound. A request that finds no room waits in order for up to 5 s, then gets its protocol's throttling answer (see [Request memory limits](#request-memory-limits)). Read at start-up only. Only the `GOSTACK_` form exists. |
@@ -100,11 +100,33 @@ start, as LocalStack's `config.py` does. DynamoDB Local's own JVM settings
 | `LAMBDA_KEEPALIVE_MS` | How long a container waits idle for the next invocation of its version before it is removed; 600000 when unset. `0` removes the container right after each invocation, as LocalStack does. |
 | `LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT` | Seconds a new container has to report ready; 20 by default. Past it, `Invoke` answers `500 ServiceException`, "Timeout while starting up lambda environment". |
 | `LAMBDA_INIT_BIN_PATH` | The lambda-runtime-init binary copied into each container; the image's `/usr/lib/gostack/lambda-runtime-init/init` by default. |
+| `LAMBDA_DOCKER_FLAGS` | Extra `docker run` flags for each function's container, the ones LocalStack's `parse_additional_flags` takes: `--add-host`, `-e`/`--env`, `--env-file`, `--compose-env-file`, `-l`/`--label`, `--network`, `--platform` (passed to Docker as written, `os[/arch[/variant]]`; one with an empty part or a fourth part fails the start, as Docker refuses it), `--privileged`, `-p`/`--publish`, `--ulimit`, `-u`/`--user`, `-v`/`--volume` and `--dns`. An `-e` variable wins over the function's own, and of two `--add-host` lines of one host the later wins. An env file is read inside gostack's container, not on the host; a bare `KEY` line in it takes gostack's own value of `KEY`. A compose env file takes `export`, quotes and trailing comments; gostack does not expand `${VAR}` in it, where LocalStack's python-dotenv does. Any other flag or word, or a flag whose value starts with `-` and is neither a negative number nor a word with a blank that names no flag (argparse's own `-h` and `--help` count as flags), fails the container's start, as LocalStack's argparse refuses it, and `Invoke` answers `500 ServiceException`, "Internal error while executing lambda". |
+| `LAMBDA_IGNORE_ARCHITECTURE` | Runs every function's container on Docker's own platform instead of the one its `Architectures` names. A `--platform` in `LAMBDA_DOCKER_FLAGS` wins over both. |
+| `LAMBDA_INIT_USER` | The user lambda-runtime-init runs the function as, set in the container as `LOCALSTACK_USER`. Unset, the image's user; set empty, `LOCALSTACK_USER` is set empty, as LocalStack sets it. |
+| `LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES` | The largest response lambda-runtime-init takes from a function, as `LOCALSTACK_MAX_PAYLOAD_SIZE`; 6291556 bytes by default. |
 | `LAMBDA_RETRY_BASE_DELAY` | Seconds between an asynchronous invocation that failed and its first retry; the second retry waits twice it. 60 by default. `POST /_localstack/config` sets it as `LAMBDA_RETRY_BASE_DELAY_SECONDS`, the name LocalStack's `config.py` gives it. |
 
-A value of `LAMBDA_KEEPALIVE_MS`, `LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT` or `LAMBDA_RETRY_BASE_DELAY` that
-does not parse as an integer refuses start, as LocalStack's `config.py` does.
-Every container is removed when gostack stops.
+A value of `LAMBDA_KEEPALIVE_MS`, `LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT`,
+`LAMBDA_RETRY_BASE_DELAY` or `LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES`
+that does not parse as an integer refuses start, as LocalStack's `config.py` does. Every container is
+removed when gostack stops.
+
+A function's container resolves `localhost.localstack.cloud` to gostack's
+address through a line in its hosts file, where LocalStack answers the name
+from its own DNS server. The line names that host alone, so a subdomain such
+as `s3.localhost.localstack.cloud` does not resolve, and it is added only
+when gostack's address on the network is an IP address. An `--add-host` of
+the same name wins. An `Invoke`
+with an `X-Amzn-Trace-Id` header passes its `Root`, `Parent`, `Lineage` and
+other fields but `Self` to the function with `Sampled=1`, as LocalStack's
+`trace_header.py` reads them: a `Root` or `Parent` given empty is left out,
+and a field without `=` other than `Self` makes the header malformed, read as
+none. Without a header, or with a malformed one, the function gets a new
+root.
+
+`LAMBDA_LIMITS_CONCURRENT_EXECUTIONS`,
+`LAMBDA_LIMITS_MINIMUM_UNRESERVED_CONCURRENCY`, `LAMBDA_LIMITS_CODE_SIZE_*`,
+and `LAMBDA_RUNTIME_VALIDATION` are taken and ignored.
 
 ## Persistence
 

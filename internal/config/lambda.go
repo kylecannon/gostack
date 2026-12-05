@@ -32,6 +32,22 @@ type Lambda struct {
 	// LAMBDA_RETRY_BASE_DELAY), 60 s by default: an asynchronous invocation's
 	// n-th retry waits n times it.
 	RetryBaseDelay time.Duration
+	// DockerFlags is LAMBDA_DOCKER_FLAGS: docker run flags added to every
+	// function's container, read when the container is made.
+	DockerFlags string
+	// IgnoreArchitecture is LAMBDA_IGNORE_ARCHITECTURE: a function's
+	// container runs on the Docker host's platform, whatever its
+	// architecture.
+	IgnoreArchitecture bool
+	// InitUser is LAMBDA_INIT_USER: the user lambda-runtime-init runs the
+	// function as. Nil, the variable unset, is lambda-runtime-init's own
+	// choice; set empty, it is passed on empty, as LocalStack's
+	// os.environ.get reads it.
+	InitUser *string
+	// MaxPayloadSize is LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES,
+	// 6 MiB and 100 bytes by default: the largest result lambda-runtime-init
+	// takes from a function. Zero leaves the limit to lambda-runtime-init.
+	MaxPayloadSize int64
 }
 
 // The defaults of the Lambda settings.
@@ -40,16 +56,25 @@ const (
 	defaultLambdaKeepAliveMS     = 600_000
 	defaultLambdaStartup         = 20
 	defaultLambdaRetryBaseDelayS = 60
+	// defaultLambdaMaxPayload is config.py's 6 * 1024 * 1024 + 100.
+	defaultLambdaMaxPayload = 6*1024*1024 + 100
 )
 
-// parseLambda reads the Lambda settings into out. A number Python's int()
-// refuses stops the start, as it stops LocalStack's.
-func parseLambda(get lookup, out *Settings) error {
+// parseLambda reads the Lambda settings into out; isSet is whether a
+// variable is set at all, empty included. A number Python's int() refuses
+// stops the start, as it stops LocalStack's.
+func parseLambda(get lookup, isSet func(name string) bool, out *Settings) error {
 	out.Lambda = Lambda{
 		MainContainerName:  get(varMainContainerName),
 		DockerNetwork:      get(varLambdaDockerNetwork),
 		HostnameFromLambda: get(varHostnameFromLambda),
 		InitBinPath:        get(varLambdaInitBinPath),
+		DockerFlags:        get(varLambdaDockerFlags),
+		IgnoreArchitecture: isTrue(get(varLambdaIgnoreArchitecture)),
+	}
+
+	if user := get(varLambdaInitUser); user != "" || isSet(varLambdaInitUser) {
+		out.Lambda.InitUser = &user
 	}
 
 	if out.Lambda.MainContainerName == "" {
@@ -62,6 +87,11 @@ func parseLambda(get lookup, out *Settings) error {
 	}
 
 	startup, err := intOr(get, varLambdaRuntimeEnvTimeout, defaultLambdaStartup)
+	if err != nil {
+		return err
+	}
+
+	maxPayload, err := intOr(get, varLambdaMaxPayloadSize, defaultLambdaMaxPayload)
 	if err != nil {
 		return err
 	}
@@ -79,6 +109,7 @@ func parseLambda(get lookup, out *Settings) error {
 
 	out.Lambda.KeepAlive = time.Duration(keepAlive) * time.Millisecond
 	out.Lambda.StartupTimeout = time.Duration(startup) * time.Second
+	out.Lambda.MaxPayloadSize = maxPayload
 
 	return nil
 }

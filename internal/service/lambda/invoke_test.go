@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +47,16 @@ func newInvokerWithLogs(
 ) (*lambda.Provider, *client, *logs.Provider) {
 	t.Helper()
 
+	return newInvokerTuned(t, fake, keepAlive, nil)
+}
+
+// newInvokerTuned is newInvokerWithLogs whose settings tune changes on every
+// read; a nil tune changes nothing.
+func newInvokerTuned(
+	t testing.TB, fake *fakeEngine, keepAlive time.Duration, tune func(*lambda.Settings),
+) (*lambda.Provider, *client, *logs.Provider) {
+	t.Helper()
+
 	initPath := filepath.Join(t.TempDir(), "init")
 	require.NoError(t, os.WriteFile(initPath, []byte("#!/bin/true\n"), 0o600))
 
@@ -60,10 +71,15 @@ func newInvokerWithLogs(
 		host, port, _ := net.SplitHostPort(c.host)
 		n, _ := strconv.Atoi(port)
 
-		return lambda.Settings{
+		s := lambda.Settings{
 			Host: c.host, GatewayPort: n, HostnameFromLambda: host, KeepAlive: keepAlive,
 			StartupTimeout: 5 * time.Second, InitPath: initPath,
 		}
+		if tune != nil {
+			tune(&s)
+		}
+
+		return s
 	}, func(string) {})
 	lambda.SetTransitionDelay(p, time.Hour)
 	lambda.SetConnect(p, func(context.Context) (lambda.Engine, error) { return fake, nil })
@@ -287,6 +303,38 @@ func TestInvokeRetire(t *testing.T) {
 	c2.ok(http.StatusNoContent, http.MethodDelete, functionsPath+"/fn", nil)
 	require.Eventually(t, func() bool { return fake2.live() == 0 }, 5*time.Second, 5*time.Millisecond,
 		"DeleteFunction removes the container")
+}
+
+// TestInvokeKeepAliveReuse: a second invocation within LAMBDA_KEEPALIVE_MS
+// reuses the container, and the container is gone once the keep-alive after
+// it ends. The keep-alive is read when a container is handed back, so the
+// first invocation's is an hour, which no load outlasts, and the second's is
+// short. Run it with -race -count=20.
+func TestInvokeKeepAliveReuse(t *testing.T) {
+	var keepAlive atomic.Int64
+
+	keepAlive.Store(int64(time.Hour))
+
+	fake := newFakeEngine()
+	_, c, _ := newInvokerTuned(t, fake, 0, func(s *lambda.Settings) {
+		s.KeepAlive = time.Duration(keepAlive.Load())
+	})
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	got := c.invoke("fn", `{}`)
+	require.Equal(t, http.StatusOK, got.status, got.body)
+	require.Equal(t, 1, fake.live())
+
+	keepAlive.Store(int64(10 * time.Millisecond))
+
+	got = c.invoke("fn", `{}`)
+	require.Equal(t, http.StatusOK, got.status, got.body)
+
+	assert.Equal(t, 1, fake.createdCount(), "the second invocation reuses the container")
+	require.Eventually(t, func() bool { return fake.live() == 0 }, 5*time.Second, 5*time.Millisecond,
+		"the keep-alive ends")
 }
 
 // TestInvokeKeepAliveZero: LAMBDA_KEEPALIVE_MS=0 removes the container right

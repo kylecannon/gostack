@@ -69,7 +69,7 @@ func benchAsyncDestination(b *testing.B, size, workers int) {
 
 	payload := `{"pad":"` + strings.Repeat("x", size) + `"}`
 	url := c.url + functionsPath + "/" + mappedFunction + "/invocations"
-	invoke := func(int) error { return invokeOnce(url, payload, kindEvent) }
+	invoke := func(int) error { return invokeOnce(url, payload, kindEvent, "") }
 
 	sent := 0
 

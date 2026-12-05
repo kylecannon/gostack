@@ -62,6 +62,18 @@ type Settings struct {
 	// RetryBaseDelay is LAMBDA_RETRY_BASE_DELAY_SECONDS: the n-th retry of an
 	// asynchronous invocation waits n times it.
 	RetryBaseDelay time.Duration
+	// DockerFlags is LAMBDA_DOCKER_FLAGS: docker run flags every function's
+	// container is made with (dockerFlagsOf).
+	DockerFlags string
+	// IgnoreArchitecture is LAMBDA_IGNORE_ARCHITECTURE: a container runs on
+	// the Docker host's platform, whatever its function's architecture.
+	IgnoreArchitecture bool
+	// InitUser is LAMBDA_INIT_USER: lambda-runtime-init's LOCALSTACK_USER,
+	// unset when nil and empty when set empty, as LocalStack sets it.
+	InitUser *string
+	// MaxPayloadSize is LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES:
+	// lambda-runtime-init's LOCALSTACK_MAX_PAYLOAD_SIZE, unset when zero.
+	MaxPayloadSize int64
 }
 
 // Provider implements Lambda's control plane, functions, their code,
