@@ -28,7 +28,25 @@ type invokeCell struct {
 	payload string
 	size    int
 	workers int
+	// options is what the cell adds to a plain invocation: optFlags sets
+	// LAMBDA_DOCKER_FLAGS, which a container's start parses, and optTrace
+	// sends a caller's X-Amzn-Trace-Id, which each invocation parses.
+	options string
 }
+
+// The options of a cell.
+const (
+	optFlags = "docker-flags"
+	optTrace = "trace-header"
+)
+
+// benchFlags is the LAMBDA_DOCKER_FLAGS of an optFlags cell: one of each kind
+// of flag the lambda_ tests set.
+const benchFlags = "-e FOO=bar -e BAZ=qux --ulimit nofile=1024:1024 --add-host db:10.0.0.9 -l team=a " +
+	"-v /host:/ctr:ro --dns 10.0.0.2"
+
+// benchTrace is the caller's trace header of an optTrace cell.
+const benchTrace = "Root=1-3152b799-8954dae64eda91bc9a23a7e8;Parent=7fa8c0f79203be72;Sampled=0;Lineage=a87bd80c:0"
 
 // BenchmarkInvoke is an Invoke through the gateway, over loopback HTTP, of a
 // function whose containers are the in-process fake of lambda-runtime-init
@@ -47,7 +65,9 @@ type invokeCell struct {
 // gate's 10 ms. type=Event times the 202, on warm containers; the
 // invocations it queued run out, untimed, after each iteration. type=DryRun
 // times the 204, which starts nothing and reads the payload only to check it
-// is UTF-8, so its payload axis is 1 KiB alone.
+// is UTF-8, so its payload axis is 1 KiB alone. options=docker-flags starts
+// cold containers with LAMBDA_DOCKER_FLAGS set, and options=trace-header
+// sends a caller's X-Amzn-Trace-Id to warm ones, at 1 KiB.
 //
 // Cells left out, by the 8 ms limit of docs/standards.md: RequestResponse at
 // 64 KiB and 16 callers (8.7 ms warm and 9.3 ms cold on 4 CPUs under Linux),
@@ -67,6 +87,9 @@ func BenchmarkInvoke(b *testing.B) {
 		}
 
 		name += fmt.Sprintf("/payload=%s/concurrency=%d", c.payload, c.workers)
+		if c.options != "" {
+			name += "/options=" + c.options
+		}
 
 		b.Run(name, func(b *testing.B) { benchInvoke(b, c) })
 	}
@@ -76,10 +99,14 @@ func BenchmarkInvoke(b *testing.B) {
 func invokeCells() []invokeCell {
 	var cells []invokeCell
 
+	small := struct {
+		name string
+		size int
+	}{"1KiB", 1 << 10}
 	sizes := []struct {
 		name string
 		size int
-	}{{"1KiB", 1 << 10}, {"64KiB", 64 << 10}}
+	}{small, {"64KiB", 64 << 10}}
 
 	for _, kind := range []string{kindSync, kindEvent, kindDryRun} {
 		for _, cold := range []bool{true, false} {
@@ -99,20 +126,39 @@ func invokeCells() []invokeCell {
 		}
 	}
 
+	// The flags are parsed at a container's start, so their cells are cold;
+	// a trace header is parsed at every invocation, so its cells are warm.
+	for _, workers := range []int{1, 16} {
+		cells = append(cells,
+			invokeCell{kind: kindSync, cold: true, payload: small.name, size: small.size, workers: workers, options: optFlags},
+			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optTrace})
+	}
+
 	return cells
 }
 
 func benchInvoke(b *testing.B, cell invokeCell) {
 	fake := newFakeEngine()
-	p, c, lp := newInvokerWithLogs(b, fake, time.Hour)
+
+	var tune func(*lambda.Settings)
+	if cell.options == optFlags {
+		tune = func(s *lambda.Settings) { s.DockerFlags = benchFlags }
+	}
+
+	p, c, lp := newInvokerTuned(b, fake, time.Hour, tune)
 
 	c.create("bench", zipOf(b, "x"), nil)
 	c.active("bench")
 
+	trace := ""
+	if cell.options == optTrace {
+		trace = benchTrace
+	}
+
 	payload := `{"pad":"` + strings.Repeat("x", cell.size) + `"}`
 	url := c.url + functionsPath + "/bench/invocations"
-	invoke := func(int) error { return invokeOnce(url, payload, cell.kind) }
-	sync := func(int) error { return invokeOnce(url, payload, kindSync) }
+	invoke := func(int) error { return invokeOnce(url, payload, cell.kind, trace) }
+	sync := func(int) error { return invokeOnce(url, payload, kindSync, trace) }
 
 	// The first round starts the containers a warm cell reuses.
 	err := fanOut(cell.workers, sync)
@@ -152,9 +198,10 @@ func benchInvoke(b *testing.B, cell invokeCell) {
 	}
 }
 
-// invokeOnce invokes the function at url with the invocation type kind and
-// fails on any answer but the one kind gives: the payload, 202 or 204.
-func invokeOnce(url, payload, kind string) error {
+// invokeOnce invokes the function at url with the invocation type kind, and
+// the caller's trace header unless it is empty, and fails on any answer but
+// the one kind gives: the payload, 202 or 204.
+func invokeOnce(url, payload, kind, trace string) error {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, strings.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("build the invocation: %w", err)
@@ -162,6 +209,10 @@ func invokeOnce(url, payload, kind string) error {
 
 	req.Header.Set("Authorization", benchAuth)
 	req.Header.Set("X-Amz-Invocation-Type", kind)
+
+	if trace != "" {
+		req.Header.Set("X-Amzn-Trace-Id", trace)
+	}
 
 	resp, err := loopback.Do(req)
 	if err != nil {

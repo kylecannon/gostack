@@ -179,6 +179,24 @@ func Test_EnsureImage_platformByAPIVersion(t *testing.T) {
 	}
 }
 
+// Test_EnsureImage_partialPlatform: a platform without both an OS and an
+// architecture is inspected without it, which the daemon's inspect refuses,
+// and still pulled with it.
+func Test_EnsureImage_partialPlatform(t *testing.T) {
+	f := &fakeDaemon{version: "1.49"}
+	d := connectTo(t, f)
+
+	require.NoError(t, d.EnsureImage(t.Context(), fnImage, Platform{OS: "linux"}))
+
+	inspects := f.queries(http.MethodGet, "/images/fn:1/json")
+	require.Len(t, inspects, 1)
+	assert.NotContains(t, inspects[0], "platform=")
+
+	pulls := f.queries(http.MethodPost, "/images/create")
+	require.Len(t, pulls, 1)
+	assert.Contains(t, pulls[0], "platform=linux")
+}
+
 // Test_Create_imageRemovedAfterPull: an image removed after its pull was
 // cached (docker rmi) is pulled again and the create tried once more.
 func Test_Create_imageRemovedAfterPull(t *testing.T) {

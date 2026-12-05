@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -53,6 +54,7 @@ func (p *Provider) Invoke(ctx context.Context, in *lambdaapi.InvokeInput) (*lamb
 		// The invocation outlives the call, so it keeps none of its
 		// cancellation; Close waits for it.
 		detached := context.WithoutCancel(ctx)
+		run.trace = run.trace.queued()
 		if !p.envs.goTracked(func() { _, _ = p.run(detached, run) }) {
 			return nil, invokeFailure(errShutdown, t, run.requestID)
 		}
@@ -139,6 +141,7 @@ func (p *Provider) prepare(ctx context.Context, in *lambdaapi.InvokeInput) (*inv
 
 	return &invocationRun{
 		spec: spec, eng: eng, host: h, payload: payload, invokedARN: invokedARN, requestID: id,
+		trace: parseTrace(incomingTrace(ctx)),
 	}, t, nil
 }
 
@@ -183,6 +186,9 @@ type invocationRun struct {
 	payload    []byte
 	invokedARN string
 	requestID  string
+	// trace is the caller's X-Amzn-Trace-Id, which the invocation's trace
+	// header keeps.
+	trace trace
 }
 
 // run takes an environment, runs the invocation in it, writes its logs and
@@ -200,7 +206,7 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 
 	res, err := p.send(ctx, e, invokeRequest{
 		InvokeID: r.requestID, FunctionARN: r.invokedARN, Payload: string(r.payload),
-		TraceID: traceHeader(),
+		TraceID: r.trace.header(),
 	}, time.Duration(r.spec.timeout)*time.Second)
 	if err != nil {
 		p.discard(ctx, r.eng, e)
@@ -215,11 +221,138 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 	return res, nil
 }
 
-// traceHeader is a sampled X-Ray trace header with a new root and parent,
-// which lambda-runtime-init needs whole.
-func traceHeader() string {
-	return "Root=1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes) +
-		";Parent=" + randomHex(traceParentBytes) + ";Sampled=1"
+// headerTrace is the request header of the caller's X-Ray trace.
+const headerTrace = "X-Amzn-Trace-Id"
+
+// incomingTrace is the X-Amzn-Trace-Id of the call in ctx, empty when it has
+// none.
+func incomingTrace(ctx context.Context) string {
+	rc, ok := request.From(ctx)
+	if !ok || rc.Request == nil {
+		return ""
+	}
+
+	return rc.Request.Header.Get(headerTrace)
+}
+
+// traceHeader is the X-Ray trace header an invocation runs with, as
+// LocalStack's execution_environment.py makes it from the caller's
+// (trace_header.py): its Root and Parent, a new one of each where it has
+// none, always Sampled=1, which lambda-runtime-init needs, then its Lineage
+// and its other fields but Self, a later field of a key over an earlier one
+// in its place. A Root or Parent given empty stays empty and is left out, as
+// trace_header.py writes only one that is set; a Lineage given empty is
+// written. A field without = but Self makes the whole header malformed, read
+// as none.
+func traceHeader(incoming string) string {
+	return parseTrace(incoming).header()
+}
+
+// header is the trace header an invocation of t runs with, as traceHeader
+// says.
+func (t trace) header() string {
+	var root, parent string
+	if t.root == nil {
+		root = "1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes)
+	} else {
+		root = *t.root
+	}
+
+	if t.parent == nil {
+		parent = randomHex(traceParentBytes)
+	} else {
+		parent = *t.parent
+	}
+
+	var parts []string
+	if root != "" {
+		parts = append(parts, "Root="+root)
+	}
+
+	if parent != "" {
+		parts = append(parts, "Parent="+parent)
+	}
+
+	parts = append(parts, "Sampled=1")
+	if t.lineage != nil {
+		parts = append(parts, "Lineage="+*t.lineage)
+	}
+
+	for _, key := range t.keys {
+		parts = append(parts, key+"="+t.data[key])
+	}
+
+	return strings.Join(parts, ";")
+}
+
+// trace is a caller's trace header as trace_header.py reads it: nil is a
+// field not given.
+type trace struct {
+	root, parent, lineage *string
+	// keys are the other fields' keys in the order first given, and data
+	// their last values.
+	keys []string
+	data map[string]string
+}
+
+// queued is t as an Event invocation runs with it: LocalStack writes the
+// header out when it queues the invocation, leaving out an empty Root or
+// Parent, and reads it back when it runs, so an empty Parent is then not
+// given and one is made. An empty Root stays left out, as the header the
+// invocation is queued with never gets one.
+func (t trace) queued() trace {
+	if t.parent != nil && *t.parent == "" {
+		t.parent = nil
+	}
+
+	return t
+}
+
+// parseTrace reads a caller's trace header, the zero trace when it has none
+// or is malformed.
+func parseTrace(incoming string) trace {
+	var t trace
+
+	incoming = strings.TrimSpace(incoming)
+	if incoming == "" {
+		return t
+	}
+
+	for part := range strings.SplitSeq(incoming, ";") {
+		key, value, ok := strings.Cut(part, "=")
+		if key == "Self" {
+			continue
+		}
+
+		if !ok {
+			return trace{}
+		}
+
+		// trace_header.py keeps what follows the key up to a second =.
+		value, _, _ = strings.Cut(value, "=")
+
+		switch key {
+		case "Root":
+			t.root = &value
+		case "Parent":
+			t.parent = &value
+		case "Lineage":
+			t.lineage = &value
+		case "Sampled":
+		default:
+			if t.data == nil {
+				t.data = map[string]string{}
+			}
+
+			if _, seen := t.data[key]; !seen {
+				t.keys = append(t.keys, key)
+			}
+
+			t.data[key] = value
+		}
+	}
+
+	return t
 }
 
 // specOf reads what an invocation of t runs: the version its qualifier names,
@@ -286,8 +419,11 @@ func (p *Provider) specOf(t target) (*runSpec, string, error) {
 
 // environmentOf is the environment of e's container, as LocalStack's
 // execution_environment.py sets it: AWS's reserved variables, the
-// lambda-runtime-init settings, then the function's own, which win.
-func (p *Provider) environmentOf(ctx context.Context, spec *runSpec, h host, e *environment) []string {
+// lambda-runtime-init settings, then the function's own, and over every one
+// of them the -e variables of LAMBDA_DOCKER_FLAGS, flagEnv.
+func (p *Provider) environmentOf(
+	ctx context.Context, spec *runSpec, h host, e *environment, set Settings, flagEnv map[string]string,
+) []string {
 	creds := p.credentials(ctx, spec)
 	endpoint := "http://" + h.address
 
@@ -333,7 +469,9 @@ func (p *Provider) environmentOf(ctx context.Context, spec *runSpec, h host, e *
 		env["AWS_EXECUTION_ENV"] = "AWS_Lambda_rapid"
 	}
 
+	initSettings(env, set)
 	maps.Copy(env, spec.env)
+	maps.Copy(env, flagEnv)
 
 	out := make([]string, 0, len(env))
 	for _, k := range slices.Sorted(maps.Keys(env)) {
@@ -341,6 +479,20 @@ func (p *Provider) environmentOf(ctx context.Context, spec *runSpec, h host, e *
 	}
 
 	return out
+}
+
+// initSettings adds the lambda-runtime-init settings LocalStack sets from its
+// configuration: LAMBDA_INIT_USER as LOCALSTACK_USER and
+// LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES as
+// LOCALSTACK_MAX_PAYLOAD_SIZE, each only when set.
+func initSettings(env map[string]string, set Settings) {
+	if set.InitUser != nil {
+		env["LOCALSTACK_USER"] = *set.InitUser
+	}
+
+	if set.MaxPayloadSize != 0 {
+		env["LOCALSTACK_MAX_PAYLOAD_SIZE"] = strconv.FormatInt(set.MaxPayloadSize, 10)
+	}
 }
 
 // capitalize is Python's str.capitalize for ASCII: the first letter upper
