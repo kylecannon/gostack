@@ -1,0 +1,361 @@
+package lambda
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"maps"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	lambdaapi "github.com/kylecannon/gostack/internal/api/lambda"
+	"github.com/kylecannon/gostack/internal/awserr"
+	"github.com/kylecannon/gostack/internal/request"
+)
+
+// The invocation types.
+const (
+	invokeEvent  = "Event"
+	invokeSync   = "RequestResponse"
+	invokeDryRun = "DryRun"
+)
+
+const (
+	// logTail is how many bytes of the log LogType Tail returns.
+	logTail = 4096
+	// The random bytes of an X-Ray trace id and of its parent segment id.
+	traceIDBytes     = 12
+	traceParentBytes = 8
+	// hexBase writes the epoch seconds of a trace id.
+	hexBase = 16
+)
+
+// Invoke runs a function and answers its result: synchronously for
+// RequestResponse, in the background for Event, and not at all for DryRun.
+// The function runs in a container of AWS's runtime image, started through
+// Docker with LocalStack's lambda-runtime-init, and its output goes to the
+// log group /aws/lambda/<name>.
+func (p *Provider) Invoke(ctx context.Context, in *lambdaapi.InvokeInput) (*lambdaapi.InvokeOutput, error) {
+	run, t, err := p.prepare(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+
+	if run == nil {
+		return &lambdaapi.InvokeOutput{StatusCode: new(int32(http.StatusNoContent))}, nil
+	}
+
+	if str(in.InvocationType) == invokeEvent {
+		// The invocation outlives the call, so it keeps none of its
+		// cancellation; Close waits for it.
+		detached := context.WithoutCancel(ctx)
+		if !p.envs.goTracked(func() { _, _ = p.run(detached, run) }) {
+			return nil, invokeFailure(errShutdown, t, run.requestID)
+		}
+
+		return &lambdaapi.InvokeOutput{StatusCode: new(int32(http.StatusAccepted))}, nil
+	}
+
+	r, err := p.run(ctx, run)
+	if err != nil {
+		return nil, invokeFailure(err, t, run.requestID)
+	}
+
+	out := &lambdaapi.InvokeOutput{
+		StatusCode: new(int32(http.StatusOK)), Payload: r.payload, ExecutedVersion: new(run.spec.qualifier),
+	}
+
+	if r.failed {
+		out.FunctionError = new("Unhandled")
+	}
+
+	if str(in.LogType) == "Tail" {
+		logs := []byte(r.logs)
+		if len(logs) > logTail {
+			logs = logs[len(logs)-logTail:]
+		}
+
+		out.LogResult = new(base64.StdEncoding.EncodeToString(logs))
+	}
+
+	return out, nil
+}
+
+// prepare checks an Invoke and reads what it runs. A DryRun ends here, with
+// neither a run nor an error.
+func (p *Provider) prepare(ctx context.Context, in *lambdaapi.InvokeInput) (*invocationRun, target, error) {
+	c, err := callOf(ctx)
+	if err != nil {
+		return nil, target{}, err
+	}
+
+	t, err := c.resolve(str(in.FunctionName), in.Qualifier)
+	if err != nil {
+		return nil, t, err
+	}
+
+	spec, invokedARN, err := p.specOf(t)
+	if err != nil {
+		return nil, t, err
+	}
+
+	payload := in.Payload
+	if payload == nil {
+		payload = []byte("{}")
+	}
+
+	if !utf8.Valid(payload) {
+		return nil, t, (&lambdaapi.InvalidRequestContentException{Type: user()}).Err(
+			"Could not parse request body into json: Could not parse payload into json: " +
+				"'utf-8' codec can't decode the payload")
+	}
+
+	switch invocationType := str(in.InvocationType); invocationType {
+	case invokeDryRun:
+		return nil, t, nil
+	case "", invokeSync, invokeEvent:
+	default:
+		return nil, t, validation("1 validation error detected: Value '" + invocationType +
+			"' at 'invocationType' failed to satisfy constraint: Member must satisfy enum value set: " +
+			"[RequestResponse, Event, DryRun]")
+	}
+
+	id := requestID(ctx)
+
+	if spec.code == nil {
+		return nil, t, serviceError("[" + id + "] Internal error while executing lambda " + t.name + ":" +
+			orLatest(t.qualifier) + ". Caused by NotImplementedError: Container images are a Pro feature.")
+	}
+
+	eng, h, err := p.engineAndHost(ctx)
+	if err != nil {
+		return nil, t, conflict("The operation cannot be performed at this time. " +
+			"The function is currently in the following state: Failed")
+	}
+
+	return &invocationRun{
+		spec: spec, eng: eng, host: h, payload: payload, invokedARN: invokedARN, requestID: id,
+	}, t, nil
+}
+
+// requestID is the request id of the call in ctx, which an invocation keeps.
+func requestID(ctx context.Context) string {
+	rc, ok := request.From(ctx)
+	if !ok || rc.RequestID == "" {
+		return randomUUID()
+	}
+
+	return rc.RequestID
+}
+
+// randomUUID is a random version 4 UUID.
+func randomUUID() string {
+	h := randomHex(idBytes)
+
+	return h[:8] + "-" + h[8:12] + "-4" + h[13:16] + "-a" + h[17:20] + "-" + h[20:]
+}
+
+// invokeFailure is the error Invoke answers for a run that could not end in
+// a result, as LocalStack's provider words it.
+func invokeFailure(err error, t target, id string) error {
+	if _, ok := errors.AsType[*awserr.Error](err); ok {
+		return err
+	}
+
+	if errors.Is(err, errStartupTimeout) {
+		return serviceError("[" + id + "] Timeout while starting up lambda environment for function " +
+			t.name + ":" + orLatest(t.qualifier))
+	}
+
+	return serviceError("[" + id + "] Internal error while executing lambda " + t.name + ":" +
+		orLatest(t.qualifier) + ". Caused by " + err.Error())
+}
+
+// invocationRun is one invocation: what it runs, where, and with what.
+type invocationRun struct {
+	spec       *runSpec
+	eng        Engine
+	host       host
+	payload    []byte
+	invokedARN string
+	requestID  string
+}
+
+// run takes an environment, runs the invocation in it, writes its logs and
+// hands the environment back. An environment that failed to start answers
+// its error payload as a failed result, as LocalStack's version manager does.
+func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
+	e, err := p.acquire(ctx, r.eng, r.spec, r.host)
+	if err != nil {
+		if se, ok := errors.AsType[*startError](err); ok {
+			return result{payload: se.payload, failed: true}, nil
+		}
+
+		return result{}, err
+	}
+
+	res, err := p.send(ctx, e, invokeRequest{
+		InvokeID: r.requestID, FunctionARN: r.invokedARN, Payload: string(r.payload),
+		TraceID: traceHeader(),
+	}, time.Duration(r.spec.timeout)*time.Second)
+	if err != nil {
+		p.discard(ctx, r.eng, e)
+
+		return res, err
+	}
+
+	p.writeLogs(ctx, e, res.logs)
+
+	p.release(ctx, r.eng, e, p.settings().KeepAlive)
+
+	return res, nil
+}
+
+// traceHeader is a sampled X-Ray trace header with a new root and parent,
+// which lambda-runtime-init needs whole.
+func traceHeader() string {
+	return "Root=1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes) +
+		";Parent=" + randomHex(traceParentBytes) + ";Sampled=1"
+}
+
+// specOf reads what an invocation of t runs: the version its qualifier names,
+// or that an alias routes to, and the ARN the function sees it invoked by.
+func (p *Provider) specOf(t target) (*runSpec, string, error) {
+	invoked := arnOf(t.name, t.qualifier, t.account, t.region)
+
+	s := p.stateAt(t.account, t.region)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	fn := s.functions[t.name]
+	if fn == nil {
+		if t.qualifier == "" {
+			invoked = qualifiedARN(t.name, latest, t.account, t.region)
+		}
+
+		return nil, "", notFoundARN(invoked)
+	}
+
+	qualifier := orLatest(t.qualifier)
+
+	if isAlias(qualifier) {
+		a := fn.Aliases[qualifier]
+		if a == nil {
+			return nil, "", notFoundARN(invoked)
+		}
+
+		qualifier = a.FunctionVersion
+
+		for version, weight := range a.Weights {
+			if rand.Float64() < weight { //nolint:gosec // routing, not a secret
+				qualifier = version
+			}
+
+			break
+		}
+	}
+
+	v := fn.Versions[qualifier]
+	if v == nil {
+		return nil, "", notFoundARN(invoked)
+	}
+
+	if v.Status.State == statePending {
+		return nil, "", conflict("The operation cannot be performed at this time. " +
+			"The function is currently in the following state: Pending")
+	}
+
+	spec := &runSpec{
+		account: t.account, region: t.region, name: t.name, qualifier: v.Qualifier, revision: v.RevisionID,
+		runtime: v.Runtime, handler: v.Handler, role: v.Role, timeout: v.Timeout, memory: v.MemorySize,
+		env: maps.Clone(v.Environment), code: v.Code, logFormat: str(v.Logging.LogFormat),
+		appLogLevel: str(v.Logging.ApplicationLogLevel),
+	}
+
+	if len(v.Architectures) > 0 {
+		spec.arch = v.Architectures[0]
+	}
+
+	return spec, invoked, nil
+}
+
+// environmentOf is the environment of e's container, as LocalStack's
+// execution_environment.py sets it: AWS's reserved variables, the
+// lambda-runtime-init settings, then the function's own, which win.
+func (p *Provider) environmentOf(ctx context.Context, spec *runSpec, h host, e *environment) []string {
+	creds := p.credentials(ctx, spec)
+	endpoint := "http://" + h.address
+
+	env := map[string]string{
+		"AWS_DEFAULT_REGION":              spec.region,
+		"AWS_REGION":                      spec.region,
+		"AWS_LAMBDA_FUNCTION_NAME":        spec.name,
+		"AWS_LAMBDA_FUNCTION_MEMORY_SIZE": strconv.Itoa(int(spec.memory)),
+		"AWS_LAMBDA_FUNCTION_VERSION":     spec.qualifier,
+		"AWS_LAMBDA_INITIALIZATION_TYPE":  "on-demand",
+		"AWS_LAMBDA_LOG_GROUP_NAME":       e.group,
+		"AWS_LAMBDA_LOG_STREAM_NAME":      e.stream,
+		"AWS_ACCESS_KEY_ID":               creds.AccessKeyID,
+		"AWS_SECRET_ACCESS_KEY":           creds.SecretAccessKey,
+		"AWS_SESSION_TOKEN":               creds.SessionToken,
+		"LAMBDA_TASK_ROOT":                taskRoot,
+		"LAMBDA_RUNTIME_DIR":              "/var/runtime",
+		"AWS_XRAY_CONTEXT_MISSING":        "LOG_ERROR",
+		"AWS_XRAY_DAEMON_ADDRESS":         "127.0.0.1:2000",
+		"_AWS_XRAY_DAEMON_PORT":           "2000",
+		"_AWS_XRAY_DAEMON_ADDRESS":        "127.0.0.1",
+		"TZ":                              ":UTC",
+		"AWS_LAMBDA_FUNCTION_TIMEOUT":     strconv.Itoa(int(spec.timeout)),
+		"LOCALSTACK_HOSTNAME":             hostOnly(h.address),
+		"EDGE_PORT":                       portOnly(h.address),
+		"LOCALSTACK_RUNTIME_ID":           e.id,
+		"LOCALSTACK_RUNTIME_ENDPOINT":     endpoint + callbackPrefix + e.id,
+		"LOCALSTACK_FUNCTION_ACCOUNT_ID":  spec.account,
+		"LOCALSTACK_CHMOD_PATHS":          `[{"path": "/tmp", "mode": "0700"}]`,
+		"AWS_ENDPOINT_URL":                endpoint,
+	}
+
+	if spec.logFormat == logJSON {
+		env["AWS_LAMBDA_LOG_FORMAT"] = spec.logFormat
+		env["AWS_LAMBDA_LOG_LEVEL"] = capitalize(spec.appLogLevel)
+	}
+
+	if spec.handler != "" {
+		env["_HANDLER"] = spec.handler
+	}
+
+	if spec.runtime != "" {
+		env["AWS_EXECUTION_ENV"] = "AWS_Lambda_rapid"
+	}
+
+	maps.Copy(env, spec.env)
+
+	out := make([]string, 0, len(env))
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		out = append(out, k+"="+env[k])
+	}
+
+	return out
+}
+
+// capitalize is Python's str.capitalize for ASCII: the first letter upper
+// case, the rest lower.
+func capitalize(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		switch {
+		case i == 0 && c >= 'a' && c <= 'z':
+			b[i] = c - 'a' + 'A'
+		case i > 0 && c >= 'A' && c <= 'Z':
+			b[i] = c - 'A' + 'a'
+		default:
+		}
+	}
+
+	return string(b)
+}

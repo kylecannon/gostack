@@ -15,7 +15,7 @@ One Go binary replacing the LocalStack Community container: AWS wire protocols o
 - ses: SES v1 and its mailbox. `map/ses.md`
 - logs: CloudWatch Logs and `internal/logsink`. `map/logs.md`
 - stepfunctions: state machines and the ASL validator. `map/stepfunctions.md`
-- lambda: functions, versions, aliases; no invoke. `map/lambda.md`
+- lambda: functions, versions, aliases, Invoke in Docker (`internal/container`). `map/lambda.md`
 - parity: pytest oracle, ledger, differential harness. `map/parity.md`
 - bench: system bench, CI gate. `map/bench.md`
 - build: Makefile, images, CI, scripts. `map/build.md`

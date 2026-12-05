@@ -110,7 +110,7 @@ func newBenchLambda(b *testing.B, persisted bool) *benchLambda {
 		eng = engine
 	}
 
-	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }
+	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{listenAddr}} }
 
 	g, err := gateway.New(settings, []service.Registration{p.Registration()}, nil, eng)
 	require.NoError(b, err)

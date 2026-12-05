@@ -39,6 +39,20 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 RUN --mount=type=cache,target=/go/pkg/mod \
     bash scripts/collect-licenses.sh /out/gostack /out/licenses
 
+# LocalStack's lambda-runtime-init, which Lambda copies into each function's
+# container, at the release and checksum specs/SOURCES.lock pins, with its
+# licence files.
+RUN case "$TARGETARCH" in arm64) arch=arm64 ;; *) arch=x86_64 ;; esac && \
+    repo=$(awk '$1 == "lambda_init_repo" { print $2 }' specs/SOURCES.lock) && \
+    version=$(awk '$1 == "lambda_init_version" { print $2 }' specs/SOURCES.lock) && \
+    sum=$(awk -v k="lambda_init_sha256_$arch" '$1 == k { print $2 }' specs/SOURCES.lock) && \
+    mkdir -p /out/lambda-runtime-init /out/licenses/lambda-runtime-init && \
+    curl -fsSL --retry 3 -o /out/lambda-runtime-init/init \
+      "$repo/releases/download/$version/aws-lambda-rie-$arch" && \
+    echo "$sum  /out/lambda-runtime-init/init" | sha256sum -c - && \
+    chmod 0755 /out/lambda-runtime-init/init && \
+    cp specs/lambda-runtime-init/* /out/licenses/lambda-runtime-init/
+
 # distroless has no shell to create files, so the marker files, the state
 # directory and the localstack symlink are laid out here and copied over.
 RUN mkdir -p /rootfs/usr/local/bin /rootfs/var/lib/localstack /rootfs/usr/lib/localstack /rootfs/tmp/localstack && \
@@ -52,6 +66,7 @@ FROM gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6
 
 COPY --from=build /rootfs/ /
 COPY --from=build /out/licenses/ /usr/share/licenses/gostack/
+COPY --from=build /out/lambda-runtime-init/init /usr/lib/gostack/lambda-runtime-init/init
 
 EXPOSE 4566 4510-4559
 

@@ -45,4 +45,10 @@ const (
 	varDynamoDBRemoveExpiredItems      = "DYNAMODB_REMOVE_EXPIRED_ITEMS"
 	varMaxInFlightBodies               = "MAX_IN_FLIGHT_BODIES"
 	varRequestBodyIdleTimeout          = "REQUEST_BODY_IDLE_TIMEOUT"
+	varMainContainerName               = "MAIN_CONTAINER_NAME"
+	varLambdaDockerNetwork             = "LAMBDA_DOCKER_NETWORK"
+	varHostnameFromLambda              = "HOSTNAME_FROM_LAMBDA"
+	varLambdaKeepAliveMS               = "LAMBDA_KEEPALIVE_MS"
+	varLambdaRuntimeEnvTimeout         = "LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT"
+	varLambdaInitBinPath               = "LAMBDA_INIT_BIN_PATH"
 )
