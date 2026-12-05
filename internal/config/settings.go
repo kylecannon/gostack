@@ -240,6 +240,7 @@ func (s *Settings) values() map[string]any {
 		varLambdaKeepAliveMS:               s.Lambda.KeepAlive.Milliseconds(),
 		varLambdaRuntimeEnvTimeout:         int(s.Lambda.StartupTimeout / time.Second),
 		varLambdaInitBinPath:               s.Lambda.InitBinPath,
+		varLambdaRetryBaseDelay:            int(s.Lambda.RetryBaseDelay / time.Second),
 		varLambdaDockerFlags:               s.Lambda.DockerFlags,
 		varLambdaIgnoreArchitecture:        s.Lambda.IgnoreArchitecture,
 		varLambdaInitUser:                  orNil(s.Lambda.InitUser),

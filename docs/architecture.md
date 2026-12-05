@@ -3968,7 +3968,8 @@ gostack builds Lambda's control plane: `CreateFunction` from a zip in the
 request, a zip in S3 or an image URI; `GetFunction`, `GetFunctionConfiguration`,
 `ListFunctions`, `UpdateFunctionCode`, `UpdateFunctionConfiguration` and
 `DeleteFunction`; `PublishVersion` and `ListVersionsByFunction`; aliases with
-weighted routing; tags; and `Invoke`. The rest answer 501 through the
+weighted routing; tags; event source mappings; event invoke configs; reserved
+concurrency; resource policies; and `Invoke`. The rest answer 501 through the
 generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
 "Lambda".
 
@@ -4020,6 +4021,47 @@ pulls again without the inspect, which below Docker API 1.49 cannot tell
 another platform's image under the tag apart, and creates once more.
 Without a Docker socket, `Invoke` answers LocalStack's `409` "Failed" state
 error.
+
+**Event invocations.** An `Event` `Invoke` answers 202 once it is queued
+(`async.go`). Its alias's routing picks a version once, and every try runs
+that version with the caller's trace root. Each try runs the function as
+Lambda's own `RequestResponse` call; a function error is tried again after
+`LAMBDA_RETRY_BASE_DELAY` and twice it, as many times as the version's event
+invoke config allows (2 by default), and a failure of Lambda itself waits 1 s
+and twice as long each time up to 5 minutes, uncounted. Waits are timers in
+`later`, which `Close` stops. A try finds its event dropped when the function
+it was queued for was deleted, replaced or reset. The result goes to the
+config's on-success or on-failure destination, an SQS queue, SNS topic or
+another function's `Event` invocation (`destinations.go`), and a failure to the
+version's dead-letter queue or topic with LocalStack's `RequestID`,
+`ErrorCode` and `ErrorMessage` attributes, all through the in-process client.
+
+**Event source mappings.** A mapping lives in the `State` beside the
+functions (`mappings.go`). An enabled one has a poller (`pollers.go`), a
+goroutine paced as LocalStack's `EsmWorker`: a poll a second while there are
+records, backing off while the source is empty or failing. The SQS source
+(`source-queue.go`) receives through SQS, matches each message against the
+filter criteria (`internal/eventpattern`, LocalStack's event pattern rules),
+deletes the ones no filter takes, and deletes a batch the function took; a
+failed batch, or the items a `ReportBatchItemFailures` answer names, return
+to the queue. The DynamoDB Streams source (`source-stream.go`) reads each
+shard from the mapping's `StartingPosition`, tries a failed batch again with
+backoff up to its `MaximumRetryAttempts` (unlimited by default), and sends
+what it gives up on to the on-failure destination, a queue, topic or S3
+bucket. A disable
+or update stops the poller between batches, never inside one; an update reads
+the mapping, validates outside the lock and applies only if no other update
+came between, so concurrent updates each apply whole. Kinesis sources are
+stored and never polled. S3 notifications reach a function as an `Event`
+`Invoke` through the gateway (`internal/service/s3`, `events.go`).
+
+**Settings.** Event invoke configs are kept per function and qualifier,
+reserved concurrency per function, held to LocalStack's account limits, and
+resource policies per function and qualifier. A reservation of `0` sends an
+`Event` invocation straight to its on-failure destination; no other
+reservation or policy is enforced (`docs/compat.md`, "Lambda"). Mappings,
+invoke configs, reservations and policies persist with the functions; queued
+events and stream positions do not.
 
 ### Step Functions (`internal/service/stepfunctions`)
 

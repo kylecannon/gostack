@@ -52,10 +52,13 @@ func (p *Provider) Invoke(ctx context.Context, in *lambdaapi.InvokeInput) (*lamb
 
 	if str(in.InvocationType) == invokeEvent {
 		// The invocation outlives the call, so it keeps none of its
-		// cancellation; Close waits for it.
-		detached := context.WithoutCancel(ctx)
-		run.trace = run.trace.queued()
-		if !p.envs.goTracked(func() { _, _ = p.run(detached, run) }) {
+		// cancellation; Close waits for it and every retry still armed. Every
+		// try runs the version this call was routed to.
+		ev := &asyncEvent{
+			t: t, fn: run.spec.fn, version: run.spec.qualifier, invokedARN: run.invokedARN,
+			payload: run.payload, requestID: run.requestID, invokedAt: p.now(), trace: run.trace.queued(),
+		}
+		if !p.enqueue(ev) { //nolint:contextcheck // the invocation outlives the call
 			return nil, invokeFailure(errShutdown, t, run.requestID)
 		}
 
@@ -253,7 +256,7 @@ func traceHeader(incoming string) string {
 func (t trace) header() string {
 	var root, parent string
 	if t.root == nil {
-		root = "1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes)
+		root = newTraceRoot()
 	} else {
 		root = *t.root
 	}
@@ -285,6 +288,11 @@ func (t trace) header() string {
 	return strings.Join(parts, ";")
 }
 
+// newTraceRoot is a new X-Ray trace id, as TraceId().to_id makes it.
+func newTraceRoot() string {
+	return "1-" + strconv.FormatInt(time.Now().Unix(), hexBase) + "-" + randomHex(traceIDBytes)
+}
+
 // trace is a caller's trace header as trace_header.py reads it: nil is a
 // field not given.
 type trace struct {
@@ -295,12 +303,18 @@ type trace struct {
 	data map[string]string
 }
 
-// queued is t as an Event invocation runs with it: LocalStack writes the
-// header out when it queues the invocation, leaving out an empty Root or
-// Parent, and reads it back when it runs, so an empty Parent is then not
-// given and one is made. An empty Root stays left out, as the header the
-// invocation is queued with never gets one.
+// queued is t as an Event invocation runs with it on every try: LocalStack's
+// TraceContextParser gives a call with no Root a new one before the
+// invocation is queued; it writes the header out when it queues it, leaving
+// out an empty Root or Parent, and reads it back when it runs, so an empty
+// Parent is then not given and one is made for each try. An empty Root stays
+// left out, as the header the invocation is queued with never gets one.
 func (t trace) queued() trace {
+	if t.root == nil {
+		root := newTraceRoot()
+		t.root = &root
+	}
+
 	if t.parent != nil && *t.parent == "" {
 		t.parent = nil
 	}
@@ -403,8 +417,14 @@ func (p *Provider) specOf(t target) (*runSpec, string, error) {
 			"The function is currently in the following state: Pending")
 	}
 
+	return specFrom(t, fn, v), invoked, nil
+}
+
+// specFrom is what an invocation of the version v of fn runs. The caller
+// holds the State's lock.
+func specFrom(t target, fn *function, v *version) *runSpec {
 	spec := &runSpec{
-		account: t.account, region: t.region, name: t.name, qualifier: v.Qualifier, revision: v.RevisionID,
+		fn: fn, account: t.account, region: t.region, name: t.name, qualifier: v.Qualifier, revision: v.RevisionID,
 		runtime: v.Runtime, handler: v.Handler, role: v.Role, timeout: v.Timeout, memory: v.MemorySize,
 		env: maps.Clone(v.Environment), code: v.Code, logFormat: str(v.Logging.LogFormat),
 		appLogLevel: str(v.Logging.ApplicationLogLevel),
@@ -414,7 +434,7 @@ func (p *Provider) specOf(t target) (*runSpec, string, error) {
 		spec.arch = v.Architectures[0]
 	}
 
-	return spec, invoked, nil
+	return spec
 }
 
 // environmentOf is the environment of e's container, as LocalStack's

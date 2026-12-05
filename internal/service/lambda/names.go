@@ -200,6 +200,9 @@ var resourceBasedOperations = map[string]bool{
 // and region: the name, the qualifier (empty when none) and where it lives.
 type target struct {
 	name, qualifier, account, region string
+	// mapping is set when the name is an event source mapping's UUID, which
+	// only a Resource ARN names.
+	mapping bool
 }
 
 // resolve reads a FunctionName and an optional Qualifier as LocalStack's

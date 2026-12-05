@@ -36,13 +36,13 @@ func taggable(resource string) (target, error) {
 		return target{}, invalid
 	}
 
-	// Lambda holds no event source mapping or capacity provider, so a
-	// well-formed ARN of one names one that does not exist.
+	// Lambda holds no capacity provider, so a well-formed ARN of one names one
+	// that does not exist.
 	switch {
 	case kind == "function":
 		return target{name: name, qualifier: qualifier, account: parts[4], region: parts[3]}, nil
 	case kind == "event-source-mapping" && mappingID.MatchString(name):
-		return target{}, notFound("Event source mapping not found: " + resource)
+		return target{name: name, account: parts[4], region: parts[3], mapping: true}, nil
 	case kind == "capacity-provider" && aliasChars.MatchString(name):
 		return target{}, notFound("Capacity provider not found: " + resource)
 	default:
@@ -60,7 +60,29 @@ func (p *Provider) taggedState(resource string) (*State, target, error) {
 	return p.stateAt(t.account, t.region), t, nil
 }
 
-// TagResource adds tags to a function, and gives its $LATEST a new revision.
+// tagged is the tags of the function or mapping t names, and what a change
+// of them also changes: a function's $LATEST takes a new revision. The
+// caller holds s's lock.
+func tagged(s *State, t target) (*map[string]string, func(), error) {
+	if t.mapping {
+		m := s.mappings[t.name]
+		if m == nil {
+			return nil, nil, notFound("Event source mapping not found: " + mappingARN(t.name, t.account, t.region))
+		}
+
+		return &m.Tags, func() {}, nil
+	}
+
+	fn, err := functionAt(s, t)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return &fn.Tags, func() { fn.latest().RevisionID = newRevision() }, nil
+}
+
+// TagResource adds tags to a function or an event source mapping. A
+// function's $LATEST takes a new revision.
 func (p *Provider) TagResource(
 	_ context.Context, in *lambdaapi.TagResourceInput,
 ) (*lambdaapi.TagResourceOutput, error) {
@@ -79,20 +101,22 @@ func (p *Provider) TagResource(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	fn, err := functionAt(s, t)
+	tags, touch, err := tagged(s, t)
 	if err != nil {
 		return nil, err
 	}
 
-	merged := maps.Clone(fn.Tags)
+	merged := make(map[string]string, len(*tags)+len(in.Tags))
+	maps.Copy(merged, *tags)
 	maps.Copy(merged, in.Tags)
 
 	if len(merged) > tagLimit {
 		return nil, invalidParameter("Number of tags exceeds resource tag limit.")
 	}
 
-	fn.Tags = merged
-	fn.latest().RevisionID = newRevision()
+	*tags = merged
+
+	touch()
 
 	return &lambdaapi.TagResourceOutput{}, nil
 }
@@ -118,21 +142,21 @@ func (p *Provider) UntagResource(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	fn, err := functionAt(s, t)
+	tags, touch, err := tagged(s, t)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, k := range in.TagKeys {
-		delete(fn.Tags, k)
+		delete(*tags, k)
 	}
 
-	fn.latest().RevisionID = newRevision()
+	touch()
 
 	return &lambdaapi.UntagResourceOutput{}, nil
 }
 
-// ListTags answers a function's tags.
+// ListTags answers the tags of a function or an event source mapping.
 func (p *Provider) ListTags(_ context.Context, in *lambdaapi.ListTagsInput) (*lambdaapi.ListTagsOutput, error) {
 	s, t, err := p.taggedState(str(in.Resource))
 	if err != nil {
@@ -142,10 +166,13 @@ func (p *Provider) ListTags(_ context.Context, in *lambdaapi.ListTagsInput) (*la
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	fn, err := functionAt(s, t)
+	tags, _, err := tagged(s, t)
 	if err != nil {
 		return nil, err
 	}
 
-	return &lambdaapi.ListTagsOutput{Tags: maps.Clone(fn.Tags)}, nil
+	out := make(map[string]string, len(*tags))
+	maps.Copy(out, *tags)
+
+	return &lambdaapi.ListTagsOutput{Tags: out}, nil
 }

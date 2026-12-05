@@ -26,6 +26,12 @@ func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
 	p.connect = connect
 }
 
+// FireRetries runs, now, every retry of an Event invocation still waiting on
+// its timer.
+func FireRetries(p *Provider) {
+	p.later.fire()
+}
+
 // WaitWork waits for p's starts, removals and Event invocations in flight.
 func WaitWork(p *Provider) {
 	p.envs.work.Wait()
@@ -37,6 +43,17 @@ func Leftover(p *Provider) int {
 	defer p.envs.mu.Unlock()
 
 	return len(p.envs.leftover)
+}
+
+// SetPollScale multiplies every wait of p's pollers by scale, so a test
+// reads a source without waiting out LocalStack's pacing.
+func SetPollScale(p *Provider, scale float64) {
+	p.pollers.scale = scale
+}
+
+// LivePollers is how many of p's pollers run.
+func LivePollers(p *Provider) int {
+	return int(p.pollers.live.Load())
 }
 
 // RemoveIdle removes every idle container of p and waits until they are

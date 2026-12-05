@@ -417,6 +417,10 @@ func (p *Provider) GetFunction(
 		out.Tags = maps.Clone(fn.Tags)
 	}
 
+	if fn.Reserved != nil && *fn.Reserved != 0 {
+		out.Concurrency = &lambdaapi.PutFunctionConcurrencyOutput{ReservedConcurrentExecutions: new(*fn.Reserved)}
+	}
+
 	return out, nil
 }
 

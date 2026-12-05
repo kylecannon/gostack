@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"xxxx:db8:1234:1a00::/64\"}]}}")
+string("{\"account\": \"123456789012\", \"detail\": {\"sourceIPAddress\": \"10.0.0.255\"}, \"detail-type\": \"test-detail-type\", \"id\": \"1\", \"region\": \"us-east-2\", \"source\": \"test-source\", \"time\": \"2022-07-13T13:48:01Z\"}")

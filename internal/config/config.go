@@ -38,6 +38,9 @@ type variable struct {
 	def string
 	// gostackOnly marks a setting that has only the GOSTACK_ form.
 	gostackOnly bool
+	// env is the environment variable's name when it is not name, as
+	// LAMBDA_RETRY_BASE_DELAY feeds LAMBDA_RETRY_BASE_DELAY_SECONDS.
+	env string
 }
 
 // variables is every setting gostack reads through viper. PERSIST_* is handled
@@ -92,6 +95,7 @@ var variables = []variable{
 	{name: varLambdaKeepAliveMS},
 	{name: varLambdaRuntimeEnvTimeout},
 	{name: varLambdaInitBinPath},
+	{name: varLambdaRetryBaseDelay, env: envLambdaRetryBaseDelay},
 	{name: varLambdaDockerFlags},
 	{name: varLambdaIgnoreArchitecture},
 	{name: varLambdaInitUser},
@@ -102,13 +106,18 @@ var variables = []variable{
 // order: GOSTACK_<NAME>, LOCALSTACK_<NAME>, then <NAME>. A name that already
 // starts with LOCALSTACK_ has no LOCALSTACK_<NAME> form.
 func (v variable) envNames() []string {
-	names := []string{gostackPrefix + v.name}
+	base := v.name
+	if v.env != "" {
+		base = v.env
+	}
+
+	names := []string{gostackPrefix + base}
 	switch {
 	case v.gostackOnly:
-	case strings.HasPrefix(v.name, localstackPrefix):
-		names = append(names, v.name)
+	case strings.HasPrefix(base, localstackPrefix):
+		names = append(names, base)
 	default:
-		names = append(names, localstackPrefix+v.name, v.name)
+		names = append(names, localstackPrefix+base, base)
 	}
 
 	return names

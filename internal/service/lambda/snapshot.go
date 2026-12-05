@@ -43,6 +43,8 @@ type stateData struct {
 	Region    string         `json:"region"`
 	Seq       uint64         `json:"seq"`
 	Functions []functionData `json:"functions"`
+	// Mappings are the event source mappings in the order they were created.
+	Mappings []*mapping `json:"mappings,omitzero"`
 }
 
 // functionData is a function with its versions by qualifier and its aliases
@@ -54,6 +56,12 @@ type functionData struct {
 	Tags        map[string]string `json:"tags,omitzero"`
 	Versions    []*version        `json:"versions"`
 	Aliases     []*alias          `json:"aliases,omitzero"`
+	// InvokeConfigs are the FunctionEventInvokeConfigs in the order they
+	// were first put.
+	InvokeConfigs []*invokeConfig `json:"invokeConfigs,omitzero"`
+	Reserved      *int32          `json:"reservedConcurrency,omitzero"`
+	// Policies are the resource-based policies' statements by qualifier.
+	Policies map[string][]*statement `json:"policies,omitzero"`
 }
 
 // Snapshot writes every function to w as json. It implements
@@ -64,7 +72,7 @@ func (p *Provider) Snapshot(w io.Writer) error {
 	file := snapshotFile{Version: snapshotVersion, Data: snapshotData{States: []stateData{}}}
 
 	p.states.Range(func(account, region string, s *State) bool {
-		if saved := s.save(account, region); len(saved.Functions) > 0 {
+		if saved := s.save(account, region); len(saved.Functions) > 0 || len(saved.Mappings) > 0 {
 			file.Data.States = append(file.Data.States, saved)
 		}
 
@@ -92,7 +100,8 @@ func (s *State) save(account, region string) stateData {
 
 	for _, fn := range s.ordered() {
 		one := functionData{
-			Name: fn.Name, Seq: fn.Seq, NextVersion: fn.NextVersion, Tags: maps.Clone(fn.Tags),
+			Name: fn.Name, Seq: fn.Seq, NextVersion: fn.NextVersion, Tags: maps.Clone(fn.Tags), Reserved: fn.Reserved,
+			Policies: maps.Clone(fn.Policies),
 			Versions: make([]*version, 0, len(fn.Versions)), Aliases: make([]*alias, 0, len(fn.Aliases)),
 		}
 
@@ -106,7 +115,18 @@ func (s *State) save(account, region string) stateData {
 			one.Aliases = append(one.Aliases, &copied)
 		}
 
+		for _, ic := range fn.orderedInvokeConfigs() {
+			copied := *ic
+			one.InvokeConfigs = append(one.InvokeConfigs, &copied)
+		}
+
 		saved.Functions = append(saved.Functions, one)
+	}
+
+	for _, m := range s.orderedMappings() {
+		saved.Mappings = append(saved.Mappings, &mapping{
+			Config: m.out(), Enabled: m.Enabled, Tags: maps.Clone(m.Tags), Seq: m.Seq,
+		})
 	}
 
 	return saved
@@ -117,6 +137,7 @@ type builtState struct {
 	account, region string
 	seq             uint64
 	functions       map[string]*function
+	mappings        map[string]*mapping
 }
 
 // Restore replaces every function with what r holds. It implements
@@ -150,7 +171,12 @@ func (p *Provider) Restore(r io.Reader) error {
 	var replaced []*function
 
 	p.states.Range(func(_, _ string, s *State) bool {
-		replaced = slices.AppendSeq(replaced, maps.Values(s.take()))
+		functions, mappings := s.take()
+		replaced = slices.AppendSeq(replaced, maps.Values(functions))
+
+		for _, m := range mappings {
+			p.disarm(m)
+		}
 
 		return true
 	})
@@ -189,13 +215,19 @@ func (p *Provider) install(b *builtState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.functions, s.seq = b.functions, b.seq
+	s.functions, s.mappings, s.seq = b.functions, b.mappings, b.seq
 
 	for _, fn := range s.functions {
 		for _, v := range fn.Versions {
 			if v.Status.settling() {
 				p.start(s, fn, v)
 			}
+		}
+	}
+
+	for _, m := range s.orderedMappings() {
+		if m.Enabled {
+			p.arm(s, b.account, b.region, m)
 		}
 	}
 }
@@ -272,12 +304,40 @@ func readSnapshot(r io.Reader) ([]builtState, error) {
 			return nil, fmt.Errorf("%w: account %q region %q: %w", errSnapshot, saved.Account, saved.Region, err)
 		}
 
+		mappings, err := buildMappings(saved)
+		if err != nil {
+			return nil, fmt.Errorf("%w: account %q region %q: %w", errSnapshot, saved.Account, saved.Region, err)
+		}
+
 		built = append(built, builtState{
-			account: saved.Account, region: saved.Region, seq: saved.Seq, functions: functions,
+			account: saved.Account, region: saved.Region, seq: saved.Seq, functions: functions, mappings: mappings,
 		})
 	}
 
 	return built, nil
+}
+
+// buildMappings checks the saved mappings of one State and builds them. A
+// mapping comes back in the state its being enabled says, Creating until its
+// poller starts or Disabled: one saved Deleting was already gone.
+func buildMappings(saved *stateData) (map[string]*mapping, error) {
+	mappings := make(map[string]*mapping, len(saved.Mappings))
+
+	for _, m := range saved.Mappings {
+		if m == nil || m.Config == nil || m.uuid() == "" || mappings[m.uuid()] != nil || m.Seq > saved.Seq {
+			return nil, errors.New("an event source mapping is not valid or appears twice")
+		}
+
+		state := mappingDisabled
+		if m.Enabled {
+			state = mappingCreating
+		}
+
+		m.Config.State = new(state)
+		mappings[m.uuid()] = m
+	}
+
+	return mappings, nil
 }
 
 // buildFunctions checks the saved functions of one State and builds them.
@@ -296,7 +356,8 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 		}
 
 		fn := &function{
-			Name: data.Name, Seq: data.Seq, NextVersion: data.NextVersion, Tags: data.Tags,
+			Name: data.Name, Seq: data.Seq, NextVersion: data.NextVersion, Tags: data.Tags, Reserved: data.Reserved,
+			Policies: data.Policies,
 			Versions: make(map[string]*version, len(data.Versions)), Aliases: make(map[string]*alias, len(data.Aliases)),
 		}
 
@@ -317,10 +378,33 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 			fn.Aliases[a.Name] = a
 		}
 
+		err = fn.buildInvokeConfigs(data.InvokeConfigs, saved.Seq)
+		if err != nil {
+			return nil, err
+		}
+
 		functions[fn.Name] = fn
 	}
 
 	return functions, nil
+}
+
+// buildInvokeConfigs checks the saved FunctionEventInvokeConfigs of fn and
+// puts them in it.
+func (f *function) buildInvokeConfigs(saved []*invokeConfig, seq uint64) error {
+	for _, ic := range saved {
+		if ic == nil || ic.Qualifier == "" || ic.Seq > seq || f.InvokeConfigs[ic.Qualifier] != nil {
+			return fmt.Errorf("function %q: an event invoke config is not valid or appears twice", f.Name)
+		}
+
+		if f.InvokeConfigs == nil {
+			f.InvokeConfigs = map[string]*invokeConfig{}
+		}
+
+		f.InvokeConfigs[ic.Qualifier] = ic
+	}
+
+	return nil
 }
 
 // buildVersions checks the saved versions of fn and puts them in it.

@@ -28,6 +28,10 @@ type Lambda struct {
 	// InitBinPath is LAMBDA_INIT_BIN_PATH: lambda-runtime-init, which is
 	// copied into every function's container. Empty means the image's own.
 	InitBinPath string
+	// RetryBaseDelay is LAMBDA_RETRY_BASE_DELAY_SECONDS (environment variable
+	// LAMBDA_RETRY_BASE_DELAY), 60 s by default: an asynchronous invocation's
+	// n-th retry waits n times it.
+	RetryBaseDelay time.Duration
 	// DockerFlags is LAMBDA_DOCKER_FLAGS: docker run flags added to every
 	// function's container, read when the container is made.
 	DockerFlags string
@@ -48,9 +52,10 @@ type Lambda struct {
 
 // The defaults of the Lambda settings.
 const (
-	defaultMainContainerName = "localstack-main"
-	defaultLambdaKeepAliveMS = 600_000
-	defaultLambdaStartup     = 20
+	defaultMainContainerName     = "localstack-main"
+	defaultLambdaKeepAliveMS     = 600_000
+	defaultLambdaStartup         = 20
+	defaultLambdaRetryBaseDelayS = 60
 	// defaultLambdaMaxPayload is config.py's 6 * 1024 * 1024 + 100.
 	defaultLambdaMaxPayload = 6*1024*1024 + 100
 )
@@ -94,6 +99,13 @@ func parseLambda(get lookup, isSet func(name string) bool, out *Settings) error 
 	if startup == 0 {
 		startup = defaultLambdaStartup
 	}
+
+	retryDelay, err := intOr(get, varLambdaRetryBaseDelay, defaultLambdaRetryBaseDelayS)
+	if err != nil {
+		return err
+	}
+
+	out.Lambda.RetryBaseDelay = time.Duration(retryDelay) * time.Second
 
 	out.Lambda.KeepAlive = time.Duration(keepAlive) * time.Millisecond
 	out.Lambda.StartupTimeout = time.Duration(startup) * time.Second

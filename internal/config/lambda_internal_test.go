@@ -31,6 +31,31 @@ func Test_parseLambda_keepAlive(t *testing.T) {
 	}
 }
 
+// Test_Config_lambdaRetryBaseDelay: the environment names the setting
+// LAMBDA_RETRY_BASE_DELAY and POST /_localstack/config names it
+// LAMBDA_RETRY_BASE_DELAY_SECONDS, as config.py does.
+func Test_Config_lambdaRetryBaseDelay(t *testing.T) {
+	t.Run("unset is 60 seconds", func(t *testing.T) {
+		isolate(t)
+		require.Equal(t, 60*time.Second, mustLoad(t).Settings().Lambda.RetryBaseDelay)
+	})
+
+	t.Run("the environment variable", func(t *testing.T) {
+		isolate(t)
+		t.Setenv("LAMBDA_RETRY_BASE_DELAY", "7")
+		require.Equal(t, 7*time.Second, mustLoad(t).Settings().Lambda.RetryBaseDelay)
+	})
+
+	t.Run("a runtime update", func(t *testing.T) {
+		isolate(t)
+		cfg := mustLoad(t)
+
+		require.NoError(t, cfg.Set("LAMBDA_RETRY_BASE_DELAY_SECONDS", 5))
+		require.Equal(t, 5*time.Second, cfg.Settings().Lambda.RetryBaseDelay)
+		require.Equal(t, 5, cfg.Value("LAMBDA_RETRY_BASE_DELAY_SECONDS"))
+	})
+}
+
 // Test_lambdaSettingsSet: the LAMBDA_* settings the lambda_ tests patch
 // through POST /_localstack/config reach the settings, as the test sends
 // them: a string, a bool and a number.

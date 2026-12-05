@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{\"time\": [{\"prefix\": \"2022-07-13\"}], \"detail\": {\"state\": [{\"anything-but\": \"initializing\"}], \"c-count\": [{\"numeric\": [\">\", 0, \"<=\", 5]}], \"d-count\": [{\"numeric\": [\"<\", 10]}], \"x-limit\": [{\"anything-but\": [100, 200, 300]}]}}")
+string("{\"account\": \"123456789012\", \"detail\": {\"c-count\": 3, \"d-count\": 9, \"state\": \"processing\", \"x-limit\": 999}, \"detail-type\": \"test-detail-type\", \"id\": \"1\", \"region\": \"us-east-2\", \"source\": \"test-source\", \"time\": \"2022-07-13T13:48:01Z\"}")

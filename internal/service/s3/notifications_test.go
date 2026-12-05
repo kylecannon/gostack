@@ -70,11 +70,11 @@ func newTopicStack(t *testing.T) *notifyStack {
 	return &notifyStack{t: t, url: serverURL, s3: provider}
 }
 
-// serveNotifyGateway serves S3 and SQS, and topics when it is not nil, through
-// one gateway that S3 and SNS deliver through, and returns S3 and the server's
-// URL.
+// serveNotifyGateway serves S3 and SQS, topics when it is not nil and the
+// services of extra, through one gateway that S3 and SNS deliver through, and
+// returns S3 and the server's URL.
 func serveNotifyGateway(
-	tb testing.TB, wrap func(http.Handler) http.Handler, topics *sns.Provider,
+	tb testing.TB, wrap func(http.Handler) http.Handler, topics *sns.Provider, extra ...service.Registration,
 ) (*s3.Provider, string) {
 	tb.Helper()
 
@@ -85,7 +85,7 @@ func serveNotifyGateway(
 	tb.Cleanup(func() { provider.Close(context.WithoutCancel(tb.Context())) })
 	tb.Cleanup(queues.Close)
 
-	regs := []service.Registration{provider.Registration(), queues.Registration()}
+	regs := append([]service.Registration{provider.Registration(), queues.Registration()}, extra...)
 
 	var mount func(chi.Router)
 
