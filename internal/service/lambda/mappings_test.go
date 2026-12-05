@@ -33,6 +33,7 @@ const (
 	mappingsPath        = "/2015-03-31/event-source-mappings/"
 	mappedFunction      = "fn"
 	fieldEventSourceARN = "EventSourceArn"
+	fieldQueueURL       = "QueueUrl"
 	// pollWait is how long a test waits for a poller to act.
 	pollWait = 20 * time.Second
 	pollTick = 20 * time.Millisecond
@@ -149,7 +150,7 @@ func (c *client) queue(name string) (string, string) {
 	status, got := c.aws("sqs", "AmazonSQS.CreateQueue", obj{"QueueName": name})
 	require.Equal(c.t, http.StatusOK, status, got)
 
-	queueURL, _ := got["QueueUrl"].(string)
+	queueURL, _ := got[fieldQueueURL].(string)
 
 	return queueURL, "arn:aws:sqs:us-east-1:000000000000:" + name
 }
@@ -158,7 +159,7 @@ func (c *client) queue(name string) (string, string) {
 func (c *client) send(queueURL, body string) {
 	c.t.Helper()
 
-	status, got := c.aws("sqs", "AmazonSQS.SendMessage", obj{"QueueUrl": queueURL, "MessageBody": body})
+	status, got := c.aws("sqs", "AmazonSQS.SendMessage", obj{fieldQueueURL: queueURL, "MessageBody": body})
 	require.Equal(c.t, http.StatusOK, status, got)
 }
 
@@ -211,7 +212,7 @@ func (c *client) counts(queueURL string) (int, int) {
 	c.t.Helper()
 
 	status, got := c.aws("sqs", "AmazonSQS.GetQueueAttributes", obj{
-		"QueueUrl": queueURL, "AttributeNames": []string{"All"},
+		fieldQueueURL: queueURL, "AttributeNames": []string{"All"},
 	})
 	require.Equal(c.t, http.StatusOK, status, got)
 

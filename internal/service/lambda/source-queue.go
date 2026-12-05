@@ -283,7 +283,7 @@ func sqsEventOf(m sqsMessage) (sqsEvent, map[string]any) {
 	}
 
 	attrs := m.Attributes
-	if len(attrs) == 0 || string(attrs) == "null" {
+	if len(attrs) == 0 || string(attrs) == jsonNull {
 		attrs = jsontext.Value("{}")
 	}
 
@@ -342,7 +342,7 @@ func decodeAny(raw []byte) any {
 // attribute's keys in lower case, stringValue and dataType, as LocalStack's
 // message_attributes_to_lower does. None is {}.
 func lowerAttributeKeys(raw jsontext.Value) jsontext.Value {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || string(raw) == jsonNull {
 		return jsontext.Value("{}")
 	}
 

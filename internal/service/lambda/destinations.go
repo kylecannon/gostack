@@ -24,6 +24,8 @@ const (
 	arnRegionPart  = 3
 	arnAccountPart = 4
 	arnNamePart    = 5
+	// functionsPath is where Lambda's function operations live.
+	functionsPath = "/2015-03-31/functions"
 )
 
 // sendToQueue sends body to the queue arn names, with attributes when not
@@ -53,6 +55,25 @@ func (p *Provider) publishToTopic(ctx context.Context, arn, body string) error {
 
 	if !resp.OK() {
 		return fmt.Errorf("publish to %s: status %d: %s", arn, resp.Status, resp.Body)
+	}
+
+	return nil
+}
+
+// invokeAsync invokes the function fnARN names with payload, as an Event
+// invocation the account makes in region.
+func (p *Provider) invokeAsync(ctx context.Context, accountID, region, fnARN string, payload []byte) error {
+	resp, err := p.client.Do(ctx, inproc.Call{
+		Account: accountID, Region: region, Service: serviceName, Method: http.MethodPost,
+		Path: functionsPath + "/" + fnARN + "/invocations", Body: payload,
+		Header: http.Header{"X-Amz-Invocation-Type": {invokeEvent}},
+	})
+	if err != nil {
+		return fmt.Errorf("invoke %s: %w", fnARN, err)
+	}
+
+	if !resp.OK() {
+		return fmt.Errorf("invoke %s: status %d: %s", fnARN, resp.Status, resp.Body)
 	}
 
 	return nil

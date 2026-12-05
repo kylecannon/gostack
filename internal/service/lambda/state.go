@@ -160,6 +160,12 @@ type function struct {
 	Aliases     map[string]*alias
 	NextVersion int
 	Tags        map[string]string
+	// InvokeConfigs are the FunctionEventInvokeConfigs by qualifier: $LATEST,
+	// a version or an alias.
+	InvokeConfigs map[string]*invokeConfig
+	// Reserved is the function's ReservedConcurrentExecutions, nil when it
+	// reserves none.
+	Reserved *int32
 }
 
 // latest is the function's $LATEST version, which every function has.

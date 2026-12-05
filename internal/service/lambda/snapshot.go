@@ -56,6 +56,10 @@ type functionData struct {
 	Tags        map[string]string `json:"tags,omitzero"`
 	Versions    []*version        `json:"versions"`
 	Aliases     []*alias          `json:"aliases,omitzero"`
+	// InvokeConfigs are the FunctionEventInvokeConfigs in the order they
+	// were first put.
+	InvokeConfigs []*invokeConfig `json:"invokeConfigs,omitzero"`
+	Reserved      *int32          `json:"reservedConcurrency,omitzero"`
 }
 
 // Snapshot writes every function to w as json. It implements
@@ -94,7 +98,7 @@ func (s *State) save(account, region string) stateData {
 
 	for _, fn := range s.ordered() {
 		one := functionData{
-			Name: fn.Name, Seq: fn.Seq, NextVersion: fn.NextVersion, Tags: maps.Clone(fn.Tags),
+			Name: fn.Name, Seq: fn.Seq, NextVersion: fn.NextVersion, Tags: maps.Clone(fn.Tags), Reserved: fn.Reserved,
 			Versions: make([]*version, 0, len(fn.Versions)), Aliases: make([]*alias, 0, len(fn.Aliases)),
 		}
 
@@ -106,6 +110,11 @@ func (s *State) save(account, region string) stateData {
 			copied := *a
 			copied.Weights = maps.Clone(a.Weights)
 			one.Aliases = append(one.Aliases, &copied)
+		}
+
+		for _, ic := range fn.orderedInvokeConfigs() {
+			copied := *ic
+			one.InvokeConfigs = append(one.InvokeConfigs, &copied)
 		}
 
 		saved.Functions = append(saved.Functions, one)
@@ -344,7 +353,7 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 		}
 
 		fn := &function{
-			Name: data.Name, Seq: data.Seq, NextVersion: data.NextVersion, Tags: data.Tags,
+			Name: data.Name, Seq: data.Seq, NextVersion: data.NextVersion, Tags: data.Tags, Reserved: data.Reserved,
 			Versions: make(map[string]*version, len(data.Versions)), Aliases: make(map[string]*alias, len(data.Aliases)),
 		}
 
@@ -365,10 +374,33 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 			fn.Aliases[a.Name] = a
 		}
 
+		err = fn.buildInvokeConfigs(data.InvokeConfigs, saved.Seq)
+		if err != nil {
+			return nil, err
+		}
+
 		functions[fn.Name] = fn
 	}
 
 	return functions, nil
+}
+
+// buildInvokeConfigs checks the saved FunctionEventInvokeConfigs of fn and
+// puts them in it.
+func (f *function) buildInvokeConfigs(saved []*invokeConfig, seq uint64) error {
+	for _, ic := range saved {
+		if ic == nil || ic.Qualifier == "" || ic.Seq > seq || f.InvokeConfigs[ic.Qualifier] != nil {
+			return fmt.Errorf("function %q: an event invoke config is not valid or appears twice", f.Name)
+		}
+
+		if f.InvokeConfigs == nil {
+			f.InvokeConfigs = map[string]*invokeConfig{}
+		}
+
+		f.InvokeConfigs[ic.Qualifier] = ic
+	}
+
+	return nil
 }
 
 // buildVersions checks the saved versions of fn and puts them in it.

@@ -51,9 +51,9 @@ func (p *Provider) Invoke(ctx context.Context, in *lambdaapi.InvokeInput) (*lamb
 
 	if str(in.InvocationType) == invokeEvent {
 		// The invocation outlives the call, so it keeps none of its
-		// cancellation; Close waits for it.
-		detached := context.WithoutCancel(ctx)
-		if !p.envs.goTracked(func() { _, _ = p.run(detached, run) }) {
+		// cancellation; Close waits for it and every retry still armed.
+		ev := &asyncEvent{t: t, payload: run.payload, requestID: run.requestID, invokedAt: p.now()}
+		if !p.enqueue(ev) { //nolint:contextcheck // the invocation outlives the call
 			return nil, invokeFailure(errShutdown, t, run.requestID)
 		}
 

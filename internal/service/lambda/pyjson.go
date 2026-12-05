@@ -13,6 +13,9 @@ import (
 	"github.com/kylecannon/gostack/internal/service/sns/envelope"
 )
 
+// jsonNull is JSON's null.
+const jsonNull = "null"
+
 // pyFrame is one open object or array while pyDumps rewrites a document.
 type pyFrame struct {
 	object bool
@@ -96,7 +99,7 @@ func appendToken(out []byte, tok jsontext.Token) []byte {
 	case 'f':
 		return append(out, "false"...)
 	case 'n':
-		return append(out, "null"...)
+		return append(out, jsonNull...)
 	default:
 		return append(out, byte(tok.Kind()))
 	}

@@ -30,7 +30,10 @@ func Test_implemented(t *testing.T) {
 		"UpdateFunctionConfiguration", "DeleteFunction", "PublishVersion", "ListVersionsByFunction",
 		"CreateAlias", "GetAlias", "UpdateAlias", "DeleteAlias", "ListAliases", "TagResource", "UntagResource",
 		"ListTags", "Invoke", "CreateEventSourceMapping", "GetEventSourceMapping", "UpdateEventSourceMapping",
-		"DeleteEventSourceMapping", "ListEventSourceMappings",
+		"DeleteEventSourceMapping", "ListEventSourceMappings", "PutFunctionEventInvokeConfig",
+		"GetFunctionEventInvokeConfig", "UpdateFunctionEventInvokeConfig", "DeleteFunctionEventInvokeConfig",
+		"ListFunctionEventInvokeConfigs", "PutFunctionConcurrency", "GetFunctionConcurrency",
+		"DeleteFunctionConcurrency",
 	}, implemented)
 }
 
