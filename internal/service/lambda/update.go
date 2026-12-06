@@ -197,6 +197,14 @@ func (p *Provider) UpdateFunctionConfiguration(
 	p.transfer.RLock()
 	defer p.transfer.RUnlock()
 
+	// The layers are found under the transfer lock, which keeps their
+	// packages from being removed until the function names them, and before
+	// the function's State lock, since a layer may be in the same State.
+	var layers layerFound
+	if len(in.Layers) > 0 {
+		layers.refs, layers.err = p.findLayers(in.Layers, t.account, t.region)
+	}
+
 	s := p.stateAt(t.account, t.region)
 
 	s.mu.Lock()
@@ -209,7 +217,7 @@ func (p *Provider) UpdateFunctionConfiguration(
 
 	v := fn.latest().clone()
 
-	err = v.takeUpdate(ctx, in)
+	err = v.takeUpdate(ctx, in, layers)
 	if err != nil {
 		return nil, err
 	}
@@ -223,9 +231,17 @@ func (p *Provider) UpdateFunctionConfiguration(
 	return v.out(t.name, t.account, t.region, outOptions{}), nil
 }
 
+// layerFound is what findLayers found of an update's layers.
+type layerFound struct {
+	refs []layerRef
+	err  error
+}
+
 // takeUpdate sets what an UpdateFunctionConfiguration request changes, in
 // LocalStack's order of checks.
-func (v *version) takeUpdate(ctx context.Context, in *lambdaapi.UpdateFunctionConfigurationInput) error {
+func (v *version) takeUpdate(
+	ctx context.Context, in *lambdaapi.UpdateFunctionConfigurationInput, layers layerFound,
+) error {
 	if in.Role != nil {
 		err := checkRole(in.Role)
 		if err != nil {
@@ -274,8 +290,13 @@ func (v *version) takeUpdate(ctx context.Context, in *lambdaapi.UpdateFunctionCo
 		v.Environment = maps.Clone(env)
 	}
 
-	if len(in.Layers) > 0 {
-		return checkLayers(in.Layers)
+	// An empty list takes every layer off.
+	if in.Layers != nil {
+		if layers.err != nil {
+			return layers.err
+		}
+
+		v.Layers = layers.refs
 	}
 
 	return nil

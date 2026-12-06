@@ -202,6 +202,17 @@ var mutatingOperations = map[string]bool{
 	"CreateFunctionUrlConfig":         true,
 	"UpdateFunctionUrlConfig":         true,
 	"DeleteFunctionUrlConfig":         true,
+	"CreateCodeSigningConfig":         true,
+	"UpdateCodeSigningConfig":         true,
+	"DeleteCodeSigningConfig":         true,
+	"PutFunctionCodeSigningConfig":    true,
+	"DeleteFunctionCodeSigningConfig": true,
+	"PutFunctionRecursionConfig":      true,
+	"PutRuntimeManagementConfig":      true,
+	"PublishLayerVersion":             true,
+	"DeleteLayerVersion":              true,
+	"AddLayerVersionPermission":       true,
+	"RemoveLayerVersionPermission":    true,
 }
 
 // mutating is the persistence rule of Lambda: only the operations it
@@ -217,24 +228,45 @@ func (p *Provider) Reset(accountID, region string) {
 	p.transfer.Lock()
 	defer p.transfer.Unlock()
 
+	// layerBlobs are the packages of the layers taken and of the layers the
+	// functions taken name, which may be another State's.
+	layerBlobs := map[string]bool{}
+
 	p.states.Range(func(a, r string, s *State) bool {
 		if (accountID != "" && a != accountID) || (region != "" && r != region) {
 			return true
 		}
 
-		functions, mappings := s.take()
+		gone := s.take()
 
-		for _, m := range mappings {
+		for _, m := range gone.mappings {
 			p.disarm(m)
 		}
 
-		for name, fn := range functions {
+		for name, fn := range gone.functions {
 			p.dropCode(fn)
 			p.retire(context.Background(), functionKey(a, r, name))
+
+			for _, v := range fn.Versions {
+				for _, ref := range v.Layers {
+					layerBlobs[ref.Code.Blob] = true
+				}
+			}
+		}
+
+		for b := range blobsOf(nil, gone.layers) {
+			layerBlobs[b] = true
 		}
 
 		return true
 	})
+
+	// A layer's package stays while a State not reset names it.
+	for b := range layerBlobs {
+		if !p.layerCodeNamed(b) {
+			_ = p.blobs.Remove(b)
+		}
+	}
 }
 
 // Close stops the pollers, the transitions and retries still armed, removes

@@ -300,10 +300,13 @@ func validation(msg string) error {
 	}
 }
 
+// accessDeniedCode is the code of an AccessDeniedException.
+const accessDeniedCode = "AccessDeniedException"
+
 // errAccessDenied is LocalStack's AccessDeniedException(None) for a call on
 // a function of another account that no resource policy can grant.
 func errAccessDenied() error {
-	return &awserr.Error{Code: "AccessDeniedException", StatusCode: http.StatusForbidden, Fault: awserr.FaultSender}
+	return &awserr.Error{Code: accessDeniedCode, StatusCode: http.StatusForbidden, Fault: awserr.FaultSender}
 }
 
 // serviceError is LocalStack's LambdaServiceException, a 500.

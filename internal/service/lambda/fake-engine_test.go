@@ -1,6 +1,7 @@
 package lambda_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +45,10 @@ type fakeEngine struct {
 	// finished counts the invocations whose result was reported, and
 	// records the event records they carried, for the delivery benchmarks.
 	finished, records atomic.Int64
+	// recordCopies, when set, keeps in copies every file a Copy puts in a
+	// container, under mu.
+	recordCopies bool
+	copies       []fakeCopy
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -108,10 +114,43 @@ func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, err
 	return spec.Name, nil
 }
 
-func (*fakeEngine) Copy(_ context.Context, _, _ string, content io.Reader) error {
-	_, err := io.Copy(io.Discard, content)
+func (f *fakeEngine) Copy(_ context.Context, _, dir string, content io.Reader) error {
+	f.mu.Lock()
+	record := f.recordCopies
+	f.mu.Unlock()
 
-	return err //nolint:wrapcheck // a test double
+	if !record {
+		_, err := io.Copy(io.Discard, content)
+
+		return err //nolint:wrapcheck // a test double
+	}
+
+	tr := tar.NewReader(content)
+
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return err //nolint:wrapcheck // a test double
+		}
+
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			return err //nolint:wrapcheck // a test double
+		}
+
+		f.mu.Lock()
+		f.copies = append(f.copies, fakeCopy{path: strings.TrimSuffix(dir, "/") + "/" + h.Name, body: string(body)})
+		f.mu.Unlock()
+	}
+}
+
+// fakeCopy is a file a Copy put in a container.
+type fakeCopy struct {
+	path, body string
 }
 
 func (f *fakeEngine) Start(ctx context.Context, id string) error {
@@ -326,4 +365,12 @@ func (c *fakeContainer) post(ctx context.Context, path string, body []byte) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 	}
+}
+
+// copied is every file a Copy put in a container, in order.
+func (f *fakeEngine) copied() []fakeCopy {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.copies)
 }

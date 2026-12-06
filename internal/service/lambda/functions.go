@@ -70,7 +70,12 @@ func (p *Provider) CreateFunction(
 		Architectures: []string{"x86_64"}, TracingMode: tracingPass, Ephemeral: defaultEphemeral,
 	}
 
-	err = v.takeCreate(ctx, in)
+	var layerErr error
+	if len(in.Layers) > 0 {
+		_, layerErr = p.findLayers(in.Layers, c.account, c.region)
+	}
+
+	err = v.takeCreate(ctx, in, layerErr)
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +139,9 @@ func (p *Provider) createPackage(
 }
 
 // takeCreate sets what a CreateFunction request sets of v that LocalStack
-// checks before it reads the function's name.
-func (v *version) takeCreate(ctx context.Context, in *lambdaapi.CreateFunctionInput) error {
+// checks before it reads the function's name. layerErr is what checking its
+// layers found.
+func (v *version) takeCreate(ctx context.Context, in *lambdaapi.CreateFunctionInput, layerErr error) error {
 	err := checkArchitectures(in.Architectures)
 	if err != nil {
 		return err
@@ -154,11 +160,8 @@ func (v *version) takeCreate(ctx context.Context, in *lambdaapi.CreateFunctionIn
 		v.Environment = maps.Clone(in.Environment.Variables)
 	}
 
-	if len(in.Layers) > 0 {
-		err = checkLayers(in.Layers)
-		if err != nil {
-			return err
-		}
+	if layerErr != nil {
+		return layerErr
 	}
 
 	err = checkRole(in.Role)
@@ -300,6 +303,21 @@ func (p *Provider) insertFunction(
 ) (*lambdaapi.FunctionConfiguration, error) {
 	p.transfer.RLock()
 	defer p.transfer.RUnlock()
+
+	// The layers are found again under the transfer lock, which keeps their
+	// packages from being removed until the function names them.
+	if len(in.Layers) > 0 {
+		refs, err := p.findLayers(in.Layers, t.account, t.region)
+		if err != nil {
+			if v.Code != nil {
+				_ = p.blobs.Remove(v.Code.Blob)
+			}
+
+			return nil, err
+		}
+
+		v.Layers = refs
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

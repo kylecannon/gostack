@@ -87,8 +87,11 @@ type version struct {
 	RuntimeARN    string                      `json:"runtimeArn,omitzero"`
 	Code          *codeRef                    `json:"code,omitzero"`
 	Image         *imageRef                   `json:"image,omitzero"`
-	LastModified  string                      `json:"lastModified"`
-	RevisionID    string                      `json:"revisionId"`
+	// Layers are the layer versions the version names, in the order they are
+	// unpacked into /opt.
+	Layers       []layerRef `json:"layers,omitzero"`
+	LastModified string     `json:"lastModified"`
+	RevisionID   string     `json:"revisionId"`
 	// Internal changes with every change to the configuration or code, and is
 	// what PublishVersion compares to tell whether $LATEST changed since the
 	// last version.
@@ -109,6 +112,7 @@ func (v *version) clone() *version {
 	c := *v
 	c.Environment = cloneEnv(v.Environment)
 	c.Architectures = slices.Clone(v.Architectures)
+	c.Layers = slices.Clone(v.Layers)
 	c.starting, c.gen = false, 0
 
 	if v.ImageConfig != nil {
@@ -172,6 +176,13 @@ type function struct {
 	Policies map[string][]*statement
 	// URLs are the function URLs by qualifier: $LATEST or an alias.
 	URLs map[string]*urlConfig
+	// CodeSigning is the ARN of the code signing configuration the function
+	// names, empty when it names none.
+	CodeSigning string
+	// Recursion is the function's RecursiveLoop, empty for Terminate.
+	Recursion string
+	// Runtimes are the runtime management configurations by qualifier.
+	Runtimes map[string]*runtimeManagement
 }
 
 // latest is the function's $LATEST version, which every function has.
@@ -227,13 +238,27 @@ type State struct {
 	functions map[string]*function
 	// mappings are the event source mappings by UUID.
 	mappings map[string]*mapping
-	// seq numbers functions, aliases and mappings in the order they were
-	// created.
+	// cscs are the code signing configurations by ARN.
+	cscs map[string]*codeSigningConfig
+	// layers are the layers by name.
+	layers map[string]*layer
+	// seq numbers functions, aliases, mappings, code signing configurations
+	// and layers in the order they were created.
 	seq uint64
 }
 
 func newState(string, string) *State {
-	return &State{functions: map[string]*function{}, mappings: map[string]*mapping{}}
+	return &State{
+		functions: map[string]*function{}, mappings: map[string]*mapping{},
+		cscs: map[string]*codeSigningConfig{}, layers: map[string]*layer{},
+	}
+}
+
+// taken is what take empties a State of.
+type taken struct {
+	functions map[string]*function
+	mappings  map[string]*mapping
+	layers    map[string]*layer
 }
 
 // reset empties the State in place.
@@ -243,18 +268,21 @@ func (s *State) reset() {
 
 	s.functions = map[string]*function{}
 	s.mappings = map[string]*mapping{}
+	s.cscs = map[string]*codeSigningConfig{}
+	s.layers = map[string]*layer{}
 }
 
-// take empties the State and returns the functions and mappings it held. The
-// caller removes their code and stops their pollers.
-func (s *State) take() (map[string]*function, map[string]*mapping) {
+// take empties the State and returns the functions, mappings and layers it
+// held. The caller removes their code and stops their pollers.
+func (s *State) take() taken {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	functions, mappings := s.functions, s.mappings
+	out := taken{functions: s.functions, mappings: s.mappings, layers: s.layers}
 	s.functions, s.mappings = map[string]*function{}, map[string]*mapping{}
+	s.cscs, s.layers = map[string]*codeSigningConfig{}, map[string]*layer{}
 
-	return functions, mappings
+	return out
 }
 
 // next is the State's next sequence number. The caller holds the lock.

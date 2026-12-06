@@ -30,6 +30,8 @@ const (
 	initMode = 0o755
 	// taskRoot is where a function's code is copied.
 	taskRoot = "/var/task"
+	// layerRoot is where a function's layers are unpacked.
+	layerRoot = "/opt"
 	// imagePrefix is the repository of AWS's public runtime images.
 	imagePrefix = "public.ecr.aws/lambda/"
 	// resultWait is how much longer than its timeout an invocation is waited
@@ -238,23 +240,43 @@ func (p *Provider) copyIn(ctx context.Context, eng Engine, id string, spec *runS
 		return fmt.Errorf("copy lambda-runtime-init: %w", err)
 	}
 
+	// A layer's files are unpacked into /opt in the order the function
+	// names its layers, so a later layer's file replaces an earlier one's,
+	// as AWS's "Managing Lambda dependencies with layers" describes.
+	for _, layer := range spec.layers {
+		err = p.copyZip(ctx, eng, id, layerRoot, layer)
+		if err != nil {
+			return fmt.Errorf("copy a layer: %w", err)
+		}
+	}
+
 	if spec.code == nil {
 		return nil
 	}
 
-	blob, err := p.blobs.Open(spec.code.Blob)
+	err = p.copyZip(ctx, eng, id, taskRoot, spec.code)
+	if err != nil {
+		return fmt.Errorf("copy the code: %w", err)
+	}
+
+	return nil
+}
+
+// copyZip unpacks the package code into dir of the container.
+func (p *Provider) copyZip(ctx context.Context, eng Engine, id, dir string, code *codeRef) error {
+	blob, err := p.blobs.Open(code.Blob)
 	if err != nil {
 		return fmt.Errorf("open the package: %w", err)
 	}
 
 	defer func() { _ = blob.Close() }()
 
-	tar = container.Zip(&seekReaderAt{r: blob}, spec.code.Size)
-	err = eng.Copy(ctx, id, taskRoot, tar)
+	tar := container.Zip(&seekReaderAt{r: blob}, code.Size)
+	err = eng.Copy(ctx, id, dir, tar)
 	_ = tar.Close()
 
 	if err != nil {
-		return fmt.Errorf("copy the code: %w", err)
+		return fmt.Errorf("unpack the package: %w", err)
 	}
 
 	return nil

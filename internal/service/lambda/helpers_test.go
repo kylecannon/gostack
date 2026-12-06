@@ -27,6 +27,9 @@ import (
 // role is a role ARN Lambda takes.
 const role = "arn:aws:iam::000000000000:role/lambda-role"
 
+// runtimePython is the runtime the tests' functions name.
+const runtimePython = "python3.12"
+
 // listenAddr is the address the test gateways say they listen on.
 const listenAddr = "0.0.0.0:4566"
 
@@ -64,6 +67,8 @@ const (
 	fieldRole            = "Role"
 	fieldTimeout         = "Timeout"
 	fieldTags            = "Tags"
+	fieldLayers          = "Layers"
+	fieldAction          = "Action"
 	fieldZipFile         = "ZipFile"
 )
 
@@ -263,7 +268,7 @@ func (c *client) fail(status int, method, path string, body any, code, message s
 // zipBody is a CreateFunction body for a Zip function holding code.
 func zipBody(name string, code []byte) obj {
 	return obj{
-		fieldFunctionName: name, "Runtime": "python3.12", fieldRole: role, fieldHandler: "index.handler",
+		fieldFunctionName: name, "Runtime": runtimePython, fieldRole: role, fieldHandler: "index.handler",
 		fieldCode: obj{fieldZipFile: code},
 	}
 }

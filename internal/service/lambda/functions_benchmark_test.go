@@ -263,7 +263,7 @@ func benchCreate(b *testing.B, persisted bool, size, workers int) {
 	sinks := make([]*sink, workers)
 	// Each worker sends the same body but for its name, which the loop sets.
 	prefix, err := json.Marshal(obj{
-		"Runtime": "python3.12", fieldRole: role, fieldHandler: "index.handler", fieldCode: obj{fieldZipFile: code},
+		"Runtime": runtimePython, fieldRole: role, fieldHandler: "index.handler", fieldCode: obj{fieldZipFile: code},
 	})
 	require.NoError(b, err)
 

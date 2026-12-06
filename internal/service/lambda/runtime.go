@@ -61,7 +61,10 @@ type runSpec struct {
 	timeout, memory              int32
 	env                          map[string]string
 	code                         *codeRef
-	logFormat, appLogLevel       string
+	// layers are the packages of the version's layers, unpacked into /opt in
+	// order.
+	layers                 []*codeRef
+	logFormat, appLogLevel string
 }
 
 // key is the version the environment runs.

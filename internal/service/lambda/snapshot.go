@@ -45,6 +45,11 @@ type stateData struct {
 	Functions []functionData `json:"functions"`
 	// Mappings are the event source mappings in the order they were created.
 	Mappings []*mapping `json:"mappings,omitzero"`
+	// CodeSigningConfigs are the code signing configurations in the order
+	// they were created.
+	CodeSigningConfigs []*codeSigningConfig `json:"codeSigningConfigs,omitzero"`
+	// Layers are the layers in the order they were created.
+	Layers []*layer `json:"layers,omitzero"`
 }
 
 // functionData is a function with its versions by qualifier and its aliases
@@ -64,6 +69,12 @@ type functionData struct {
 	Policies map[string][]*statement `json:"policies,omitzero"`
 	// URLs are the function URLs in the order they were created.
 	URLs []*urlConfig `json:"urls,omitzero"`
+	// CodeSigning is the ARN of the code signing configuration it names.
+	CodeSigning string `json:"codeSigningConfigArn,omitzero"`
+	// Recursion is its RecursiveLoop.
+	Recursion string `json:"recursiveLoop,omitzero"`
+	// Runtimes are its runtime management configurations by qualifier.
+	Runtimes map[string]*runtimeManagement `json:"runtimeManagement,omitzero"`
 }
 
 // Snapshot writes every function to w as json. It implements
@@ -74,7 +85,7 @@ func (p *Provider) Snapshot(w io.Writer) error {
 	file := snapshotFile{Version: snapshotVersion, Data: snapshotData{States: []stateData{}}}
 
 	p.states.Range(func(account, region string, s *State) bool {
-		if saved := s.save(account, region); len(saved.Functions) > 0 || len(saved.Mappings) > 0 {
+		if saved := s.save(account, region); !saved.empty() {
 			file.Data.States = append(file.Data.States, saved)
 		}
 
@@ -93,6 +104,11 @@ func (p *Provider) Snapshot(w io.Writer) error {
 	return nil
 }
 
+// empty reports whether the State holds nothing to save.
+func (d *stateData) empty() bool {
+	return len(d.Functions) == 0 && len(d.Mappings) == 0 && len(d.CodeSigningConfigs) == 0 && len(d.Layers) == 0
+}
+
 // save copies one State.
 func (s *State) save(account, region string) stateData {
 	s.mu.RLock()
@@ -103,7 +119,8 @@ func (s *State) save(account, region string) stateData {
 	for _, fn := range s.ordered() {
 		one := functionData{
 			Name: fn.Name, Seq: fn.Seq, NextVersion: fn.NextVersion, Tags: maps.Clone(fn.Tags), Reserved: fn.Reserved,
-			Policies: maps.Clone(fn.Policies),
+			Policies: maps.Clone(fn.Policies), CodeSigning: fn.CodeSigning, Recursion: fn.Recursion,
+			Runtimes: maps.Clone(fn.Runtimes),
 			Versions: make([]*version, 0, len(fn.Versions)), Aliases: make([]*alias, 0, len(fn.Aliases)),
 		}
 
@@ -136,6 +153,15 @@ func (s *State) save(account, region string) stateData {
 		})
 	}
 
+	for _, csc := range s.orderedCSCs() {
+		copied := *csc
+		saved.CodeSigningConfigs = append(saved.CodeSigningConfigs, &copied)
+	}
+
+	for _, l := range s.orderedLayers() {
+		saved.Layers = append(saved.Layers, l.clone())
+	}
+
 	return saved
 }
 
@@ -145,6 +171,8 @@ type builtState struct {
 	seq             uint64
 	functions       map[string]*function
 	mappings        map[string]*mapping
+	cscs            map[string]*codeSigningConfig
+	layers          map[string]*layer
 }
 
 // Restore replaces every function with what r holds. It implements
@@ -163,25 +191,21 @@ func (p *Provider) Restore(r io.Reader) error {
 	keep := map[string]struct{}{}
 
 	for i := range built {
-		for _, fn := range built[i].functions {
-			for _, v := range fn.Versions {
-				if v.Code != nil {
-					keep[v.Code.Blob] = struct{}{}
-				}
-			}
+		for blob := range blobsOf(built[i].functions, built[i].layers) {
+			keep[blob] = struct{}{}
 		}
 	}
 
 	p.transfer.Lock()
 	defer p.transfer.Unlock()
 
-	var replaced []*function
+	var replaced []string
 
 	p.states.Range(func(_, _ string, s *State) bool {
-		functions, mappings := s.take()
-		replaced = slices.AppendSeq(replaced, maps.Values(functions))
+		gone := s.take()
+		replaced = slices.AppendSeq(replaced, blobsOf(gone.functions, gone.layers))
 
-		for _, m := range mappings {
+		for _, m := range gone.mappings {
 			p.disarm(m)
 		}
 
@@ -197,20 +221,42 @@ func (p *Provider) Restore(r io.Reader) error {
 	p.restored = slices.Sorted(maps.Keys(keep))
 
 	if err == nil {
-		for _, fn := range replaced {
-			for _, v := range fn.Versions {
-				if v.Code == nil {
-					continue
-				}
-
-				if _, named := keep[v.Code.Blob]; !named {
-					_ = p.blobs.Remove(v.Code.Blob)
-				}
+		for _, blob := range replaced {
+			if _, named := keep[blob]; !named {
+				_ = p.blobs.Remove(blob)
 			}
 		}
 	}
 
 	return err
+}
+
+// blobsOf is the blob of every package the functions and layers name: their
+// versions' code, the layer versions they name, and the layers' versions.
+func blobsOf(functions map[string]*function, layers map[string]*layer) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, fn := range functions {
+			for _, v := range fn.Versions {
+				if v.Code != nil && !yield(v.Code.Blob) {
+					return
+				}
+
+				for _, ref := range v.Layers {
+					if !yield(ref.Code.Blob) {
+						return
+					}
+				}
+			}
+		}
+
+		for _, l := range layers {
+			for _, lv := range l.Versions {
+				if !yield(lv.Code.Blob) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // install puts a State read from a snapshot in place, and starts again the
@@ -222,7 +268,7 @@ func (p *Provider) install(b *builtState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.functions, s.mappings, s.seq = b.functions, b.mappings, b.seq
+	s.functions, s.mappings, s.cscs, s.layers, s.seq = b.functions, b.mappings, b.cscs, b.layers, b.seq
 
 	for _, fn := range s.functions {
 		for _, v := range fn.Versions {
@@ -239,8 +285,8 @@ func (p *Provider) install(b *builtState) {
 	}
 }
 
-// References returns the blob id of every package a version names. It
-// implements persist.Referencer.
+// References returns the blob id of every package a function version or a
+// layer version names. It implements persist.Referencer.
 func (p *Provider) References() iter.Seq[string] {
 	var ids []string
 
@@ -248,13 +294,7 @@ func (p *Provider) References() iter.Seq[string] {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 
-		for _, fn := range s.functions {
-			for _, v := range fn.Versions {
-				if v.Code != nil {
-					ids = append(ids, v.Code.Blob)
-				}
-			}
-		}
+		ids = slices.AppendSeq(ids, blobsOf(s.functions, s.layers))
 
 		return true
 	})
@@ -316,12 +356,44 @@ func readSnapshot(r io.Reader) ([]builtState, error) {
 			return nil, fmt.Errorf("%w: account %q region %q: %w", errSnapshot, saved.Account, saved.Region, err)
 		}
 
+		cscs, layers, err := buildExtras(saved)
+		if err != nil {
+			return nil, fmt.Errorf("%w: account %q region %q: %w", errSnapshot, saved.Account, saved.Region, err)
+		}
+
 		built = append(built, builtState{
 			account: saved.Account, region: saved.Region, seq: saved.Seq, functions: functions, mappings: mappings,
+			cscs: cscs, layers: layers,
 		})
 	}
 
 	return built, nil
+}
+
+// buildExtras checks the saved code signing configurations and layers of one
+// State and builds them.
+func buildExtras(saved *stateData) (map[string]*codeSigningConfig, map[string]*layer, error) {
+	cscs := make(map[string]*codeSigningConfig, len(saved.CodeSigningConfigs))
+
+	for _, csc := range saved.CodeSigningConfigs {
+		if csc == nil || csc.ARN == "" || cscs[csc.ARN] != nil || csc.Seq > saved.Seq {
+			return nil, nil, errors.New("a code signing configuration is not valid or appears twice")
+		}
+
+		cscs[csc.ARN] = csc
+	}
+
+	layers := make(map[string]*layer, len(saved.Layers))
+
+	for _, l := range saved.Layers {
+		if l == nil || l.Name == "" || layers[l.Name] != nil || l.Seq > saved.Seq || !l.valid() {
+			return nil, nil, errors.New("a layer is not valid or appears twice")
+		}
+
+		layers[l.Name] = l
+	}
+
+	return cscs, layers, nil
 }
 
 // buildMappings checks the saved mappings of one State and builds them. A
@@ -364,7 +436,7 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 
 		fn := &function{
 			Name: data.Name, Seq: data.Seq, NextVersion: data.NextVersion, Tags: data.Tags, Reserved: data.Reserved,
-			Policies: data.Policies,
+			Policies: data.Policies, CodeSigning: data.CodeSigning, Recursion: data.Recursion, Runtimes: data.Runtimes,
 			Versions: make(map[string]*version, len(data.Versions)), Aliases: make(map[string]*alias, len(data.Aliases)),
 		}
 
@@ -428,6 +500,10 @@ func (f *function) buildVersions(saved []*version) error {
 
 		if v.Code != nil && v.Code.Blob == "" {
 			return fmt.Errorf("function %q version %s: its package has no blob", f.Name, v.Qualifier)
+		}
+
+		if slices.ContainsFunc(v.Layers, func(ref layerRef) bool { return ref.ARN == "" || !ref.Code.valid() }) {
+			return fmt.Errorf("function %q version %s: a layer is not valid", f.Name, v.Qualifier)
 		}
 
 		f.Versions[v.Qualifier] = v

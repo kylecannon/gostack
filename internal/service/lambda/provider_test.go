@@ -35,7 +35,13 @@ func Test_implemented(t *testing.T) {
 		"ListFunctionEventInvokeConfigs", "PutFunctionConcurrency", "GetFunctionConcurrency",
 		"DeleteFunctionConcurrency", "AddPermission", "RemovePermission", "GetPolicy",
 		"CreateFunctionUrlConfig", "GetFunctionUrlConfig", "UpdateFunctionUrlConfig", "DeleteFunctionUrlConfig",
-		"ListFunctionUrlConfigs",
+		"ListFunctionUrlConfigs", "CreateCodeSigningConfig", "UpdateCodeSigningConfig", "GetCodeSigningConfig",
+		"DeleteCodeSigningConfig", "ListCodeSigningConfigs", "ListFunctionsByCodeSigningConfig",
+		"PutFunctionCodeSigningConfig", "GetFunctionCodeSigningConfig", "DeleteFunctionCodeSigningConfig",
+		"GetAccountSettings", "PutFunctionRecursionConfig", "GetFunctionRecursionConfig",
+		"PutRuntimeManagementConfig", "GetRuntimeManagementConfig", "PublishLayerVersion", "GetLayerVersion",
+		"GetLayerVersionByArn", "ListLayers", "ListLayerVersions", "DeleteLayerVersion",
+		"AddLayerVersionPermission", "RemoveLayerVersionPermission", "GetLayerVersionPolicy",
 	}, implemented)
 }
 

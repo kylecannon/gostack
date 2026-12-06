@@ -434,6 +434,10 @@ func specFrom(t target, fn *function, v *version) *runSpec {
 		spec.arch = v.Architectures[0]
 	}
 
+	for _, ref := range v.Layers {
+		spec.layers = append(spec.layers, ref.Code)
+	}
+
 	return spec
 }
 

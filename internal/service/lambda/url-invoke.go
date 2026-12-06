@@ -100,7 +100,7 @@ func (p *Provider) serveURL(w http.ResponseWriter, rc *request.Context) {
 	id, fnARN := p.urlOf(r.Host)
 	if fnARN == "" {
 		w.Header().Set("Content-Type", contentJSON)
-		w.Header().Set("X-Amzn-Errortype", "AccessDeniedException")
+		w.Header().Set("X-Amzn-Errortype", accessDeniedCode)
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = io.WriteString(w, `{"Message":null}`)
 
