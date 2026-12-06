@@ -108,7 +108,7 @@ func Test_longOperatorChain(t *testing.T) {
 func Test_Evaluate_recoversPanic(t *testing.T) {
 	e, err := Compile(`$boom()`, Options{})
 	require.NoError(t, err)
-	require.NoError(t, e.RegisterFunction("boom", "", func([]any) (any, error) { panic("boom") }))
+	require.NoError(t, e.RegisterFunction("boom", "", func(context.Context, []any) (any, error) { panic("boom") }))
 	_, err = e.Evaluate(context.Background(), nil, nil)
 	require.Error(t, err)
 	var je *Error

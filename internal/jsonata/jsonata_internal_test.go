@@ -70,7 +70,7 @@ func Test_Expression_AssignAndRegisterFunction(t *testing.T) {
 	e, err := Compile("$double($base)", Options{})
 	require.NoError(t, err)
 	e.Assign("base", 21.0)
-	require.NoError(t, e.RegisterFunction("double", "<n:n>", func(args []any) (any, error) {
+	require.NoError(t, e.RegisterFunction("double", "<n:n>", func(_ context.Context, args []any) (any, error) {
 		n, _ := args[0].(float64)
 		return n * 2, nil
 	}))
@@ -82,6 +82,51 @@ func Test_Expression_AssignAndRegisterFunction(t *testing.T) {
 	requireCode(t, err, "T0410")
 
 	requireCode(t, e.RegisterFunction("bad", "<(s<n>)>", nil), "S0402")
+}
+
+// Test_RegisterFunction_context holds a registered function to a context
+// that ends with the evaluation, and the evaluation to checking the time
+// as the function returns.
+func Test_RegisterFunction_context(t *testing.T) {
+	e, err := Compile("$host()", Options{Timeout: time.Hour})
+	require.NoError(t, err)
+	var deadline time.Time
+	var hasDeadline bool
+	var ctxErr func() error
+	require.NoError(t, e.RegisterFunction("host", "", func(ctx context.Context, _ []any) (any, error) {
+		deadline, hasDeadline = ctx.Deadline()
+		ctxErr = ctx.Err
+		return "ok", nil
+	}))
+	quits, err := Compile("$quit()", Options{})
+	require.NoError(t, err)
+	require.NoError(t, quits.RegisterFunction("quit", "", func(ctx context.Context, _ []any) (any, error) {
+		return nil, ctx.Err()
+	}))
+
+	before := time.Now()
+	v, err := e.Evaluate(context.Background(), nil, nil)
+	after := time.Now()
+	require.NoError(t, err)
+	require.Equal(t, "ok", v)
+	require.True(t, hasDeadline, "the timeout is the function's deadline")
+	require.False(t, deadline.Before(before.Add(time.Hour)) || deadline.After(after.Add(time.Hour)))
+	require.ErrorIs(t, ctxErr(), context.Canceled, "the context ends with the evaluation")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = e.Evaluate(ctx, nil, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, ctxErr(), context.Canceled)
+
+	// The time ran out while the function ran: its result is dropped.
+	_, err = e.runIn(loopState(0), nil, nil)
+	requireCode(t, err, "D1012")
+	require.ErrorIs(t, ctxErr(), context.DeadlineExceeded)
+
+	// A function that stops on its context's end is the timeout too.
+	_, err = quits.runIn(loopState(0), nil, nil)
+	requireCode(t, err, "D1012")
 }
 
 func Test_Expression_guardrails(t *testing.T) {

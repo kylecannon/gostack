@@ -106,11 +106,17 @@ func (e *Expression) Assign(name string, value any) {
 // RegisterFunction binds a Go function as $name. The signature uses
 // JSONata's signature syntax, such as "<s-n?:s>", and may be empty.
 //
-// fn is given no context, and the evaluation checks neither the timeout
-// nor the context while fn runs or as it returns: fn must bound its own
-// time. What it returns is held to MaxLength as a builtin's result is, a
-// string failing D2017 and an array D2015 when it is too long.
-func (e *Expression) RegisterFunction(name, sig string, fn func(args []any) (any, error)) error {
+// fn is given a context that is done when the evaluation's time is up: it
+// carries the context passed to Evaluate, and Options.Timeout as a
+// deadline. The evaluation cannot stop fn while it runs, so fn owes its
+// own bound: it must return once ctx is done, and any loop of its over
+// input-sized data must look at ctx as it goes. When fn returns, the
+// evaluation checks the timeout and the context at once, so a call that
+// ran out the time fails D1012 (or with the context's error when it was
+// cancelled) whatever fn returned. What it returns is held to MaxLength as
+// a builtin's result is, a string failing D2017 and an array D2015 when it
+// is too long.
+func (e *Expression) RegisterFunction(name, sig string, fn func(ctx context.Context, args []any) (any, error)) error {
 	var parsed *signature
 	arity := 0
 	if sig != "" {
@@ -127,7 +133,20 @@ func (e *Expression) RegisterFunction(name, sig string, fn func(args []any) (any
 		arity:  arity,
 		params: []string{"...args"},
 		sig:    parsed,
-		fn:     func(_ *callCtx, args []any) (any, error) { return fn(args) },
+		fn: func(c *callCtx, args []any) (any, error) {
+			st := c.env.state
+			result, err := fn(st.hostContext(), args)
+			// The time first, so that fn returning ctx.Err() reads as the
+			// evaluation's timeout.
+			late := st.check()
+			if late != nil {
+				return nil, late
+			}
+			if err != nil {
+				return nil, err
+			}
+			return result, nil
+		},
 	}
 	return nil
 }
@@ -182,6 +201,9 @@ func (e *Expression) run(ctx context.Context, input any, bindings map[string]any
 // what the evaluation counted.
 func (e *Expression) runIn(state *evalState, input any, bindings map[string]any) (result any, err error) {
 	defer func() {
+		if state.hostCancel != nil {
+			state.hostCancel()
+		}
 		r := recover()
 		if r == nil {
 			return

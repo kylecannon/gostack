@@ -80,6 +80,28 @@ type evalState struct {
 	stopAt    int
 	sites     map[any]*callSite
 	maxLength int
+	// hostCtx is the context a registered function gets, made on the first
+	// call; runIn calls hostCancel when the evaluation ends.
+	hostCtx    context.Context //nolint:containedctx // lives as long as ctx above
+	hostCancel context.CancelFunc
+}
+
+// hostContext is the context for a registered function: ctx, or
+// context.Background() when there is none, ending at the timeout too when
+// one is set.
+func (s *evalState) hostContext() context.Context {
+	if s.hostCtx != nil {
+		return s.hostCtx
+	}
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.timeout > 0 {
+		ctx, s.hostCancel = context.WithDeadline(ctx, s.start.Add(s.timeout))
+	}
+	s.hostCtx = ctx
+	return ctx
 }
 
 // guard runs on every evaluate, as environment.base.guardrails does.
