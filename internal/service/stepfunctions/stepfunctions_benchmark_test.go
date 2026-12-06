@@ -16,6 +16,7 @@ import (
 	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/kylecannon/gostack/internal/persist"
 	"github.com/kylecannon/gostack/internal/service/stepfunctions"
+	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
 	"github.com/stretchr/testify/require"
 )
 
@@ -274,7 +275,9 @@ func BenchmarkDescribeStateMachine(b *testing.B) {
 
 	// A definition whose states read a variable: the first describe of each
 	// machine parses it for its variable references, which the chains above
-	// cannot spell and so never parse.
+	// cannot spell and so never parse. benchDescribe describes once before
+	// timing, so this cell is the steady state; BenchmarkVariableReferences
+	// is the one-time parse.
 	b.Run("definition=variables/machine=own/concurrency=1", func(b *testing.B) {
 		benchDescribe(b, readsVariables(64<<10), machineOwn, 1)
 	})
@@ -313,6 +316,13 @@ func benchDescribe(b *testing.B, definition, machine string, workers int) {
 		sinks[worker] = newSink()
 	}
 
+	// One describe before timing reads each machine's variable references,
+	// which a machine keeps, so the timed loop is the same from its first
+	// iteration to its last whatever b.N is.
+	for worker := range workers {
+		require.NoError(b, send(h, sinks[worker], opDescribe, bodies[worker]))
+	}
+
 	b.SetBytes(int64(len(definition) * workers))
 	b.ReportAllocs()
 
@@ -321,6 +331,39 @@ func benchDescribe(b *testing.B, definition, machine string, workers int) {
 			return send(h, sinks[worker], opDescribe, bodies[worker])
 		})
 		require.NoError(b, err)
+	}
+}
+
+// BenchmarkVariableReferences is the parse the first describe of a machine
+// runs for the variables its states read, across the definition axis: the
+// cost a machine pays once, which BenchmarkDescribeStateMachine leaves out.
+// The definitions are readsVariables, and chain for a definition that cannot
+// spell a reference and so is not parsed.
+//
+// Cell left out: a 1 MiB definition that reads variables, 20 to 22 ms an
+// operation in the --cpus 4 container pre-check (docs/standards.md,
+// "Benchmarks"), over the 10 ms a gate cell may take; the 64 KiB cell covers
+// the payload axis.
+func BenchmarkVariableReferences(b *testing.B) {
+	cells := []struct {
+		name, definition string
+	}{
+		{"references=variables/definition=small", readsVariables(0)},
+		{"references=variables/definition=64KiB", readsVariables(64 << 10)},
+		{"references=none/definition=1MiB", chain(1<<20 - 1<<10)},
+	}
+
+	for _, cell := range cells {
+		require.Less(b, len(cell.definition), 1<<20, cell.name)
+
+		b.Run(cell.name, func(b *testing.B) {
+			b.SetBytes(int64(len(cell.definition)))
+			b.ReportAllocs()
+
+			for b.Loop() {
+				_ = asl.VariableReferences(cell.definition)
+			}
+		})
 	}
 }
 
