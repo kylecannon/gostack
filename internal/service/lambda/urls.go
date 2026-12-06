@@ -40,12 +40,13 @@ const (
 
 // urlConfig is a function URL: its id, the host's first label, and its
 // configuration as LocalStack's FunctionUrlConfig holds it. Cors is kept and
-// answered, as LocalStack keeps it.
+// answered, as LocalStack keeps it. The URL itself is not kept: each answer
+// builds it from the id and the host the settings name then (functionURL),
+// so a restart under another LOCALSTACK_HOST answers the new host.
 type urlConfig struct {
 	// Qualifier is $LATEST or an alias.
 	Qualifier   string          `json:"qualifier"`
 	ID          string          `json:"id"`
-	URL         string          `json:"url"`
 	FunctionARN string          `json:"functionArn"`
 	AuthType    string          `json:"authType,omitzero"`
 	Cors        *lambdaapi.Cors `json:"cors,omitzero"`
@@ -56,10 +57,10 @@ type urlConfig struct {
 	Seq uint64 `json:"seq"`
 }
 
-// out is the FunctionUrlConfig of u.
-func (u *urlConfig) out() lambdaapi.FunctionUrlConfig {
+// out is the FunctionUrlConfig of u, whose URL is fnURL.
+func (u *urlConfig) out(fnURL string) lambdaapi.FunctionUrlConfig {
 	return lambdaapi.FunctionUrlConfig{
-		FunctionUrl: new(u.URL), FunctionArn: new(u.FunctionARN), CreationTime: new(u.Created),
+		FunctionUrl: new(fnURL), FunctionArn: new(u.FunctionARN), CreationTime: new(u.Created),
 		LastModifiedTime: new(u.Modified), Cors: u.Cors, AuthType: opt(u.AuthType), InvokeMode: opt(u.InvokeMode),
 	}
 }
@@ -150,6 +151,12 @@ func (s Settings) urlHost() string {
 	return net.JoinHostPort(host, strconv.Itoa(s.GatewayPort))
 }
 
+// functionURL is the URL of u, a URL of a function in region, under the host
+// the settings name now, as Code.Location is built per answer (location).
+func (p *Provider) functionURL(region string, u *urlConfig) string {
+	return "http://" + u.ID + urlHostMarker + region + "." + p.settings().urlHost() + "/"
+}
+
 // CreateFunctionUrlConfig gives a function or an alias a URL.
 //
 //nolint:revive // var-naming: the generated Handler names the operation CreateFunctionUrlConfig.
@@ -187,7 +194,6 @@ func (p *Provider) CreateFunctionUrlConfig(
 	now := p.date()
 	u := &urlConfig{
 		Qualifier: orLatest(t.qualifier), ID: id,
-		URL:         "http://" + id + ".lambda-url." + t.region + "." + p.settings().urlHost() + "/",
 		FunctionARN: arnOf(t.name, t.qualifier, t.account, t.region), AuthType: str(in.AuthType),
 		Cors: in.Cors, InvokeMode: str(in.InvokeMode), Created: now, Modified: now, Seq: s.next(),
 	}
@@ -200,8 +206,8 @@ func (p *Provider) CreateFunctionUrlConfig(
 	p.urls.add(t.account, t.region, fn, u)
 
 	return &lambdaapi.CreateFunctionUrlConfigOutput{
-		FunctionUrl: new(u.URL), FunctionArn: new(u.FunctionARN), AuthType: opt(u.AuthType), Cors: u.Cors,
-		CreationTime: new(u.Created), InvokeMode: opt(u.InvokeMode),
+		FunctionUrl: new(p.functionURL(t.region, u)), FunctionArn: new(u.FunctionARN), AuthType: opt(u.AuthType),
+		Cors: u.Cors, CreationTime: new(u.Created), InvokeMode: opt(u.InvokeMode),
 	}, nil
 }
 
@@ -226,7 +232,8 @@ func (p *Provider) GetFunctionUrlConfig(
 		return nil, notFound(urlNoResource)
 	}
 
-	out := fn.URLs[orLatest(t.qualifier)].out()
+	u := fn.URLs[orLatest(t.qualifier)]
+	out := u.out(p.functionURL(t.region, u))
 
 	return &lambdaapi.GetFunctionUrlConfigOutput{
 		FunctionUrl: out.FunctionUrl, FunctionArn: out.FunctionArn, AuthType: out.AuthType, Cors: out.Cors,
@@ -282,8 +289,8 @@ func (p *Provider) UpdateFunctionUrlConfig(
 	fn.URLs[u.Qualifier] = &u
 
 	return &lambdaapi.UpdateFunctionUrlConfigOutput{
-		FunctionUrl: new(u.URL), FunctionArn: new(u.FunctionARN), AuthType: opt(u.AuthType), Cors: u.Cors,
-		CreationTime: new(u.Created), LastModifiedTime: new(u.Modified), InvokeMode: opt(u.InvokeMode),
+		FunctionUrl: new(p.functionURL(t.region, &u)), FunctionArn: new(u.FunctionARN), AuthType: opt(u.AuthType),
+		Cors: u.Cors, CreationTime: new(u.Created), LastModifiedTime: new(u.Modified), InvokeMode: opt(u.InvokeMode),
 	}, nil
 }
 
@@ -351,7 +358,7 @@ func (p *Provider) ListFunctionUrlConfigs(
 
 	all := make([]lambdaapi.FunctionUrlConfig, 0, len(fn.URLs))
 	for _, u := range fn.orderedURLs() {
-		all = append(all, u.out())
+		all = append(all, u.out(p.functionURL(t.region, u)))
 	}
 
 	items, next := page(all, func(u lambdaapi.FunctionUrlConfig) string { return str(u.FunctionArn) },

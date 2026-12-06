@@ -23,6 +23,8 @@ const (
 	fieldAuthType   = "AuthType"
 	fieldInvokeMode = "InvokeMode"
 	authNone        = "NONE"
+	// tagCustomURL is the tag whose value names a function's URL id.
+	tagCustomURL = "_custom_id_"
 )
 
 // urlEventHTTP is the http member of a URL's event.
@@ -50,7 +52,7 @@ func TestFunctionURLConfigs(t *testing.T) {
 	c.fail(http.StatusNotFound, http.MethodGet, urlPath+"nofn/urls", nil,
 		"ResourceNotFoundException", "Function does not exist")
 
-	c.create("fn", zipOf(t, "return 1"), obj{fieldTags: obj{"_custom_id_": "my-id"}})
+	c.create("fn", zipOf(t, "return 1"), obj{fieldTags: obj{tagCustomURL: "my-id"}})
 	c.active("fn")
 	c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/fn/versions", obj{})
 	c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/fn/aliases",
@@ -269,7 +271,7 @@ func TestFunctionURLSharedID(t *testing.T) {
 	p, c := newInvoker(t, fake, time.Minute)
 
 	for _, name := range []string{"fn-a", "fn-b"} {
-		c.create(name, zipOf(t, "x"), obj{fieldTags: obj{"_custom_id_": "shared"}})
+		c.create(name, zipOf(t, "x"), obj{fieldTags: obj{tagCustomURL: "shared"}})
 		c.active(name)
 	}
 
@@ -301,4 +303,36 @@ func TestFunctionURLSharedID(t *testing.T) {
 
 	p.Reset("", "")
 	assert.Equal(t, http.StatusForbidden, c.callURL(http.MethodGet, fnURL, "/", "", "").status, "reset")
+}
+
+// TestFunctionURLFollowsTheHost: a URL is answered under the host the
+// settings name at the time of the answer, so a URL restored into a provider
+// under another host is answered with that host, not the one it was made
+// under.
+func TestFunctionURLFollowsTheHost(t *testing.T) {
+	before, c := newProvider(t, time.Hour)
+
+	c.create("fn", zipOf(t, "return 1"), obj{fieldTags: obj{tagCustomURL: "my-id"}})
+	created := c.ok(http.StatusCreated, http.MethodPost, urlPath+"fn/url", obj{fieldAuthType: authNone})
+	require.Equal(t, "http://my-id.lambda-url.us-east-1."+c.host+"/", created["FunctionUrl"])
+
+	var snap bytes.Buffer
+	require.NoError(t, before.Snapshot(&snap))
+
+	after, moved := newProvider(t, time.Hour)
+	require.NotEqual(t, c.host, moved.host, "the second provider is served under another host")
+	require.NoError(t, after.Restore(&snap))
+
+	want := "http://my-id.lambda-url.us-east-1." + moved.host + "/"
+	assert.Equal(t, want, moved.ok(http.StatusOK, http.MethodGet, urlPath+"fn/url", nil)["FunctionUrl"])
+
+	listed := moved.ok(http.StatusOK, http.MethodGet, urlPath+"fn/urls", nil)
+	configs, _ := listed["FunctionUrlConfigs"].([]any)
+	require.Len(t, configs, 1)
+
+	first, _ := configs[0].(map[string]any)
+	assert.Equal(t, want, first["FunctionUrl"])
+
+	updated := moved.ok(http.StatusOK, http.MethodPut, urlPath+"fn/url", obj{})
+	assert.Equal(t, want, updated["FunctionUrl"])
 }
