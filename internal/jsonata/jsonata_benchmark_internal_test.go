@@ -100,9 +100,6 @@ func BenchmarkEvaluate(b *testing.B) {
 // (Test_regexBenchmarkPaths holds them there): the literal prefix's
 // threshold falls between 64 and 128 KiB, the wide pattern's between 8 and
 // 16 KiB.
-//
-// The wide pattern's 64 and 256 KiB subjects are left out: they took 10.9
-// and 43 ms on an Apple M1, past the 8 ms a cell is held to.
 var regexPatterns = []struct {
 	name, pattern string
 	subjects      []int
