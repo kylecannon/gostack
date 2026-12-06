@@ -28,8 +28,8 @@ type jsRegex struct {
 	after      *regexp.Regexp
 	// insts is the size of the program a search from an offset runs, after
 	// or re: the most work the search does for each rune of text. It is
-	// counted on the first search long enough to need it, so parsing an
-	// expression compiles each pattern once.
+	// counted on the first search in an evaluation that can be stopped, so
+	// parsing an expression compiles each pattern once.
 	insts     int
 	instsOnce sync.Once
 }
@@ -41,8 +41,9 @@ func (r *jsRegex) programInsts() int {
 		if r.contextual {
 			searched = r.after
 		}
-		// The pattern compiled once already, so counting it cannot fail;
-		// its length bounds the program from below if it somehow does.
+		// The pattern compiled once already through the same parse and
+		// compile, so counting it cannot fail; its length stands in if it
+		// somehow does.
 		n, ok := programSize(searched.String())
 		if !ok {
 			n = len(searched.String())
@@ -374,17 +375,18 @@ const longSearch = 1 << 20
 // ticks st for each rune and ends the text once st says to stop.
 //
 // A reader search does not skip ahead to the pattern's literal prefix, as
-// a string search does, so find skips to its first occurrence itself. Only
-// a pattern that is not contextual has a prefix to skip to (after starts
-// with \A, and a case-insensitive prefix is not literal), and a match of
-// one cannot depend on the text before where it starts.
+// a string search does, so find skips to its first occurrence itself, for
+// a pattern that is not contextual only: a match of one cannot depend on
+// the text before where it starts. A contextual pattern can have a prefix
+// too (LiteralPrefix of a one-pass ^abc is abc), and skipping to it would
+// let ^ match at the skip.
 func (rs *regexSearch) find(re *regexp.Regexp, s string) ([]int, error) {
 	st := rs.st
 	if st == nil || !st.stoppable() || len(s) <= longSearch/rs.re.programInsts() {
 		return re.FindStringSubmatchIndex(s), nil
 	}
 	skipped := 0
-	if prefix, _ := re.LiteralPrefix(); prefix != "" {
+	if prefix, _ := re.LiteralPrefix(); prefix != "" && !rs.re.contextual {
 		skipped = strings.Index(s, prefix)
 		if skipped < 0 {
 			return nil, nil

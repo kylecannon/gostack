@@ -413,6 +413,12 @@ func Test_regexReaderMatchesString(t *testing.T) {
 		{pattern: `x\B`},
 		{pattern: `qq(x)`},
 		{pattern: `AB C`, flags: "i"},
+		// One-pass anchored patterns, whose literal prefix follows a ^
+		// that a skip to it would satisfy.
+		{pattern: `^cd`},
+		{pattern: `^é`},
+		{pattern: `^cd$`},
+		{pattern: `^ab cd`},
 	}
 	ticking := &evalState{timeout: time.Hour, start: time.Now()}
 	plain := &evalState{}
