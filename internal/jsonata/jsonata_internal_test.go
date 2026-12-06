@@ -106,6 +106,22 @@ func Test_Expression_guardrails(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.Evaluate(ctx, nil, nil)
 	require.ErrorIs(t, err, context.Canceled)
+	var je *Error
+	require.NotErrorAs(t, err, &je, "a cancelled context is not a timeout")
+}
+
+// Test_Expression_contextDeadline holds a context's deadline to the
+// timeout's error, D1012, which still reads as the context's.
+func Test_Expression_contextDeadline(t *testing.T) {
+	spin := "($f := function($n){ $f($n + 1) }; $f(0))"
+	e, err := Compile(spin, Options{})
+	require.NoError(t, err)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err = e.Evaluate(ctx, nil, nil)
+	requireCode(t, err, "D1012")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.InDelta(t, 0.0, asError(err).Value, 0, "a deadline before the start has no time")
 }
 
 func Test_now_isFixedPerEvaluation(t *testing.T) {

@@ -24,7 +24,12 @@ type Error struct {
 
 	hasPosition bool
 	text        string // D3137, D3141: the message argument
+	cause       error  // D1012 that a context's deadline raised: context.DeadlineExceeded
 }
+
+// Unwrap is the context error behind a D1012 that a context's deadline
+// raised, so that errors.Is(err, context.DeadlineExceeded) holds for it.
+func (e *Error) Unwrap() error { return e.cause }
 
 func (e *Error) Error() string {
 	if e.Message == "" {

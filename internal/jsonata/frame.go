@@ -2,6 +2,7 @@ package jsonata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -111,19 +112,29 @@ func (s *evalState) work(n int) error {
 	return s.check()
 }
 
-// check looks at the clock and the context now.
+// check looks at the clock and the context now: D1012 once the timeout or
+// the context's deadline has passed, and an error wrapping ctx.Err() once
+// the context is cancelled.
 func (s *evalState) check() error {
 	s.checks++
 	if s.timeout > 0 && time.Since(s.start) > s.timeout || s.stopAt > 0 && s.checks >= s.stopAt {
 		return &Error{Code: "D1012", Value: float64(s.timeout.Milliseconds())}
 	}
-	if s.ctx != nil {
-		err := s.ctx.Err()
-		if err != nil {
-			return fmt.Errorf("evaluate: %w", err)
-		}
+	if s.ctx == nil {
+		return nil
 	}
-	return nil
+	err := s.ctx.Err()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		var ms float64
+		if deadline, ok := s.ctx.Deadline(); ok {
+			ms = float64(max(0, deadline.Sub(s.start).Milliseconds()))
+		}
+		return &Error{Code: "D1012", Value: ms, cause: err}
+	}
+	return fmt.Errorf("evaluate: %w", err)
 }
 
 // stoppable reports whether anything can stop the evaluation: a timeout,
