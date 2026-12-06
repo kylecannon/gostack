@@ -12,14 +12,28 @@
 // grouping separators than that, given to $formatInteger, $formatNumber or
 // $fromMillis).
 //
-// An evaluation's time is bounded by Options.Timeout and the context, which
-// the evaluator checks as it runs, and each value it builds by MaxLength.
-// The loops over input-sized data that this package's hostile tests
-// (hostile_internal_test.go) exercise check the timeout. These do not yet:
-// the index stage of a path step that binds tuples, the parse inside $eval,
-// the word split in $parseInteger, the fixed regexes of $trim and $number,
-// and a registered function (see RegisterFunction). A context that ends
-// stops the evaluation with an error wrapping ctx.Err(), not D1012.
+// An evaluation's time is bounded by Options.Timeout and the context, and
+// each value it builds by MaxLength. The timeout and the context's deadline
+// fail the evaluation with D1012, which unwraps to
+// context.DeadlineExceeded for the deadline; a cancelled context fails it
+// with an error wrapping context.Canceled.
+//
+// The evaluator counts its work in ticks and looks at the clock and the
+// context each time the count passes a multiple of 256. Every builtin in
+// the function table that loops over its input, and each operator and path
+// stage that ticks_internal_test.go lists, ticks as it works through its
+// items or its string 4 KiB at a time. Those tests check each of them on
+// large input: it looks at the clock at least once for every 1024 of those
+// units of work it does, counted over the whole call.
+//
+// Some work is a single pass of constant cost for each byte or item, such
+// as a copy, a byte search, a sum or a conversion the standard library
+// makes: that pass charges all its ticks in one count before it starts and
+// is not stopped part way, so an evaluation can run past its timeout by one
+// such pass over the largest value it holds, its input included. The tests
+// check the loop a case drives; a second pass in the same call after one
+// that ticks is not checked on its own. A registered function is not
+// stopped while it runs; see RegisterFunction.
 //
 // The total memory an evaluation holds is not capped: many values, each
 // within MaxLength, can together take as much as the time allows. A caller
@@ -42,10 +56,10 @@ const DefaultMaxDepth = 10000
 // Options are the guardrails of an evaluation, jsonata-js's timeout and
 // stack options.
 type Options struct {
-	// Timeout fails the evaluation with D1012 once it has run this long.
-	// Zero means no timeout, which leaves an evaluation that the context
-	// cannot stop free to run forever: set it for an expression you do not
-	// trust.
+	// Timeout fails the evaluation with D1012 once it has run this long, as
+	// a deadline on the context does. Zero means no timeout, which leaves an
+	// evaluation that the context cannot stop free to run forever: set it
+	// for an expression you do not trust.
 	Timeout time.Duration
 	// MaxDepth fails the evaluation with D1011 once expressions nest this
 	// deep. Zero means DefaultMaxDepth.
