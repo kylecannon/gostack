@@ -4082,8 +4082,8 @@ goes, with no keep-alive. An alias update moves its config to the new
 version. What a restart leaves of a config is in `docs/compat.md`, "Lambda".
 
 **Function URLs.** `ClaimHost` takes a function URL's host (`url-invoke.go`),
-whose shape `docs/compat.md`, "Lambda", gives; the config keeps the id alone,
-and every answer builds the URL from the host the settings name then. The id
+whose shape `docs/compat.md`, "Lambda", gives; `functionURL` builds the URL
+for each answer and the config stores none. The id
 is found in an index of the region's URLs, kept with every change to them.
 Two functions given the same id with the `_custom_id_` tag both hold it;
 `docs/compat.md`, "Lambda", says which one a call reaches. The body is held

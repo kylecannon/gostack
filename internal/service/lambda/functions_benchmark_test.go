@@ -486,26 +486,32 @@ func benchUpdateLayers(b *testing.B, persisted bool, workers, layers int) {
 	}
 }
 
-// BenchmarkDeleteFunction deletes a function, created again untimed before
-// each iteration, in a region that holds 10 and then 1,000 other functions,
-// with persistence off and then on. layers=1 deletes a function that names
-// a layer version: the delete then takes the transfer lock for writing and
-// walks every function's versions for another that names the layer's
-// package, which the others do not, before it finds the layer version
-// itself. layers=0 takes neither. On an M1 Max, at 1,000 functions with
-// persistence off, a delete took 10 µs with layers=0 and 72 µs with layers=1.
+// BenchmarkDeleteFunction deletes each caller's function, created again
+// untimed before each iteration, in a region that holds 10 and then 1,000
+// other functions, with persistence off and then on. layers=1 deletes
+// functions that name a layer version: each delete then takes the transfer
+// lock for writing and walks every function's versions for another that
+// names the layer's package, which the others do not, before it finds the
+// layer version itself, so at concurrency 16 the deletes wait on each
+// other. layers=0 takes neither. On an M1 Max, at 1,000 functions with
+// persistence off, a delete took 24 µs with layers=0 and 89 to 92 µs with
+// layers=1 at one caller, and 16 deletes 0.13 ms and 0.76 to 0.83 ms at 16;
+// the slowest cell, persisted at 16 callers with layers=1, took 2.3 ms.
 func BenchmarkDeleteFunction(b *testing.B) {
 	for _, persisted := range []bool{false, true} {
 		for _, functions := range []int{10, 1000} {
-			for _, layers := range []int{0, 1} {
-				name := cellName(persisted, fmt.Sprintf("functions=%d/layers=%d", functions, layers))
-				b.Run(name, func(b *testing.B) { benchDeleteFunction(b, persisted, functions, layers) })
+			for _, workers := range []int{1, 16} {
+				for _, layers := range []int{0, 1} {
+					name := cellName(persisted,
+						fmt.Sprintf("functions=%d/concurrency=%d/layers=%d", functions, workers, layers))
+					b.Run(name, func(b *testing.B) { benchDeleteFunction(b, persisted, functions, workers, layers) })
+				}
 			}
 		}
 	}
 }
 
-func benchDeleteFunction(b *testing.B, persisted bool, functions, layers int) {
+func benchDeleteFunction(b *testing.B, persisted bool, functions, workers, layers int) {
 	l := newBenchLambda(b, persisted)
 	code := benchZip(b, 1<<10)
 
@@ -513,25 +519,40 @@ func benchDeleteFunction(b *testing.B, persisted bool, functions, layers int) {
 		l.must(b, http.MethodPost, functionsPath, zipBody("other-"+strconv.Itoa(i), code), http.StatusCreated)
 	}
 
-	create := zipBody(workerName(0), code)
+	var layerARNs []string
 	if layers > 0 {
-		create[fieldLayers] = publishBenchLayers(b, l, layers)
+		layerARNs = publishBenchLayers(b, l, layers)
 	}
 
-	createBody, err := json.Marshal(create)
-	require.NoError(b, err)
+	creates := make([][]byte, workers)
+	sinks := make([]*sink, workers)
 
-	w := newSink()
-	path := functionsPath + "/" + workerName(0)
+	for worker := range workers {
+		create := zipBody(workerName(worker), code)
+		if layers > 0 {
+			create[fieldLayers] = layerARNs
+		}
+
+		body, err := json.Marshal(create)
+		require.NoError(b, err)
+
+		creates[worker] = body
+		sinks[worker] = newSink()
+	}
 
 	b.ReportAllocs()
 
 	for b.Loop() {
 		b.StopTimer()
-		require.NoError(b, l.send(w, http.MethodPost, functionsPath, createBody, http.StatusCreated))
+		require.NoError(b, fanOut(workers, func(worker int) error {
+			return l.send(sinks[worker], http.MethodPost, functionsPath, creates[worker], http.StatusCreated)
+		}))
 		b.StartTimer()
 
-		require.NoError(b, l.send(w, http.MethodDelete, path, nil, http.StatusNoContent))
+		require.NoError(b, fanOut(workers, func(worker int) error {
+			return l.send(sinks[worker], http.MethodDelete, functionsPath+"/"+workerName(worker), nil,
+				http.StatusNoContent)
+		}))
 	}
 }
 

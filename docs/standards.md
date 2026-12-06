@@ -51,8 +51,9 @@ project's own conventions and the repository's `.golangci.yml`.
     layers, and `UpdateFunctionConfiguration` that sets `Layers` on a function
     whose `$LATEST` named some. Each looks through every State for another
     name of the package while it holds it; with 1,000 functions in the region
-    a delete took 72 µs with a layer and 10 µs without on an M1 Max
-    (`BenchmarkDeleteFunction`, persistence off).
+    and persistence off, one caller's delete took 89 to 92 µs with a layer and
+    24 µs without on an M1 Max, and 16 callers' deletes 0.76 to 0.83 ms against
+    0.13 ms (`BenchmarkDeleteFunction`, `functions=1000`).
   - State types must serialize for persistence.
 - **Cross-service calls** (SNS to SQS, Events to Lambda, CloudFormation to
   everything) go through an in-process client that dispatches through the same
