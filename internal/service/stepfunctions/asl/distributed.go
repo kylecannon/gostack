@@ -65,6 +65,7 @@ const (
 	MapRunRunning   = "RUNNING"
 	MapRunSucceeded = "SUCCEEDED"
 	MapRunFailed    = "FAILED"
+	MapRunAborted   = "ABORTED"
 )
 
 // statesItemReaderFailed is the error an ItemReader fails with.
@@ -317,6 +318,10 @@ func (m *mapRun) runEnded(err error) {
 	}
 
 	m.rec.Status = MapRunFailed
+	if x.halt == haltStopped {
+		m.rec.Status = MapRunAborted
+	}
+
 	if x.halt != haltNone {
 		return
 	}

@@ -106,7 +106,10 @@ func (m *mapRun) start(maxConcurrency int64) {
 		}
 
 		w := &mapWorker{hist: m.tf.child()}
-		w.hist.mute = m.rec != nil
+		// An inline Map inside a distributed item keeps the mute it inherits.
+		if m.rec != nil {
+			w.hist.mute = true
+		}
 		m.work(w)
 	}
 }
@@ -261,6 +264,7 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	item := clone(m.items[idx])
 	job := m.f.child(m.st.Processor, &w.hist, item)
 	m.jobs[job] = struct{}{}
+	m.x.opened++
 
 	if m.rec != nil {
 		job.hist.budget = &eventBudget{}
@@ -314,7 +318,7 @@ func (m *mapRun) end(w *mapWorker, job *frame, idx int, err error) bool {
 	switch {
 	case failure == nil:
 		m.results[idx] = job.input
-	case x.halt == haltStopped:
+	case x.halt != haltNone:
 		typ = evMapIterationAborted
 	default:
 		typ = evMapIterationFailed
@@ -354,7 +358,7 @@ func (m *mapRun) failureOf(job *frame, err error) error {
 		return err
 	case job.status == frameFailed:
 		return customFailure(evMapIterationFailed, job, m.st.Name, job.hist.source)
-	case m.x.halt == haltStopped:
+	case m.x.halt != haltNone:
 		return &Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name}
 	default:
 		return nil

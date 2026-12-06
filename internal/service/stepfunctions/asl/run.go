@@ -105,6 +105,8 @@ type Execution struct {
 	timers   map[*timer]struct{}
 	timeout  func()
 	mapRuns  []*MapRun
+	// opened counts the Map items whose frames were opened.
+	opened int
 
 	status   string
 	output   any
@@ -460,7 +462,23 @@ func (x *Execution) end() {
 		delete(x.timers, t)
 	}
 
+	x.endMapRuns(now)
 	x.finished = true
+}
+
+// endMapRuns ends the map runs still running as the execution ends: a run
+// whose Map state was cancelled never ends itself.
+func (x *Execution) endMapRuns(now time.Time) {
+	for _, r := range x.mapRuns {
+		if r.Status != MapRunRunning {
+			continue
+		}
+
+		r.Status, r.Stop = MapRunFailed, now
+		if x.halt == haltStopped {
+			r.Status = MapRunAborted
+		}
+	}
 }
 
 // frameStatus is where a frame's program is.

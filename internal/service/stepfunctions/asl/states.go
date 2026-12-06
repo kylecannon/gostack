@@ -622,7 +622,7 @@ func (x *Execution) handleFailure(f *frame, st *State, err error, retryCount *in
 
 		// A stop or a timeout wakes the retry early: the state ends there.
 		next := func() {
-			if !f.running() {
+			if !f.running() || f.historyFull() {
 				k(stateResult{out: f.input})
 
 				return
