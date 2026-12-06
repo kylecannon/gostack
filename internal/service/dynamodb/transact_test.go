@@ -276,7 +276,8 @@ func Test_transactWrite_capacity(t *testing.T) {
 
 	got = s.call(t, usEast1, opTransactGet, `{"ReturnConsumedCapacity":"INDEXES","TransactItems":[`+
 		`{"Get":{"TableName":"tw1","Key":{"id":{"S":"1"}}}},{"Get":{"TableName":"tw1","Key":{"id":{"S":"none"}}}}]}`)
-	require.Contains(t, got.body, `"ConsumedCapacity":[{"TableName":"tw1","CapacityUnits":6,"Table":{"CapacityUnits":6}}]`)
+	require.Contains(t, got.body,
+		`"ConsumedCapacity":[{"TableName":"tw1","CapacityUnits":6.0,"Table":{"CapacityUnits":6.0}}]`)
 }
 
 // Test_transactGet_refusals: TransactGetItems' own messages, and a key the

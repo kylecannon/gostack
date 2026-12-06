@@ -150,8 +150,14 @@ func (w *Writer) Bool(v bool) {
 	w.buf = strconv.AppendBool(w.buf, v)
 }
 
-// Float64 appends v as v2 does, and NaN and the infinities as the strings
-// marshalNonFinite writes on the lenient pass.
+// Float64 appends v, the value of a float or double member, as v2 does, but
+// with a whole number written with a fraction, 25.0 for 25 and -0.0 for -0, as
+// AWS and LocalStack write it: botocore then reads it back as a float, not an
+// int. A whole number from 1e16 to 1e21 keeps all its digits (Python writes
+// 1e+16). NaN and the infinities are the strings marshalNonFinite writes on
+// the lenient pass. v2 by reflection writes a whole float without the
+// fraction; nothing writes a float member that way on the wire, since every
+// output type has a generated encoder.
 func (w *Writer) Float64(v float64) {
 	switch {
 	case math.IsNaN(v):
@@ -162,6 +168,10 @@ func (w *Writer) Float64(v float64) {
 		w.buf = append(w.buf, `"-Infinity"`...)
 	default:
 		w.buf = appendFloat(w.buf, v)
+
+		if v == math.Trunc(v) && math.Abs(v) < expFrom {
+			w.buf = append(w.buf, ".0"...)
+		}
 	}
 }
 
@@ -170,7 +180,7 @@ func (w *Writer) Float64(v float64) {
 // one-digit negative exponent written without its leading zero.
 func appendFloat(dst []byte, f float64) []byte {
 	format := byte('f')
-	if abs := math.Abs(f); abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+	if abs := math.Abs(f); abs != 0 && (abs < 1e-6 || abs >= expFrom) {
 		format = 'e'
 	}
 
@@ -229,3 +239,6 @@ const (
 	decimalBase = 10
 	float64Bits = 64
 )
+
+// expFrom is the magnitude from which a float is written in exponent form.
+const expFrom = 1e21
