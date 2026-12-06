@@ -70,6 +70,7 @@ const (
 	fieldLayers          = "Layers"
 	fieldAction          = "Action"
 	fieldZipFile         = "ZipFile"
+	fieldPublish         = "Publish"
 )
 
 func TestMain(m *testing.M) {

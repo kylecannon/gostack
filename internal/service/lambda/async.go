@@ -17,7 +17,8 @@ import (
 // younger than six hours, as LocalStack's event manager does; and after
 // Lambda itself fails, without counting, waiting twice as long each time from
 // 1 s up to five minutes, as AWS documents it. LocalStack waits 1 s each
-// time; docs/compat.md has the divergence.
+// time; docs/compat.md has the divergence. A try throttled by the function's
+// reservation waits 1 s each time, as in LocalStack.
 const (
 	asyncRetries     = 2
 	asyncMaxAge      = 6 * time.Hour
@@ -157,8 +158,13 @@ func (p *Provider) attempt(ev *asyncEvent) {
 			return
 		}
 
-		delay := systemRetryDelay(ev.systemRuns)
-		ev.systemRuns++
+		// A throttled try waits 1 s each time, as LocalStack's event manager
+		// waits, which holds the event until the reservation frees.
+		delay := systemRetryFirst
+		if !isThrottled(err) {
+			delay = systemRetryDelay(ev.systemRuns)
+			ev.systemRuns++
+		}
 
 		slog.Debug("Lambda could not run an asynchronous invocation", "function", ev.invokedARN, "error", err)
 		p.retry(ev, delay)

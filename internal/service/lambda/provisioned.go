@@ -187,7 +187,7 @@ func (p *Provider) PutProvisionedConcurrencyConfig(
 	fn.Provisioned[t.qualifier] = config
 
 	if v := fn.Versions[version]; v != nil {
-		p.provision(specFrom(t, fn, v), t.qualifier, config.gen, int(n)) //nolint:contextcheck // it outlives the call
+		p.provision(s, specFrom(t, fn, v), t.qualifier, config.gen, int(n)) //nolint:contextcheck // it outlives the call
 	}
 
 	return &lambdaapi.PutProvisionedConcurrencyConfigOutput{
@@ -207,8 +207,9 @@ func invalidParameterNoType(msg string) error {
 // concurrency, on a goroutine Close waits for, and records in the config gen
 // of qualifier how many started. Each one waits idle for its keep-alive like
 // any other. The caller holds the State's lock, which the goroutine takes
-// only once every start has ended.
-func (p *Provider) provision(spec *runSpec, qualifier string, gen uint64, n int) {
+// only once every start has ended. It writes in s, as a transition does: a
+// Restore that replaced s leaves the write in the State it took out.
+func (p *Provider) provision(s *State, spec *runSpec, qualifier string, gen uint64, n int) {
 	spec.provisioned = true
 
 	p.envs.goTracked(func() {
@@ -222,8 +223,6 @@ func (p *Provider) provision(spec *runSpec, qualifier string, gen uint64, n int)
 		} else {
 			slog.Debug("Lambda could not reach the container engine to provision", "function", spec.name, "error", err)
 		}
-
-		s := p.stateAt(spec.account, spec.region)
 
 		s.mu.Lock()
 		defer s.mu.Unlock()

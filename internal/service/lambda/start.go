@@ -126,6 +126,13 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 // the container's hosts file.
 const localstackDomain = "localhost.localstack.cloud"
 
+// hostPrefixes are put before localstackDomain in the hosts file too: the
+// fixed host prefixes botocore adds to the endpoint of Step Functions
+// StartSyncExecution and Logs StartLiveTail, which LocalStack's DNS server
+// answers like the domain itself. The specs' other prefixes carry a label,
+// such as {AccountId}., that no hosts file can list.
+var hostPrefixes = []string{"", "sync-", "streaming-"}
+
 // containerSpec is the container e runs in: the runtime image with
 // lambda-runtime-init as entrypoint, on gostack's network, with
 // LAMBDA_DOCKER_FLAGS applied over it.
@@ -148,7 +155,9 @@ func (p *Provider) containerSpec(
 
 	ip, err := netip.ParseAddr(hostOnly(h.address))
 	if err == nil {
-		extraHosts = append(extraHosts, localstackDomain+":"+ip.String())
+		for _, prefix := range hostPrefixes {
+			extraHosts = append(extraHosts, prefix+localstackDomain+":"+ip.String())
+		}
 	}
 
 	return container.Spec{

@@ -2,7 +2,7 @@
 paths:
   - "internal/service/lambda/**"
   - "internal/container/**"
-verified-at: 60dfa5c84dd545bcfbbb32b7e9ceadc483affbd1
+verified-at: 3c6eadce52b1212abaa732b3c57c29c90e88cc82
 ---
 # Lambda
 Functions, versions, aliases, tags, Invoke in Docker, mappings (SQS, DynamoDB Streams), async invocation, URLs, layers, concurrency, policies, code signing.
@@ -17,6 +17,6 @@ Functions, versions, aliases, tags, Invoke in Docker, mappings (SQS, DynamoDB St
 - Touches: wire, state (`UseBlobs`), s3 (GetObject; notifications invoke), messaging (SQS, SNS), dynamodb (streams), parity.
 - Watch out:
   - Lock order: `transfer`, `State.mu`, then `pollers.mu` or `leases.mu`. Close: pollers, `later`, timers, envs.
-  - `run` takes a lease (`leases.go`) or answers 429; a throttled Event retries. Policies are never enforced.
+  - `run` takes a lease (`leases.go`) or answers 429; a throttled Event retries each 1 s. Policies are never enforced.
   - An Event invoke's version is picked once; each try reads its invoke config; it is dropped when `asyncEvent.fn` is gone.
   - Settings: `cmd/gostack/settings-lambda.go` (`RetryBaseDelay`, `DockerFlags`, `Host`). An Event invoke keeps the caller's trace as LocalStack queues it (`trace.queued`).

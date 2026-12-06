@@ -1,9 +1,11 @@
 package lambda
 
 import (
+	"errors"
 	"sync"
 
 	lambdaapi "github.com/kylecannon/gostack/internal/api/lambda"
+	"github.com/kylecannon/gostack/internal/awserr"
 )
 
 // initProvisioned and initOnDemand are AWS_LAMBDA_INITIALIZATION_TYPE: an
@@ -137,4 +139,11 @@ func throttled() error {
 	return (&lambdaapi.TooManyRequestsException{
 		Type: user(), Reason: new("ReservedFunctionConcurrentInvocationLimitExceeded"),
 	}).Err("Rate Exceeded.")
+}
+
+// isThrottled reports whether err is the 429 of throttled.
+func isThrottled(err error) bool {
+	var ae *awserr.Error
+
+	return errors.As(err, &ae) && ae.Code == "TooManyRequestsException"
 }

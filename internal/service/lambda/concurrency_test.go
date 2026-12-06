@@ -141,6 +141,39 @@ func TestReservedConcurrencyHoldsEvents(t *testing.T) {
 	assert.Zero(t, lambda.Leases(p), "every lease is handed back")
 }
 
+// TestThrottledEventRetriesEachSecond: a throttled Event invocation is tried
+// again every second, however often it was throttled, as LocalStack's event
+// manager retries it, so it runs within a second of the reservation freeing.
+func TestThrottledEventRetriesEachSecond(t *testing.T) {
+	fake := newFakeEngine()
+	_, c := newInvoker(t, fake, time.Hour)
+	release := blocking(fake)
+
+	t.Cleanup(release)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+	c.ok(http.StatusOK, http.MethodPut, concurrencyPathOf("fn"), obj{fieldReservedConcurrency: 1})
+
+	first := make(chan invoked, 1)
+
+	go func() { first <- c.invoke("fn", `{"block": 1}`) }()
+
+	require.Eventually(t, func() bool { return invocations(fake) == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	got := c.invoke("fn", `{"event": 1}`, "X-Amz-Invocation-Type", "Event")
+	require.Equal(t, http.StatusAccepted, got.status, got.body)
+
+	// Throttled at 0, 1, 2 and 3 s; doubling waits would put the next try
+	// at 7 s.
+	time.Sleep(3500 * time.Millisecond)
+	release()
+	<-first
+
+	require.Eventually(t, func() bool { return invocations(fake) == 2 }, 2*time.Second, 10*time.Millisecond,
+		"the event runs at its next 1 s retry")
+}
+
 // TestProvisionedConcurrency: a config on a version answers IN_PROGRESS,
 // starts its environments with AWS_LAMBDA_INITIALIZATION_TYPE
 // provisioned-concurrency and turns READY; the version then runs on them,
@@ -220,7 +253,7 @@ func TestProvisionedConcurrencyInitFailure(t *testing.T) {
 	fake.failProvisioned = true
 	p, c := newInvoker(t, fake, time.Hour)
 
-	c.create("fn", zipOf(t, "x"), obj{"Publish": true})
+	c.create("fn", zipOf(t, "x"), obj{fieldPublish: true})
 	lambda.SettleAll(p)
 
 	c.ok(http.StatusAccepted, http.MethodPut, provisionedPathOf("fn", "1"), obj{fieldProvisions: 2})
@@ -339,6 +372,34 @@ func TestLeasesConcurrent(t *testing.T) {
 	assert.Zero(t, lambda.Leases(p), "every lease is handed back")
 
 	p.Close(context.Background())
+	require.Eventually(t, func() bool { return len(lambdaGoroutines()) == 0 }, 5*time.Second, 5*time.Millisecond,
+		"goroutines left: %v", lambdaGoroutines())
+}
+
+// TestProvisioningClose: Close while a config's environments are starting
+// ends the starts, removes their containers and leaves no goroutine of the
+// package. Run it with -race -count=20.
+func TestProvisioningClose(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), obj{fieldPublish: true})
+	lambda.SettleAll(p)
+
+	fake.mu.Lock()
+	fake.hold = make(chan struct{})
+	fake.mu.Unlock()
+
+	c.ok(http.StatusAccepted, http.MethodPut, provisionedPathOf("fn", "1"), obj{fieldProvisions: 2})
+
+	<-fake.started
+	<-fake.started
+
+	assert.Equal(t, "IN_PROGRESS", c.ok(http.StatusOK, http.MethodGet, provisionedPathOf("fn", "1"), nil)["Status"])
+
+	p.Close(context.Background())
+
+	assert.Zero(t, fake.live(), "Close removes every container")
 	require.Eventually(t, func() bool { return len(lambdaGoroutines()) == 0 }, 5*time.Second, 5*time.Millisecond,
 		"goroutines left: %v", lambdaGoroutines())
 }
