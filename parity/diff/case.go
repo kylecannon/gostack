@@ -205,12 +205,29 @@ type capture struct {
 }
 
 // capturing keeps a copy of each response a call made under a captureKey.
-// Retries are off, so a call makes one request.
+// Retries are off, so a call makes one request. It sends each request body
+// as a readOnlyBody.
 type capturing struct {
 	next http.RoundTripper
 }
 
+// readOnlyBody is a request body with only Read and Close. The SDK closes a
+// request body once the response headers arrive, and its body's WriteTo
+// answers io.EOF as an error after that Close. net/http's transport, which
+// sends the body and then copies what follows it to io.Discard to check
+// nothing does, can reach that check after the response arrived; with WriteTo
+// it fails the write and closes the connection the response body is still
+// read from. Hiding WriteTo sends the check through Read, and the SDK's
+// body Read answers io.EOF after its Close, which the check takes for the
+// body's end. A body whose Read fails after Close would still break it.
+type readOnlyBody struct{ io.ReadCloser }
+
 func (c capturing) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil && req.Body != http.NoBody {
+		req = req.Clone(req.Context())
+		req.Body = readOnlyBody{req.Body}
+	}
+
 	resp, err := c.next.RoundTrip(req)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // a RoundTripper returns its transport's error as is
