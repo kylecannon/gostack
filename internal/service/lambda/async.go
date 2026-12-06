@@ -56,12 +56,54 @@ type asyncEvent struct {
 	// trace is the caller's trace header as LocalStack queues it, which
 	// every try runs with.
 	trace trace
+	// held is the lease the event took when it was queued, which its first
+	// try runs on, nil when none was free. Events of one function so take
+	// their leases in the order they were queued, as LocalStack's queue of
+	// the version hands them out, whatever order their goroutines start in.
+	held *heldLease
+}
+
+// heldLease is a lease taken ahead of the try that runs on it.
+type heldLease struct {
+	spec *runSpec
+	done func()
+}
+
+// leaseQueued takes the lease of ev's first try as ev is queued, nil when
+// none is free or the try would not run.
+func (p *Provider) leaseQueued(ev *asyncEvent) *heldLease {
+	tr := p.tryOf(ev)
+	if tr == nil || tr.zeroReserved {
+		return nil
+	}
+
+	spec, done, err := p.lease(tr.spec)
+	if err != nil {
+		return nil
+	}
+
+	return &heldLease{spec: spec, done: done}
 }
 
 // enqueue runs an asynchronous invocation on a goroutine that Close waits
-// for, and reports whether it could.
+// for, and reports whether it could. When it could not, the lease the event
+// holds is handed back.
 func (p *Provider) enqueue(ev *asyncEvent) bool {
-	return p.envs.goTracked(func() { p.attempt(ev) })
+	if p.envs.goTracked(func() { p.attempt(ev) }) {
+		return true
+	}
+
+	ev.held.release()
+	ev.held = nil
+
+	return false
+}
+
+// release hands the lease back. A nil lease has nothing to hand back.
+func (h *heldLease) release() {
+	if h != nil {
+		h.done()
+	}
 }
 
 // retry runs the invocation again after delay, unless Close runs first.
@@ -123,27 +165,23 @@ func (p *Provider) tryOf(ev *asyncEvent) *asyncTry {
 func (p *Provider) attempt(ev *asyncEvent) {
 	ctx := context.Background()
 
+	held := p.startTry(ev)
+
 	tr := p.tryOf(ev)
 	if tr == nil {
+		held.release()
+
 		return
 	}
 
 	if tr.zeroReserved {
+		held.release()
 		p.failed(ctx, &attempted{ev: ev, spec: tr.spec, config: tr.config}, tr.dlq, conditionZeroReserved)
 
 		return
 	}
 
-	var r result
-
-	eng, h, err := p.engineAndHost(ctx)
-	if err == nil {
-		r, err = p.run(ctx, &invocationRun{
-			spec: tr.spec, eng: eng, host: h, payload: ev.payload, invokedARN: ev.invokedARN,
-			requestID: ev.requestID, trace: ev.trace,
-		})
-	}
-
+	r, err := p.runTry(ctx, ev, tr, held)
 	done := &attempted{ev: ev, spec: tr.spec, config: tr.config, payload: r.payload}
 
 	switch {
@@ -180,6 +218,35 @@ func (p *Provider) attempt(ev *asyncEvent) {
 
 		p.retry(ev, time.Duration(ev.retries)*p.settings().RetryBaseDelay)
 	}
+}
+
+// startTry takes the lease ev holds, nil when it holds none; beforeTry, when
+// set, holds the try here.
+func (p *Provider) startTry(ev *asyncEvent) *heldLease {
+	held := ev.held
+	ev.held = nil
+
+	if p.beforeTry != nil {
+		p.beforeTry()
+	}
+
+	return held
+}
+
+// runTry runs one try of ev on held, or on a lease of its own when held is
+// nil. held is handed back whether or not the try runs.
+func (p *Provider) runTry(ctx context.Context, ev *asyncEvent, tr *asyncTry, held *heldLease) (result, error) {
+	eng, h, err := p.engineAndHost(ctx)
+	if err != nil {
+		held.release()
+
+		return result{}, err
+	}
+
+	return p.run(ctx, &invocationRun{
+		spec: tr.spec, eng: eng, host: h, payload: ev.payload, invokedARN: ev.invokedARN,
+		requestID: ev.requestID, trace: ev.trace, held: held,
+	})
 }
 
 // systemRetryDelay is how long the try after the nth in a row that Lambda

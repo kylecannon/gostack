@@ -58,6 +58,8 @@ func (p *Provider) Invoke(ctx context.Context, in *lambdaapi.InvokeInput) (*lamb
 			t: t, fn: run.spec.fn, version: run.spec.qualifier, invokedARN: run.invokedARN,
 			payload: run.payload, requestID: run.requestID, invokedAt: p.now(), trace: run.trace.queued(),
 		}
+		ev.held = p.leaseQueued(ev)
+
 		if !p.enqueue(ev) { //nolint:contextcheck // the invocation outlives the call
 			return nil, invokeFailure(errShutdown, t, run.requestID)
 		}
@@ -192,6 +194,9 @@ type invocationRun struct {
 	// trace is the caller's X-Amzn-Trace-Id, which the invocation's trace
 	// header keeps.
 	trace trace
+	// held, when set, is the lease the invocation runs on, taken when it was
+	// queued; run hands it back.
+	held *heldLease
 }
 
 // run takes a lease and an environment, runs the invocation in it, writes
@@ -199,9 +204,20 @@ type invocationRun struct {
 // its error payload as a failed result, as LocalStack's version manager does.
 // With no concurrency free it answers 429 and runs nothing.
 func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
-	spec, done, err := p.lease(r.spec)
-	if err != nil {
-		return result{}, err
+	var (
+		spec *runSpec
+		done func()
+	)
+
+	if r.held != nil {
+		spec, done = r.held.spec, r.held.done
+	} else {
+		var err error
+
+		spec, done, err = p.lease(r.spec)
+		if err != nil {
+			return result{}, err
+		}
 	}
 
 	defer done()

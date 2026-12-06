@@ -118,6 +118,9 @@ type Provider struct {
 	// later holds the timers of asynchronous invocations waiting to be
 	// retried. It is apart from timers, which tests fire to settle versions.
 	later transitions
+	// beforeTry, when set, runs as each try of an asynchronous invocation
+	// starts. Tests hold the tries with it; it is nil otherwise.
+	beforeTry func()
 
 	// envs are the containers functions run in.
 	envs *environments

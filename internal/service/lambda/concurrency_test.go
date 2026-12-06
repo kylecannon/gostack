@@ -182,6 +182,44 @@ func TestThrottledEventRetriesEachSecond(t *testing.T) {
 	assert.Equal(t, 2, invocations(fake), "the retry ran the event once the reservation freed")
 }
 
+// TestEventsLeaseInQueueOrder: an Event invocation takes its lease before it
+// answers 202, so of two queued against a reservation of 1 the first runs
+// and the second waits for a retry, however late the first one's try
+// starts.
+func TestEventsLeaseInQueueOrder(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+	release := blocking(fake)
+
+	t.Cleanup(release)
+
+	start := lambda.HoldTries(p)
+	t.Cleanup(start)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+	c.ok(http.StatusOK, http.MethodPut, concurrencyPathOf("fn"), obj{fieldReservedConcurrency: 1})
+
+	for _, payload := range []string{`{"block": 1}`, `{"second": 1}`} {
+		got := c.invoke("fn", payload, "X-Amz-Invocation-Type", "Event")
+		require.Equal(t, http.StatusAccepted, got.status, got.body)
+	}
+
+	assert.Equal(t, 1, lambda.Leases(p), "the first event holds the lease before either try starts")
+
+	start()
+
+	require.Eventually(t, func() bool { return invocations(fake) == 1 && lambda.PendingRetries(p) == 1 },
+		5*time.Second, time.Millisecond)
+	assert.Zero(t, fake.finished.Load(), "the event running is the first, which blocks")
+
+	release()
+	require.Eventually(t, func() bool { return lambda.Leases(p) == 0 }, 5*time.Second, time.Millisecond)
+	lambda.FireRetries(p)
+	lambda.WaitWork(p)
+	assert.Equal(t, 2, invocations(fake), "the retry ran the second event once the first freed the lease")
+}
+
 // TestProvisionedConcurrency: a config on a version answers IN_PROGRESS,
 // starts its environments with AWS_LAMBDA_INITIALIZATION_TYPE
 // provisioned-concurrency and turns READY; the version then runs on them,

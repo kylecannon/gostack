@@ -3,6 +3,7 @@ package lambda
 import (
 	"context"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -25,6 +26,15 @@ const TaggableARNPattern = taggableARNPattern
 // SetConnect makes p reach its container engine through connect.
 func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
 	p.connect = connect
+}
+
+// HoldTries makes every try of an Event invocation wait until the returned
+// function is called.
+func HoldTries(p *Provider) func() {
+	gate := make(chan struct{})
+	p.beforeTry = func() { <-gate }
+
+	return sync.OnceFunc(func() { close(gate) })
 }
 
 // FireRetries runs, now, every retry of an Event invocation still waiting on

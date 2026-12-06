@@ -4071,10 +4071,12 @@ on-demand invocations running of functions with none. A `State` keeps that
 allocation as each call changes it, and the leases count the running
 invocations per account and region, so a lease reads two numbers. With none
 free a `RequestResponse` invoke answers `429 TooManyRequestsException` and an
-`Event` waits 1 s and tries again, uncounted. A provisioned config starts its
-containers when it is put; they stay until the config, its version or its
-alias moves or goes, with no keep-alive. An alias update moves its config to
-the new version.
+`Event` waits 1 s and tries again, uncounted. An `Event` takes the lease of
+its first try before it answers 202, so a function's events lease in the
+order they were queued, as LocalStack's queue hands them out. A provisioned
+config starts its containers when it is put; they stay until the config, its
+version or its alias moves or goes, with no keep-alive. An alias update moves
+its config to the new version.
 
 **Function URLs.** A URL's host is `<id>.lambda-url.<region>.<host>`, which
 Lambda's `ClaimHost` takes (`url-invoke.go`). The id is found in an index of
