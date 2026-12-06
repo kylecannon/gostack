@@ -102,6 +102,12 @@ func Validate(definition string, opts Options) []Diagnostic {
 		return []Diagnostic{{Code: CodeSchema, Message: "Definition must be a valid JSON object"}}
 	}
 
+	// LocalStack's parser runs before anything is built, so what it refuses is
+	// all it reports.
+	if faults := retryParseFaults(definition); len(faults) > 0 {
+		return []Diagnostic{{Code: CodeSchema, Message: parserErrorMessage(faults), whole: true}}
+	}
+
 	v := &validator{opts: opts}
 
 	language := JSONPath
@@ -116,10 +122,6 @@ func Validate(definition string, opts Options) []Diagnostic {
 
 	v.top = language
 	v.machine(obj, "", language)
-
-	if v.diags == nil && v.fault != "" && v.parseFault {
-		return []Diagnostic{{Code: CodeSchema, Message: parserErrorMessage(v.fault, definition), whole: true}}
-	}
 
 	if v.diags == nil && v.fault != "" {
 		return []Diagnostic{{Code: CodeSchema, Message: valueErrorMessage(v.fault, definition), whole: true}}
@@ -206,9 +208,6 @@ type validator struct {
 	// fault is the first ValueError argument building the definition raises
 	// in LocalStack, reported only when no diagnostic is.
 	fault string
-	// parseFault marks a fault that LocalStack's parser raises, before it
-	// builds anything, rather than a ValueError.
-	parseFault bool
 }
 
 func (v *validator) add(code, message, location string) {
@@ -360,8 +359,8 @@ func (v *validator) state(state, states map[string]any, location, language strin
 	default:
 	}
 
-	if fault, parse := retryFault(state); fault != "" && (v.fault == "" || parse && !v.parseFault) {
-		v.fault, v.parseFault = fault, parse
+	if v.fault == "" {
+		v.fault = retryFault(state)
 	}
 }
 
@@ -375,61 +374,6 @@ var retryLimits = []struct {
 	{"IntervalSeconds", 1, 99999999, "IntervalSeconds value MUST be a positive integer between 1 and 99999999, got '%s'."},
 	{"MaxAttempts", 0, 99999999, "MaxAttempts value MUST be a positive integer between 0 and 99999999, got '%s'."},
 	{"MaxDelaySeconds", 1, 31622401, "MaxDelaySeconds value MUST be a positive integer between 1 and 31622401, got '%s'."},
-}
-
-// retryFault is what LocalStack raises building the first retrier of state
-// with a field out of its bounds, or "". It is a ValueError's argument, or,
-// when parse is set, the text of a negative MaxAttempts, which the parser
-// refuses because an INT has no sign. Unbounded retry fields would let a
-// retry loop run without ever waiting.
-func retryFault(state map[string]any) (fault string, parse bool) {
-	retry, _ := state["Retry"].([]any)
-
-	for _, r := range retry {
-		retrier, _ := r.(map[string]any)
-
-		if n, ok := retrier["MaxAttempts"].(float64); ok && n < 0 {
-			return pyNumber(n), true
-		}
-
-		for _, l := range retryLimits {
-			n, ok := retrier[l.field].(float64)
-			if ok && (n < l.min || n > l.max) {
-				return fmt.Sprintf(l.message, pyNumber(n)), false
-			}
-		}
-
-		if rate, ok := retrier["BackoffRate"].(float64); ok && rate < 1 {
-			return "The value of BackoffRate MUST be greater than or equal to 1.0, got '" + pyFloat(rate) + "'.", false
-		}
-	}
-
-	return "", false
-}
-
-// maxAttemptsToken finds the MaxAttempts values of a definition.
-var maxAttemptsToken = regexp.MustCompile(`"MaxAttempts"\s*:\s*(-?[0-9][0-9.eE+-]*)`)
-
-// parserErrorMessage is the InvalidDefinition message of LocalStack's parser
-// refusing the number text where MaxAttempts expects an INT: its line and
-// column, the offending text and what was expected.
-func parserErrorMessage(text, definition string) string {
-	line, column := 1, 0
-
-	for _, m := range maxAttemptsToken.FindAllStringSubmatchIndex(definition, -1) {
-		if definition[m[2]:m[3]] != text {
-			continue
-		}
-
-		before := definition[:m[2]]
-		line += strings.Count(before, "\n")
-		column = len([]rune(before[strings.LastIndex(before, "\n")+1:]))
-
-		break
-	}
-
-	return "ASLParserException line " + strconv.Itoa(line) + ":" + strconv.Itoa(column) + ", at " + text +
-		", mismatched input '" + text + "' expecting INT"
 }
 
 // pyNumber is a JSON number as Python prints it once parsed: a whole number

@@ -94,13 +94,7 @@ func (m *mapRun) start(maxConcurrency int64) {
 		return
 	}
 
-	// A loop more than there are items would find none to run.
-	workers := len(m.items)
-	if maxConcurrency > 0 && maxConcurrency < int64(workers) {
-		workers = int(maxConcurrency)
-	}
-
-	for range workers {
+	for range workerCount(len(m.items), maxConcurrency) {
 		if m.over {
 			break
 		}
@@ -112,6 +106,17 @@ func (m *mapRun) start(maxConcurrency int64) {
 		}
 		m.work(w)
 	}
+}
+
+// workerCount is how many workers hand out items: MaxConcurrency of them, 0
+// meaning no limit, and never more than there are items, which a larger count
+// (MaxConcurrency can be any int64) would loop over for nothing.
+func workerCount(items int, maxConcurrency int64) int {
+	if maxConcurrency > 0 && maxConcurrency < int64(items) {
+		return int(maxConcurrency)
+	}
+
+	return items
 }
 
 // mapItems is the array a Map state iterates: its input, or what ItemsPath
@@ -375,6 +380,16 @@ func (m *mapRun) finish(err error) {
 
 	for job := range m.jobs {
 		job.cancel()
+	}
+
+	m.f.onCancel = nil
+
+	if r := m.rec; r != nil {
+		// The jobs just cancelled never end: their items count as aborted.
+		r.Items.Aborted += r.Items.Running
+		r.Items.Running = 0
+		r.Executions.Aborted += r.Executions.Running
+		r.Executions.Running = 0
 	}
 
 	out := any(m.results)

@@ -1,6 +1,7 @@
 package asl
 
 import (
+	"math"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -33,13 +34,16 @@ func Test_mapRunEndsWithItsExecution(t *testing.T) {
 // ABORTED once the execution was stopped.
 func Test_mapRunAbortedByStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		x := run(t, distributedMap(``, `"P":{"Type":"Wait","Seconds":3600,"End":true}`), `[1]`, nil)
+		x := run(t, distributedMap(``, `"P":{"Type":"Wait","Seconds":3600,"End":true}`), `[1,2]`, nil)
 		synctest.Wait()
 
 		require.True(t, x.Stop(nil, nil, time.Now()))
 		<-x.Done()
 
-		require.Equal(t, MapRunAborted, x.MapRuns()[0].Status)
+		r := x.MapRuns()[0]
+		require.Equal(t, MapRunAborted, r.Status)
+		require.Equal(t, MapRunCounts{Aborted: 2, Total: 2}, r.Items)
+		require.Equal(t, MapRunCounts{Aborted: 2, Total: 2}, r.Executions)
 	})
 }
 
@@ -94,7 +98,19 @@ func Test_itemRetryWithoutDelayHitsItemLimit(t *testing.T) {
 	const task = `"P":{"Type":"Task","Resource":"arn:aws:states:::x","End":true,
 		"Retry":[{"ErrorEquals":["States.ALL"],"MaxAttempts":99999999,"JitterStrategy":"FULL"}]}`
 
-	x := runHost(t, distributedMap(`"ToleratedFailureCount":1,`, task), `[1]`, fakeHost{task: alwaysFails})
+	// Unfixed, the retries never meet the item's limit: the task gives up
+	// after more calls than the limit has events, so the run still ends.
+	calls := 0
+	failsUntilLimit := func(*TaskCall) (any, *Failure) {
+		calls++
+		if calls > historyLimit {
+			return "ok", nil
+		}
+
+		return alwaysFails(nil)
+	}
+
+	x := runHost(t, distributedMap(`"ToleratedFailureCount":1,`, task), `[1]`, fakeHost{task: failsUntilLimit})
 
 	require.Equal(t, StatusSucceeded, x.Result().Status)
 	require.Equal(t, MapRunCounts{Failed: 1, Total: 1}, x.MapRuns()[0].Items)
@@ -171,4 +187,104 @@ func Test_endStopsParkedTimers(t *testing.T) {
 	defer host.mu.Unlock()
 
 	require.Zero(t, host.pending)
+}
+
+// Test_mapRunEndsWhenItsStateIsCancelled ends the run of a distributed Map
+// state the moment a sibling branch's failure cancels the state, though a
+// Catch lets the execution go on, and counts its items as aborted.
+func Test_mapRunEndsWhenItsStateIsCancelled(t *testing.T) {
+	const definition = `{"StartAt":"Par","States":{"Par":{"Type":"Parallel","Next":"After",
+		"Catch":[{"ErrorEquals":["States.ALL"],"Next":"After"}],"Branches":[
+		{"StartAt":"M","States":{"M":{"Type":"Map","End":true,"ItemProcessor":{"ProcessorConfig":
+			{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},"StartAt":"W","States":{
+				"W":{"Type":"Wait","Seconds":3600,"End":true}}}}}},
+		{"StartAt":"F","States":{"F":{"Type":"Fail","Error":"E"}}}]},
+		"After":{"Type":"Wait","Seconds":3600,"End":true}}}`
+
+	synctest.Test(t, func(t *testing.T) {
+		x := run(t, definition, `[1,2]`, nil)
+		synctest.Wait()
+
+		select {
+		case <-x.Done():
+			t.Fatal("the execution ended")
+		default:
+		}
+
+		r := x.MapRuns()[0]
+		require.Equal(t, MapRunFailed, r.Status)
+		require.False(t, r.Stop.IsZero())
+		require.Equal(t, MapRunCounts{Aborted: 2, Total: 2}, r.Items)
+		require.Equal(t, MapRunCounts{Aborted: 2, Total: 2}, r.Executions)
+
+		require.True(t, x.Stop(nil, nil, time.Now()))
+		<-x.Done()
+	})
+}
+
+// Test_failedItemAbortsItsSiblings counts the items a failed item cancels as
+// aborted, not running.
+func Test_failedItemAbortsItsSiblings(t *testing.T) {
+	const processor = `"P":{"Type":"Choice","Choices":[{"Variable":"$","NumericEquals":1,"Next":"F"}],"Default":"W"},
+		"F":{"Type":"Fail","Error":"E"},"W":{"Type":"Wait","Seconds":3600,"End":true}`
+
+	synctest.Test(t, func(t *testing.T) {
+		x := run(t, distributedMap(``, processor), `[2,1]`, nil)
+		<-x.Done()
+
+		r := x.MapRuns()[0]
+		require.Equal(t, MapRunFailed, r.Status)
+		require.Equal(t, MapRunCounts{Aborted: 1, Failed: 1, Total: 2}, r.Items)
+		require.Equal(t, MapRunCounts{Aborted: 1, Failed: 1, Total: 2}, r.Executions)
+	})
+}
+
+// Test_endMapRuns ends the runs an execution leaves running, and only those:
+// ABORTED when it was stopped, FAILED otherwise, their items aborted.
+func Test_endMapRuns(t *testing.T) {
+	now := time.Now()
+	running := MapRunCounts{Running: 2, Total: 2}
+
+	for name, tc := range map[string]struct {
+		giveHalt halt
+		want     string
+	}{
+		"stopped": {haltStopped, MapRunAborted},
+		"failed":  {haltNone, MapRunFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			live := &MapRun{Status: MapRunRunning, Items: running, Executions: running}
+			done := &MapRun{Status: MapRunSucceeded, Items: MapRunCounts{Succeeded: 2, Total: 2}}
+			x := &Execution{halt: tc.giveHalt, mapRuns: []*MapRun{live, done}}
+
+			x.endMapRuns(now)
+
+			require.Equal(t, tc.want, live.Status)
+			require.Equal(t, now, live.Stop)
+			require.Equal(t, MapRunCounts{Aborted: 2, Total: 2}, live.Items)
+			require.Equal(t, MapRunCounts{Aborted: 2, Total: 2}, live.Executions)
+			require.Equal(t, MapRunSucceeded, done.Status)
+			require.True(t, done.Stop.IsZero())
+		})
+	}
+}
+
+// Test_workerCount hands out no more workers than items, whatever
+// MaxConcurrency is.
+func Test_workerCount(t *testing.T) {
+	for name, tc := range map[string]struct {
+		giveItems int
+		giveMax   int64
+		want      int
+	}{
+		"no limit":            {3, 0, 3},
+		"below the items":     {4, 2, 2},
+		"above the items":     {2, 5, 2},
+		"the largest integer": {2, math.MaxInt64, 2},
+		"a huge int64":        {2, 4_000_000_000_000_000_000, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, workerCount(tc.giveItems, tc.giveMax))
+		})
+	}
 }

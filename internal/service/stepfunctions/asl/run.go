@@ -474,10 +474,7 @@ func (x *Execution) endMapRuns(now time.Time) {
 			continue
 		}
 
-		r.Status, r.Stop = MapRunFailed, now
-		if x.halt == haltStopped {
-			r.Status = MapRunAborted
-		}
+		r.stopped(x, now)
 	}
 }
 
@@ -514,6 +511,9 @@ type frame struct {
 	onDone    func()
 	cancelled bool
 	children  []*frame
+	// onCancel runs when f is cancelled, for the distributed Map state f is
+	// in, whose run ends with it.
+	onCancel func()
 
 	// retries counts the attempts and keeps the backoff of each retrier of
 	// the state the frame is in.
@@ -575,6 +575,10 @@ func (f *frame) child(prog *Program, h *histCtx, input any) *frame {
 func (f *frame) cancel() {
 	f.cancelled = true
 	f.onDone = nil
+
+	if f.onCancel != nil {
+		f.onCancel()
+	}
 
 	for t := range f.x.timers {
 		if t.owner == f {

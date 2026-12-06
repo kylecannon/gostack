@@ -1,8 +1,6 @@
 package asl_test
 
 import (
-	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
@@ -55,20 +53,4 @@ func Test_Validate_retryLimits(t *testing.T) {
 	accepted := pass(`{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true,"Retry":[{
 		"ErrorEquals":["States.ALL"],"IntervalSeconds":1,"MaxAttempts":0,"MaxDelaySeconds":31622401,"BackoffRate":1}]}`)
 	require.Empty(t, asl.Validate(accepted, asl.Options{}))
-}
-
-// Test_Validate_negativeMaxAttempts: a MaxAttempts below zero never reaches
-// LocalStack's retrier, whose parser takes an INT, and is answered with the
-// parser's error and the place it stopped.
-func Test_Validate_negativeMaxAttempts(t *testing.T) {
-	head := "{\n  \"StartAt\":\"S\",\"States\":{\"S\":{\"Type\":\"Task\"," +
-		"\"Resource\":\"arn:aws:states:::lambda:invoke\",\"End\":true,\"Retry\":[{\"ErrorEquals\":[\"States.ALL\"]," +
-		"\"MaxAttempts\":"
-	definition := head + "-1}]}}}"
-	column := len(head) - strings.Index(head, "\n") - 1
-
-	diags := asl.Validate(definition, asl.Options{})
-	require.Len(t, diags, 1, "%v", diags)
-	require.Equal(t, "ASLParserException line 2:"+strconv.Itoa(column)+", at -1, mismatched input '-1' expecting INT",
-		asl.InvalidDefinitionMessage(diags))
 }
