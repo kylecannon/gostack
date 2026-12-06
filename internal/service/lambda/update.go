@@ -178,18 +178,31 @@ func (p *Provider) replaceLatest(s *State, fn *function, v *version) {
 	p.start(s, fn, v)
 }
 
-// UpdateFunctionConfiguration changes the configuration of $LATEST.
+// UpdateFunctionConfiguration changes the configuration of $LATEST. The
+// packages of the layers it takes off are removed once nothing names them.
 func (p *Provider) UpdateFunctionConfiguration(
 	ctx context.Context, in *lambdaapi.UpdateFunctionConfigurationInput,
 ) (*lambdaapi.FunctionConfiguration, error) {
+	out, dropped, err := p.updateConfiguration(ctx, in)
+	p.dropLayerCode(dropped)
+
+	return out, err
+}
+
+// updateConfiguration is UpdateFunctionConfiguration, which also answers the
+// packages of the layers $LATEST named before, when the update set its
+// layers.
+func (p *Provider) updateConfiguration(
+	ctx context.Context, in *lambdaapi.UpdateFunctionConfigurationInput,
+) (*lambdaapi.FunctionConfiguration, []string, error) {
 	c, err := callOf(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	t, err := c.resolve(str(in.FunctionName), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	t.qualifier = ""
@@ -212,23 +225,28 @@ func (p *Provider) UpdateFunctionConfiguration(
 
 	fn, err := latestOf(s, t, in.RevisionId)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	v := fn.latest().clone()
 
 	err = v.takeUpdate(ctx, in, layers)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if fn.latest().starting {
-		return nil, inProgress(t)
+		return nil, nil, inProgress(t)
+	}
+
+	var dropped []string
+	if in.Layers != nil {
+		dropped = layerBlobs(fn.latest())
 	}
 
 	p.replaceLatest(s, fn, v)
 
-	return v.out(t.name, t.account, t.region, outOptions{}), nil
+	return v.out(t.name, t.account, t.region, outOptions{}), dropped, nil
 }
 
 // layerFound is what findLayers found of an update's layers.

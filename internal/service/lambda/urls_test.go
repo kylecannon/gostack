@@ -123,8 +123,8 @@ type urlCall struct {
 }
 
 // callURL sends a request to the function URL fnURL through c's server,
-// with the URL's host.
-func (c *client) callURL(method, fnURL, path, contentType, body string) urlCall {
+// with the URL's host and headers given as name, value pairs.
+func (c *client) callURL(method, fnURL, path, contentType, body string, headers ...string) urlCall {
 	c.t.Helper()
 
 	u, err := url.Parse(fnURL)
@@ -136,6 +136,10 @@ func (c *client) callURL(method, fnURL, path, contentType, body string) urlCall 
 	req.Host = u.Host
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
+	}
+
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
 	}
 
 	resp, err := http.DefaultClient.Do(req)

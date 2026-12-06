@@ -57,13 +57,13 @@ func (p *Provider) lease(spec *runSpec) (*runSpec, func(), error) {
 	fnKey := functionKey(spec.account, spec.region, spec.name)
 
 	if fn != nil {
-		if pc, ok := fn.provisionedFor(spec.qualifier); ok && pc.ready() {
+		if pc, config, ok := fn.provisionedFor(spec.qualifier); ok && pc.ready() {
 			key := spec.key()
 			if int(pc.Requested)-l.provisioned[key] > 0 {
 				l.provisioned[key]++
 
 				run := *spec
-				run.provisioned = true
+				run.provisioned, run.config, run.configGen = true, config, pc.gen
 
 				return &run, func() { l.release(l.provisioned, key) }, nil
 			}

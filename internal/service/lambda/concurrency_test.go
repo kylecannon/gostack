@@ -146,7 +146,7 @@ func TestReservedConcurrencyHoldsEvents(t *testing.T) {
 // manager retries it, so it runs within a second of the reservation freeing.
 func TestThrottledEventRetriesEachSecond(t *testing.T) {
 	fake := newFakeEngine()
-	_, c := newInvoker(t, fake, time.Hour)
+	p, c := newInvoker(t, fake, time.Hour)
 	release := blocking(fake)
 
 	t.Cleanup(release)
@@ -164,14 +164,22 @@ func TestThrottledEventRetriesEachSecond(t *testing.T) {
 	got := c.invoke("fn", `{"event": 1}`, "X-Amz-Invocation-Type", "Event")
 	require.Equal(t, http.StatusAccepted, got.status, got.body)
 
-	// Throttled at 0, 1, 2 and 3 s; doubling waits would put the next try
-	// at 7 s.
-	time.Sleep(3500 * time.Millisecond)
+	// Each throttled try is retried after 1 s; doubling waits would arm 2 s,
+	// then 4 s.
+	for try := range 4 {
+		require.Eventually(t, func() bool { return lambda.PendingRetries(p) == 1 }, 5*time.Second,
+			time.Millisecond, "try %d is throttled and waits for a retry", try)
+		assert.Equal(t, []time.Duration{time.Second}, lambda.RetryDelays(p), "try %d", try)
+		lambda.FireRetries(p)
+	}
+
+	require.Eventually(t, func() bool { return lambda.PendingRetries(p) == 1 }, 5*time.Second, time.Millisecond)
 	release()
 	<-first
 
-	require.Eventually(t, func() bool { return invocations(fake) == 2 }, 2*time.Second, 10*time.Millisecond,
-		"the event runs at its next 1 s retry")
+	lambda.FireRetries(p)
+	lambda.WaitWork(p)
+	assert.Equal(t, 2, invocations(fake), "the retry ran the event once the reservation freed")
 }
 
 // TestProvisionedConcurrency: a config on a version answers IN_PROGRESS,

@@ -51,8 +51,9 @@ type layer struct {
 	Seq uint64 `json:"seq"`
 }
 
-// layerVersion is one version of a layer. A version is never changed in
-// place but for its policy, which a change replaces.
+// layerVersion is one version of a layer. It is never changed in place: a
+// change to its policy stores a copy in its place (replacePolicy), so a
+// snapshot's copy of the layer is its own.
 type layerVersion struct {
 	Version       int64        `json:"version"`
 	Description   string       `json:"description"`
@@ -114,7 +115,7 @@ func (l *layer) valid() bool {
 }
 
 // clone copies the layer and its map of versions; the versions are shared,
-// since a change replaces what it changes.
+// since none is changed in place once stored.
 func (l *layer) clone() *layer {
 	c := *l
 	c.Versions = maps.Clone(l.Versions)
@@ -464,11 +465,59 @@ func (p *Provider) DeleteLayerVersion(
 
 	s.mu.Unlock()
 
-	if gone != nil && !p.layerCodeNamed(gone.Blob) {
-		_ = p.blobs.Remove(gone.Blob)
+	if gone != nil {
+		p.removeUnnamed([]string{gone.Blob})
 	}
 
 	return &lambdaapi.DeleteLayerVersionOutput{}, nil
+}
+
+// layerBlobs is the blob of every layer package the versions name.
+func layerBlobs(versions ...*version) []string {
+	var out []string
+
+	for _, v := range versions {
+		for _, ref := range v.Layers {
+			out = append(out, ref.Code.Blob)
+		}
+	}
+
+	return out
+}
+
+// dropLayerCode removes each layer package in blobs that nothing names any
+// more: a layer version, or a function version of any State. It takes the
+// transfer lock for writing, so the caller holds no lock of the provider's.
+// With no blobs it takes none.
+func (p *Provider) dropLayerCode(blobs []string) {
+	if len(blobs) == 0 {
+		return
+	}
+
+	p.transfer.Lock()
+	defer p.transfer.Unlock()
+
+	p.removeUnnamed(blobs)
+}
+
+// removeUnnamed removes each layer package in blobs that nothing names: the
+// one rule every way a layer package can lose its last name ends in. The
+// caller holds the transfer lock for writing, which keeps a function from
+// taking a package between the check and its removal, and no State's lock.
+func (p *Provider) removeUnnamed(blobs []string) {
+	seen := make(map[string]bool, len(blobs))
+
+	for _, b := range blobs {
+		if seen[b] {
+			continue
+		}
+
+		seen[b] = true
+
+		if !p.layerCodeNamed(b) {
+			_ = p.blobs.Remove(b)
+		}
+	}
 }
 
 // layerCodeNamed reports whether a layer version or a function version names
@@ -636,7 +685,9 @@ func (p *Provider) AddLayerVersionPermission(
 		return nil, err
 	}
 
-	lv.Policy = &layerPolicy{RevisionID: newRevision(), Statements: append(slices.Clip(policy.Statements), st)}
+	lv = s.replacePolicy(name, lv, &layerPolicy{
+		RevisionID: newRevision(), Statements: append(slices.Clip(policy.Statements), st),
+	})
 
 	return &lambdaapi.AddLayerVersionPermissionOutput{Statement: new(doc), RevisionId: new(lv.Policy.RevisionID)}, nil
 }
@@ -684,11 +735,22 @@ func (p *Provider) RemoveLayerVersionPermission(
 		return nil, notFound("Statement " + sid + " is not found in resource policy.")
 	}
 
-	lv.Policy = &layerPolicy{
+	s.replacePolicy(name, lv, &layerPolicy{
 		RevisionID: newRevision(), Statements: slices.Delete(slices.Clone(policy.Statements), i, i+1),
-	}
+	})
 
 	return &lambdaapi.RemoveLayerVersionPermissionOutput{}, nil
+}
+
+// replacePolicy stores a copy of lv, a version of the layer name, with
+// policy, in lv's place, and returns it: a snapshot that copied the layer
+// before keeps lv as it was. The caller holds the State's lock.
+func (s *State) replacePolicy(name string, lv *layerVersion, policy *layerPolicy) *layerVersion {
+	next := *lv
+	next.Policy = policy
+	s.layers[name].Versions[lv.Version] = &next
+
+	return &next
 }
 
 // GetLayerVersionPolicy answers a layer version's policy.

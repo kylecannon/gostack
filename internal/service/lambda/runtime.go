@@ -68,6 +68,11 @@ type runSpec struct {
 	// provisioned marks an environment of provisioned concurrency, which
 	// invocations on provisioned concurrency take and no other.
 	provisioned bool
+	// config and configGen are the qualifier and gen of the provisioned
+	// concurrency config a provisioned environment runs for: one deleted or
+	// put again since retires it.
+	config    string
+	configGen uint64
 }
 
 // provisionedKey ends the key of a version's provisioned environments.
@@ -165,12 +170,29 @@ type environment struct {
 	// ready receives the startup outcome once.
 	ready chan startup
 
+	// provisioned marks an environment of provisioned concurrency: it waits
+	// idle with no keep-alive until its config is deleted or replaced, as
+	// LocalStack arms the keep-alive of on-demand environments only.
+	provisioned bool
+
 	mu      sync.Mutex
 	current *invocation
-	timer   *time.Timer
+	// timer is the keep-alive of an idle on-demand environment, nil for a
+	// provisioned one.
+	timer *time.Timer
 	// retired marks an environment whose version changed or went away: it is
 	// removed when its invocation ends.
 	retired bool
+}
+
+// stopTimer stops the environment's keep-alive, when it has one.
+func (e *environment) stopTimer() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if e.timer != nil {
+		e.timer.Stop()
+	}
 }
 
 // startup is what lambda-runtime-init reported at startup: ready, or failed
@@ -232,9 +254,7 @@ func (p *Provider) acquire(ctx context.Context, eng Engine, spec *runSpec, h hos
 		e := pool[len(pool)-1]
 		envs.idle[key] = pool[:len(pool)-1]
 
-		e.mu.Lock()
-		e.timer.Stop()
-		e.mu.Unlock()
+		e.stopTimer()
 
 		if e.revision == spec.revision {
 			envs.mu.Unlock()
@@ -249,7 +269,7 @@ func (p *Provider) acquire(ctx context.Context, eng Engine, spec *runSpec, h hos
 
 	e := &environment{
 		id: randomHex(idBytes), key: key, revision: spec.revision, account: spec.account, region: spec.region,
-		group: "/aws/lambda/" + spec.name, ready: make(chan startup, 1),
+		group: "/aws/lambda/" + spec.name, ready: make(chan startup, 1), provisioned: spec.provisioned,
 	}
 	e.name = containerName(h.prefix, spec.name, e.id)
 	e.stream = p.now().UTC().Format("2006/01/02") + "/[" + spec.qualifier + "]" + e.id
@@ -295,7 +315,8 @@ func (p *Provider) retireIfGone(spec *runSpec, e *environment) {
 }
 
 // current reports whether spec's version is still the one its function has:
-// the function and version are there, at spec's revision.
+// the function and version are there, at spec's revision, and, for a
+// provisioned environment, its config is the one it was started for.
 func (p *Provider) current(spec *runSpec) bool {
 	s := p.stateAt(spec.account, spec.region)
 
@@ -308,14 +329,24 @@ func (p *Provider) current(spec *runSpec) bool {
 	}
 
 	v := fn.Versions[spec.qualifier]
+	if v == nil || v.RevisionID != spec.revision {
+		return false
+	}
 
-	return v != nil && v.RevisionID == spec.revision
+	if spec.provisioned {
+		c, ok := fn.Provisioned[spec.config]
+
+		return ok && c.gen == spec.configGen
+	}
+
+	return true
 }
 
 // release hands an environment back after an invocation that ended in a
 // result: it waits idle for keepAlive, unless it was retired, Close has run,
 // or keepAlive is not positive, which removes it at once, as LocalStack's
-// LAMBDA_KEEPALIVE_MS=0 does.
+// LAMBDA_KEEPALIVE_MS=0 does. A provisioned environment waits idle with no
+// keep-alive, until it is retired.
 func (p *Provider) release(ctx context.Context, eng Engine, e *environment, keepAlive time.Duration) {
 	envs := p.envs
 
@@ -325,7 +356,7 @@ func (p *Provider) release(ctx context.Context, eng Engine, e *environment, keep
 	retired := e.retired
 	e.mu.Unlock()
 
-	if envs.closed || retired || keepAlive <= 0 {
+	if envs.closed || retired || (keepAlive <= 0 && !e.provisioned) {
 		envs.mu.Unlock()
 		p.discard(ctx, eng, e)
 
@@ -333,6 +364,12 @@ func (p *Provider) release(ctx context.Context, eng Engine, e *environment, keep
 	}
 
 	envs.idle[e.key] = append(envs.idle[e.key], e)
+
+	if e.provisioned {
+		envs.mu.Unlock()
+
+		return
+	}
 
 	// The timer outlives the call, so it keeps none of its cancellation.
 	detached := context.WithoutCancel(ctx)
@@ -428,9 +465,7 @@ func (p *Provider) retire(ctx context.Context, prefix string) {
 	for key, pool := range envs.idle {
 		if strings.HasPrefix(key, prefix) {
 			for _, e := range pool {
-				e.mu.Lock()
-				e.timer.Stop()
-				e.mu.Unlock()
+				e.stopTimer()
 
 				delete(envs.byID, e.id)
 				gone = append(gone, e)
@@ -543,11 +578,7 @@ func (envs *environments) close(ctx context.Context, eng Engine) {
 	envs.leftover = nil
 
 	for _, e := range envs.byID {
-		e.mu.Lock()
-		if e.timer != nil {
-			e.timer.Stop()
-		}
-		e.mu.Unlock()
+		e.stopTimer()
 
 		names = append(names, e.name)
 	}

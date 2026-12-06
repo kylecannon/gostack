@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/kylecannon/gostack/internal/account"
@@ -581,10 +582,24 @@ func (p *Provider) ListFunctions(
 }
 
 // DeleteFunction deletes a function with its versions, aliases, tags and code,
-// or, with a qualifier, one published version.
+// or, with a qualifier, one published version. The packages of the layers
+// the deleted versions named are removed once nothing names them.
 func (p *Provider) DeleteFunction(
 	ctx context.Context, in *lambdaapi.DeleteFunctionInput,
 ) (*lambdaapi.DeleteFunctionOutput, error) {
+	dropped, err := p.removeFunction(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+
+	p.dropLayerCode(dropped)
+
+	return &lambdaapi.DeleteFunctionOutput{StatusCode: new(int32(http.StatusNoContent))}, nil
+}
+
+// removeFunction is DeleteFunction, which answers the packages of the layers
+// the deleted versions named.
+func (p *Provider) removeFunction(ctx context.Context, in *lambdaapi.DeleteFunctionInput) ([]string, error) {
 	c, err := callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -621,15 +636,18 @@ func (p *Provider) DeleteFunction(
 		p.dropCode(fn)
 		p.retire(ctx, functionKey(t.account, t.region, t.name))
 
-		return &lambdaapi.DeleteFunctionOutput{StatusCode: new(int32(http.StatusNoContent))}, nil
+		return layerBlobs(slices.Collect(maps.Values(fn.Versions))...), nil
 	}
 
-	if v := fn.Versions[t.qualifier]; v != nil {
-		delete(fn.Versions, t.qualifier)
-		delete(fn.Provisioned, t.qualifier)
-		p.removeUnused(fn, v.Code)
-		p.retire(ctx, functionKey(t.account, t.region, t.name)+t.qualifier+"/")
+	v := fn.Versions[t.qualifier]
+	if v == nil {
+		return nil, nil
 	}
 
-	return &lambdaapi.DeleteFunctionOutput{StatusCode: new(int32(http.StatusNoContent))}, nil
+	delete(fn.Versions, t.qualifier)
+	delete(fn.Provisioned, t.qualifier)
+	p.removeUnused(fn, v.Code)
+	p.retire(ctx, functionKey(t.account, t.region, t.name)+t.qualifier+"/")
+
+	return layerBlobs(v), nil
 }

@@ -49,21 +49,21 @@ func (c provisioned) progress() (string, *string, int32) {
 // provisionedFor is the provisioned concurrency config invocations of the
 // version qualifier run on: the version's own, or that of the first alias,
 // in the order they were created, that routes to it, as LocalStack's
-// get_invocation_lease picks it.
-func (f *function) provisionedFor(qualifier string) (provisioned, bool) {
+// get_invocation_lease picks it, with the qualifier it is under.
+func (f *function) provisionedFor(qualifier string) (provisioned, string, bool) {
 	if c, ok := f.Provisioned[qualifier]; ok {
-		return c, true
+		return c, qualifier, true
 	}
 
 	for _, a := range f.orderedAliases() {
 		if a.FunctionVersion == qualifier {
 			c, ok := f.Provisioned[a.Name]
 
-			return c, ok
+			return c, a.Name, ok
 		}
 	}
 
-	return provisioned{}, false
+	return provisioned{}, "", false
 }
 
 // provisionedSum is the concurrency every config of the function provisions.
@@ -177,8 +177,20 @@ func (p *Provider) PutProvisionedConcurrencyConfig(
 		}
 	}
 
+	// An alias whose version was deleted has nothing to provision: a config
+	// on it would stay IN_PROGRESS and count against the account for good.
+	v := fn.Versions[version]
+	if v == nil {
+		return nil, notFoundARN(qualifiedARN(t.name, version, t.account, t.region))
+	}
+
 	if fn.Provisioned == nil {
 		fn.Provisioned = map[string]provisioned{}
+	}
+
+	// A config put again starts its environments anew.
+	if _, ok := fn.Provisioned[t.qualifier]; ok {
+		p.retireProvisioned(ctx, t, fn)
 	}
 
 	config := provisioned{
@@ -186,9 +198,7 @@ func (p *Provider) PutProvisionedConcurrencyConfig(
 	}
 	fn.Provisioned[t.qualifier] = config
 
-	if v := fn.Versions[version]; v != nil {
-		p.provision(s, specFrom(t, fn, v), t.qualifier, config.gen, int(n)) //nolint:contextcheck // it outlives the call
-	}
+	p.provision(s, specFrom(t, fn, v), t.qualifier, config.gen, int(n)) //nolint:contextcheck // it outlives the call
 
 	return &lambdaapi.PutProvisionedConcurrencyConfigOutput{
 		RequestedProvisionedConcurrentExecutions: new(n), AvailableProvisionedConcurrentExecutions: new(int32(0)),
@@ -205,12 +215,13 @@ func invalidParameterNoType(msg string) error {
 
 // provision starts n environments of spec's version on provisioned
 // concurrency, on a goroutine Close waits for, and records in the config gen
-// of qualifier how many started. Each one waits idle for its keep-alive like
-// any other. The caller holds the State's lock, which the goroutine takes
-// only once every start has ended. It writes in s, as a transition does: a
-// Restore that replaced s leaves the write in the State it took out.
+// of qualifier how many started. Each one waits idle, with no keep-alive,
+// until the config is deleted or put again. The caller holds the State's
+// lock, which the goroutine takes only once every start has ended. It writes
+// in s, as a transition does: a Restore that replaced s leaves the write in
+// the State it took out.
 func (p *Provider) provision(s *State, spec *runSpec, qualifier string, gen uint64, n int) {
-	spec.provisioned = true
+	spec.provisioned, spec.config, spec.configGen = true, qualifier, gen
 
 	p.envs.goTracked(func() {
 		ctx := context.Background()
@@ -426,5 +437,36 @@ func (p *Provider) retireProvisioned(ctx context.Context, t target, fn *function
 		version = a.FunctionVersion
 	}
 
+	p.retireVersionProvisioned(ctx, t, version)
+}
+
+// retireVersionProvisioned retires the provisioned environments of version
+// of t's function.
+func (p *Provider) retireVersionProvisioned(ctx context.Context, t target, version string) {
 	p.retire(ctx, functionKey(t.account, t.region, t.name)+version+"/"+provisionedKey)
+}
+
+// moveProvisioned follows the alias of fn, in s, that has a provisioned
+// concurrency config to its new version, as LocalStack's update_alias does:
+// the environments of from, the version it routed to, are retired and those
+// of its new version start, the config IN_PROGRESS until they have. The
+// caller holds the State's lock.
+func (p *Provider) moveProvisioned(ctx context.Context, s *State, t target, fn *function, alias, from string) {
+	config, ok := fn.Provisioned[alias]
+	a := fn.Aliases[alias]
+
+	if !ok || a == nil || a.FunctionVersion == from {
+		return
+	}
+
+	p.retireVersionProvisioned(ctx, t, from)
+
+	config.status, config.reason, config.allocated, config.gen = provisionInProgress, "", 0, p.gen.Add(1)
+	fn.Provisioned[alias] = config
+
+	if v := fn.Versions[a.FunctionVersion]; v != nil {
+		at := target{name: t.name, qualifier: alias, account: t.account, region: t.region}
+		spec := specFrom(at, fn, v)
+		p.provision(s, spec, alias, config.gen, int(config.Requested)) //nolint:contextcheck // it outlives the call
+	}
 }

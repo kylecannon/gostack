@@ -75,3 +75,9 @@ func PendingRetries(p *Provider) int {
 
 	return len(p.later.armed)
 }
+
+// RetryDelays is the delay of every retry of an Event invocation waiting on
+// its timer.
+func RetryDelays(p *Provider) []time.Duration {
+	return p.later.pending()
+}

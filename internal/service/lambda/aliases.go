@@ -199,6 +199,7 @@ func (p *Provider) UpdateAlias(
 	}
 
 	fn.Aliases[name] = &a
+	p.moveProvisioned(ctx, s, t, fn, name, old.FunctionVersion)
 
 	return a.out(t.name, t.account, t.region), nil
 }

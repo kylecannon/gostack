@@ -2,7 +2,9 @@ package lambda
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,9 +235,9 @@ func (p *Provider) Reset(accountID, region string) {
 	p.transfer.Lock()
 	defer p.transfer.Unlock()
 
-	// layerBlobs are the packages of the layers taken and of the layers the
+	// dropped are the packages of the layers taken and of the layers the
 	// functions taken name, which may be another State's.
-	layerBlobs := map[string]bool{}
+	var dropped []string
 
 	p.states.Range(func(a, r string, s *State) bool {
 		if (accountID != "" && a != accountID) || (region != "" && r != region) {
@@ -252,26 +254,16 @@ func (p *Provider) Reset(accountID, region string) {
 			p.dropCode(fn)
 			p.retire(context.Background(), functionKey(a, r, name))
 
-			for _, v := range fn.Versions {
-				for _, ref := range v.Layers {
-					layerBlobs[ref.Code.Blob] = true
-				}
-			}
+			dropped = append(dropped, layerBlobs(slices.Collect(maps.Values(fn.Versions))...)...)
 		}
 
-		for b := range blobsOf(nil, gone.layers) {
-			layerBlobs[b] = true
-		}
+		dropped = slices.AppendSeq(dropped, blobsOf(nil, gone.layers))
 
 		return true
 	})
 
 	// A layer's package stays while a State not reset names it.
-	for b := range layerBlobs {
-		if !p.layerCodeNamed(b) {
-			_ = p.blobs.Remove(b)
-		}
-	}
+	p.removeUnnamed(dropped)
 }
 
 // Close stops the pollers, the transitions and retries still armed, removes

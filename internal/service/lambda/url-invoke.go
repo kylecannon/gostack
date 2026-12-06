@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kylecannon/gostack/internal/awserr"
+	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 	"github.com/kylecannon/gostack/internal/request"
 )
@@ -107,9 +108,9 @@ func (p *Provider) serveURL(w http.ResponseWriter, rc *request.Context) {
 		return
 	}
 
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeURLError(w, rc, awserr.Internal("read the request body"))
+	body, ae := readURLBody(r)
+	if ae != nil {
+		writeURLError(w, rc, ae)
 
 		return
 	}
@@ -135,6 +136,27 @@ func (p *Provider) serveURL(w http.ResponseWriter, rc *request.Context) {
 	}
 
 	writeURLResult(w, res.payload, rc.RequestID)
+}
+
+// readURLBody reads a URL call's body as every buffered json body is read
+// (protocol.ReadRequest): within GOSTACK_MAX_REQUEST_BODY after any gzip
+// decoding, and charged to the bodies in flight.
+func readURLBody(r *http.Request) ([]byte, *awserr.Error) {
+	body, err := protocol.ReadRequest(r)
+
+	switch {
+	case errors.Is(err, protocol.ErrBusy):
+		return nil, protocol.ThrottledJSON()
+	case protocol.OverBody(len(body)) || errors.Is(err, protocol.ErrBodyLong):
+		return nil, protocol.BodyTooLarge()
+	case err != nil:
+		return nil, &awserr.Error{
+			Code: "BadRequest", Message: "The request body could not be read.",
+			StatusCode: http.StatusBadRequest, Fault: awserr.FaultSender,
+		}
+	}
+
+	return body, nil
 }
 
 // writeURLError answers an error that kept a URL's call from a result.

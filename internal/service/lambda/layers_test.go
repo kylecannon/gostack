@@ -3,9 +3,11 @@ package lambda_test
 import (
 	"archive/zip"
 	"bytes"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,6 +122,35 @@ func layerGrant(sid string) obj {
 	return obj{"StatementId": sid, fieldAction: "lambda:GetLayerVersion", "Principal": "*"}
 }
 
+// TestLayerPolicySnapshotRace grants and revokes a layer version's permission
+// while snapshots are written: under -race it fails when a snapshot encodes a
+// layer version a permission call writes.
+func TestLayerPolicySnapshotRace(t *testing.T) {
+	p, c := newProvider(t, time.Hour)
+
+	c.publishLayer("lib", zipFiles(t, "a", "1"))
+	policyPath := layersPath + "/lib/versions/1/policy"
+
+	const rounds = 30
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() {
+		for range rounds {
+			c.call(http.MethodPost, policyPath, layerGrant("all"))
+			c.call(http.MethodDelete, policyPath+"/all", nil)
+		}
+	})
+
+	wg.Go(func() {
+		for range rounds {
+			assert.NoError(t, p.Snapshot(io.Discard))
+		}
+	})
+
+	wg.Wait()
+}
+
 // TestLayerVersionPolicy grants, reads and revokes a layer version's
 // permissions, with the revision check.
 func TestLayerVersionPolicy(t *testing.T) {
@@ -217,6 +248,52 @@ func TestLayerPackageLifetime(t *testing.T) {
 
 	p.Reset("", "")
 	assert.Zero(t, blobs.count())
+}
+
+// TestLayerPackageGoesWithItsLastFunction: a deleted layer version's package
+// a function kept is removed with the last function version that names it,
+// whichever way that version goes: a function deleted, a version deleted, or
+// an update that takes the layer off.
+func TestLayerPackageGoesWithItsLastFunction(t *testing.T) {
+	blobs := newTrackedBlobs(t)
+	p, c := newProvider(t, time.Hour)
+	p.UseBlobs(blobs)
+
+	c.publishLayer("lib", zipFiles(t, "a", "1"))
+	c.publishLayer("other", zipFiles(t, "b", "2"))
+	c.ok(http.StatusNoContent, http.MethodDelete, layersPath+"/lib/versions/1", nil)
+	c.ok(http.StatusNoContent, http.MethodDelete, layersPath+"/other/versions/1", nil)
+	require.Zero(t, blobs.count(), "no function names either package yet")
+
+	layer := arnOf(t, c.publishLayer("lib", zipFiles(t, "a", "1")))
+	other := arnOf(t, c.publishLayer("other", zipFiles(t, "b", "2")))
+
+	// Deleting the function.
+	c.create("gone", zipOf(t, "x"), obj{fieldLayers: []string{layer}})
+	c.ok(http.StatusNoContent, http.MethodDelete, layersPath+"/lib/versions/2", nil)
+	require.Equal(t, 3, blobs.count(), "the function keeps the deleted layer's package")
+	c.ok(http.StatusNoContent, http.MethodDelete, functionsPath+"/gone", nil)
+	assert.Equal(t, 1, blobs.count(), "the function's code and the layer's package are gone")
+
+	// Deleting the last version that names it; $LATEST no longer does.
+	c.create("versioned", zipOf(t, "y"), obj{fieldLayers: []string{other}})
+	c.active("versioned")
+	c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/versioned/versions", nil)
+	c.ok(http.StatusOK, http.MethodPut, functionsPath+"/versioned/configuration", obj{fieldLayers: []string{}})
+	c.active("versioned")
+	c.ok(http.StatusNoContent, http.MethodDelete, layersPath+"/other/versions/2", nil)
+	require.Equal(t, 2, blobs.count(), "version 1 keeps the package")
+	c.ok(http.StatusNoContent, http.MethodDelete, functionsPath+"/versioned?Qualifier=1", nil)
+	assert.Equal(t, 1, blobs.count(), "the function's code is left, the layer's package is gone")
+
+	// An update that takes the layer off.
+	third := arnOf(t, c.publishLayer("third", zipFiles(t, "c", "3")))
+	c.create("updated", zipOf(t, "z"), obj{fieldLayers: []string{third}})
+	c.active("updated")
+	c.ok(http.StatusNoContent, http.MethodDelete, layersPath+"/third/versions/1", nil)
+	require.Equal(t, 3, blobs.count())
+	c.ok(http.StatusOK, http.MethodPut, functionsPath+"/updated/configuration", obj{fieldLayers: []string{}})
+	assert.Equal(t, 2, blobs.count(), "the two functions' code is left")
 }
 
 // TestLayersMountAtOpt: an invocation unpacks the function's layers into
