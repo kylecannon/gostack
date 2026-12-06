@@ -1051,8 +1051,9 @@ event pattern rules.
 ## Step Functions
 
 gostack builds state machine definitions: create, describe, list, update,
-delete, versions, aliases, tags and `ValidateStateMachineDefinition`.
-Executions, activities, map runs and `TestState` answer `501
+delete, versions, aliases, tags and `ValidateStateMachineDefinition`, and
+runs JSONPath executions, distributed Map included, with `ListMapRuns` and
+`DescribeMapRun`. Activities, `UpdateMapRun` and `TestState` answer `501
 InternalFailure`; `docs/features.md` lists both sets.
 
 | Behavior | LocalStack | gostack | Why |
@@ -1060,7 +1061,15 @@ InternalFailure`; `docs/features.md` lists both sets.
 | A definition with a field the language does not have, or a state no transition reaches | Not checked against LocalStack's parser | Accepted and stored. AWS refuses both with `SCHEMA_VALIDATION_FAILED`. | The validator checks structure, transitions, types, templates and resources (`architecture.md`, "Step Functions"); these two checks are not built yet. |
 | The text of a structural fault (a field of the wrong JSON type, both or neither of `Next` and `End`) with no AWS snapshot in LocalStack's tests | Not checked against LocalStack's parser | AWS's code and location with gostack's own text | No recorded AWS text to match. |
 | A Map `Label` holding a backslash escape such as `\n` written as two characters | Decodes the escape first, then refuses the character it makes | Refuses the backslash | The decoded form is a quirk of LocalStack's Python codec; every other label check gives LocalStack's `Error=ValueError` text. |
-| A JSONata definition | Stored and run | Stored as written and checked for shape only; it cannot run, since executions answer 501 | Executions are not built yet. |
+| A JSONata definition | Stored and run | Stored as written and checked for shape only; an execution of it fails at its start | The interpreter runs JSONPath only. |
+| A Task state | Calls the integration its resource names | Calls none: the state fails with `States.Runtime`, which its Retry and Catch see | Integrations are not built yet. |
+| `executionCounts.running` of a map run after an item fails | Stays counted as running | Decremented, as for an item that succeeds | The item counts decrement it; LocalStack's execution counts leave it, which reads as an execution still going. |
+| `toleratedFailurePercentage` of `DescribeMapRun` when it is a whole number | Written as a float, `0.0` | Written as `0` | The json codec writes every whole float64 without a fraction, for every service. Both parse to the same number. |
+| `GetExecutionHistory` with `maxResults` | Not checked against LocalStack | The whole history in one answer, with no `nextToken` | Paging is not built yet. |
+| An execution running when the container stops | Not checked against LocalStack | Gone after a restart: executions, their histories and map runs are not written to `PERSIST_STEPFUNCTIONS`, only machines, versions, aliases and tags are. On shutdown every running execution is aborted, and a `StartSyncExecution` still waiting answers `500 InternalError`. | Persisting a run means persisting its continuation; nothing a test or an application reads after a restart needs it. |
+| A distributed Map item failure past `ToleratedFailureCount` or `ToleratedFailurePercentage`, or any item failure when neither is set | The Map state succeeds and the failed item's result is `null` | The map run fails with `States.ExceedToleratedFailureThreshold`, "The specified tolerated failure threshold was exceeded", and so does the Map state, as AWS does it (AWS's `TestState` snapshot in LocalStack's tests) | An application that sets a threshold relies on it to stop a run. |
+| An execution that reaches 25,000 history events | Runs on | Fails with `States.Runtime`, "The execution reached the maximum number of history events (25000).", for EXPRESS machines too; a distributed Map item that reaches it on its own fails as an item | AWS's quota of 25,000 events per execution; without it a loop of Pass states or a retry with no delay runs, and an EXPRESS one cannot be stopped. AWS's error name for it was not checked. |
+| A Retry with `IntervalSeconds` or `MaxDelaySeconds` under 1, `MaxAttempts` under 0 or over 99,999,999, or `BackoffRate` under 1 | Refused, with a `ValueError` text | Refused, with the same `Error=ValueError` text | LocalStack builds a retrier with these bounds. |
 
 ## JSON null inside a list or a map
 

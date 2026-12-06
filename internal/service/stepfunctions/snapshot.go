@@ -103,7 +103,8 @@ func (s *State) save(account, region string) stateData {
 	return saved
 }
 
-// clone is b with nothing shared with it.
+// clone is b with nothing shared with it that can change: its references
+// are shared, as they are read once and never written after.
 func (b *body) clone() body {
 	c := *b
 	c.Logging.Destinations = slices.Clone(b.Logging.Destinations)
@@ -194,12 +195,15 @@ func readSnapshot(r io.Reader) ([]builtState, error) {
 func buildState(saved *stateData) (*State, error) {
 	s := newState(saved.Account, saved.Region)
 	place := call{account: saved.Account, region: saved.Region}
+	// One allocation holds the references of every machine and version.
+	refs := make([]references, len(saved.Machines)+len(saved.Versions))
 
 	for _, m := range saved.Machines {
 		if m == nil || m.Name == "" || m.ARN != place.machineARN(m.Name) || s.machines[m.ARN] != nil {
 			return nil, errors.New("a state machine has no name, an ARN not its name's, or appears twice")
 		}
 
+		m.refs, refs = &refs[0], refs[1:]
 		s.machines[m.ARN] = m
 	}
 
@@ -212,6 +216,7 @@ func buildState(saved *stateData) (*State, error) {
 			return nil, fmt.Errorf("version %q is numbered past its state machine's last", v.ARN)
 		}
 
+		v.refs, refs = &refs[0], refs[1:]
 		s.versions[v.ARN] = v
 	}
 

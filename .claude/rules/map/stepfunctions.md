@@ -1,18 +1,23 @@
 ---
 paths:
   - "internal/service/stepfunctions/**"
-verified-at: 67d40abdab03a02811dca2deafb4f26e6f8ec6b8
+verified-at: 224dae46ea5602d9e38afc96332388aaa3aa76fd
 ---
 # Step Functions
-State machine definitions: create, validate, update, versions, aliases and tags. No executions yet.
-- Entry points: `stepfunctions/doc.go`, `provider.go` (`Registration`, the mutating set, ARN checks, paging), `state.go`, `machines.go`, `versions.go`, `aliases.go`, `tags.go`, `logging.go`, `snapshot.go`; `asl/validate.go`, `asl/intrinsic.go`, `asl/label.go`.
+State machine definitions (create, validate, update, versions, aliases, tags) and JSONPath executions.
+- Entry points: `doc.go`, `provider.go`, `state.go`, `machines.go`, `versions.go`, `aliases.go`, `tags.go`, `logging.go`, `snapshot.go`, `executions.go`, `maprun.go`, `execution-log.go`, `timers.go`, `shutdown.go`; `asl/validate.go`, `asl/program.go`, `asl/run.go`, `asl/states.go`, `asl/map.go`, `asl/distributed.go`, `asl/references.go`, `asl/history.go`, `asl/expr.go`, `asl/jsonpath.go`, `asl/choice.go`, `asl/value.go`.
 - How it works:
-  - 17 operations. Executions, activities, map runs and TestState answer 501 through the generated `Unimplemented`.
-  - A State per account and region holds machines, versions and aliases by ARN under one lock. CreateStateMachine drops it to check the log group and definition, UpdateStateMachine to check the definition; each looks the machine up again under it.
-  - A machine and each version embed `body` (definition, role, type, logging, tracing, encryption, revision id). UpdateStateMachine starts a new revision when the definition (compared as JSON), role, logging or tracing changes. `Published` maps a revision to its version, so a second publish of one revision answers the same version. Version numbers are never reused.
-  - `asl.Validate` parses the definition and returns AWS's diagnostics: invalid JSON in Jackson's words, required fields, Next/End, transition targets, state types, QueryLanguage, JSONPath and intrinsic templates, Wait timestamps, Task resources and credentials, EXPRESS limits, then a Map `Label` fault in LocalStack's `Error=ValueError` text. JSONata expressions are kept, never evaluated. CreateStateMachine and UpdateStateMachine refuse with `InvalidDefinition`; ValidateStateMachineDefinition answers the list.
-  - A logging configuration's log group is checked by creating LocalStack's validation stream in it through `internal/inproc`. With Logs unbound or not enabled, the check passes.
-- Touches: wire (`internal/api/stepfunctions`, json 1.0), logs (inproc CreateLogStream), state (`snapshot.go`, `{"v":1}` envelope).
+  - A State per account and region holds machines, versions, aliases and executions by ARN under one lock. Activities, UpdateMapRun and TestState answer 501.
+  - A machine and each version embed `body`; UpdateStateMachine starts a new revision when definition, role, logging or tracing changes. Version numbers are never reused.
+  - `asl.Validate` returns AWS's diagnostics; CreateStateMachine and UpdateStateMachine refuse with `InvalidDefinition`.
+  - `asl.ParseProgram` + `asl.Start` run an execution in continuation style under its own lock, 64 steps a turn. Wait, retry and timeout park through `Host.After` on `timers.go`'s heap (one AfterFunc, armed on demand). `contain` turns a panic, and the 25,000th event, into a States.Runtime failure. Close aborts runs.
+  - History follows LocalStack's events and previous ids. Task calls no integration (States.Runtime); JSONata fails.
+  - Distributed Map: items from S3 via `Host.S3` (inproc), muted item history, a `MapRun` record (ListMapRuns, DescribeMapRun), ResultWriter manifest.
+  - Express runs are dropped when they end; Describe and History refuse an express ARN.
+  - Logging: validation stream at create; per execution a stream `states/<arn with : as />` through `internal/inproc`.
+- Touches: wire (`internal/api/stepfunctions`, json 1.0), logs and s3 (inproc), state (`snapshot.go`, `{"v":1}`; executions not persisted).
 - Watch out:
-  - An alias routes only to versions of its own machine. Restore checks every ARN against its name and place and every version against its machine before it replaces anything; an alias routing elsewhere is dropped, not fatal.
-  - Behavior follows LocalStack 8b9a79f (`services/stepfunctions/provider.py`); where an AWS snapshot exists, its text wins.
+  - Values are JSON as Python writes it: key order kept, `ensure_ascii`, Python float repr. `extract_json` unwraps only a trailing `[n]`.
+  - Restore checks every ARN before it replaces anything.
+  - Lock order: State, then execution; Stop only after releasing the State's lock.
+  - Behavior follows LocalStack 8b9a79f (`services/stepfunctions/`); where an AWS snapshot exists, its text wins.

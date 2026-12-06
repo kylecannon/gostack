@@ -74,7 +74,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [17](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
-| [stepfunctions](#stepfunctions) | In progress | 17 of 37 | 36 | 17 of 36 | [18](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
+| [stepfunctions](#stepfunctions) | In progress | 26 of 37 | 36 | 26 of 36 | [18](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
 | [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [0](parity.md#sts) | [row](parity.md#sts) |  |
 | [support](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [swf](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -94,7 +94,7 @@ Operations LocalStack implements that gostack does not:
 - [sns](#sns) (0): none.
 - [sqs](#sqs) (0): none.
 - [ssm](#ssm) (24): `CreateDocument`, `CreatePatchBaseline`, `DeleteDocument`, `DeletePatchBaseline`, `DeregisterPatchBaselineForPatchGroup`, `DeregisterTargetFromMaintenanceWindow`, `DeregisterTaskFromMaintenanceWindow`, `DescribeDocument`, `DescribeDocumentPermission`, `DescribeMaintenanceWindowTargets`, `DescribeMaintenanceWindowTasks`, `DescribePatchBaselines`, `GetCommandInvocation`, `GetDocument`, `GetPatchBaselineForPatchGroup`, `ListCommands`, `ListDocuments`, `ModifyDocumentPermission`, `RegisterPatchBaselineForPatchGroup`, `RegisterTargetWithMaintenanceWindow`, `RegisterTaskWithMaintenanceWindow`, `SendCommand`, `UpdateDocument`, `UpdateDocumentDefaultVersion`.
-- [stepfunctions](#stepfunctions) (19): `CreateActivity`, `DeleteActivity`, `DescribeActivity`, `DescribeExecution`, `DescribeMapRun`, `DescribeStateMachineForExecution`, `GetActivityTask`, `GetExecutionHistory`, `ListActivities`, `ListExecutions`, `ListMapRuns`, `SendTaskFailure`, `SendTaskHeartbeat`, `SendTaskSuccess`, `StartExecution`, `StartSyncExecution`, `StopExecution`, `TestState`, `UpdateMapRun`.
+- [stepfunctions](#stepfunctions) (10): `CreateActivity`, `DeleteActivity`, `DescribeActivity`, `GetActivityTask`, `ListActivities`, `SendTaskFailure`, `SendTaskHeartbeat`, `SendTaskSuccess`, `TestState`, `UpdateMapRun`.
 - [sts](#sts) (0): none.
 
 ## Services with code
@@ -622,11 +622,11 @@ Other headings of compat.md with a table row under them that names ssm: [Gateway
 
 ### stepfunctions
 
-Status: In progress. Operations implemented: 17 of 37.
+Status: In progress. Operations implemented: 26 of 37.
 
-LocalStack implements 36 of the 37 operations; gostack implements 17 of those.
+LocalStack implements 36 of the 37 operations; gostack implements 26 of those.
 
-In progress because 694 of the 890 tests LocalStack passes do not pass on gostack.
+In progress because 379 of the 890 tests LocalStack passes do not pass on gostack.
 
 Parity: [stepfunctions in parity.md](parity.md#stepfunctions), which counts its excluded tests.
 
@@ -636,29 +636,30 @@ Headings of [compat.md](compat.md) that name stepfunctions: [Step Functions](com
 
 Other headings of compat.md with a table row under them that names stepfunctions: [CloudWatch Logs](compat.md#cloudwatch-logs).
 
-**Implemented (17)**
+**Implemented (26)**
 
 - Create (2): `CreateStateMachine`†, `CreateStateMachineAlias`†
 - Delete (3): `DeleteStateMachine`†, `DeleteStateMachineAlias`†, `DeleteStateMachineVersion`†
-- Describe (2): `DescribeStateMachine`†, `DescribeStateMachineAlias`†
-- List (4): `ListStateMachineAliases`†, `ListStateMachineVersions`†, `ListStateMachines`†, `ListTagsForResource`†
+- Describe (5): `DescribeExecution`†, `DescribeMapRun`†, `DescribeStateMachine`†, `DescribeStateMachineAlias`†, `DescribeStateMachineForExecution`†
+- Get (1): `GetExecutionHistory`†
+- List (6): `ListExecutions`†, `ListMapRuns`†, `ListStateMachineAliases`†, `ListStateMachineVersions`†, `ListStateMachines`†, `ListTagsForResource`†
 - Publish (1): `PublishStateMachineVersion`†
+- Start (2): `StartExecution`†, `StartSyncExecution`†
+- Stop (1): `StopExecution`†
 - Tag (1): `TagResource`†
 - Untag (1): `UntagResource`†
 - Update (2): `UpdateStateMachine`†, `UpdateStateMachineAlias`†
 - Validate (1): `ValidateStateMachineDefinition`†
 
-**Not implemented, answered 501 (20)**
+**Not implemented, answered 501 (11)**
 
 - Create (1): `CreateActivity`†
 - Delete (1): `DeleteActivity`†
-- Describe (4): `DescribeActivity`†, `DescribeExecution`†, `DescribeMapRun`†, `DescribeStateMachineForExecution`†
-- Get (2): `GetActivityTask`†, `GetExecutionHistory`†
-- List (3): `ListActivities`†, `ListExecutions`†, `ListMapRuns`†
+- Describe (1): `DescribeActivity`†
+- Get (1): `GetActivityTask`†
+- List (1): `ListActivities`†
 - Redrive (1): `RedriveExecution`
 - Send (3): `SendTaskFailure`†, `SendTaskHeartbeat`†, `SendTaskSuccess`†
-- Start (2): `StartExecution`†, `StartSyncExecution`†
-- Stop (1): `StopExecution`†
 - Test (1): `TestState`†
 - Update (1): `UpdateMapRun`†
 

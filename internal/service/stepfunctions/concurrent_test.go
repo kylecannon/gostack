@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/kylecannon/gostack/internal/service/stepfunctions"
 	"github.com/stretchr/testify/require"
@@ -97,6 +99,108 @@ func TestConcurrentChanges(t *testing.T) {
 	for n := 1; n <= writers*rounds; n++ {
 		require.True(t, seen[fmt.Sprintf("%sshared:%d", arnPrefix, n)], "version %d missing", n)
 	}
+}
+
+// TestConcurrentExecutions starts, stops and reads STANDARD and EXPRESS
+// executions, among them a distributed Map, a retry and a Parallel state a
+// stop finds mid-run, while Reset empties the State and snapshots read it. The lock
+// order is the State's lock, then an execution's own: StartExecution reads a
+// run's status under the State's lock, and a run never takes the State's lock
+// while it holds its own, since an EXPRESS run's drop goes through OnEnd once
+// the run has released it. Reset collects the runs under the State's lock and
+// stops them after releasing it. Run it under -race with -count.
+//
+// synctest.Test returning is the leak and shutdown proof: it fails while a
+// goroutine of the bubble is still blocked, so no run, timer or Wait outlives
+// the final Reset.
+func TestConcurrentExecutions(t *testing.T) {
+	const (
+		workers = 4
+		rounds  = 8
+		waiting = `{"StartAt":"W","States":{"W":{"Type":"Wait","Seconds":1,"End":true}}}`
+		// distributed runs its items one at a time, each waiting a second.
+		distributed = `{"StartAt":"M","States":{"M":{"Type":"Map","ItemsPath":"$.items","MaxConcurrency":1,
+			"ToleratedFailureCount":5,"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},
+			"StartAt":"W","States":{"W":{"Type":"Wait","Seconds":1,"End":true}}},"End":true}}}`
+		// retried fails each attempt, as no Task integration runs, and
+		// retries after a second, then two.
+		retried = `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::sqs:sendMessage",
+			"Retry":[{"ErrorEquals":["States.ALL"],"IntervalSeconds":1,"MaxAttempts":2}],"End":true}}}`
+		// parallel waits in both branches, where a stop finds it.
+		parallel = `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[
+			{"StartAt":"A","States":{"A":{"Type":"Wait","Seconds":1,"End":true}}},
+			{"StartAt":"B","States":{"B":{"Type":"Wait","Seconds":2,"End":true}}}]}}}`
+	)
+
+	synctest.Test(t, func(t *testing.T) {
+		p := stepfunctions.New()
+		l := &local{t: t, h: handlerFor(t, p, nil)}
+		standard := l.machine("std", allStates, nil)
+		fast := l.machine("fast", passResult, obj{kType: express})
+		slow := l.machine("slow", waiting, obj{kType: express})
+		others := []string{
+			l.machine("distributed", distributed, nil), l.machine("retried", retried, nil),
+			l.machine("parallel", parallel, nil),
+		}
+
+		// answered fails a call that answered other than 200 or 400: after a
+		// Reset, a machine or an execution may be gone.
+		answered := func(op string, body obj) map[string]any {
+			status, out := l.call(targetSFN, op, body)
+			require.Contains(t, []int{http.StatusOK, http.StatusBadRequest}, status, "%s: %v", op, out)
+
+			return out
+		}
+
+		var wg sync.WaitGroup
+
+		for w := range workers {
+			wg.Go(func() {
+				for r := range rounds {
+					out := answered(opStart, obj{kStateMachineArn: standard, kInput: `{"items":[1,2],"go":true}`})
+					answered(opStart, obj{kStateMachineArn: slow, kInput: `{}`})
+					answered(opStartSync, obj{kStateMachineArn: fast, kInput: `{}`})
+
+					other, _ := answered(opStart, obj{
+						kStateMachineArn: others[(w+r)%len(others)], kInput: `{"items":[1,2,3]}`,
+					})[kExecutionArn].(string)
+
+					time.Sleep(time.Duration(100*(w+r)) * time.Millisecond)
+
+					started, _ := out[kExecutionArn].(string)
+
+					for _, exec := range []string{started, other} {
+						if exec == "" {
+							continue
+						}
+
+						if (w+r)%2 == 0 {
+							answered(opStop, obj{kExecutionArn: exec})
+						}
+
+						answered(opDescribeExec, obj{kExecutionArn: exec})
+						answered(opHistory, obj{kExecutionArn: exec})
+						answered("ListMapRuns", obj{kExecutionArn: exec})
+					}
+
+					answered(opListExec, obj{kStateMachineArn: standard})
+				}
+			})
+		}
+
+		wg.Go(func() {
+			for range 3 {
+				time.Sleep(700 * time.Millisecond)
+				p.Reset("", "")
+
+				var buf bytes.Buffer
+				require.NoError(t, p.Snapshot(&buf))
+			}
+		})
+
+		wg.Wait()
+		p.Reset("", "")
+	})
 }
 
 // TestConcurrentUpdateAndRecreate updates one machine to a definition only a

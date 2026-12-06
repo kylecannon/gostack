@@ -24,6 +24,8 @@ const sfnName = "stepfunctions"
 
 // Strings the tests repeat.
 const (
+	amzJSON10               = "application/x-amz-json-1.0"
+	runName                 = "run"
 	kName                   = "name"
 	kDefinition             = "definition"
 	kRoleArn                = "roleArn"
@@ -116,14 +118,18 @@ func clientWith(t *testing.T, p *stepfunctions.Provider, eng gateway.Dirtier) *c
 }
 
 // handlerFor is a gateway handler serving p and a CloudWatch Logs of its own,
-// bound for the logging check, with eng told about every change.
-func handlerFor(tb testing.TB, p *stepfunctions.Provider, eng gateway.Dirtier) http.Handler {
+// bound for the logging check, and the other services given, with eng told
+// about every change.
+func handlerFor(tb testing.TB, p *stepfunctions.Provider, eng gateway.Dirtier,
+	others ...service.Registration,
+) http.Handler {
 	tb.Helper()
 
 	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }
 
 	reg := p.Registration()
-	g, err := gateway.New(settings, []service.Registration{reg, logs.New().Registration()}, nil, eng)
+	regs := append([]service.Registration{reg, logs.New().Registration()}, others...)
+	g, err := gateway.New(settings, regs, nil, eng)
 	require.NoError(tb, err)
 
 	reg.Bind(g.Handler())
@@ -159,7 +165,7 @@ func (c *client) call(target, op string, body any) (int, map[string]any) {
 	req, err := http.NewRequestWithContext(c.t.Context(), http.MethodPost, c.url+"/", bytes.NewReader(payload))
 	require.NoError(c.t, err)
 
-	signing, contentType := "states", "application/x-amz-json-1.0"
+	signing, contentType := "states", amzJSON10
 	if target == "Logs_20140328" {
 		signing, contentType = "logs", "application/x-amz-json-1.1"
 	}
