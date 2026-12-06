@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{\"source\": [{\"suffix\": \"\"}]}")
+string("{\"account\": \"123456789012\", \"detail\": {\"state\": \"pending\"}, \"detail-type\": \"test-detail-type\", \"id\": \"1\", \"region\": \"us-east-2\", \"source\": \"test-source\", \"time\": \"2022-07-13T13:48:01Z\"}")

@@ -38,6 +38,9 @@ type variable struct {
 	def string
 	// gostackOnly marks a setting that has only the GOSTACK_ form.
 	gostackOnly bool
+	// env is the environment variable's name when it is not name, as
+	// LAMBDA_RETRY_BASE_DELAY feeds LAMBDA_RETRY_BASE_DELAY_SECONDS.
+	env string
 }
 
 // variables is every setting gostack reads through viper. PERSIST_* is handled
@@ -86,19 +89,35 @@ var variables = []variable{
 	{name: varDynamoDBRemoveExpiredItems},
 	{name: varMaxInFlightBodies, gostackOnly: true},
 	{name: varRequestBodyIdleTimeout, gostackOnly: true},
+	{name: varMainContainerName},
+	{name: varLambdaDockerNetwork},
+	{name: varHostnameFromLambda},
+	{name: varLambdaKeepAliveMS},
+	{name: varLambdaRuntimeEnvTimeout},
+	{name: varLambdaInitBinPath},
+	{name: varLambdaRetryBaseDelay, env: envLambdaRetryBaseDelay},
+	{name: varLambdaDockerFlags},
+	{name: varLambdaIgnoreArchitecture},
+	{name: varLambdaInitUser},
+	{name: varLambdaMaxPayloadSize},
 }
 
 // envNames lists the environment variables that feed the setting, in lookup
 // order: GOSTACK_<NAME>, LOCALSTACK_<NAME>, then <NAME>. A name that already
 // starts with LOCALSTACK_ has no LOCALSTACK_<NAME> form.
 func (v variable) envNames() []string {
-	names := []string{gostackPrefix + v.name}
+	base := v.name
+	if v.env != "" {
+		base = v.env
+	}
+
+	names := []string{gostackPrefix + base}
 	switch {
 	case v.gostackOnly:
-	case strings.HasPrefix(v.name, localstackPrefix):
-		names = append(names, v.name)
+	case strings.HasPrefix(base, localstackPrefix):
+		names = append(names, base)
 	default:
-		names = append(names, localstackPrefix+v.name, v.name)
+		names = append(names, localstackPrefix+base, base)
 	}
 
 	return names
@@ -265,7 +284,30 @@ func (c *Config) build(overrides map[string]any) (*Settings, error) {
 		return nil, err
 	}
 
+	err = parseLambda(func(name string) string { return strings.TrimSpace(v.GetString(name)) }, func(name string) bool {
+		return isSet(overrides, name)
+	}, s)
+	if err != nil {
+		return nil, err
+	}
+
 	return s, nil
+}
+
+// isSet is whether variable name is set, by a runtime update or by any of its
+// environment names, an empty value included, which viper reads as unset.
+func isSet(overrides map[string]any, name string) bool {
+	if _, ok := overrides[name]; ok {
+		return true
+	}
+
+	for _, env := range (variable{name: name}).envNames() {
+		if _, ok := os.LookupEnv(env); ok {
+			return true
+		}
+	}
+
+	return false
 }
 
 // newViper registers every variable with its lookup order and default, then

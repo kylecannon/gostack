@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{\"dynamodb\": {\"NewImage\": {\"homemade\": {\"N\": [\"1234\"]}}}}")
+string("{\"account\": \"123456789012\", \"detail-type\": \"Test\", \"dynamodb\": {\"NewImage\": {\"homemade\": {\"N\": \"1234\", \"S\": \"ABCD\"}}}, \"id\": \"1\", \"region\": \"us-east-2\", \"source\": \"order\", \"time\": \"2022-07-13T13:48:01Z\"}")

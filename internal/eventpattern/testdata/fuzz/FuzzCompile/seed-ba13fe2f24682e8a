@@ -1,0 +1,3 @@
+go test fuzz v1
+string("{\"detail\": {\"value\": [{\"equals-ignore-case\": \"\"}]}}")
+string("{\"account\": \"123456789012\", \"detail\": {\"value\": \"\"}, \"detail-type\": \"random-value\", \"id\": \"1\", \"region\": \"us-east-2\", \"source\": \"test-source\", \"time\": \"2022-07-13T13:48:01Z\"}")

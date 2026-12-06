@@ -137,11 +137,12 @@ func (p *Provider) notifyRestore(ctx context.Context, b *Bucket, key string, v *
 	p.raise(ctx, b, key, v, eventRestoreComplete)
 }
 
-// raise delivers the event to every queue and topic the bucket's configuration
-// sends it to. name overrides the event the operation maps to.
+// raise delivers the event to every queue, topic and function the bucket's
+// configuration sends it to. name overrides the event the operation maps to.
 func (p *Provider) raise(ctx context.Context, b *Bucket, key string, v *Version, name string) {
 	cfg := b.notificationConfig()
-	if cfg == nil || len(cfg.QueueConfigurations)+len(cfg.TopicConfigurations) == 0 || !p.client.Bound() {
+	if cfg == nil || !p.client.Bound() ||
+		len(cfg.QueueConfigurations)+len(cfg.TopicConfigurations)+len(cfg.LambdaFunctionConfigurations) == 0 {
 		return
 	}
 
@@ -176,6 +177,15 @@ func (p *Provider) raise(ctx context.Context, b *Bucket, key string, v *Version,
 		}
 
 		p.sendTopicEvent(&ev, topic)
+	}
+
+	for i := range cfg.LambdaFunctionConfigurations {
+		fn := &cfg.LambdaFunctionConfigurations[i]
+		if !matchesEvent(fn.Events, name) || !matchesFilter(fn.Filter, ev.key) {
+			continue
+		}
+
+		p.sendFunctionEvent(&ev, fn)
 	}
 }
 
@@ -501,8 +511,41 @@ func (p *Provider) sendTopicEvent(ev *event, topic *s3api.TopicConfiguration) {
 	}
 }
 
+// sendFunctionEvent queues the event for one function configuration, as an
+// asynchronous Invoke of the function, which is what LocalStack's
+// LambdaNotifier sends. Lambda answers 202 once the invocation is queued, so
+// the function's ARN as the lane keeps the order the events are handed over
+// in, and a function that is gone costs a log line.
+func (p *Provider) sendFunctionEvent(ev *event, fn *s3api.LambdaFunctionConfiguration) {
+	functionARN := deref(fn.LambdaFunctionArn)
+
+	arn := parseARN(functionARN)
+	if arn.err != nil {
+		slog.Error("S3 notification skipped: unparseable function ARN", "bucket", ev.bucket, "arn", functionARN)
+
+		return
+	}
+
+	body, err := encodeJSON(notification{Records: []eventRecord{ev.record(deref(fn.Id))}})
+	if err != nil {
+		slog.Error("S3 notification skipped: cannot encode the event", "bucket", ev.bucket, "error", err)
+
+		return
+	}
+
+	call := invokeCall(arn, functionARN, body)
+	call.Lane = functionARN
+
+	queued := p.client.Enqueue(call, func(resp inproc.Response, err error) {
+		logDelivery(ev.bucket, "function", functionARN, resp, err)
+	})
+	if !queued {
+		slog.Warn("S3 notification dropped: the delivery queue is closed", "bucket", ev.bucket, "function", functionARN)
+	}
+}
+
 // logDelivery records a notification that its target did not take. kind is
-// "queue" or "topic" and names the log member that holds target.
+// "queue", "topic" or "function" and names the log member that holds target.
 func logDelivery(bucket, kind, target string, resp inproc.Response, err error) {
 	if err != nil {
 		slog.Error("Unable to send notification for S3 bucket", "bucket", bucket, kind, target, "error", err)

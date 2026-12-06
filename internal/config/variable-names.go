@@ -45,4 +45,19 @@ const (
 	varDynamoDBRemoveExpiredItems      = "DYNAMODB_REMOVE_EXPIRED_ITEMS"
 	varMaxInFlightBodies               = "MAX_IN_FLIGHT_BODIES"
 	varRequestBodyIdleTimeout          = "REQUEST_BODY_IDLE_TIMEOUT"
+	varMainContainerName               = "MAIN_CONTAINER_NAME"
+	varLambdaDockerNetwork             = "LAMBDA_DOCKER_NETWORK"
+	varHostnameFromLambda              = "HOSTNAME_FROM_LAMBDA"
+	varLambdaKeepAliveMS               = "LAMBDA_KEEPALIVE_MS"
+	varLambdaRuntimeEnvTimeout         = "LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT"
+	varLambdaInitBinPath               = "LAMBDA_INIT_BIN_PATH"
+	// varLambdaRetryBaseDelay is the name config.py gives the setting, which
+	// POST /_localstack/config sets; its environment variable is
+	// envLambdaRetryBaseDelay.
+	varLambdaRetryBaseDelay     = "LAMBDA_RETRY_BASE_DELAY_SECONDS"
+	envLambdaRetryBaseDelay     = "LAMBDA_RETRY_BASE_DELAY"
+	varLambdaDockerFlags        = "LAMBDA_DOCKER_FLAGS"
+	varLambdaIgnoreArchitecture = "LAMBDA_IGNORE_ARCHITECTURE"
+	varLambdaInitUser           = "LAMBDA_INIT_USER"
+	varLambdaMaxPayloadSize     = "LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES"
 )

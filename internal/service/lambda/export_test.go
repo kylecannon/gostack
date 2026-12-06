@@ -1,0 +1,64 @@
+package lambda
+
+import (
+	"context"
+	"time"
+)
+
+// SetTransitionDelay sets how long p's versions stay Pending or InProgress.
+func SetTransitionDelay(p *Provider, d time.Duration) {
+	p.delay = d
+}
+
+// SettleAll ends every transition of p now, through the function its timer
+// would run, so a test or benchmark reads the state a transition ends in
+// without waiting on the clock, and changes a function again without a
+// conflict.
+func SettleAll(p *Provider) {
+	p.timers.fire()
+}
+
+// TaggableARNPattern is the pattern a tag call's Resource must match.
+const TaggableARNPattern = taggableARNPattern
+
+// SetConnect makes p reach its container engine through connect.
+func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
+	p.connect = connect
+}
+
+// FireRetries runs, now, every retry of an Event invocation still waiting on
+// its timer.
+func FireRetries(p *Provider) {
+	p.later.fire()
+}
+
+// WaitWork waits for p's starts, removals and Event invocations in flight.
+func WaitWork(p *Provider) {
+	p.envs.work.Wait()
+}
+
+// Leftover is how many container removals p keeps for Close to try again.
+func Leftover(p *Provider) int {
+	p.envs.mu.Lock()
+	defer p.envs.mu.Unlock()
+
+	return len(p.envs.leftover)
+}
+
+// SetPollScale multiplies every wait of p's pollers by scale, so a test
+// reads a source without waiting out LocalStack's pacing.
+func SetPollScale(p *Provider, scale float64) {
+	p.pollers.scale = scale
+}
+
+// LivePollers is how many of p's pollers run.
+func LivePollers(p *Provider) int {
+	return int(p.pollers.live.Load())
+}
+
+// RemoveIdle removes every idle container of p and waits until they are
+// gone, so the next invocation of each version starts a container.
+func RemoveIdle(p *Provider) {
+	p.retire(context.Background(), "")
+	p.envs.work.Wait()
+}

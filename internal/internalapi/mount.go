@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -56,6 +57,9 @@ func Mount(r chi.Router, deps Deps) {
 		r.Get(canonicalPrefix+"/openapi.yaml", a.openAPI)
 	}
 	if deps.ConfigUpdates && deps.Config != nil {
+		// LocalStack's own warning (services/internal.py).
+		slog.Warn("Enabling config endpoint, " +
+			"please be aware that this can expose sensitive information via your network.")
 		r.Get(canonicalPrefix+"/config", a.getConfig)
 		r.Post(canonicalPrefix+"/config", a.gostackUpdateConfig)
 		r.Patch(canonicalPrefix+"/config", a.gostackUpdateConfig)

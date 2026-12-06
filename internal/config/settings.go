@@ -154,6 +154,8 @@ type Settings struct {
 	ExtraCORSExposeHeaders []string
 	// ExtraCORSAllowedOrigins is EXTRA_CORS_ALLOWED_ORIGINS, split on commas.
 	ExtraCORSAllowedOrigins []string
+	// Lambda is the settings of Lambda's containers.
+	Lambda Lambda
 }
 
 // CustomCORSDisabled names the services whose DISABLE_CUSTOM_CORS_<NAME> is
@@ -170,6 +172,16 @@ func (s *Settings) CustomCORSDisabled() []string {
 	}
 
 	return services
+}
+
+// orNil is the string p points to, or nil, which reports as null, as
+// LocalStack reports a variable it read as None.
+func orNil(p *string) any {
+	if p == nil {
+		return nil
+	}
+
+	return *p
 }
 
 // values returns the settings by their LocalStack names, as GET
@@ -222,6 +234,17 @@ func (s *Settings) values() map[string]any {
 		varDynamoDBWriteErrorProbability:   s.DynamoDBWriteErrorProbability,
 		varDynamoDBShareDB:                 s.DynamoDBShareDB,
 		varDynamoDBRemoveExpiredItems:      s.DynamoDBRemoveExpiredItems,
+		varMainContainerName:               s.Lambda.MainContainerName,
+		varLambdaDockerNetwork:             s.Lambda.DockerNetwork,
+		varHostnameFromLambda:              s.Lambda.HostnameFromLambda,
+		varLambdaKeepAliveMS:               s.Lambda.KeepAlive.Milliseconds(),
+		varLambdaRuntimeEnvTimeout:         int(s.Lambda.StartupTimeout / time.Second),
+		varLambdaInitBinPath:               s.Lambda.InitBinPath,
+		varLambdaRetryBaseDelay:            int(s.Lambda.RetryBaseDelay / time.Second),
+		varLambdaDockerFlags:               s.Lambda.DockerFlags,
+		varLambdaIgnoreArchitecture:        s.Lambda.IgnoreArchitecture,
+		varLambdaInitUser:                  orNil(s.Lambda.InitUser),
+		varLambdaMaxPayloadSize:            s.Lambda.MaxPayloadSize,
 	}
 }
 

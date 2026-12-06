@@ -27,6 +27,14 @@
 #   PARITY_TIMEOUT        seconds before the pytest run is killed (default 5400)
 #   PARITY_PYTEST_ARGS    extra pytest arguments, for a narrowed run
 #                         (`-k test_purge_queue`); never snapshot or duration flags
+#   PARITY_DOCKER_SOCKET  1 mounts the host's /var/run/docker.sock into the target,
+#                         as LocalStack's compose example does, and 0 does not.
+#                         The default is 1 for gostack, which runs a function's
+#                         Invoke in a container it starts there, and 0 for
+#                         localstack. A lambda baseline needs 1: LocalStack pulls
+#                         the runtime image at CreateFunction, and without Docker
+#                         every function goes to State Failed. The containers the
+#                         target starts for functions are removed with it.
 #
 # A run writes only the nodeids it ran (parity/ledger.py merge). SERVICES, -k and
 # explicit nodeids narrow it; every other ledger row keeps both columns.
@@ -117,11 +125,19 @@ extra_args=()
 SUFFIX=${PARITY_NAME_SUFFIX:+-$PARITY_NAME_SUFFIX}
 TARGET=gostack-parity-$COLUMN-target$SUFFIX-$$
 RUNNER=gostack-parity-$COLUMN-runner$SUFFIX-$$
+DOCKER_SOCKET_DEFAULT=0
+[ "$COLUMN" != gostack ] || DOCKER_SOCKET_DEFAULT=1
+DOCKER_SOCKET=${PARITY_DOCKER_SOCKET:-$DOCKER_SOCKET_DEFAULT}
 
 cleanup() {
 	# -v: the image declares VOLUME /var/lib/localstack, and rm -f without it
 	# leaves one anonymous volume behind per run.
 	docker rm -f -v "$RUNNER" "$TARGET" >/dev/null 2>&1 || true
+	if [ "$DOCKER_SOCKET" = 1 ]; then
+		# The function containers the target started, named <target>-lambda-...;
+		# $$ in the target's name keeps another run's out of the match.
+		docker ps -aq --filter "name=^$TARGET-lambda-" | xargs docker rm -f -v >/dev/null 2>&1 || true
+	fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -148,14 +164,26 @@ fi
 mkdir -p "$OUT"
 rm -f "$OUT/junit.xml" "$OUT/excluded.json" "$OUT/pytest.log" "$OUT/target.log"
 
+target_args=()
+if [ "$DOCKER_SOCKET" = 1 ]; then
+	# MAIN_CONTAINER_NAME prefixes the name of every container LocalStack
+	# starts for a function, which cleanup removes by that prefix.
+	target_args+=(-v /var/run/docker.sock:/var/run/docker.sock -e "MAIN_CONTAINER_NAME=$TARGET")
+fi
+
 echo "parity: $COLUMN target $TARGET_IMAGE as $TARGET, services $SERVICES"
 docker run -d --name "$TARGET" \
 	-e ENABLE_CONFIG_UPDATES=1 \
 	-e GOSTACK_ENABLE_CONFIG_UPDATES=1 \
 	-e DISABLE_EVENTS=1 \
+	${target_args[@]+"${target_args[@]}"} \
 	"$TARGET_IMAGE" >/dev/null
 
-# Never --snapshot-update, never --store-durations.
+# Never --snapshot-update, never --store-durations. --show-capture=no keeps the
+# captured logs out of the failure report: the suite logs botocore at DEBUG, so
+# a failed CreateFunction prints its whole zip on one line, up to 70 MB, and a
+# failing Lambda run reached 600 MB, which GitHub's log stalls on until the job
+# times out. The tracebacks stay.
 rc=0
 docker run --rm --name "$RUNNER" --network "container:$TARGET" \
 	-v "$ROOT/parity:/parity:ro" -v "$OUT:/out" \
@@ -171,7 +199,7 @@ docker run --rm --name "$RUNNER" --network "container:$TARGET" \
 	timeout "$TIMEOUT" python -m pytest \
 	-p pytest_gostack -p no:cacheprovider \
 	-o junit_family=xunit1 --junitxml=/out/junit.xml \
-	-ra --durations=15 \
+	-ra --durations=15 --show-capture=no \
 	${extra_args[@]+"${extra_args[@]}"} \
 	"${test_paths[@]}" 2>&1 | tee "$OUT/pytest.log" || rc=${PIPESTATUS[0]}
 

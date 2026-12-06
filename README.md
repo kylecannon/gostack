@@ -18,19 +18,24 @@ read it.
 
 ## What it covers
 
-gostack serves thirteen services: DynamoDB, DynamoDB Streams, IAM, KMS, CloudWatch
-Logs, S3, Secrets Manager, SES, SNS, SQS, SSM, Step Functions and STS. Step
-Functions stores and validates state machines but runs no executions yet. No
-other LocalStack service exists yet, and a call to one answers 501.
-[docs/features.md](docs/features.md) lists each service's status and operations.
+gostack serves fourteen services: DynamoDB, DynamoDB Streams, IAM, KMS,
+CloudWatch Logs, Lambda, S3, Secrets Manager, SES, SNS, SQS, SSM, Step
+Functions and STS. Lambda stores functions and does not invoke them yet, and
+Step Functions stores and validates state machines but runs no executions yet.
+No other LocalStack service exists yet, and a call to one answers 501.
+[docs/features.md](docs/features.md) lists each service's status and
+operations.
 
 Status: pre-alpha. For most services, every LocalStack test that LocalStack
 itself passes also passes against gostack, except the exclusions in
 `parity/exclusions/`. Step Functions is one exception, since most of its tests
 start an execution. IAM and CloudWatch Logs are the others: both store
 what other services' tests create and enforce little or nothing, so their
-share is lower. [docs/parity.md](docs/parity.md) has the numbers per service.
-Some operations still answer 501. The variables gostack reads are listed in
+share is lower. Lambda serves its control plane (functions, versions, aliases
+and tags) and invokes nothing yet, so Lambda's tests that invoke fail, and so
+do the S3, SNS and Secrets Manager tests that need `Invoke` or `AddPermission`.
+[docs/parity.md](docs/parity.md) has the numbers per service. Some operations
+still answer 501. The variables gostack reads are listed in
 [docs/compat.md](docs/compat.md); a variable that is not there is ignored.
 
 ## Drop-in usage

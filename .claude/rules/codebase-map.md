@@ -1,6 +1,6 @@
 # gostack codebase map
 
-One Go binary replacing the LocalStack Community container: AWS wire protocols on port 4566, per-account and per-region state, persisted under localstack-persist's `PERSIST_*` contract. Services: sqs, sts, s3, dynamodb, dynamodbstreams, kms, sns, secretsmanager, ssm, iam, ses, logs, stepfunctions.
+One Go binary replacing the LocalStack Community container: AWS wire protocols on port 4566, per-account and per-region state, persisted under localstack-persist's `PERSIST_*` contract. Fourteen services, registered in `cmd/gostack/services.go`.
 
 ## Areas
 
@@ -15,6 +15,7 @@ One Go binary replacing the LocalStack Community container: AWS wire protocols o
 - ses: SES v1 and its mailbox. `map/ses.md`
 - logs: CloudWatch Logs and `internal/logsink`. `map/logs.md`
 - stepfunctions: state machines and the ASL validator. `map/stepfunctions.md`
+- lambda: functions, versions, aliases, Invoke in Docker (`internal/container`). `map/lambda.md`
 - parity: pytest oracle, ledger, differential harness. `map/parity.md`
 - bench: system bench, CI gate. `map/bench.md`
 - build: Makefile, images, CI, scripts. `map/build.md`
@@ -22,7 +23,7 @@ One Go binary replacing the LocalStack Community container: AWS wire protocols o
 ## Key flows
 
 - AWS request: `internal/gateway` -> `internal/route` Detect -> `internal/api/<svc>` dispatch -> `internal/service/<svc>` -> MarkDirty -> `internal/persist` flush.
-- Cross-service calls (SNS, SES, S3, DynamoDB, SSM, STS to another service): `internal/inproc` -> the same handler chain.
+- Cross-service calls (SNS, SES, S3, DynamoDB, SSM, STS, Lambda, Step Functions to another service): `internal/inproc` -> the same handler chain.
 - Startup: `cmd/gostack/start.go` providers -> `persist.New` -> Load -> listen -> hooks -> `Ready.`.
 - New operation: `specs/` -> `make gen` -> `internal/api/<svc>` interface -> `internal/service/<svc>` handler.
 - Parity: `make image` -> `make parity` -> `parity/ledger` -> `make features`.

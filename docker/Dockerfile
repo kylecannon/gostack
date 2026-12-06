@@ -43,6 +43,20 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 RUN --mount=type=cache,target=/go/pkg/mod \
     bash scripts/collect-licenses.sh /out/gostack /out/licenses
 
+# LocalStack's lambda-runtime-init, which Lambda copies into each function's
+# container, at the release and checksum specs/SOURCES.lock pins, with its
+# licence files.
+RUN case "$TARGETARCH" in arm64) arch=arm64 ;; *) arch=x86_64 ;; esac && \
+    repo=$(awk '$1 == "lambda_init_repo" { print $2 }' specs/SOURCES.lock) && \
+    version=$(awk '$1 == "lambda_init_version" { print $2 }' specs/SOURCES.lock) && \
+    sum=$(awk -v k="lambda_init_sha256_$arch" '$1 == k { print $2 }' specs/SOURCES.lock) && \
+    mkdir -p /out/lambda-runtime-init /out/licenses/lambda-runtime-init && \
+    curl -fsSL --retry 3 -o /out/lambda-runtime-init/init \
+      "$repo/releases/download/$version/aws-lambda-rie-$arch" && \
+    echo "$sum  /out/lambda-runtime-init/init" | sha256sum -c - && \
+    chmod 0755 /out/lambda-runtime-init/init && \
+    cp specs/lambda-runtime-init/* /out/licenses/lambda-runtime-init/
+
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 ENV PYTHONUNBUFFERED=1 \
@@ -73,6 +87,7 @@ RUN mkdir -p /var/lib/localstack /usr/lib/localstack /tmp/localstack && \
 
 COPY --from=build /out/gostack /usr/local/bin/gostack
 COPY --from=build /out/licenses/ /usr/share/licenses/gostack/
+COPY --from=build /out/lambda-runtime-init/init /usr/lib/gostack/lambda-runtime-init/init
 RUN ln -s gostack /usr/local/bin/localstack
 # LocalStack's entrypoint path, which Testcontainers for Java runs.
 COPY --chmod=0755 docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

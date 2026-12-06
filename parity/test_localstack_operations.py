@@ -359,6 +359,25 @@ class DeriveFromTest(unittest.TestCase):
         with self.assertRaisesRegex(lo.DeriveError, "0 sections sqs"):
             derive(tree, coverage)
 
+    def test_a_service_named_by_a_python_keyword_reads_its_api_from_the_underscored_package(self) -> None:
+        # LocalStack's api package for lambda is aws/api/lambda_; aws/api/lambda is absent.
+        tree = {
+            **TREE,
+            "services/providers.py": TREE_PROVIDERS + '''
+
+@aws_provider(api="lambda")
+def lambda_():
+    from localstack.services.lambda_.provider import LambdaProvider
+    provider = LambdaProvider()
+    return Service.for_provider(provider)
+''',
+            "aws/api/lambda_/__init__.py": api_source("Lambda"),
+            "services/lambda_/provider.py": "class LambdaProvider(LambdaApi):\n    def create_queue(self, c, q):\n        return {}\n",
+        }
+        entry = derive(tree, services=("lambda",))["lambda"]
+        self.assertEqual(entry["provider"], "localstack.services.lambda_.provider.LambdaProvider")
+        self.assertEqual(entry["handled"], ["CreateQueue"])
+
     def test_the_operation_lists_are_disjoint_subsets_of_the_api(self) -> None:
         for service, entry in derive().items():
             lists = [set(entry[name]) for name in ("handled", "moto", "moto_lacks", "forwarded")]
