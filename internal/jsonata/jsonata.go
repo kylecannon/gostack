@@ -161,18 +161,7 @@ func (e *internalError) Error() string {
 	return fmt.Sprintf("jsonata: internal error: %v", e.value)
 }
 
-func (e *Expression) run(ctx context.Context, input any, bindings map[string]any) (result any, err error) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-		if a, ok := r.(abort); ok {
-			result, err = nil, a.err
-			return
-		}
-		result, err = nil, &internalError{value: r, stack: debug.Stack()}
-	}()
+func (e *Expression) run(ctx context.Context, input any, bindings map[string]any) (any, error) {
 	maxDepth := e.options.MaxDepth
 	if maxDepth <= 0 {
 		maxDepth = DefaultMaxDepth
@@ -186,6 +175,23 @@ func (e *Expression) run(ctx context.Context, input any, bindings map[string]any
 		ctx: ctx, maxDepth: maxDepth, maxLength: maxLength,
 		start: now, timeout: e.options.Timeout, timestamp: now,
 	}
+	return e.runIn(state, input, bindings)
+}
+
+// runIn is run in the state given, which the tests make themselves to read
+// what the evaluation counted.
+func (e *Expression) runIn(state *evalState, input any, bindings map[string]any) (result any, err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if a, ok := r.(abort); ok {
+			result, err = nil, a.err
+			return
+		}
+		result, err = nil, &internalError{value: r, stack: debug.Stack()}
+	}()
 	root := &frame{state: state, global: builtins}
 	env := newFrame(root)
 	for k, v := range e.bindings {

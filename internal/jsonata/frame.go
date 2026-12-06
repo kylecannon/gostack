@@ -72,6 +72,11 @@ type evalState struct {
 	timeout   time.Duration
 	timestamp time.Time
 	ticks     int
+	checks    int // how many times work looked at the clock and the context
+	// stopAt, when positive, fails the evaluation with D1012 at that many
+	// checks, as if the timeout had passed: the tests stop an evaluation
+	// by its work rather than by the clock.
+	stopAt    int
 	sites     map[any]*callSite
 	maxLength int
 }
@@ -103,7 +108,13 @@ func (s *evalState) work(n int) error {
 	if before>>8 == s.ticks>>8 {
 		return nil
 	}
-	if s.timeout > 0 && time.Since(s.start) > s.timeout {
+	return s.check()
+}
+
+// check looks at the clock and the context now.
+func (s *evalState) check() error {
+	s.checks++
+	if s.timeout > 0 && time.Since(s.start) > s.timeout || s.stopAt > 0 && s.checks >= s.stopAt {
 		return &Error{Code: "D1012", Value: float64(s.timeout.Milliseconds())}
 	}
 	if s.ctx != nil {
