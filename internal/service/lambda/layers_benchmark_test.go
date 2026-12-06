@@ -33,7 +33,7 @@ func BenchmarkPublishLayerVersion(b *testing.B) {
 func benchPublishLayer(b *testing.B, persisted bool, size, workers int) {
 	l := newBenchLambda(b, persisted)
 	code := benchZip(b, size)
-	body, err := json.Marshal(obj{"Content": obj{fieldZipFile: code}, "CompatibleRuntimes": []string{runtimePython}})
+	body, err := json.Marshal(layerPublish(code))
 	require.NoError(b, err)
 
 	sinks := make([]*sink, workers)

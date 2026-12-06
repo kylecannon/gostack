@@ -45,8 +45,12 @@ func zipFiles(t testing.TB, files ...string) []byte {
 func (c *client) publishLayer(name string, code []byte) obj {
 	c.t.Helper()
 
-	return c.ok(http.StatusCreated, http.MethodPost, layersPath+"/"+name+"/versions",
-		obj{"Content": obj{fieldZipFile: code}, "CompatibleRuntimes": []string{runtimePython}})
+	return c.ok(http.StatusCreated, http.MethodPost, layersPath+"/"+name+"/versions", layerPublish(code))
+}
+
+// layerPublish is the PublishLayerVersion body of a version holding code.
+func layerPublish(code []byte) obj {
+	return obj{"Content": obj{fieldZipFile: code}, "CompatibleRuntimes": []string{runtimePython}}
 }
 
 // arnOf is the LayerVersionArn of a published layer version.

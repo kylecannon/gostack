@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +208,62 @@ func benchInvoke(b *testing.B, cell invokeCell) {
 		}
 
 		if kept += perIteration; kept > benchKeep {
+			b.StopTimer()
+			lp.Reset("", "")
+			kept = 0
+			b.StartTimer()
+		}
+	}
+}
+
+// BenchmarkInvokeAmongFunctions is a warm RequestResponse Invoke of 1 KiB
+// from one caller, of a function with no reservation, in a region that holds
+// 10 and then 1,000 other functions, each of which reserves 0: the lease of
+// such a function checks what the region's reservations and running
+// invocations leave of its 1000, which is kept as they change.
+func BenchmarkInvokeAmongFunctions(b *testing.B) {
+	for _, functions := range []int{10, 1000} {
+		b.Run(fmt.Sprintf("functions=%d", functions), func(b *testing.B) { benchInvokeAmong(b, functions) })
+	}
+}
+
+func benchInvokeAmong(b *testing.B, functions int) {
+	fake := newFakeEngine()
+	p, c, lp := newInvokerTuned(b, fake, time.Hour, nil)
+
+	code := zipOf(b, "x")
+	for i := range functions {
+		name := "other-" + strconv.Itoa(i)
+		c.create(name, code, nil)
+		c.ok(http.StatusOK, http.MethodPut, concurrencyPathOf(name), obj{fieldReservedConcurrency: 0})
+	}
+
+	c.create("bench", code, nil)
+	c.active("bench")
+
+	payload := `{"pad":"` + strings.Repeat("x", 1<<10) + `"}`
+	url := c.url + functionsPath + "/bench/invocations"
+
+	// The first invocation starts the container the others reuse.
+	err := invokeOnce(url, payload, kindSync, "")
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	lambda.SettleAll(p)
+
+	kept := 0
+
+	b.SetBytes(int64(len(payload)))
+	b.ReportAllocs()
+
+	for b.Loop() {
+		err := invokeOnce(url, payload, kindSync, "")
+		if err != nil {
+			b.Fatal(err)
+		}
+
+		if kept += len(payload); kept > benchKeep {
 			b.StopTimer()
 			lp.Reset("", "")
 			kept = 0
