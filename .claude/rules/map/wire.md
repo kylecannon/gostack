@@ -5,7 +5,7 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: ca924895ece49c2c0bd57f2e6362ad92301464bd
+verified-at: fa44ef592511ea238ee50aecd83a707b34dd49f6
 ---
 # Wire layer and codegen
 AWS wire codecs, and a generator writing each service's types, dispatcher and codecs from vendored botocore specs.
@@ -13,7 +13,7 @@ AWS wire codecs, and a generator writing each service's types, dispatcher and co
 - How it works:
   - Codecs live under `internal/protocol/`:
     - `query`: SQS, SNS, STS, IAM, SES forms;
-    - `awsjson`: json 1.0 and 1.1, DynamoDB, KMS, SSM, Secrets Manager, Logs, Step Functions;
+    - `awsjson`: every json 1.0 and 1.1 service (SQS too), and Lambda's rest-json bodies;
     - `rest` and `restxml`: S3 is rest-xml (`restjson/` holds only generated fixtures);
     - `awschunked`.
   - The top-level files (`reserve-heap.go`, `dense-queue.go`, `max-body.go`, `decode-budget.go`) account body size and decode memory. No cbor, ec2 or event-stream.

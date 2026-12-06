@@ -6,6 +6,101 @@ import (
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 )
 
+// appendJSONAssociationExecution appends v as a json object.
+func appendJSONAssociationExecution(w *awsjson.Writer, v *AssociationExecution) {
+	start := w.ObjectStart()
+	if v.AssociationId != nil {
+		w.Raw(`,"AssociationId":`)
+		w.String(*v.AssociationId)
+	}
+	if v.AssociationVersion != nil {
+		w.Raw(`,"AssociationVersion":`)
+		w.String(*v.AssociationVersion)
+	}
+	if v.ExecutionId != nil {
+		w.Raw(`,"ExecutionId":`)
+		w.String(*v.ExecutionId)
+	}
+	if v.Status != nil {
+		w.Raw(`,"Status":`)
+		w.String(*v.Status)
+	}
+	if v.DetailedStatus != nil {
+		w.Raw(`,"DetailedStatus":`)
+		w.String(*v.DetailedStatus)
+	}
+	if v.CreatedTime != nil && !v.CreatedTime.IsZero() {
+		w.Raw(`,"CreatedTime":`)
+		w.Time(v.CreatedTime)
+	}
+	if v.LastExecutionDate != nil && !v.LastExecutionDate.IsZero() {
+		w.Raw(`,"LastExecutionDate":`)
+		w.Time(v.LastExecutionDate)
+	}
+	if v.ResourceCountByStatus != nil {
+		w.Raw(`,"ResourceCountByStatus":`)
+		w.String(*v.ResourceCountByStatus)
+	}
+	if v.AlarmConfiguration != nil {
+		w.Raw(`,"AlarmConfiguration":`)
+		appendJSONAlarmConfiguration(w, v.AlarmConfiguration)
+	}
+	if v.TriggeredAlarms != nil {
+		w.Raw(`,"TriggeredAlarms":`)
+		w.Byte('[')
+		for i0 := range v.TriggeredAlarms {
+			if i0 > 0 {
+				w.Byte(',')
+			}
+			appendJSONAlarmStateInformation(w, &v.TriggeredAlarms[i0])
+		}
+		w.Byte(']')
+	}
+	w.ObjectEnd(start)
+}
+
+// appendJSONAssociationExecutionTarget appends v as a json object.
+func appendJSONAssociationExecutionTarget(w *awsjson.Writer, v *AssociationExecutionTarget) {
+	start := w.ObjectStart()
+	if v.AssociationId != nil {
+		w.Raw(`,"AssociationId":`)
+		w.String(*v.AssociationId)
+	}
+	if v.AssociationVersion != nil {
+		w.Raw(`,"AssociationVersion":`)
+		w.String(*v.AssociationVersion)
+	}
+	if v.ExecutionId != nil {
+		w.Raw(`,"ExecutionId":`)
+		w.String(*v.ExecutionId)
+	}
+	if v.ResourceId != nil {
+		w.Raw(`,"ResourceId":`)
+		w.String(*v.ResourceId)
+	}
+	if v.ResourceType != nil {
+		w.Raw(`,"ResourceType":`)
+		w.String(*v.ResourceType)
+	}
+	if v.Status != nil {
+		w.Raw(`,"Status":`)
+		w.String(*v.Status)
+	}
+	if v.DetailedStatus != nil {
+		w.Raw(`,"DetailedStatus":`)
+		w.String(*v.DetailedStatus)
+	}
+	if v.LastExecutionDate != nil && !v.LastExecutionDate.IsZero() {
+		w.Raw(`,"LastExecutionDate":`)
+		w.Time(v.LastExecutionDate)
+	}
+	if v.OutputSource != nil {
+		w.Raw(`,"OutputSource":`)
+		appendJSONOutputSource(w, v.OutputSource)
+	}
+	w.ObjectEnd(start)
+}
+
 // appendJSONAssociationOverview appends v as a json object.
 func appendJSONAssociationOverview(w *awsjson.Writer, v *AssociationOverview) {
 	start := w.ObjectStart()
@@ -2926,122 +3021,6 @@ func appendJSONFailureDetails(w *awsjson.Writer, v *FailureDetails) {
 			}
 		}
 		w.Byte('}')
-	}
-	w.ObjectEnd(start)
-}
-
-// appendJSONGetAccessTokenOutput appends v as a json object.
-func appendJSONGetAccessTokenOutput(w *awsjson.Writer, v *GetAccessTokenOutput) {
-	start := w.ObjectStart()
-	if v.Credentials != nil {
-		w.Raw(`,"Credentials":`)
-		appendJSONCredentials(w, v.Credentials)
-	}
-	if v.AccessRequestStatus != nil {
-		w.Raw(`,"AccessRequestStatus":`)
-		w.String(*v.AccessRequestStatus)
-	}
-	w.ObjectEnd(start)
-}
-
-// appendJSONGetAutomationExecutionOutput appends v as a json object.
-func appendJSONGetAutomationExecutionOutput(w *awsjson.Writer, v *GetAutomationExecutionOutput) {
-	start := w.ObjectStart()
-	if v.AutomationExecution != nil {
-		w.Raw(`,"AutomationExecution":`)
-		appendJSONAutomationExecution(w, v.AutomationExecution)
-	}
-	w.ObjectEnd(start)
-}
-
-// appendJSONGetCalendarStateOutput appends v as a json object.
-func appendJSONGetCalendarStateOutput(w *awsjson.Writer, v *GetCalendarStateOutput) {
-	start := w.ObjectStart()
-	if v.State != nil {
-		w.Raw(`,"State":`)
-		w.String(*v.State)
-	}
-	if v.AtTime != nil {
-		w.Raw(`,"AtTime":`)
-		w.String(*v.AtTime)
-	}
-	if v.NextTransitionTime != nil {
-		w.Raw(`,"NextTransitionTime":`)
-		w.String(*v.NextTransitionTime)
-	}
-	w.ObjectEnd(start)
-}
-
-// appendJSONGetCommandInvocationOutput appends v as a json object.
-func appendJSONGetCommandInvocationOutput(w *awsjson.Writer, v *GetCommandInvocationOutput) {
-	start := w.ObjectStart()
-	if v.CommandId != nil {
-		w.Raw(`,"CommandId":`)
-		w.String(*v.CommandId)
-	}
-	if v.InstanceId != nil {
-		w.Raw(`,"InstanceId":`)
-		w.String(*v.InstanceId)
-	}
-	if v.Comment != nil {
-		w.Raw(`,"Comment":`)
-		w.String(*v.Comment)
-	}
-	if v.DocumentName != nil {
-		w.Raw(`,"DocumentName":`)
-		w.String(*v.DocumentName)
-	}
-	if v.DocumentVersion != nil {
-		w.Raw(`,"DocumentVersion":`)
-		w.String(*v.DocumentVersion)
-	}
-	if v.PluginName != nil {
-		w.Raw(`,"PluginName":`)
-		w.String(*v.PluginName)
-	}
-	if v.ResponseCode != nil {
-		w.Raw(`,"ResponseCode":`)
-		w.Int32(*v.ResponseCode)
-	}
-	if v.ExecutionStartDateTime != nil {
-		w.Raw(`,"ExecutionStartDateTime":`)
-		w.String(*v.ExecutionStartDateTime)
-	}
-	if v.ExecutionElapsedTime != nil {
-		w.Raw(`,"ExecutionElapsedTime":`)
-		w.String(*v.ExecutionElapsedTime)
-	}
-	if v.ExecutionEndDateTime != nil {
-		w.Raw(`,"ExecutionEndDateTime":`)
-		w.String(*v.ExecutionEndDateTime)
-	}
-	if v.Status != nil {
-		w.Raw(`,"Status":`)
-		w.String(*v.Status)
-	}
-	if v.StatusDetails != nil {
-		w.Raw(`,"StatusDetails":`)
-		w.String(*v.StatusDetails)
-	}
-	if v.StandardOutputContent != nil {
-		w.Raw(`,"StandardOutputContent":`)
-		w.String(*v.StandardOutputContent)
-	}
-	if v.StandardOutputUrl != nil {
-		w.Raw(`,"StandardOutputUrl":`)
-		w.String(*v.StandardOutputUrl)
-	}
-	if v.StandardErrorContent != nil {
-		w.Raw(`,"StandardErrorContent":`)
-		w.String(*v.StandardErrorContent)
-	}
-	if v.StandardErrorUrl != nil {
-		w.Raw(`,"StandardErrorUrl":`)
-		w.String(*v.StandardErrorUrl)
-	}
-	if v.CloudWatchOutputConfig != nil {
-		w.Raw(`,"CloudWatchOutputConfig":`)
-		appendJSONCloudWatchOutputConfig(w, v.CloudWatchOutputConfig)
 	}
 	w.ObjectEnd(start)
 }

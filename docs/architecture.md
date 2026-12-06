@@ -1509,7 +1509,8 @@ written by hand.
   reflection: each output type has an `AppendJSON` that `WriteResponse`
   calls, and each struct below an output an `appendJSON<Struct>` function,
   the one place its members are written, through `awsjson.Writer`. Their bytes
-  are v2's for the same value; the generated `codec_json_test.go` of each
+  are v2's for the same value, except a whole float, written with a fraction
+  (`25.0`) as AWS and LocalStack write it; the generated `codec_json_test.go` of each
   service checks that every output has an encoder and compares the two on
   random values (`TestJSONEncodeMatchesV2`, `FuzzJSONEncode`). A value v2
   refuses (invalid UTF-8) goes to v2, which writes its own error. Documents and
