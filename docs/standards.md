@@ -172,7 +172,7 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   - A change under the directories of a service whose Registration sets
     `Mount`, `ClaimHost`, `Claim`, `Fallback` or `Preprocess` selects every
     service: those hooks see requests meant for any service. Today that is
-    `s3` and `sqs`.
+    `lambda`, `s3` and `sqs`.
   - A change to `cmd/gostack/services.go` selects the services its changed
     lines name when every changed line of code is a whole element of the list
     `registrations()` returns or an import of a service's package. Any other

@@ -3969,8 +3969,10 @@ request, a zip in S3 or an image URI; `GetFunction`, `GetFunctionConfiguration`,
 `ListFunctions`, `UpdateFunctionCode`, `UpdateFunctionConfiguration` and
 `DeleteFunction`; `PublishVersion` and `ListVersionsByFunction`; aliases with
 weighted routing; tags; event source mappings; event invoke configs; reserved
-concurrency; resource policies; and `Invoke`. The rest answer 501 through the
-generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
+and provisioned concurrency; resource policies; function URL configs; layers
+and their permissions; code signing configs; `GetAccountSettings`; the
+recursion and runtime management configs; `Invoke`; and calls to a function
+URL. The rest answer 501 through the generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
 "Lambda".
 
 **State.** A `State` per account and region in a `store.Bundle` holds the
@@ -3988,8 +3990,13 @@ running.
 `CodeSha256` and stored as a blob. A zip in S3 is read with `GetObject` through
 the in-process client, in the caller's account and region. With persistence on the blob
 store is Lambda's assets (`internal/persist`); the snapshot names each package
-by id and `References` hands the engine the ids it keeps. A package is removed
-when no version of any function names it. `GetFunction` answers a
+by id and `References` hands the engine the ids it keeps. A function's package
+is removed when no version of any function names it. A layer version's
+package is removed when the version is deleted and no function version names
+it, or else when the last function version that names it goes: a function or
+version delete, an update that changes its layers, or a reset. The function's
+container gets each layer unpacked into `/opt`, in the order the function
+names them. `GetFunction` answers a
 `Code.Location` under Lambda's developer routes (`/_gostack/services/lambda/code/<id>`),
 which streams the blob.
 
@@ -4055,13 +4062,35 @@ came between, so concurrent updates each apply whole. Kinesis sources are
 stored and never polled. S3 notifications reach a function as an `Event`
 `Invoke` through the gateway (`internal/service/s3`, `events.go`).
 
+**Concurrency.** Every invocation takes a lease before it takes a container
+(`leases.go`), in LocalStack's order: free provisioned concurrency of its
+version or of an alias that routes to it, then the function's reservation
+less what its versions provision, then the region's 1000 less every
+reservation, every provisioned config of a function with none, and the
+on-demand invocations running of functions with none. A `State` keeps that
+allocation as each call changes it, and the leases count the running
+invocations per account and region, so a lease reads two numbers. With none
+free a `RequestResponse` invoke answers `429 TooManyRequestsException` and an
+`Event` waits 1 s and tries again, uncounted. A provisioned config starts its
+containers when it is put; they stay until the config, its version or its
+alias moves or goes, with no keep-alive. An alias update moves its config to
+the new version.
+
+**Function URLs.** A URL's host is `<id>.lambda-url.<region>.<host>`, which
+Lambda's `ClaimHost` takes (`url-invoke.go`). The id is found in an index of
+the region's URLs, kept with every change to them. Two functions given the
+same id with the `_custom_id_` tag both hold it; a call reaches the one
+LocalStack's router keeps, the function created last (accounts in id order).
+The body is held to `GOSTACK_MAX_REQUEST_BODY`.
+
 **Settings.** Event invoke configs are kept per function and qualifier,
 reserved concurrency per function, held to LocalStack's account limits, and
 resource policies per function and qualifier. A reservation of `0` sends an
-`Event` invocation straight to its on-failure destination; no other
-reservation or policy is enforced (`docs/compat.md`, "Lambda"). Mappings,
-invoke configs, reservations and policies persist with the functions; queued
-events and stream positions do not.
+`Event` invocation straight to its on-failure destination. No resource,
+layer or code signing policy is enforced (`docs/compat.md`, "Lambda").
+Mappings, invoke configs, reservations, provisioned configs, URLs, layers and
+policies persist with the functions; queued events, stream positions and
+provisioned containers do not.
 
 ### Step Functions (`internal/service/stepfunctions`)
 
