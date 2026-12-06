@@ -321,6 +321,10 @@ func settle(v any, st *evalState) error {
 				}
 				top.size += n
 			default:
+				err := st.tick()
+				if err != nil {
+					return err
+				}
 				top.size++
 			}
 			if top.size > st.maxLength {

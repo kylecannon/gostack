@@ -1850,6 +1850,12 @@ func fnSort(c *callCtx, args []any) (any, error) {
 		}
 	} else {
 		swap = func(x, y any) (bool, error) {
+			// A comparator that does no work of its own still costs the
+			// sort a tick for each comparison.
+			err := st.tick()
+			if err != nil {
+				return false, err
+			}
 			r, err := c.call(comparator, x, y)
 			if err != nil {
 				return false, err

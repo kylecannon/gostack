@@ -355,6 +355,10 @@ func evaluateStages(stages []*stage, input any, env *frame) (any, error) {
 			}
 		case "index":
 			for ee, t := range items(result) {
+				err = env.state.tick()
+				if err != nil {
+					return nil, err
+				}
 				if tp, ok := t.(tuple); ok {
 					tp[st.value] = float64(ee)
 				}
@@ -1059,6 +1063,11 @@ func evaluateStringConcat(st *evalState, lhs, rhs any) (any, error) {
 		return nil, err
 	}
 	err = st.checkString(len(l) + len(r))
+	if err != nil {
+		return nil, err
+	}
+	// The copy below is one pass over both strings, charged before it.
+	err = st.work((len(l) + len(r)) >> 12)
 	if err != nil {
 		return nil, err
 	}

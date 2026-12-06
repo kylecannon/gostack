@@ -95,14 +95,7 @@ var chargedOnce = map[string]bool{
 
 // knownUnticked names the cases that still fail the check: each fix
 // removes its case, and the test fails while a named case passes.
-var knownUnticked = map[string]bool{
-	"formatInteger/generic": true,
-	"sort/comparator":       true,
-
-	"stage/index":            true,
-	"operator/result":        true,
-	"operator/concatenation": true,
-}
+var knownUnticked = map[string]bool{}
 
 // constantTime names the builtins whose work does not grow with their
 // input, with why.

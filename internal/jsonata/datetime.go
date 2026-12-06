@@ -496,13 +496,13 @@ func analyseIntegerPicture(st *evalState, picture string) (*integerFormat, error
 		zeroCode := rune(-1)
 		mandatory, optional, position := 0, 0, 0
 		var separators []groupingSeparator
-		err := st.work(len(primaryFormat))
-		if err != nil {
-			return nil, err
-		}
 		codepoints := []rune(primaryFormat)
 		slices.Reverse(codepoints)
 		for _, cp := range codepoints {
+			err := st.tick()
+			if err != nil {
+				return nil, err
+			}
 			digit := false
 			for _, group := range decimalGroups {
 				if cp >= group && cp <= group+9 {
