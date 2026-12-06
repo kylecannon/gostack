@@ -49,6 +49,16 @@ type fakeEngine struct {
 	// container, under mu.
 	recordCopies bool
 	copies       []fakeCopy
+	// answerInit, when set, makes every invocation answer its container's
+	// AWS_LAMBDA_INITIALIZATION_TYPE, as LocalStack's invocation-type test
+	// function does.
+	answerInit bool
+	// failProvisioned, when set, fails the start of every container of
+	// provisioned concurrency.
+	failProvisioned bool
+	// blocked, when set, holds the result of every invocation whose payload
+	// holds "block" until it is closed.
+	blocked chan struct{}
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -165,6 +175,11 @@ func (f *fakeEngine) Start(ctx context.Context, id string) error {
 
 	f.mu.Lock()
 	hold := f.hold
+	status, body := "ready", []byte(nil)
+
+	if f.failProvisioned && c.env["AWS_LAMBDA_INITIALIZATION_TYPE"] == "provisioned-concurrency" {
+		status, body = "error", []byte(`{"errorMessage": "init failed", "errorType": "Exception"}`)
+	}
 	f.mu.Unlock()
 
 	c.posting.Go(func() {
@@ -176,7 +191,7 @@ func (f *fakeEngine) Start(ctx context.Context, id string) error {
 			}
 		}
 
-		c.post(detached, "/status/"+c.env["LOCALSTACK_RUNTIME_ID"]+"/ready", nil)
+		c.post(detached, "/status/"+c.env["LOCALSTACK_RUNTIME_ID"]+"/"+status, body)
 	})
 
 	// A benchmark starts more containers than the buffer holds and reads
@@ -324,10 +339,19 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 	c.engine.mu.Lock()
 	c.traces = append(c.traces, in.TraceID)
 	response := c.engine.response
+	blocked := c.engine.blocked
+
+	if c.engine.answerInit {
+		response = []byte(strconv.Quote(c.env["AWS_LAMBDA_INITIALIZATION_TYPE"]))
+	}
 	c.engine.mu.Unlock()
 
 	if response == nil {
 		response = []byte(in.Payload)
+	}
+
+	if blocked == nil || !strings.Contains(in.Payload, "block") {
+		blocked = nil
 	}
 
 	_, _ = w.Write([]byte("OK"))
@@ -335,6 +359,14 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
 
 	c.posting.Go(func() {
+		if blocked != nil {
+			select {
+			case <-blocked:
+			case <-c.stop:
+				return
+			}
+		}
+
 		logs, _ := json.Marshal(map[string]string{
 			"logs": "START RequestId: " + in.InvokeID + "\nprint " + in.Payload + "\nEND RequestId: " + in.InvokeID + "\n",
 		})

@@ -259,9 +259,15 @@ func (p *Provider) DeleteAlias(
 		return nil, err
 	}
 
+	if _, ok := fn.Provisioned[str(in.Name)]; ok {
+		p.retireProvisioned(ctx, target{name: t.name, qualifier: str(in.Name), account: t.account, region: t.region}, fn)
+	}
+
 	delete(fn.Aliases, str(in.Name))
-	// The alias's URL goes with it, as LocalStack's delete_alias removes it.
+	// The alias's URL and provisioned concurrency go with it, as LocalStack's
+	// delete_alias removes them.
 	delete(fn.URLs, str(in.Name))
+	delete(fn.Provisioned, str(in.Name))
 
 	return &lambdaapi.DeleteAliasOutput{}, nil
 }

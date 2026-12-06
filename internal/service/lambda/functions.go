@@ -626,6 +626,7 @@ func (p *Provider) DeleteFunction(
 
 	if v := fn.Versions[t.qualifier]; v != nil {
 		delete(fn.Versions, t.qualifier)
+		delete(fn.Provisioned, t.qualifier)
 		p.removeUnused(fn, v.Code)
 		p.retire(ctx, functionKey(t.account, t.region, t.name)+t.qualifier+"/")
 	}

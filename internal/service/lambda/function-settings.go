@@ -47,7 +47,7 @@ func (p *Provider) GetAccountSettings(
 
 	s.mu.RLock()
 
-	var codeSize, reserved int64
+	var codeSize int64
 
 	for _, fn := range s.functions {
 		for _, v := range fn.Versions {
@@ -55,11 +55,9 @@ func (p *Provider) GetAccountSettings(
 				codeSize += v.Code.Size
 			}
 		}
-
-		if fn.Reserved != nil {
-			reserved += int64(*fn.Reserved)
-		}
 	}
+
+	unreserved := s.unreserved()
 
 	for _, l := range s.layers {
 		for _, lv := range l.Versions {
@@ -75,7 +73,7 @@ func (p *Provider) GetAccountSettings(
 		AccountLimit: &lambdaapi.AccountLimit{
 			TotalCodeSize: new(limitTotalCodeSize), CodeSizeZipped: new(limitCodeSizeZipped),
 			CodeSizeUnzipped: new(limitCodeSizeUnzipped), ConcurrentExecutions: new(int32(concurrentExecutions)),
-			UnreservedConcurrentExecutions: new(int32(concurrentExecutions - reserved)),
+			UnreservedConcurrentExecutions: new(unreserved),
 		},
 		AccountUsage: &lambdaapi.AccountUsage{TotalCodeSize: new(codeSize), FunctionCount: new(count)},
 	}, nil

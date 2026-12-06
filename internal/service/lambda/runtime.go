@@ -65,11 +65,31 @@ type runSpec struct {
 	// order.
 	layers                 []*codeRef
 	logFormat, appLogLevel string
+	// provisioned marks an environment of provisioned concurrency, which
+	// invocations on provisioned concurrency take and no other.
+	provisioned bool
 }
 
-// key is the version the environment runs.
+// provisionedKey ends the key of a version's provisioned environments.
+const provisionedKey = "provisioned/"
+
+// key is the version the environment runs, and whether it is provisioned.
 func (s *runSpec) key() string {
-	return functionKey(s.account, s.region, s.name) + s.qualifier + "/"
+	key := functionKey(s.account, s.region, s.name) + s.qualifier + "/"
+	if s.provisioned {
+		key += provisionedKey
+	}
+
+	return key
+}
+
+// initType is the environment's AWS_LAMBDA_INITIALIZATION_TYPE.
+func (s *runSpec) initType() string {
+	if s.provisioned {
+		return initProvisioned
+	}
+
+	return initOnDemand
 }
 
 // functionKey is the prefix of every key of a function's versions.

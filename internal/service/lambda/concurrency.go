@@ -14,8 +14,8 @@ const (
 	minimumUnreserved    = 100
 )
 
-// PutFunctionConcurrency reserves concurrency for a function. gostack keeps
-// the reservation and reports it; an asynchronous invocation of a function
+// PutFunctionConcurrency reserves concurrency for a function. Invocations
+// beyond it answer 429 (lease); an asynchronous invocation of a function
 // reserved none fails at once, as LocalStack's does.
 func (p *Provider) PutFunctionConcurrency(
 	ctx context.Context, in *lambdaapi.PutFunctionConcurrencyInput,
@@ -54,22 +54,20 @@ func (p *Provider) PutFunctionConcurrency(
 		return nil, notFoundARN(qualifiedARN(t.name, latest, t.account, t.region))
 	}
 
-	unreserved := int32(concurrentExecutions)
-
-	for _, other := range s.functions {
-		if other.Reserved != nil {
-			unreserved -= *other.Reserved
-		}
-	}
-
 	existing := int32(0)
 	if fn.Reserved != nil {
 		existing = *fn.Reserved
 	}
 
-	if unreserved-reserved+existing < minimumUnreserved {
+	if s.unreserved()-reserved+existing < minimumUnreserved {
 		return nil, invalidParameter("Specified ReservedConcurrentExecutions for function decreases account's " +
 			"UnreservedConcurrentExecution below its minimum value of [" + strconv.Itoa(minimumUnreserved) + "].")
+	}
+
+	if provisioned := fn.provisionedSum(); provisioned > reserved {
+		return nil, invalidParameterNoType(" ReservedConcurrentExecutions  " + strconv.Itoa(int(reserved)) +
+			" should not be lower than function's total provisioned concurrency [" +
+			strconv.Itoa(int(provisioned)) + "].")
 	}
 
 	fn.Reserved = new(reserved)
@@ -108,6 +106,24 @@ func (p *Provider) GetFunctionConcurrency(
 	}
 
 	return out, nil
+}
+
+// unreserved is the account's unreserved concurrency in the State, as
+// LocalStack's get_account_settings counts it: every function's reservation
+// and every provisioned concurrency config taken from the limit. The caller
+// holds the State's lock.
+func (s *State) unreserved() int32 {
+	unreserved := int32(concurrentExecutions)
+
+	for _, fn := range s.functions {
+		if fn.Reserved != nil {
+			unreserved -= *fn.Reserved
+		}
+
+		unreserved -= fn.provisionedSum()
+	}
+
+	return unreserved
 }
 
 // DeleteFunctionConcurrency removes a function's reservation.

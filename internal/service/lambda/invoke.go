@@ -194,11 +194,19 @@ type invocationRun struct {
 	trace trace
 }
 
-// run takes an environment, runs the invocation in it, writes its logs and
-// hands the environment back. An environment that failed to start answers
+// run takes a lease and an environment, runs the invocation in it, writes
+// its logs and hands both back. An environment that failed to start answers
 // its error payload as a failed result, as LocalStack's version manager does.
+// With no concurrency free it answers 429 and runs nothing.
 func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
-	e, err := p.acquire(ctx, r.eng, r.spec, r.host)
+	spec, done, err := p.lease(r.spec)
+	if err != nil {
+		return result{}, err
+	}
+
+	defer done()
+
+	e, err := p.acquire(ctx, r.eng, spec, r.host)
 	if err != nil {
 		if se, ok := errors.AsType[*startError](err); ok {
 			return result{payload: se.payload, failed: true}, nil
@@ -210,7 +218,7 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 	res, err := p.send(ctx, e, invokeRequest{
 		InvokeID: r.requestID, FunctionARN: r.invokedARN, Payload: string(r.payload),
 		TraceID: r.trace.header(),
-	}, time.Duration(r.spec.timeout)*time.Second)
+	}, time.Duration(spec.timeout)*time.Second)
 	if err != nil {
 		p.discard(ctx, r.eng, e)
 
@@ -457,7 +465,7 @@ func (p *Provider) environmentOf(
 		"AWS_LAMBDA_FUNCTION_NAME":        spec.name,
 		"AWS_LAMBDA_FUNCTION_MEMORY_SIZE": strconv.Itoa(int(spec.memory)),
 		"AWS_LAMBDA_FUNCTION_VERSION":     spec.qualifier,
-		"AWS_LAMBDA_INITIALIZATION_TYPE":  "on-demand",
+		"AWS_LAMBDA_INITIALIZATION_TYPE":  spec.initType(),
 		"AWS_LAMBDA_LOG_GROUP_NAME":       e.group,
 		"AWS_LAMBDA_LOG_STREAM_NAME":      e.stream,
 		"AWS_ACCESS_KEY_ID":               creds.AccessKeyID,

@@ -29,16 +29,25 @@ type invokeCell struct {
 	size    int
 	workers int
 	// options is what the cell adds to a plain invocation: optFlags sets
-	// LAMBDA_DOCKER_FLAGS, which a container's start parses, and optTrace
-	// sends a caller's X-Amzn-Trace-Id, which each invocation parses.
+	// LAMBDA_DOCKER_FLAGS, which a container's start parses, optTrace
+	// sends a caller's X-Amzn-Trace-Id, which each invocation parses,
+	// optReserved reserves the function's concurrency, which each
+	// invocation's lease checks, and optProvisioned invokes a version that
+	// runs on provisioned concurrency.
 	options string
 }
 
 // The options of a cell.
 const (
-	optFlags = "docker-flags"
-	optTrace = "trace-header"
+	optFlags       = "docker-flags"
+	optTrace       = "trace-header"
+	optReserved    = "reserved-concurrency"
+	optProvisioned = "provisioned-concurrency"
 )
+
+// benchConcurrencyLimit is the reservation and the provisioned concurrency of
+// the concurrency cells: room for every caller of the widest cell.
+const benchConcurrencyLimit = 16
 
 // benchFlags is the LAMBDA_DOCKER_FLAGS of an optFlags cell: one of each kind
 // of flag the lambda_ tests set.
@@ -68,6 +77,10 @@ const benchTrace = "Root=1-3152b799-8954dae64eda91bc9a23a7e8;Parent=7fa8c0f79203
 // is UTF-8, so its payload axis is 1 KiB alone. options=docker-flags starts
 // cold containers with LAMBDA_DOCKER_FLAGS set, and options=trace-header
 // sends a caller's X-Amzn-Trace-Id to warm ones, at 1 KiB.
+// options=reserved-concurrency invokes a function that reserved 16
+// executions, and options=provisioned-concurrency its version 1 with 16
+// provisioned, warm, at 1 KiB: each invocation takes a lease that counts
+// against them.
 //
 // Cells left out, by the 8 ms limit of docs/standards.md: RequestResponse at
 // 64 KiB and 16 callers (8.7 ms warm and 9.3 ms cold on 4 CPUs under Linux),
@@ -131,7 +144,9 @@ func invokeCells() []invokeCell {
 	for _, workers := range []int{1, 16} {
 		cells = append(cells,
 			invokeCell{kind: kindSync, cold: true, payload: small.name, size: small.size, workers: workers, options: optFlags},
-			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optTrace})
+			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optTrace},
+			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optReserved},
+			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optProvisioned})
 	}
 
 	return cells
@@ -155,8 +170,10 @@ func benchInvoke(b *testing.B, cell invokeCell) {
 		trace = benchTrace
 	}
 
+	name := setConcurrency(b, p, c, cell.options)
+
 	payload := `{"pad":"` + strings.Repeat("x", cell.size) + `"}`
-	url := c.url + functionsPath + "/bench/invocations"
+	url := c.url + functionsPath + "/" + name + "/invocations"
 	invoke := func(int) error { return invokeOnce(url, payload, cell.kind, trace) }
 	sync := func(int) error { return invokeOnce(url, payload, kindSync, trace) }
 
@@ -196,6 +213,36 @@ func benchInvoke(b *testing.B, cell invokeCell) {
 			b.StartTimer()
 		}
 	}
+}
+
+// setConcurrency sets the concurrency a cell's options name on the
+// function bench, and answers the name its invocations use: bench, or
+// bench:1 for its provisioned version.
+func setConcurrency(b *testing.B, p *lambda.Provider, c *client, options string) string {
+	b.Helper()
+
+	switch options {
+	case optReserved:
+		c.ok(http.StatusOK, http.MethodPut, concurrencyPathOf("bench"),
+			obj{fieldReservedConcurrency: benchConcurrencyLimit})
+	case optProvisioned:
+		c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/bench/versions", nil)
+		lambda.SettleAll(p)
+		c.ok(http.StatusAccepted, http.MethodPut, provisionedPathOf("bench", "1"),
+			obj{fieldProvisions: benchConcurrencyLimit})
+		lambda.WaitWork(p)
+
+		got := c.ok(http.StatusOK, http.MethodGet, provisionedPathOf("bench", "1"), nil)
+		if got["Status"] != statusReady {
+			b.Fatalf("the provisioned concurrency is %v", got["Status"])
+		}
+
+		return "bench:1"
+	default:
+		return "bench"
+	}
+
+	return "bench"
 }
 
 // invokeOnce invokes the function at url with the invocation type kind, and

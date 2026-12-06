@@ -42,6 +42,8 @@ func Test_implemented(t *testing.T) {
 		"PutRuntimeManagementConfig", "GetRuntimeManagementConfig", "PublishLayerVersion", "GetLayerVersion",
 		"GetLayerVersionByArn", "ListLayers", "ListLayerVersions", "DeleteLayerVersion",
 		"AddLayerVersionPermission", "RemoveLayerVersionPermission", "GetLayerVersionPolicy",
+		"PutProvisionedConcurrencyConfig", "GetProvisionedConcurrencyConfig", "ListProvisionedConcurrencyConfigs",
+		"DeleteProvisionedConcurrencyConfig",
 	}, implemented)
 }
 

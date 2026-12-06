@@ -62,3 +62,16 @@ func RemoveIdle(p *Provider) {
 	p.retire(context.Background(), "")
 	p.envs.work.Wait()
 }
+
+// Leases is how many invocations of p hold a concurrency lease.
+func Leases(p *Provider) int {
+	return p.leases.running()
+}
+
+// PendingRetries is how many retries of Event invocations wait on a timer.
+func PendingRetries(p *Provider) int {
+	p.later.mu.Lock()
+	defer p.later.mu.Unlock()
+
+	return len(p.later.armed)
+}

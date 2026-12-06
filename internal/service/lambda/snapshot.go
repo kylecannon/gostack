@@ -75,6 +75,8 @@ type functionData struct {
 	Recursion string `json:"recursiveLoop,omitzero"`
 	// Runtimes are its runtime management configurations by qualifier.
 	Runtimes map[string]*runtimeManagement `json:"runtimeManagement,omitzero"`
+	// Provisioned are its provisioned concurrency configs by qualifier.
+	Provisioned map[string]provisioned `json:"provisionedConcurrency,omitzero"`
 }
 
 // Snapshot writes every function to w as json. It implements
@@ -120,7 +122,7 @@ func (s *State) save(account, region string) stateData {
 		one := functionData{
 			Name: fn.Name, Seq: fn.Seq, NextVersion: fn.NextVersion, Tags: maps.Clone(fn.Tags), Reserved: fn.Reserved,
 			Policies: maps.Clone(fn.Policies), CodeSigning: fn.CodeSigning, Recursion: fn.Recursion,
-			Runtimes: maps.Clone(fn.Runtimes),
+			Runtimes: maps.Clone(fn.Runtimes), Provisioned: maps.Clone(fn.Provisioned),
 			Versions: make([]*version, 0, len(fn.Versions)), Aliases: make([]*alias, 0, len(fn.Aliases)),
 		}
 
@@ -437,7 +439,8 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 		fn := &function{
 			Name: data.Name, Seq: data.Seq, NextVersion: data.NextVersion, Tags: data.Tags, Reserved: data.Reserved,
 			Policies: data.Policies, CodeSigning: data.CodeSigning, Recursion: data.Recursion, Runtimes: data.Runtimes,
-			Versions: make(map[string]*version, len(data.Versions)), Aliases: make(map[string]*alias, len(data.Aliases)),
+			Provisioned: data.Provisioned,
+			Versions:    make(map[string]*version, len(data.Versions)), Aliases: make(map[string]*alias, len(data.Aliases)),
 		}
 
 		if fn.Tags == nil {

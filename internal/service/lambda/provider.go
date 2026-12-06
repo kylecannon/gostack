@@ -119,6 +119,8 @@ type Provider struct {
 
 	// envs are the containers functions run in.
 	envs *environments
+	// leases count the invocations running, against the concurrency free.
+	leases *leases
 	// connect reaches the container engine, Docker unless a test replaces it.
 	connect func(context.Context) (Engine, error)
 	// engine and host are set by the first invocation that reaches the
@@ -146,6 +148,7 @@ func New(settings func() Settings, changed func(name string)) *Provider {
 		pollers:  newPollers(),
 		later:    transitions{armed: map[*time.Timer]func(){}},
 		envs:     newEnvironments(),
+		leases:   newLeases(),
 		connect:  connectDocker,
 	}
 }
@@ -179,40 +182,42 @@ func (p *Provider) Registration() service.Registration {
 // mutatingOperations are the operations that change state. Every other one,
 // the reads and the 501s, leaves it as it was.
 var mutatingOperations = map[string]bool{
-	opCreateFunction:                  true,
-	"UpdateFunctionCode":              true,
-	"UpdateFunctionConfiguration":     true,
-	opDeleteFunction:                  true,
-	"PublishVersion":                  true,
-	"CreateAlias":                     true,
-	"UpdateAlias":                     true,
-	"DeleteAlias":                     true,
-	"TagResource":                     true,
-	"UntagResource":                   true,
-	"CreateEventSourceMapping":        true,
-	"UpdateEventSourceMapping":        true,
-	"DeleteEventSourceMapping":        true,
-	"PutFunctionEventInvokeConfig":    true,
-	"UpdateFunctionEventInvokeConfig": true,
-	"DeleteFunctionEventInvokeConfig": true,
-	"PutFunctionConcurrency":          true,
-	"DeleteFunctionConcurrency":       true,
-	"AddPermission":                   true,
-	"RemovePermission":                true,
-	"CreateFunctionUrlConfig":         true,
-	"UpdateFunctionUrlConfig":         true,
-	"DeleteFunctionUrlConfig":         true,
-	"CreateCodeSigningConfig":         true,
-	"UpdateCodeSigningConfig":         true,
-	"DeleteCodeSigningConfig":         true,
-	"PutFunctionCodeSigningConfig":    true,
-	"DeleteFunctionCodeSigningConfig": true,
-	"PutFunctionRecursionConfig":      true,
-	"PutRuntimeManagementConfig":      true,
-	"PublishLayerVersion":             true,
-	"DeleteLayerVersion":              true,
-	"AddLayerVersionPermission":       true,
-	"RemoveLayerVersionPermission":    true,
+	opCreateFunction:                     true,
+	"UpdateFunctionCode":                 true,
+	"UpdateFunctionConfiguration":        true,
+	opDeleteFunction:                     true,
+	"PublishVersion":                     true,
+	"CreateAlias":                        true,
+	"UpdateAlias":                        true,
+	"DeleteAlias":                        true,
+	"TagResource":                        true,
+	"UntagResource":                      true,
+	"CreateEventSourceMapping":           true,
+	"UpdateEventSourceMapping":           true,
+	"DeleteEventSourceMapping":           true,
+	"PutFunctionEventInvokeConfig":       true,
+	"UpdateFunctionEventInvokeConfig":    true,
+	"DeleteFunctionEventInvokeConfig":    true,
+	"PutFunctionConcurrency":             true,
+	"DeleteFunctionConcurrency":          true,
+	"AddPermission":                      true,
+	"RemovePermission":                   true,
+	"CreateFunctionUrlConfig":            true,
+	"UpdateFunctionUrlConfig":            true,
+	"DeleteFunctionUrlConfig":            true,
+	"CreateCodeSigningConfig":            true,
+	"UpdateCodeSigningConfig":            true,
+	"DeleteCodeSigningConfig":            true,
+	"PutFunctionCodeSigningConfig":       true,
+	"DeleteFunctionCodeSigningConfig":    true,
+	"PutFunctionRecursionConfig":         true,
+	"PutRuntimeManagementConfig":         true,
+	"PublishLayerVersion":                true,
+	"DeleteLayerVersion":                 true,
+	"AddLayerVersionPermission":          true,
+	"RemoveLayerVersionPermission":       true,
+	"PutProvisionedConcurrencyConfig":    true,
+	"DeleteProvisionedConcurrencyConfig": true,
 }
 
 // mutating is the persistence rule of Lambda: only the operations it

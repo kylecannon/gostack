@@ -183,6 +183,9 @@ type function struct {
 	Recursion string
 	// Runtimes are the runtime management configurations by qualifier.
 	Runtimes map[string]*runtimeManagement
+	// Provisioned are the provisioned concurrency configs by qualifier: a
+	// version or an alias.
+	Provisioned map[string]provisioned
 }
 
 // latest is the function's $LATEST version, which every function has.

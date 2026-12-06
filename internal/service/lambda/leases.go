@@ -1,0 +1,140 @@
+package lambda
+
+import (
+	"sync"
+
+	lambdaapi "github.com/kylecannon/gostack/internal/api/lambda"
+)
+
+// initProvisioned and initOnDemand are AWS_LAMBDA_INITIALIZATION_TYPE: an
+// environment that runs on provisioned concurrency, or one started for an
+// invocation.
+const (
+	initProvisioned = "provisioned-concurrency"
+	initOnDemand    = "on-demand"
+)
+
+// leases count the invocations running, as LocalStack's CountingService does:
+// on-demand ones by function and those on provisioned concurrency by
+// version. Every invocation takes a lease before it takes an environment and
+// hands it back when it ends.
+//
+// Lock order: a State's lock, then leases.mu. Neither is held across a
+// Docker call or a wait for an invocation.
+type leases struct {
+	mu sync.Mutex
+	// onDemand is the invocations running on-demand, by functionKey.
+	onDemand map[string]int
+	// provisioned is the invocations running on provisioned concurrency, by
+	// the version's key.
+	provisioned map[string]int
+}
+
+func newLeases() *leases {
+	return &leases{onDemand: map[string]int{}, provisioned: map[string]int{}}
+}
+
+// lease reserves the right to run an invocation of spec's version, as
+// LocalStack's get_invocation_lease does: free provisioned concurrency of the
+// version, or of an alias that routes to it, first; then the function's
+// reserved concurrency less what its versions provision; then the account's
+// unreserved concurrency. It answers the spec the invocation runs, whose
+// environment is a provisioned one when the lease is, and the function that
+// hands the lease back. With none free it answers 429.
+func (p *Provider) lease(spec *runSpec) (*runSpec, func(), error) {
+	s := p.stateAt(spec.account, spec.region)
+	l := p.leases
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	fn := s.functions[spec.name]
+	fnKey := functionKey(spec.account, spec.region, spec.name)
+
+	if fn != nil {
+		if pc, ok := fn.provisionedFor(spec.qualifier); ok && pc.ready() {
+			key := spec.key()
+			if int(pc.Requested)-l.provisioned[key] > 0 {
+				l.provisioned[key]++
+
+				run := *spec
+				run.provisioned = true
+
+				return &run, func() { l.release(l.provisioned, key) }, nil
+			}
+		}
+	}
+
+	if !l.onDemandFree(s, fn, spec) {
+		return nil, nil, throttled()
+	}
+
+	l.onDemand[fnKey]++
+
+	return spec, func() { l.release(l.onDemand, fnKey) }, nil
+}
+
+// onDemandFree reports whether an on-demand invocation of fn, spec's
+// function, may start. The caller holds the State's lock and mu.
+func (l *leases) onDemandFree(s *State, fn *function, spec *runSpec) bool {
+	if fn != nil && fn.Reserved != nil {
+		running := l.onDemand[functionKey(spec.account, spec.region, spec.name)]
+
+		return int(*fn.Reserved)-int(fn.provisionedSum())-running > 0
+	}
+
+	used := 0
+
+	for name, other := range s.functions {
+		if other.Reserved != nil {
+			used += int(*other.Reserved)
+
+			continue
+		}
+
+		used += int(other.provisionedSum()) + l.onDemand[functionKey(spec.account, spec.region, name)]
+	}
+
+	return concurrentExecutions-used > 0
+}
+
+// release hands back one lease counted in counts under key.
+func (l *leases) release(counts map[string]int, key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if counts[key] <= 1 {
+		delete(counts, key)
+
+		return
+	}
+
+	counts[key]--
+}
+
+// running is the number of leases held, for tests that check none is left.
+func (l *leases) running() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	n := 0
+	for _, c := range l.onDemand {
+		n += c
+	}
+
+	for _, c := range l.provisioned {
+		n += c
+	}
+
+	return n
+}
+
+// throttled is the 429 of an invocation with no concurrency free.
+func throttled() error {
+	return (&lambdaapi.TooManyRequestsException{
+		Type: user(), Reason: new("ReservedFunctionConcurrentInvocationLimitExceeded"),
+	}).Err("Rate Exceeded.")
+}
