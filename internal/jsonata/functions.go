@@ -225,7 +225,7 @@ func stringValue(st *evalState, v any, pretty bool) (string, error) {
 		}
 	default:
 	}
-	return stringify(v, pretty, st.stringLimit())
+	return stringifyIn(st, v, pretty, st.stringLimit())
 }
 
 func fnString(c *callCtx, args []any) (any, error) {

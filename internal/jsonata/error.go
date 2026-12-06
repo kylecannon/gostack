@@ -111,7 +111,7 @@ func rawString(v any) string {
 	case Null:
 		return "null"
 	}
-	s, _ := stringify(v, false, bytesFor(DefaultMaxLength))
+	s, _ := stringify(v, bytesFor(DefaultMaxLength))
 	return s
 }
 
@@ -142,7 +142,7 @@ func quotedString(v any) string {
 	default:
 	}
 	var b strings.Builder
-	err := writeJSON(&b, v, false, 0, maxMessageValue)
+	err := writeJSON(&b, nil, v, false, 0, maxMessageValue)
 	if err == nil && b.Len() <= maxMessageValue {
 		return b.String()
 	}

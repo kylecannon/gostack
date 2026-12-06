@@ -259,7 +259,7 @@ func sameJSON(got, want any) bool {
 }
 
 func show(v any) string {
-	s, err := stringify(v, false, DefaultMaxLength)
+	s, err := stringify(v, DefaultMaxLength)
 	if err != nil {
 		return fmt.Sprintf("%#v", v)
 	}

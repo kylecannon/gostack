@@ -387,18 +387,29 @@ func ToGo(v any) any {
 // functions become "". A non-finite number nested in the value fails D1001.
 // Output past limit bytes fails D2017, which also bounds the time spent on a
 // value that shares its parts many times over.
-func stringify(v any, pretty bool, limit int) (string, error) {
+func stringify(v any, limit int) (string, error) {
+	return stringifyIn(nil, v, false, limit)
+}
+
+// stringifyIn is stringify in an evaluation, for $string, which can also
+// indent: it ticks st for each value it writes, and for each 4 KiB of a
+// string.
+func stringifyIn(st *evalState, v any, pretty bool, limit int) (string, error) {
 	var b strings.Builder
-	err := writeJSON(&b, v, pretty, 0, limit)
+	err := writeJSON(&b, st, v, pretty, 0, limit)
 	if err != nil {
 		return "", err
 	}
 	return b.String(), nil
 }
 
-func writeJSON(b *strings.Builder, v any, pretty bool, depth, limit int) error {
+func writeJSON(b *strings.Builder, st *evalState, v any, pretty bool, depth, limit int) error {
 	if b.Len() > limit {
 		return &Error{Code: "D2017", Value: float64(limit)}
+	}
+	err := st.tick()
+	if err != nil {
+		return err
 	}
 	switch t := v.(type) {
 	case nil, Null:
@@ -425,6 +436,10 @@ func writeJSON(b *strings.Builder, v any, pretty bool, depth, limit int) error {
 		if b.Len()+len(t) > limit {
 			return &Error{Code: "D2017", Value: float64(limit)}
 		}
+		err = st.work(len(t) >> 12)
+		if err != nil {
+			return err
+		}
 		writeJSONString(b, t)
 	case *lambda, *native, *goFunc:
 		b.WriteString(`""`)
@@ -442,7 +457,7 @@ func writeJSON(b *strings.Builder, v any, pretty bool, depth, limit int) error {
 				b.WriteByte(',')
 			}
 			newline(b, pretty, depth+1)
-			err := writeJSON(b, it, pretty, depth+1, limit)
+			err := writeJSON(b, st, it, pretty, depth+1, limit)
 			if err != nil {
 				return err
 			}
@@ -470,7 +485,7 @@ func writeJSON(b *strings.Builder, v any, pretty bool, depth, limit int) error {
 			if pretty {
 				b.WriteByte(' ')
 			}
-			err := writeJSON(b, val, pretty, depth+1, limit)
+			err := writeJSON(b, st, val, pretty, depth+1, limit)
 			if err != nil {
 				return err
 			}
@@ -484,7 +499,7 @@ func writeJSON(b *strings.Builder, v any, pretty bool, depth, limit int) error {
 		for k, val := range t {
 			obj.Set(k, val)
 		}
-		return writeJSON(b, obj, pretty, depth, limit)
+		return writeJSON(b, st, obj, pretty, depth, limit)
 	default:
 		b.WriteString("{}")
 	}

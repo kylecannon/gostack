@@ -98,12 +98,10 @@ var chargedOnce = map[string]bool{
 var knownUnticked = map[string]bool{
 	"formatInteger/generic": true,
 	"sort/comparator":       true,
-	"string/array":          true,
 
-	"stage/index":                        true,
-	"operator/result":                    true,
-	"operator/concatenation":             true,
-	"operator/concatenation of an array": true,
+	"stage/index":            true,
+	"operator/result":        true,
+	"operator/concatenation": true,
 }
 
 // constantTime names the builtins whose work does not grow with their

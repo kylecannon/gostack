@@ -54,7 +54,7 @@ func Test_Evaluate_resultReadsAsItsJSON(t *testing.T) {
 			first, err := evalString(t, expr, input, nil)
 			require.NoError(t, err)
 			requireNoFlags(t, first)
-			s, err := stringify(first, false, DefaultMaxLength)
+			s, err := stringify(first, DefaultMaxLength)
 			require.NoError(t, err)
 			for _, then := range []string{"a", "a[0]", "a.$", "$count(a)"} {
 				got, err := evalString(t, then, first, nil)
