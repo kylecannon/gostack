@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/service/lambda"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -298,6 +299,53 @@ func TestLayerPackageGoesWithItsLastFunction(t *testing.T) {
 	require.Equal(t, 3, blobs.count())
 	c.ok(http.StatusOK, http.MethodPut, functionsPath+"/updated/configuration", obj{fieldLayers: []string{}})
 	assert.Equal(t, 2, blobs.count(), "the two functions' code is left")
+}
+
+// TestDeleteFunctionWithoutLayersTakesNoTransfer: deleting a function that
+// names no layer releases no layer package, so it never takes the transfer
+// lock for writing to look for one: it ends while another call holds the
+// lock for reading, as every ordinary write does.
+func TestDeleteFunctionWithoutLayersTakesNoTransfer(t *testing.T) {
+	p, c := newProvider(t, time.Hour)
+
+	layer := arnOf(t, c.publishLayer("lib", zipFiles(t, "a", "1")))
+	c.create("plain", zipOf(t, "x"), nil)
+	c.create("layered", zipOf(t, "y"), obj{fieldLayers: []string{layer}})
+
+	release := lambda.ReadTransfer(p)
+	t.Cleanup(release)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, c.url+functionsPath+"/plain", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=test/20240101/us-east-1/lambda/aws4_request, "+
+		"SignedHeaders=host, Signature=x")
+
+	answered := make(chan int, 1)
+
+	go func() {
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			answered <- 0
+
+			return
+		}
+
+		_ = resp.Body.Close()
+		answered <- resp.StatusCode
+	}()
+
+	// The wait is a guard against a hang: a delete that took the transfer
+	// lock for writing would wait for release, which runs only after it.
+	select {
+	case status := <-answered:
+		assert.Equal(t, http.StatusNoContent, status)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "a guard against a hang: DeleteFunction of a function with no layers waited for "+
+			"the transfer lock")
+	}
+
+	release()
+	c.ok(http.StatusNoContent, http.MethodDelete, functionsPath+"/layered", nil)
 }
 
 // TestLayersMountAtOpt: an invocation unpacks the function's layers into

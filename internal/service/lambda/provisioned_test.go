@@ -21,7 +21,7 @@ func (c *client) provisionedReady(fn, qualifier string) obj {
 		got = c.ok(http.StatusOK, http.MethodGet, provisionedPathOf(fn, qualifier), nil)
 
 		return got["Status"] == statusReady
-	}, 5*time.Second, 5*time.Millisecond)
+	}, 5*time.Second, 5*time.Millisecond, "a guard against a hang: %s:%s never turned READY", fn, qualifier)
 
 	return got
 }

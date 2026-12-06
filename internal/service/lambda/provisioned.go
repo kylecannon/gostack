@@ -55,6 +55,11 @@ func (f *function) provisionedFor(qualifier string) (provisioned, string, bool) 
 		return c, qualifier, true
 	}
 
+	// The aliases are sorted only when one may hold a config.
+	if len(f.Provisioned) == 0 {
+		return provisioned{}, "", false
+	}
+
 	for _, a := range f.orderedAliases() {
 		if a.FunctionVersion == qualifier {
 			c, ok := f.Provisioned[a.Name]
@@ -218,8 +223,10 @@ func invalidParameterNoType(msg string) error {
 // of qualifier how many started. Each one waits idle, with no keep-alive,
 // until the config is deleted or put again. The caller holds the State's
 // lock, which the goroutine takes only once every start has ended. It writes
-// in s, as a transition does: a Restore that replaced s leaves the write in
-// the State it took out.
+// in s, as a transition does. A Restore or a reset meanwhile refills or
+// empties the same s, never replaces it, and no config they leave there has
+// this gen (a restored one has none), so the checks below drop the write, as
+// they drop it after a later put or move of the config.
 func (p *Provider) provision(s *State, spec *runSpec, qualifier string, gen uint64, n int) {
 	spec.provisioned, spec.config, spec.configGen = true, qualifier, gen
 

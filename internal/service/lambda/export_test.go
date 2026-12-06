@@ -2,6 +2,7 @@ package lambda
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -28,6 +29,16 @@ func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
 	p.connect = connect
 }
 
+// LoseEngine makes p forget the container engine it connected to and fail
+// every later connect, as if Docker went away after an Invoke found it.
+func LoseEngine(p *Provider) {
+	p.engineMu.Lock()
+	defer p.engineMu.Unlock()
+
+	p.engine = nil
+	p.connect = func(context.Context) (Engine, error) { return nil, errors.New("the engine went away") }
+}
+
 // HoldTries makes every try of an Event invocation wait until the returned
 // function is called.
 func HoldTries(p *Provider) func() {
@@ -35,6 +46,15 @@ func HoldTries(p *Provider) func() {
 	p.beforeTry = func() { <-gate }
 
 	return sync.OnceFunc(func() { close(gate) })
+}
+
+// ReadTransfer takes p's transfer lock for reading, as an ordinary write
+// does, and returns the function that hands it back. A call that takes the
+// lock for writing waits until then.
+func ReadTransfer(p *Provider) func() {
+	p.transfer.RLock()
+
+	return sync.OnceFunc(p.transfer.RUnlock)
 }
 
 // FireRetries runs, now, every retry of an Event invocation still waiting on

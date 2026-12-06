@@ -85,7 +85,8 @@ func TestReservedConcurrencyThrottles(t *testing.T) {
 
 	go func() { first <- c.invoke("fn", `{"block": 1}`) }()
 
-	require.Eventually(t, func() bool { return invocations(fake) == 1 }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return invocations(fake) == 1 }, 5*time.Second, 5*time.Millisecond,
+		"a guard against a hang: the first invocation never started")
 
 	assertThrottled(t, c.invoke("fn", `{}`))
 
@@ -122,13 +123,14 @@ func TestReservedConcurrencyHoldsEvents(t *testing.T) {
 
 	go func() { first <- c.invoke("fn", `{"block": 1}`) }()
 
-	require.Eventually(t, func() bool { return invocations(fake) == 1 }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return invocations(fake) == 1 }, 5*time.Second, 5*time.Millisecond,
+		"a guard against a hang: the first invocation never started")
 
 	got := c.invoke("fn", `{"event": 1}`, "X-Amz-Invocation-Type", "Event")
 	require.Equal(t, http.StatusAccepted, got.status, got.body)
 
 	require.Eventually(t, func() bool { return lambda.PendingRetries(p) == 1 }, 5*time.Second, 5*time.Millisecond,
-		"the throttled event waits for a retry")
+		"a guard against a hang: the throttled event never armed its retry")
 	assert.Equal(t, 1, invocations(fake), "the throttled event did not run")
 
 	release()
@@ -159,7 +161,8 @@ func TestThrottledEventRetriesEachSecond(t *testing.T) {
 
 	go func() { first <- c.invoke("fn", `{"block": 1}`) }()
 
-	require.Eventually(t, func() bool { return invocations(fake) == 1 }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool { return invocations(fake) == 1 }, 5*time.Second, 5*time.Millisecond,
+		"a guard against a hang: the first invocation never started")
 
 	got := c.invoke("fn", `{"event": 1}`, "X-Amz-Invocation-Type", "Event")
 	require.Equal(t, http.StatusAccepted, got.status, got.body)
@@ -168,12 +171,13 @@ func TestThrottledEventRetriesEachSecond(t *testing.T) {
 	// then 4 s.
 	for try := range 4 {
 		require.Eventually(t, func() bool { return lambda.PendingRetries(p) == 1 }, 5*time.Second,
-			time.Millisecond, "try %d is throttled and waits for a retry", try)
+			time.Millisecond, "a guard against a hang: throttled try %d never armed its retry", try)
 		assert.Equal(t, []time.Duration{time.Second}, lambda.RetryDelays(p), "try %d", try)
 		lambda.FireRetries(p)
 	}
 
-	require.Eventually(t, func() bool { return lambda.PendingRetries(p) == 1 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return lambda.PendingRetries(p) == 1 }, 5*time.Second, time.Millisecond,
+		"a guard against a hang: the last throttled try never armed its retry")
 	release()
 	<-first
 
@@ -210,11 +214,12 @@ func TestEventsLeaseInQueueOrder(t *testing.T) {
 	start()
 
 	require.Eventually(t, func() bool { return invocations(fake) == 1 && lambda.PendingRetries(p) == 1 },
-		5*time.Second, time.Millisecond)
+		5*time.Second, time.Millisecond, "a guard against a hang: the first event never ran or the second never waited")
 	assert.Zero(t, fake.finished.Load(), "the event running is the first, which blocks")
 
 	release()
-	require.Eventually(t, func() bool { return lambda.Leases(p) == 0 }, 5*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return lambda.Leases(p) == 0 }, 5*time.Second, time.Millisecond,
+		"a guard against a hang: the first event never handed its lease back")
 	lambda.FireRetries(p)
 	lambda.WaitWork(p)
 	assert.Equal(t, 2, invocations(fake), "the retry ran the second event once the first freed the lease")
@@ -277,6 +282,33 @@ func TestQueuedLeaseReturned(t *testing.T) {
 	})
 }
 
+// TestEngineFailureReturnsTheLease: a try that cannot reach the container
+// engine, which the Invoke that queued it found, hands back the lease its
+// event took when it was queued, so the event's retry, and every other
+// invocation, still finds the reservation free.
+func TestEngineFailureReturnsTheLease(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+	start := lambda.HoldTries(p)
+
+	t.Cleanup(start)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+	c.ok(http.StatusOK, http.MethodPut, concurrencyPathOf("fn"), obj{fieldReservedConcurrency: 1})
+
+	got := c.invoke("fn", `{}`, "X-Amz-Invocation-Type", "Event")
+	require.Equal(t, http.StatusAccepted, got.status, got.body)
+	require.Equal(t, 1, lambda.Leases(p), "the queued event holds its lease")
+
+	lambda.LoseEngine(p)
+	start()
+	lambda.WaitWork(p)
+	assert.Zero(t, lambda.Leases(p), "the try that found no engine handed its lease back")
+	assert.Equal(t, []time.Duration{time.Second}, lambda.RetryDelays(p),
+		"the event waits 1 s for a retry, as a failure of Lambda itself does, not as a throttled one")
+}
+
 // TestProvisionedConcurrency: a config on a version answers IN_PROGRESS,
 // starts its environments with AWS_LAMBDA_INITIALIZATION_TYPE
 // provisioned-concurrency and turns READY; the version then runs on them,
@@ -302,7 +334,7 @@ func TestProvisionedConcurrency(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		return c.ok(http.StatusOK, http.MethodGet, provisionedPathOf("fn", "1"), nil)["Status"] == statusReady
-	}, 5*time.Second, 5*time.Millisecond)
+	}, 5*time.Second, 5*time.Millisecond, "a guard against a hang: the config never turned READY")
 
 	got := c.ok(http.StatusOK, http.MethodGet, provisionedPathOf("fn", "1"), nil)
 	assert.InDelta(t, 1, got["AllocatedProvisionedConcurrentExecutions"], 0)
@@ -316,7 +348,7 @@ func TestProvisionedConcurrency(t *testing.T) {
 	go func() { busy <- c.invoke("fn:1", `{"block": 1}`) }()
 
 	require.Eventually(t, func() bool { return lambda.Leases(p) == 1 && invocations(fake) == 3 },
-		5*time.Second, 5*time.Millisecond)
+		5*time.Second, 5*time.Millisecond, "a guard against a hang: the blocking invocation never started")
 
 	more := make(chan invoked, 1)
 
@@ -363,7 +395,7 @@ func TestProvisionedConcurrencyInitFailure(t *testing.T) {
 
 	require.Eventually(t, func() bool {
 		return c.ok(http.StatusOK, http.MethodGet, provisionedPathOf("fn", "1"), nil)["Status"] == "FAILED"
-	}, 5*time.Second, 5*time.Millisecond)
+	}, 5*time.Second, 5*time.Millisecond, "a guard against a hang: the config never turned FAILED")
 
 	got := c.ok(http.StatusOK, http.MethodGet, provisionedPathOf("fn", "1"), nil)
 	assert.Equal(t, "FUNCTION_ERROR_INIT_FAILURE", got["StatusReason"])
@@ -476,7 +508,7 @@ func TestLeasesConcurrent(t *testing.T) {
 
 	p.Close(context.Background())
 	require.Eventually(t, func() bool { return len(lambdaGoroutines()) == 0 }, 5*time.Second, 5*time.Millisecond,
-		"goroutines left: %v", lambdaGoroutines())
+		"a guard against a hang: goroutines left: %v", lambdaGoroutines())
 }
 
 // TestProvisioningClose: Close while a config's environments are starting
@@ -504,5 +536,5 @@ func TestProvisioningClose(t *testing.T) {
 
 	assert.Zero(t, fake.live(), "Close removes every container")
 	require.Eventually(t, func() bool { return len(lambdaGoroutines()) == 0 }, 5*time.Second, 5*time.Millisecond,
-		"goroutines left: %v", lambdaGoroutines())
+		"a guard against a hang: goroutines left: %v", lambdaGoroutines())
 }
