@@ -197,6 +197,7 @@ func (p *Provider) CreateFunctionUrlConfig(
 	}
 
 	fn.URLs[u.Qualifier] = u
+	p.urls.add(t.account, t.region, fn, u)
 
 	return &lambdaapi.CreateFunctionUrlConfigOutput{
 		FunctionUrl: new(u.URL), FunctionArn: new(u.FunctionARN), AuthType: opt(u.AuthType), Cors: u.Cors,
@@ -310,6 +311,7 @@ func (p *Provider) DeleteFunctionUrlConfig(
 		return nil, notFound(urlNoResource)
 	}
 
+	p.urls.remove(t.account, t.region, fn.URLs[orLatest(t.qualifier)])
 	delete(fn.URLs, orLatest(t.qualifier))
 
 	return &lambdaapi.DeleteFunctionUrlConfigOutput{}, nil

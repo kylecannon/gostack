@@ -27,13 +27,17 @@ type leases struct {
 	mu sync.Mutex
 	// onDemand is the invocations running on-demand, by functionKey.
 	onDemand map[string]int
+	// unreserved is the on-demand invocations running of functions that had
+	// no reservation when they took their lease, by account and region
+	// (placeKey): with State.allocated, all a lease of such a function reads.
+	unreserved map[string]int
 	// provisioned is the invocations running on provisioned concurrency, by
 	// the version's key.
 	provisioned map[string]int
 }
 
 func newLeases() *leases {
-	return &leases{onDemand: map[string]int{}, provisioned: map[string]int{}}
+	return &leases{onDemand: map[string]int{}, unreserved: map[string]int{}, provisioned: map[string]int{}}
 }
 
 // lease reserves the right to run an invocation of spec's version, as
@@ -70,37 +74,40 @@ func (p *Provider) lease(spec *runSpec) (*runSpec, func(), error) {
 		}
 	}
 
-	if !l.onDemandFree(s, fn, spec) {
+	if fn != nil && fn.Reserved != nil {
+		if int(*fn.Reserved)-int(fn.provisionedSum())-l.onDemand[fnKey] <= 0 {
+			return nil, nil, throttled()
+		}
+
+		l.onDemand[fnKey]++
+
+		return spec, func() { l.release(l.onDemand, fnKey) }, nil
+	}
+
+	// Every function's reservation or provisioned configs, and the on-demand
+	// invocations of those with no reservation, as LocalStack's walk of the
+	// account's functions sums them. An invocation counts here until it
+	// ends, even when its function takes a reservation meanwhile.
+	place := placeKey(spec.account, spec.region)
+	if concurrentExecutions-s.allocated-l.unreserved[place] <= 0 {
 		return nil, nil, throttled()
 	}
 
 	l.onDemand[fnKey]++
+	l.unreserved[place]++
 
-	return spec, func() { l.release(l.onDemand, fnKey) }, nil
+	return spec, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+
+		l.take(l.onDemand, fnKey)
+		l.take(l.unreserved, place)
+	}, nil
 }
 
-// onDemandFree reports whether an on-demand invocation of fn, spec's
-// function, may start. The caller holds the State's lock and mu.
-func (l *leases) onDemandFree(s *State, fn *function, spec *runSpec) bool {
-	if fn != nil && fn.Reserved != nil {
-		running := l.onDemand[functionKey(spec.account, spec.region, spec.name)]
-
-		return int(*fn.Reserved)-int(fn.provisionedSum())-running > 0
-	}
-
-	used := 0
-
-	for name, other := range s.functions {
-		if other.Reserved != nil {
-			used += int(*other.Reserved)
-
-			continue
-		}
-
-		used += int(other.provisionedSum()) + l.onDemand[functionKey(spec.account, spec.region, name)]
-	}
-
-	return concurrentExecutions-used > 0
+// placeKey is the key of an account and region.
+func placeKey(account, region string) string {
+	return account + "/" + region
 }
 
 // release hands back one lease counted in counts under key.
@@ -108,6 +115,11 @@ func (l *leases) release(counts map[string]int, key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	l.take(counts, key)
+}
+
+// take counts one lease less in counts under key. The caller holds mu.
+func (*leases) take(counts map[string]int, key string) {
 	if counts[key] <= 1 {
 		delete(counts, key)
 

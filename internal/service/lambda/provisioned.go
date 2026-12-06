@@ -196,7 +196,7 @@ func (p *Provider) PutProvisionedConcurrencyConfig(
 	config := provisioned{
 		Requested: n, LastModified: p.date(), status: provisionInProgress, gen: p.gen.Add(1),
 	}
-	fn.Provisioned[t.qualifier] = config
+	s.realloc(fn, func() { fn.Provisioned[t.qualifier] = config })
 
 	p.provision(s, specFrom(t, fn, v), t.qualifier, config.gen, int(n)) //nolint:contextcheck // it outlives the call
 
@@ -422,7 +422,7 @@ func (p *Provider) DeleteProvisionedConcurrencyConfig(
 	}
 
 	if _, ok := fn.Provisioned[t.qualifier]; ok {
-		delete(fn.Provisioned, t.qualifier)
+		s.realloc(fn, func() { delete(fn.Provisioned, t.qualifier) })
 		p.retireProvisioned(ctx, t, fn)
 	}
 

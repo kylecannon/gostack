@@ -123,6 +123,8 @@ type Provider struct {
 	envs *environments
 	// leases count the invocations running, against the concurrency free.
 	leases *leases
+	// urls finds a function URL by its id.
+	urls *urlIndex
 	// connect reaches the container engine, Docker unless a test replaces it.
 	connect func(context.Context) (Engine, error)
 	// engine and host are set by the first invocation that reaches the
@@ -151,6 +153,7 @@ func New(settings func() Settings, changed func(name string)) *Provider {
 		later:    transitions{armed: map[*time.Timer]func(){}},
 		envs:     newEnvironments(),
 		leases:   newLeases(),
+		urls:     newURLIndex(),
 		connect:  connectDocker,
 	}
 }
@@ -251,6 +254,7 @@ func (p *Provider) Reset(accountID, region string) {
 		}
 
 		for name, fn := range gone.functions {
+			p.urls.removeFunction(a, r, fn)
 			p.dropCode(fn)
 			p.retire(context.Background(), functionKey(a, r, name))
 

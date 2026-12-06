@@ -195,34 +195,7 @@ func (p *Provider) urlOf(host string) (string, string) {
 		return id, ""
 	}
 
-	return id, p.urlFunction(id, region)
-}
-
-// urlFunction is the ARN the URL with id in region invokes, empty when there
-// is none. Ids are matched without regard to case, as hosts are.
-func (p *Provider) urlFunction(id, region string) string {
-	found := ""
-
-	p.states.Range(func(_, r string, s *State) bool {
-		if r != region {
-			return true
-		}
-
-		s.mu.RLock()
-		defer s.mu.RUnlock()
-
-		for _, fn := range s.functions {
-			for _, u := range fn.URLs {
-				if strings.EqualFold(u.ID, id) {
-					found = u.FunctionARN
-				}
-			}
-		}
-
-		return true
-	})
-
-	return found
+	return id, p.urls.find(region, id)
 }
 
 // urlEventOf is the event of a call to the URL with id.

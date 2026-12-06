@@ -81,3 +81,28 @@ func PendingRetries(p *Provider) int {
 func RetryDelays(p *Provider) []time.Duration {
 	return p.later.pending()
 }
+
+// Allocated is the allocation the State of account and region keeps, and
+// what a walk of its functions sums.
+func Allocated(p *Provider, account, region string) (int, int) {
+	s := p.stateAt(account, region)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	walked := 0
+	for _, fn := range s.functions {
+		walked += fn.allocation()
+	}
+
+	return s.allocated, walked
+}
+
+// Lease takes a lease for an invocation of the version qualifier of the
+// function name in account and region, as an invocation does, and answers
+// the function that hands it back.
+func Lease(p *Provider, account, region, name, qualifier string) (func(), error) {
+	_, done, err := p.lease(&runSpec{account: account, region: region, name: name, qualifier: qualifier})
+
+	return done, err
+}

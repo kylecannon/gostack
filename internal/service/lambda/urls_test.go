@@ -1,6 +1,7 @@
 package lambda_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -255,4 +256,34 @@ func TestFunctionURLInvoke(t *testing.T) {
 	c.ok(http.StatusNoContent, http.MethodDelete, urlPath+"fn/url", nil)
 	got = c.callURL(http.MethodGet, fnURL, "/", "", "")
 	assert.Equal(t, http.StatusForbidden, got.status)
+}
+
+// TestFunctionURLSharedID: two functions tagged with the same custom id
+// share a URL id; the URL answers while either has it, across a snapshot
+// and restore, and not after a reset.
+func TestFunctionURLSharedID(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Minute)
+
+	var fnURL string
+
+	for _, name := range []string{"fn-a", "fn-b"} {
+		c.create(name, zipOf(t, "x"), obj{fieldTags: obj{"_custom_id_": "shared"}})
+		c.active(name)
+		created := c.ok(http.StatusCreated, http.MethodPost, urlPath+name+"/url", obj{fieldAuthType: authNone})
+		fnURL, _ = created["FunctionUrl"].(string)
+	}
+
+	assert.Equal(t, http.StatusOK, c.callURL(http.MethodGet, fnURL, "/", "", "").status)
+
+	c.ok(http.StatusNoContent, http.MethodDelete, urlPath+"fn-b/url", nil)
+	assert.Equal(t, http.StatusOK, c.callURL(http.MethodGet, fnURL, "/", "", "").status, "the other keeps it")
+
+	var snap bytes.Buffer
+	require.NoError(t, p.Snapshot(&snap))
+	require.NoError(t, p.Restore(&snap))
+	assert.Equal(t, http.StatusOK, c.callURL(http.MethodGet, fnURL, "/", "", "").status, "restored")
+
+	p.Reset("", "")
+	assert.Equal(t, http.StatusForbidden, c.callURL(http.MethodGet, fnURL, "/", "", "").status, "reset")
 }

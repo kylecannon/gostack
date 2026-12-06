@@ -248,6 +248,47 @@ type State struct {
 	// seq numbers functions, aliases, mappings, code signing configurations
 	// and layers in the order they were created.
 	seq uint64
+	// allocated is the sum of every function's allocation: the concurrency
+	// on-demand invocations of a function with no reservation cannot use.
+	// Every change to a reservation, a provisioned config or the functions
+	// moves it (realloc), so a lease reads it without a walk.
+	allocated int
+}
+
+// allocation is the concurrency fn takes from the account's unreserved
+// pool before any invocation runs, as LocalStack's get_invocation_lease
+// counts it: its reservation, or what its configs provision.
+func (f *function) allocation() int {
+	if f.Reserved != nil {
+		return int(*f.Reserved)
+	}
+
+	return int(f.provisionedSum())
+}
+
+// realloc runs change, which changes fn's reservation or provisioned
+// configs, and moves the State's allocated by what fn's allocation moved.
+// The caller holds the lock for writing.
+func (s *State) realloc(fn *function, change func()) {
+	before := fn.allocation()
+	change()
+	s.allocated += fn.allocation() - before
+}
+
+// dropFunction removes fn from the State. The caller holds the lock for
+// writing.
+func (s *State) dropFunction(fn *function) {
+	delete(s.functions, fn.Name)
+	s.allocated -= fn.allocation()
+}
+
+// recount sets allocated from the functions. The caller holds the lock for
+// writing.
+func (s *State) recount() {
+	s.allocated = 0
+	for _, fn := range s.functions {
+		s.allocated += fn.allocation()
+	}
 }
 
 func newState(string, string) *State {
@@ -273,6 +314,7 @@ func (s *State) reset() {
 	s.mappings = map[string]*mapping{}
 	s.cscs = map[string]*codeSigningConfig{}
 	s.layers = map[string]*layer{}
+	s.allocated = 0
 }
 
 // take empties the State and returns the functions, mappings and layers it
@@ -284,6 +326,7 @@ func (s *State) take() taken {
 	out := taken{functions: s.functions, mappings: s.mappings, layers: s.layers}
 	s.functions, s.mappings = map[string]*function{}, map[string]*mapping{}
 	s.cscs, s.layers = map[string]*codeSigningConfig{}, map[string]*layer{}
+	s.allocated = 0
 
 	return out
 }

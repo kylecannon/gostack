@@ -203,9 +203,13 @@ func (p *Provider) Restore(r io.Reader) error {
 
 	var replaced []string
 
-	p.states.Range(func(_, _ string, s *State) bool {
+	p.states.Range(func(a, r string, s *State) bool {
 		gone := s.take()
 		replaced = slices.AppendSeq(replaced, blobsOf(gone.functions, gone.layers))
+
+		for _, fn := range gone.functions {
+			p.urls.removeFunction(a, r, fn)
+		}
 
 		for _, m := range gone.mappings {
 			p.disarm(m)
@@ -271,6 +275,11 @@ func (p *Provider) install(b *builtState) {
 	defer s.mu.Unlock()
 
 	s.functions, s.mappings, s.cscs, s.layers, s.seq = b.functions, b.mappings, b.cscs, b.layers, b.seq
+	s.recount()
+
+	for _, fn := range s.functions {
+		p.urls.addFunction(b.account, b.region, fn)
+	}
 
 	for _, fn := range s.functions {
 		for _, v := range fn.Versions {

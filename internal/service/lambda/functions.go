@@ -632,7 +632,8 @@ func (p *Provider) removeFunction(ctx context.Context, in *lambdaapi.DeleteFunct
 	}
 
 	if t.qualifier == "" {
-		delete(s.functions, t.name)
+		s.dropFunction(fn)
+		p.urls.removeFunction(t.account, t.region, fn)
 		p.dropCode(fn)
 		p.retire(ctx, functionKey(t.account, t.region, t.name))
 
@@ -645,7 +646,7 @@ func (p *Provider) removeFunction(ctx context.Context, in *lambdaapi.DeleteFunct
 	}
 
 	delete(fn.Versions, t.qualifier)
-	delete(fn.Provisioned, t.qualifier)
+	s.realloc(fn, func() { delete(fn.Provisioned, t.qualifier) })
 	p.removeUnused(fn, v.Code)
 	p.retire(ctx, functionKey(t.account, t.region, t.name)+t.qualifier+"/")
 

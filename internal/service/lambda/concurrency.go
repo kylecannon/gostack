@@ -70,7 +70,7 @@ func (p *Provider) PutFunctionConcurrency(
 			strconv.Itoa(int(provisioned)) + "].")
 	}
 
-	fn.Reserved = new(reserved)
+	s.realloc(fn, func() { fn.Reserved = new(reserved) })
 
 	return &lambdaapi.PutFunctionConcurrencyOutput{ReservedConcurrentExecutions: new(reserved)}, nil
 }
@@ -153,7 +153,7 @@ func (p *Provider) DeleteFunctionConcurrency(
 		return nil, notFoundARN(functionARN(t.name, t.account, t.region))
 	}
 
-	fn.Reserved = nil
+	s.realloc(fn, func() { fn.Reserved = nil })
 
 	return &lambdaapi.DeleteFunctionConcurrencyOutput{}, nil
 }
