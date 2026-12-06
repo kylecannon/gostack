@@ -17,6 +17,9 @@ const (
 	size64KiB    = "64KiB"
 	resultEcho   = "echo"
 	resultObject = "object"
+	resultNoURL  = "no-url"
+	// refusedURL is LocalStack's answer to a call whose id no URL has.
+	refusedURL = `{"Message":null}`
 )
 
 // BenchmarkFunctionURL is a call to a function URL through the gateway, over
@@ -30,7 +33,9 @@ const (
 // result=echo answers the event the function was given, whose body is the
 // call's, so the answer is the payload; result=object answers a fixed
 // {"statusCode", "headers", "body"} object, so the payload is read only on
-// the way in. 64 KiB at 16 callers is left out, as BenchmarkInvoke leaves out
+// the way in. result=no-url, at 1 KiB, calls a host whose id no URL has,
+// which the search finds nothing for and answers 403 without reading the
+// body. 64 KiB at 16 callers is left out, as BenchmarkInvoke leaves out
 // RequestResponse there, by the 8 ms limit of docs/standards.md.
 func BenchmarkFunctionURL(b *testing.B) {
 	for _, size := range []struct {
@@ -42,7 +47,11 @@ func BenchmarkFunctionURL(b *testing.B) {
 				continue
 			}
 
-			for _, result := range []string{resultEcho, resultObject} {
+			for _, result := range []string{resultEcho, resultObject, resultNoURL} {
+				if result == resultNoURL && size.n > 1<<10 {
+					continue
+				}
+
 				name := fmt.Sprintf("payload=%s/concurrency=%d/result=%s", size.name, workers, result)
 				b.Run(name, func(b *testing.B) { benchFunctionURL(b, size.n, workers, result) })
 			}
@@ -69,8 +78,16 @@ func benchFunctionURL(b *testing.B, size, workers int, result string) {
 	}
 
 	payload := `{"pad":"` + strings.Repeat("x", size) + `"}`
-	want := map[string]string{resultEcho: payload, resultObject: "done"}[result]
-	call := func(int) error { return callURLOnce(c.url+"/path?q=1", u.Host, payload, want) }
+	want := map[string]string{resultEcho: payload, resultObject: "done", resultNoURL: refusedURL}[result]
+	host := u.Host
+
+	if result == resultNoURL {
+		// The URL's host and region, with an id no URL has.
+		_, rest, _ := strings.Cut(u.Host, ".")
+		host = "nourl." + rest
+	}
+
+	call := func(int) error { return callURLOnce(c.url+"/path?q=1", host, payload, want) }
 
 	// The first round starts the containers.
 	err = fanOut(workers, call)
@@ -90,7 +107,7 @@ func benchFunctionURL(b *testing.B, size, workers int, result string) {
 }
 
 // callURLOnce posts payload to target with the URL's host, and fails on any
-// answer but want.
+// answer but want: a success, or the 403 of refusedURL.
 func callURLOnce(target, host, payload, want string) error {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, target, strings.NewReader(payload))
 	if err != nil {
@@ -112,7 +129,12 @@ func callURLOnce(target, host, payload, want string) error {
 		return fmt.Errorf("read the answer: %w", err)
 	}
 
-	if resp.StatusCode >= http.StatusMultipleChoices || string(body) != want {
+	statusOK := resp.StatusCode < http.StatusMultipleChoices
+	if want == refusedURL {
+		statusOK = resp.StatusCode == http.StatusForbidden
+	}
+
+	if !statusOK || string(body) != want {
 		return fmt.Errorf("the URL answered %d: %.200s", resp.StatusCode, body)
 	}
 

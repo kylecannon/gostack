@@ -81,7 +81,9 @@ const benchTrace = "Root=1-3152b799-8954dae64eda91bc9a23a7e8;Parent=7fa8c0f79203
 // options=reserved-concurrency invokes a function that reserved 16
 // executions, and options=provisioned-concurrency its version 1 with 16
 // provisioned, warm, at 1 KiB: each invocation takes a lease that counts
-// against them.
+// against them. type=Event with options=reserved-concurrency times the 202
+// of an Event that takes its first try's lease against the reservation
+// before it answers.
 //
 // Cells left out, by the 8 ms limit of docs/standards.md: RequestResponse at
 // 64 KiB and 16 callers (8.7 ms warm and 9.3 ms cold on 4 CPUs under Linux),
@@ -147,6 +149,7 @@ func invokeCells() []invokeCell {
 			invokeCell{kind: kindSync, cold: true, payload: small.name, size: small.size, workers: workers, options: optFlags},
 			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optTrace},
 			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optReserved},
+			invokeCell{kind: kindEvent, payload: small.name, size: small.size, workers: workers, options: optReserved},
 			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optProvisioned})
 	}
 
