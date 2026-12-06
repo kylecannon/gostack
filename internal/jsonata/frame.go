@@ -62,7 +62,8 @@ type callSite struct {
 }
 
 // evalState is the state of one evaluation: the guardrails, the fixed
-// timestamp that $now() and $millis() report, and the call sites.
+// timestamp that $now() and $millis() report, and the call sites of the
+// shared functions (see ownSite).
 type evalState struct {
 	ctx       context.Context //nolint:containedctx // the context of the one Evaluate call this state lives for
 	depth     int
@@ -85,10 +86,21 @@ func (s *evalState) guard() error {
 
 // tick is guard without the depth check, for the loops inside builtins and
 // value walkers that do not call evaluate: every 256th call checks the
-// timeout and the context.
+// timeout and the context. A nil state, outside an evaluation, never stops.
 func (s *evalState) tick() error {
-	s.ticks++
-	if s.ticks&0xff != 0 {
+	return s.work(1)
+}
+
+// work is tick for n steps at once, for a loop whose steps each do more than
+// a tick's worth, such as a copy of a long string: the timeout is checked
+// each time the count passes a multiple of 256.
+func (s *evalState) work(n int) error {
+	if s == nil {
+		return nil
+	}
+	before := s.ticks
+	s.ticks += n
+	if before>>8 == s.ticks>>8 {
 		return nil
 	}
 	if s.timeout > 0 && time.Since(s.start) > s.timeout {
@@ -103,21 +115,59 @@ func (s *evalState) tick() error {
 	return nil
 }
 
+// stoppable reports whether anything can stop the evaluation: a timeout,
+// or a context that can be cancelled.
+func (s *evalState) stoppable() bool {
+	return s.timeout > 0 || s.ctx != nil && s.ctx.Done() != nil
+}
+
+// ownSite is where fn keeps its call site in s, when s made fn: the site
+// then goes when fn does, so that an evaluation making a function on each
+// of many iterations does not keep them all. It is nil for a function s did
+// not make, a builtin or registered one that evaluations share, whose site
+// s keeps in s.sites.
+func (s *evalState) ownSite(fn any) **callSite {
+	switch f := fn.(type) {
+	case *lambda:
+		if f.env != nil && f.env.state == s {
+			return &f.site
+		}
+	case *native:
+		if f.owner == s {
+			return &f.site
+		}
+	case *goFunc:
+		if f.owner == s {
+			return &f.site
+		}
+	default:
+	}
+	return nil
+}
+
 func (s *evalState) site(fn any) *callSite {
-	if s.sites == nil {
-		return nil
+	if own := s.ownSite(fn); own != nil {
+		return *own
 	}
 	return s.sites[fn]
 }
 
 func (s *evalState) setSite(fn any, token any, setToken bool, position int, hasPos bool) {
-	if s.sites == nil {
-		s.sites = map[any]*callSite{}
-	}
-	cs := s.sites[fn]
-	if cs == nil {
-		cs = &callSite{}
-		s.sites[fn] = cs
+	var cs *callSite
+	if own := s.ownSite(fn); own != nil {
+		if *own == nil {
+			*own = &callSite{}
+		}
+		cs = *own
+	} else {
+		if s.sites == nil {
+			s.sites = map[any]*callSite{}
+		}
+		cs = s.sites[fn]
+		if cs == nil {
+			cs = &callSite{}
+			s.sites[fn] = cs
+		}
 	}
 	if setToken {
 		cs.token = token
@@ -187,6 +237,28 @@ func (s *evalState) checkValue(v any) error {
 		return s.checkArray(len(t.Items))
 	}
 	return nil
+}
+
+// push appends v to a, failing D2015 first when a would pass MaxLength,
+// and ticks: a loop that builds an array one item at a time is a loop over
+// input-sized data.
+func (s *evalState) push(a *Array, v any) error {
+	err := s.checkArray(len(a.Items) + 1)
+	if err == nil {
+		err = s.tick()
+	}
+	if err != nil {
+		return err
+	}
+	a.push(v)
+	return nil
+}
+
+// must carries err out of a helper with no error result, as mustTick does.
+func must(err error) {
+	if err != nil {
+		panic(abort{err})
+	}
 }
 
 // maxValueDepth bounds how deep the value walkers (JSON writing, deep
