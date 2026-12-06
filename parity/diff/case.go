@@ -217,8 +217,9 @@ type capturing struct {
 // sends the body and then copies what follows it to io.Discard to check
 // nothing does, can reach that check after the response arrived; with WriteTo
 // it fails the write and closes the connection the response body is still
-// read from. Read answers io.EOF after the Close, which the check takes for
-// the body's end.
+// read from. Hiding WriteTo sends the check through Read, and the SDK's
+// body Read answers io.EOF after its Close, which the check takes for the
+// body's end. A body whose Read fails after Close would still break it.
 type readOnlyBody struct{ io.ReadCloser }
 
 func (c capturing) RoundTrip(req *http.Request) (*http.Response, error) {
