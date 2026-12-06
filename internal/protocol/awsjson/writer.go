@@ -155,9 +155,8 @@ func (w *Writer) Bool(v bool) {
 // AWS and LocalStack write it: botocore then reads it back as a float, not an
 // int. A whole number from 1e16 to 1e21 keeps all its digits (Python writes
 // 1e+16). NaN and the infinities are the strings marshalNonFinite writes on
-// the lenient pass. v2 by reflection writes a whole float without the
-// fraction; nothing writes a float member that way on the wire, since every
-// output type has a generated encoder.
+// the lenient pass. v2 by reflection, which Marshal and the rest-json and
+// error paths use, still writes a whole float without the fraction.
 func (w *Writer) Float64(v float64) {
 	switch {
 	case math.IsNaN(v):

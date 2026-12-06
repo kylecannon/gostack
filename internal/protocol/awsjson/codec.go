@@ -225,7 +225,8 @@ func encodeReflect(v any) ([]byte, *awserr.Error) {
 }
 
 // MarshalReflect returns v as v2 writes it by reflection, strict first, the
-// encoding every generated encoder matches. The encode tests compare with it.
+// encoding every generated encoder matches but for a float member's whole
+// number, which the encoder writes with ".0". The encode tests compare with it.
 func MarshalReflect(v any) ([]byte, error) {
 	return marshalStrictFirst(v)
 }
