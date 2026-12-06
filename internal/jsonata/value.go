@@ -159,23 +159,33 @@ func isNumeric(v any) (bool, error) {
 	return true, nil
 }
 
-func isArrayOfStrings(v any) bool {
-	a, ok := v.(*Array)
-	if !ok {
-		return false
-	}
-	for _, it := range a.Items {
-		if _, ok := it.(string); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-func isArrayOfNumbers(v any) (bool, error) {
+// isArrayOfStrings counts one tick of st's work for each item it looks at.
+func isArrayOfStrings(st *evalState, v any) (bool, error) {
 	a, ok := v.(*Array)
 	if !ok {
 		return false, nil
+	}
+	err := st.work(len(a.Items))
+	if err != nil {
+		return false, err
+	}
+	for _, it := range a.Items {
+		if _, ok := it.(string); !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// isArrayOfNumbers counts one tick of st's work for each item it looks at.
+func isArrayOfNumbers(st *evalState, v any) (bool, error) {
+	a, ok := v.(*Array)
+	if !ok {
+		return false, nil
+	}
+	err := st.work(len(a.Items))
+	if err != nil {
+		return false, err
 	}
 	for _, it := range a.Items {
 		n, err := isNumeric(it)
@@ -190,9 +200,10 @@ func isArrayOfNumbers(v any) (bool, error) {
 }
 
 // isDeepEqual is utils.isDeepEqual: values by value, objects and arrays by
-// structure with keys in any order, functions by identity. Each object or
-// array it compares ticks st, so comparing two large values that share
-// structure can still time out; past maxValueDepth it aborts with D1011.
+// structure with keys in any order, functions by identity. Each member and
+// each 4 KiB of string it compares ticks st, so comparing two large values
+// that share structure can still time out; past maxValueDepth it aborts
+// with D1011.
 func isDeepEqual(st *evalState, lhs, rhs any) bool {
 	return deepEqual(st, lhs, rhs, 0)
 }
@@ -212,6 +223,9 @@ func deepEqual(st *evalState, lhs, rhs any, depth int) bool {
 		return ok && l == r
 	case string:
 		r, ok := rhs.(string)
+		if ok {
+			must(st.work(stringWork(l, r)))
+		}
 		return ok && l == r
 	case *Array:
 		r, ok := rhs.(*Array)
@@ -225,6 +239,7 @@ func deepEqual(st *evalState, lhs, rhs any, depth int) bool {
 			return false
 		}
 		enterValue(st, depth)
+		must(st.work(len(l.Items)))
 		for i := range l.Items {
 			if !deepEqual(st, l.Items[i], r.Items[i], depth+1) {
 				return false
@@ -243,6 +258,7 @@ func deepEqual(st *evalState, lhs, rhs any, depth int) bool {
 			return false
 		}
 		enterValue(st, depth)
+		must(st.work(len(l.keys)))
 		for _, k := range l.keys {
 			rv, ok := r.vals[k]
 			if !ok || !deepEqual(st, l.vals[k], rv, depth+1) {

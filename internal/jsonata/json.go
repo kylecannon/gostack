@@ -17,10 +17,20 @@ import (
 // object key order. A lone surrogate escape such as \ud800 is kept, as its
 // three-byte WTF-8 form, since a JavaScript string can hold one.
 func DecodeJSON(data []byte) (any, error) {
+	return decodeTicked(data, nil)
+}
+
+// decodeTicked is DecodeJSON ticking st for each value it reads, for
+// $clone.
+func decodeTicked(data []byte, st *evalState) (any, error) {
+	err := st.work(len(data) >> 12)
+	if err != nil {
+		return nil, err
+	}
 	if !utf8.Valid(data) {
 		return nil, errors.New("decode json: invalid UTF-8")
 	}
-	d := &jsonDecoder{data: data}
+	d := &jsonDecoder{data: data, st: st}
 	d.space()
 	v, err := d.value(0)
 	if err != nil {
@@ -39,6 +49,7 @@ const maxJSONDepth = 10000
 type jsonDecoder struct {
 	data []byte
 	pos  int
+	st   *evalState
 }
 
 func (d *jsonDecoder) fail(msg string) error {
@@ -118,6 +129,10 @@ func (d *jsonDecoder) object(depth int) (any, error) {
 			return nil, err
 		}
 		name, _ := key.(string)
+		err = d.st.tick()
+		if err != nil {
+			return nil, err
+		}
 		obj.Set(name, v)
 		d.space()
 		if d.pos >= len(d.data) {
@@ -146,6 +161,9 @@ func (d *jsonDecoder) array(depth int) (any, error) {
 	for {
 		d.space()
 		v, err := d.value(depth + 1)
+		if err == nil {
+			err = d.st.tick()
+		}
 		if err != nil {
 			return nil, err
 		}
