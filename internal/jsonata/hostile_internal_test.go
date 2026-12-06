@@ -407,6 +407,12 @@ func Test_regexReaderMatchesString(t *testing.T) {
 		{pattern: `\Bb`},
 		{pattern: `^é`, flags: "m"},
 		{pattern: `(d)$`, flags: "m"},
+		// Literal prefixes, which the reader search skips to.
+		{pattern: `é x (a)`},
+		{pattern: `cd\b`},
+		{pattern: `x\B`},
+		{pattern: `qq(x)`},
+		{pattern: `AB C`, flags: "i"},
 	}
 	ticking := &evalState{timeout: time.Hour, start: time.Now()}
 	plain := &evalState{}
@@ -421,7 +427,7 @@ func Test_regexReaderMatchesString(t *testing.T) {
 		}
 		for _, from := range []int{0, 1, 2, 3, 5, 6, 8, 9, 10, 11, 12345, 300001} {
 			require.True(t, utf8.RuneStart(text[from]))
-			require.Greater(t, len(text)-from, longSearch/re.insts, "the timed search reads through the reader")
+			require.Greater(t, len(text)-from, longSearch/re.programInsts(), "the timed search reads through the reader")
 			viaReader, err := (&regexSearch{re: re, st: ticking, str: text, u: u}).exec(from)
 			require.NoError(t, err)
 			viaString, err := (&regexSearch{re: re, st: plain, str: text, u: u}).exec(from)
@@ -449,7 +455,7 @@ func Test_regexBenchmarkPaths(t *testing.T) {
 		re, cerr := compileJSRegex(p.pattern, "")
 		require.Nil(t, cerr)
 		require.Len(t, p.subjects, 2, p.name)
-		require.LessOrEqual(t, len(regexSubject(p.subjects[0])), longSearch/re.insts, p.name)
-		require.Greater(t, len(regexSubject(p.subjects[1])), longSearch/re.insts, p.name)
+		require.LessOrEqual(t, len(regexSubject(p.subjects[0])), longSearch/re.programInsts(), p.name)
+		require.Greater(t, len(regexSubject(p.subjects[1])), longSearch/re.programInsts(), p.name)
 	}
 }

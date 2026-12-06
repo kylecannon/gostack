@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"strings"
+	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -26,8 +27,29 @@ type jsRegex struct {
 	contextual bool
 	after      *regexp.Regexp
 	// insts is the size of the program a search from an offset runs, after
-	// or re: the most work the search does for each rune of text.
-	insts int
+	// or re: the most work the search does for each rune of text. It is
+	// counted on the first search long enough to need it, so parsing an
+	// expression compiles each pattern once.
+	insts     int
+	instsOnce sync.Once
+}
+
+// programInsts is r.insts, counted on the first call.
+func (r *jsRegex) programInsts() int {
+	r.instsOnce.Do(func() {
+		searched := r.re
+		if r.contextual {
+			searched = r.after
+		}
+		// The pattern compiled once already, so counting it cannot fail;
+		// its length bounds the program from below if it somehow does.
+		n, ok := programSize(searched.String())
+		if !ok {
+			n = len(searched.String())
+		}
+		r.insts = max(1, n)
+	})
+	return r.insts
 }
 
 // programSize is the number of instructions RE2 compiles pattern to, or
@@ -72,18 +94,12 @@ func compileJSRegex(pattern, flags string) (*jsRegex, *Error) {
 		return nil, &Error{Code: "S0303", Value: pattern}
 	}
 	r := &jsRegex{source: pattern, flags: flags, re: re, contextual: contextual}
-	searched := translated
 	if contextual {
 		// \A rather than ^, which the m flag would let match at any line.
-		searched = `\A(?s:.)(?s:.)*?(` + translated + `)`
-		r.after, err = regexp.Compile(searched)
+		r.after, err = regexp.Compile(`\A(?s:.)(?s:.)*?(` + translated + `)`)
 		if err != nil {
 			return nil, &Error{Code: "S0303", Value: pattern}
 		}
-	}
-	r.insts, ok = programSize(searched)
-	if !ok {
-		return nil, &Error{Code: "S0303", Value: pattern}
 	}
 	return r, nil
 }
@@ -356,15 +372,34 @@ const longSearch = 1 << 20
 // program, so a search over more than longSearch of that, in an evaluation
 // that has a timeout or a context to stop it, reads s through a reader that
 // ticks st for each rune and ends the text once st says to stop.
+//
+// A reader search does not skip ahead to the pattern's literal prefix, as
+// a string search does, so find skips to its first occurrence itself. Only
+// a pattern that is not contextual has a prefix to skip to (after starts
+// with \A, and a case-insensitive prefix is not literal), and a match of
+// one cannot depend on the text before where it starts.
 func (rs *regexSearch) find(re *regexp.Regexp, s string) ([]int, error) {
 	st := rs.st
-	if st == nil || !st.stoppable() || len(s) <= longSearch/max(1, rs.re.insts) {
+	if st == nil || !st.stoppable() || len(s) <= longSearch/rs.re.programInsts() {
 		return re.FindStringSubmatchIndex(s), nil
 	}
-	r := &tickingReader{s: s, st: st, insts: rs.re.insts}
+	skipped := 0
+	if prefix, _ := re.LiteralPrefix(); prefix != "" {
+		skipped = strings.Index(s, prefix)
+		if skipped < 0 {
+			return nil, nil
+		}
+		s = s[skipped:]
+	}
+	r := &tickingReader{s: s, st: st, insts: rs.re.programInsts()}
 	loc := re.FindReaderSubmatchIndex(r)
 	if r.err != nil {
 		return nil, r.err
+	}
+	for i := range loc {
+		if loc[i] >= 0 {
+			loc[i] += skipped
+		}
 	}
 	return loc, nil
 }
