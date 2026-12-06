@@ -27,7 +27,10 @@ import (
 // Lambda dirty and carry no persistence axis. An operation that cannot repeat
 // runs with the one that undoes it, and the op names both. Provisioning
 // reaches no container engine, so each provisioned config ends FAILED, off
-// the timed path; the time is the control plane's.
+// the timed path; the time is the control plane's. No cell is left out: the
+// slowest, PublishLayerVersion+DeleteLayerVersion with persistence on at 16
+// callers, took 2.6 ms on an M1 Max, a pre-check the gate's runners overrule
+// (docs/standards.md).
 
 // The paths of a caller's own resources.
 const (

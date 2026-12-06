@@ -53,6 +53,9 @@ type fakeEngine struct {
 	// AWS_LAMBDA_INITIALIZATION_TYPE, as LocalStack's invocation-type test
 	// function does.
 	answerInit bool
+	// answerFunction, when set, makes every invocation answer its
+	// container's AWS_LAMBDA_FUNCTION_NAME.
+	answerFunction bool
 	// failProvisioned, when set, fails the start of every container of
 	// provisioned concurrency.
 	failProvisioned bool
@@ -343,6 +346,10 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 
 	if c.engine.answerInit {
 		response = []byte(strconv.Quote(c.env["AWS_LAMBDA_INITIALIZATION_TYPE"]))
+	}
+
+	if c.engine.answerFunction {
+		response = []byte(strconv.Quote(c.env["AWS_LAMBDA_FUNCTION_NAME"]))
 	}
 	c.engine.mu.Unlock()
 

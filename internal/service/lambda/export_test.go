@@ -2,6 +2,7 @@ package lambda
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -105,4 +106,39 @@ func Lease(p *Provider, account, region, name, qualifier string) (func(), error)
 	_, done, err := p.lease(&runSpec{account: account, region: region, name: name, qualifier: qualifier})
 
 	return done, err
+}
+
+// URLIndex is what p's URL index holds and what a walk of every State's
+// functions finds, each as the sorted "<region>/<id> <account> <ARN>" lines.
+func URLIndex(p *Provider) ([]string, []string) {
+	var walked []string
+
+	p.states.Range(func(a, r string, s *State) bool {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+
+		for _, fn := range s.functions {
+			for _, u := range fn.URLs {
+				walked = append(walked, urlKey(r, u.ID)+" "+a+" "+u.FunctionARN)
+			}
+		}
+
+		return true
+	})
+
+	p.urls.mu.RLock()
+	defer p.urls.mu.RUnlock()
+
+	var indexed []string
+
+	for key, claims := range p.urls.byID {
+		for _, c := range claims {
+			indexed = append(indexed, key+" "+c.account+" "+c.arn)
+		}
+	}
+
+	slices.Sort(walked)
+	slices.Sort(indexed)
+
+	return indexed, walked
 }

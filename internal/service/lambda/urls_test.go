@@ -259,30 +259,45 @@ func TestFunctionURLInvoke(t *testing.T) {
 }
 
 // TestFunctionURLSharedID: two functions tagged with the same custom id
-// share a URL id; the URL answers while either has it, across a snapshot
-// and restore, and not after a reset.
+// share a URL id. A call reaches the URL LocalStack's router keeps, the last
+// it walks to: the function created last, whatever order the URLs were
+// created in, across a snapshot and restore; the other once that URL goes,
+// and none after a reset.
 func TestFunctionURLSharedID(t *testing.T) {
 	fake := newFakeEngine()
+	fake.answerFunction = true
 	p, c := newInvoker(t, fake, time.Minute)
-
-	var fnURL string
 
 	for _, name := range []string{"fn-a", "fn-b"} {
 		c.create(name, zipOf(t, "x"), obj{fieldTags: obj{"_custom_id_": "shared"}})
 		c.active(name)
+	}
+
+	var fnURL string
+
+	for _, name := range []string{"fn-b", "fn-a"} {
 		created := c.ok(http.StatusCreated, http.MethodPost, urlPath+name+"/url", obj{fieldAuthType: authNone})
 		fnURL, _ = created["FunctionUrl"].(string)
 	}
 
-	assert.Equal(t, http.StatusOK, c.callURL(http.MethodGet, fnURL, "/", "", "").status)
+	reached := func(step string) string {
+		t.Helper()
 
-	c.ok(http.StatusNoContent, http.MethodDelete, urlPath+"fn-b/url", nil)
-	assert.Equal(t, http.StatusOK, c.callURL(http.MethodGet, fnURL, "/", "", "").status, "the other keeps it")
+		got := c.callURL(http.MethodGet, fnURL, "/", "", "")
+		require.Equal(t, http.StatusOK, got.status, step)
+
+		return got.body
+	}
+
+	assert.Contains(t, reached("both"), "fn-b", "the function created last wins")
 
 	var snap bytes.Buffer
 	require.NoError(t, p.Snapshot(&snap))
 	require.NoError(t, p.Restore(&snap))
-	assert.Equal(t, http.StatusOK, c.callURL(http.MethodGet, fnURL, "/", "", "").status, "restored")
+	assert.Contains(t, reached("restored"), "fn-b", "the order survives a restore")
+
+	c.ok(http.StatusNoContent, http.MethodDelete, urlPath+"fn-b/url", nil)
+	assert.Contains(t, reached("one left"), "fn-a", "the other keeps the id")
 
 	p.Reset("", "")
 	assert.Equal(t, http.StatusForbidden, c.callURL(http.MethodGet, fnURL, "/", "", "").status, "reset")
