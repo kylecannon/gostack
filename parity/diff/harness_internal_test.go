@@ -20,6 +20,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/kylecannon/gostack/codegen/spec"
 	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/kylecannon/gostack/internal/inproc"
@@ -477,6 +480,45 @@ func Test_wire(t *testing.T) {
 		diffPaths(base, answer(headers("", "r1"), `{"Count": 1}`), "", nil))
 	assert.Equal(t, []string{".Wire.Body.Extra: only b has it"},
 		diffPaths(base, answer(headers("1", "r1"), `{"Count": 1, "Extra": 0}`), "", nil))
+}
+
+// lateCheck answers each request at once, having read only ContentLength
+// bytes of its body, and keeps the body: the transport's check that nothing
+// follows the body can run after the answer arrived, and the test runs it
+// then.
+type lateCheck struct{ body io.ReadCloser }
+
+func (l *lateCheck) RoundTrip(req *http.Request) (*http.Response, error) {
+	_, err := io.Copy(io.Discard, io.LimitReader(req.Body, req.ContentLength))
+	if err != nil {
+		return nil, fmt.Errorf("read request body: %w", err)
+	}
+
+	l.body = req.Body
+
+	return &http.Response{
+		StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: req,
+	}, nil
+}
+
+// Test_capturingRequestBody checks that the request body capturing sends
+// still finds its end after the SDK closed it, which it does once the answer
+// arrives. One whose WriteTo answers io.EOF fails the transport's late check,
+// and the transport then closes the connection an answer is being read from.
+func Test_capturingRequestBody(t *testing.T) {
+	late := &lateCheck{}
+	c := sqs.NewFromConfig(aws.Config{
+		Region: region, Credentials: credentials.NewStaticCredentialsProvider("test", "test", ""),
+		BaseEndpoint: aws.String("http://127.0.0.1:1"), RetryMaxAttempts: 1,
+		HTTPClient: &http.Client{Transport: capturing{next: late}},
+	})
+
+	_, err := c.ReceiveMessage(t.Context(), &sqs.ReceiveMessageInput{QueueUrl: aws.String("http://127.0.0.1:1/q")})
+	require.NoError(t, err)
+	require.NotNil(t, late.body)
+
+	_, err = io.Copy(io.Discard, late.body)
+	assert.NoError(t, err, "the body the SDK closed reads as ended")
 }
 
 func Test_setupFailure(t *testing.T) {
