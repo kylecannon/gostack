@@ -1108,7 +1108,8 @@ func Test_committedKnown(t *testing.T) {
 
 			sd := newSide("a", newServer(t, nil))
 			for _, cs := range c.first {
-				newSession(sd, svc).run(t.Context(), cs)
+				_, err := replay(t.Context(), sd, svc, cs)
+				require.NoError(t, err, cs.Name)
 			}
 
 			for _, id := range replayOrder(slices.Collect(maps.Keys(known.calls)), c.last) {
@@ -1120,13 +1121,67 @@ func Test_committedKnown(t *testing.T) {
 				n, err := strconv.Atoi(index)
 				require.NoError(t, err, id)
 
-				calls := newSession(sd, svc).run(t.Context(), cs)
+				calls, err := replay(t.Context(), sd, svc, cs)
+				require.NoError(t, err, id)
 				require.True(t, n >= 1 && n <= len(calls), "%s: the case makes %d calls", id, len(calls))
 				assert.Equal(t, k.Op, calls[n-1].Op, id)
 				assert.Equal(t, k.A, pinOf(&calls[n-1].Answer), id)
 			}
 		})
 	}
+}
+
+// errReplayUnmet is a replayed case whose setup answered nothing the case
+// needs.
+var errReplayUnmet = errors.New("a setup answered nothing the case needs")
+
+// replay runs cs on sd and answers its calls, with an error when they are not
+// gostack's answers to the case: a call that got no answer (the session's
+// fatal error) or a setup left unmet. A drain whose ReceiveMessage lost its
+// connection returns what it read before, often nothing, and the fact made of
+// it would otherwise be compared as gostack's answer.
+func replay(ctx context.Context, sd *side, svc string, cs *Case) ([]Call, error) {
+	s := newSession(sd, svc)
+	calls := s.run(ctx, cs)
+
+	if s.fatal != nil {
+		return calls, s.fatal
+	}
+
+	if len(s.unmet) > 0 && !cs.SetupMayFail {
+		return calls, fmt.Errorf("%w: the setup ending at call %d", errReplayUnmet, s.unmet[0])
+	}
+
+	return calls, nil
+}
+
+// Test_replayNoAnswer checks that replay reports a drain cut off by the
+// transport, which leaves sns/gen/filter/seed=107's fact empty: the answer
+// Test_committedKnown once compared and failed on, now and then in CI.
+func Test_replayNoAnswer(t *testing.T) {
+	cut := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Amz-Target") != "AmazonSQS.ReceiveMessage" {
+				h.ServeHTTP(w, r)
+
+				return
+			}
+
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		})
+	}
+
+	sd := newSide("a", newServer(t, cut))
+	calls, err := replay(t.Context(), sd, serviceSNS, filterCase(107))
+	require.ErrorIs(t, err, errNoAnswer)
+	require.Len(t, calls, 16)
+	assert.Equal(t, "ok 03b7f5aeab01", pinOf(&calls[13].Answer), "the fact of a drain that read nothing")
+
+	_, err = replay(t.Context(), newSide("a", newServer(t, nil)), serviceSNS, filterCase(107))
+	require.NoError(t, err)
 }
 
 // loadModel reads the botocore model of the service svc, as the generator

@@ -1,0 +1,7 @@
+# stepfunctions tests the parity runner does not run. Format and reasons: README.md here.
+
+# --- unbounded-wait -------------------------------------------------------
+# Retries its check 1,000,000 times 10 s apart, so any answer other than the
+# Lambda task's result holds the runner until the job's time limit. LocalStack
+# fails it in setup.
+"tests/aws/services/stepfunctions/v2/test_stepfunctions_v2.py::TestStateMachine::test_try_catch_state_machine": unbounded-wait until Step Functions runs a Lambda task with Retry and Catch

@@ -7,10 +7,25 @@
 //
 // Four error codes are gostack's own, for what jsonata-js leaves to the
 // JavaScript engine or never bounds: D1015 (a transform that would make an
-// object contain itself), D2015 and D2017 (MaxLength, which also counts each
-// tuple of a path's tuple stream as 16 values), and D3143 (a picture longer
-// than 4096 characters, or asking for more digits or grouping separators
-// than that, given to $formatInteger, $formatNumber or $fromMillis).
+// object contain itself), D2015 and D2017 (MaxLength; see Options), and
+// D3143 (a picture longer than 4096 characters, or asking for more digits or
+// grouping separators than that, given to $formatInteger, $formatNumber or
+// $fromMillis).
+//
+// An evaluation's time is bounded by Options.Timeout and the context, which
+// the evaluator checks as it runs, and each value it builds by MaxLength.
+// The loops over input-sized data that this package's hostile tests
+// (hostile_internal_test.go) exercise check the timeout. These do not yet:
+// the index stage of a path step that binds tuples, the parse inside $eval,
+// the word split in $parseInteger, the fixed regexes of $trim and $number,
+// and a registered function (see RegisterFunction). A context that ends
+// stops the evaluation with an error wrapping ctx.Err(), not D1012.
+//
+// The total memory an evaluation holds is not capped: many values, each
+// within MaxLength, can together take as much as the time allows. A caller
+// that evaluates expressions it does not trust must set a Timeout or pass a
+// context with a deadline; without one an expression can run, and allocate,
+// without end.
 package jsonata
 
 import (
@@ -28,6 +43,9 @@ const DefaultMaxDepth = 10000
 // stack options.
 type Options struct {
 	// Timeout fails the evaluation with D1012 once it has run this long.
+	// Zero means no timeout, which leaves an evaluation that the context
+	// cannot stop free to run forever: set it for an expression you do not
+	// trust.
 	Timeout time.Duration
 	// MaxDepth fails the evaluation with D1011 once expressions nest this
 	// deep. Zero means DefaultMaxDepth.
@@ -36,7 +54,19 @@ type Options struct {
 	// longer than four bytes per allowed character (4×MaxLength bytes, the
 	// most MaxLength characters can take in UTF-8) fails D2017, and an array
 	// with more items, or a result that would hold more values once written
-	// out, fails D2015. Zero means DefaultMaxLength.
+	// out, fails D2015. A path's tuple stream counts 16 values for each
+	// tuple, and 16 for each variable a tuple binds past its context when
+	// the step made that tuple as the only one from the tuple it read; a
+	// $fromMillis or $toMillis picture counts 16 for each part past its
+	// 4096th. Zero means DefaultMaxLength.
+	//
+	// MaxLength bounds each value on its own, with two gaps: a step that
+	// makes several tuples from each it reads, a join, counts 16 for each
+	// whatever it binds, so a join of many variables holds more than its
+	// count; and an object that $merge or a group-by builds is not checked
+	// until it is part of the result. MaxLength does not cap the memory an
+	// evaluation holds in all: that is bounded only by what the evaluation
+	// can build before Timeout or the context stops it.
 	MaxLength int
 }
 
@@ -75,6 +105,11 @@ func (e *Expression) Assign(name string, value any) {
 
 // RegisterFunction binds a Go function as $name. The signature uses
 // JSONata's signature syntax, such as "<s-n?:s>", and may be empty.
+//
+// fn is given no context, and the evaluation checks neither the timeout
+// nor the context while fn runs or as it returns: fn must bound its own
+// time. What it returns is held to MaxLength as a builtin's result is, a
+// string failing D2017 and an array D2015 when it is too long.
 func (e *Expression) RegisterFunction(name, sig string, fn func(args []any) (any, error)) error {
 	var parsed *signature
 	arity := 0
