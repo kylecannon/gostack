@@ -2115,7 +2115,9 @@ func fnEval(c *callCtx, args []any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ast, err := parse(expr)
+	// The up-front charge covers the lexer's scan of each token, a pass over
+	// its bytes; the parser ticks for each token and node on top of it.
+	ast, err := parseIn(c.env.state, expr)
 	if err != nil {
 		inner := asError(err)
 		return nil, &Error{Code: "D3120", Value: inner.Message, Err: evalCause(inner)}
@@ -2123,7 +2125,9 @@ func fnEval(c *callCtx, args []any) (any, error) {
 	result, err := evaluate(ast, input, c.env)
 	if err != nil {
 		inner := asError(err)
-		if inner == nil {
+		// A timeout stops the evaluation $eval is part of: it is not an
+		// error of the expression evaluated.
+		if inner == nil || inner.Code == "D1012" {
 			return nil, err
 		}
 		inner.populate()

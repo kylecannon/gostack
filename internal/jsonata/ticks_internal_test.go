@@ -66,6 +66,8 @@ var chargedOnce = map[string]bool{
 	"decodeUrlComponent/escapes": true,
 	"encodeUrl/generic":          true,
 	"encodeUrlComponent/generic": true,
+	"eval/comment":               true,
+	"eval/string":                true,
 	"join/generic":               true,
 	"length/generic":             true,
 	"lowercase/generic":          true,
@@ -94,9 +96,6 @@ var chargedOnce = map[string]bool{
 // knownUnticked names the cases that still fail the check: each fix
 // removes its case, and the test fails while a named case passes.
 var knownUnticked = map[string]bool{
-	"eval/comment":          true,
-	"eval/string":           true,
-	"eval/array":            true,
 	"formatInteger/generic": true,
 	"sort/comparator":       true,
 	"string/array":          true,
@@ -294,6 +293,8 @@ func loopOverrides() map[string][]loopCase {
 		"base64decode":       {{name: "base64", args: fixed(repeatTo("QUJD")), units: text}},
 		"decodeUrl":          {{name: "escapes", args: fixed(repeatTo("a%20")), units: text}},
 		"decodeUrlComponent": {{name: "escapes", args: fixed(repeatTo("a%20")), units: text}},
+		// One long token is a scan of its bytes, which $eval charges up
+		// front; the parser ticks for each token and node it makes.
 		"eval": {
 			{name: "comment", args: fixed("/*" + bigText() + "*/1"), units: text},
 			{name: "string", args: fixed(`"` + bigText() + `"`), units: text},

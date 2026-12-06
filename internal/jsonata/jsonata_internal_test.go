@@ -2,6 +2,7 @@ package jsonata
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +109,24 @@ func Test_Expression_guardrails(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	var je *Error
 	require.NotErrorAs(t, err, &je, "a cancelled context is not a timeout")
+}
+
+// Test_eval_timeout holds a timeout inside $eval, in the parse or the
+// evaluation, to D1012 rather than the error of an expression $eval ran.
+func Test_eval_timeout(t *testing.T) {
+	for name, src := range map[string]string{
+		// Under 1 MiB, so $eval's up-front charge for the scan does not
+		// look at the clock, and false and [...] has nothing to evaluate.
+		"parse":    "false and [" + strings.Repeat("1,", 1<<18) + "1]",
+		"evaluate": "($f := function($n){ $f($n + 1) }; $f(0))",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, err := Compile("$eval($src)", Options{})
+			require.NoError(t, err)
+			_, err = e.runIn(loopState(0), nil, map[string]any{"src": src})
+			requireCode(t, err, "D1012")
+		})
+	}
 }
 
 // Test_Expression_contextDeadline holds a context's deadline to the
