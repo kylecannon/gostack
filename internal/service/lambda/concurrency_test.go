@@ -220,6 +220,63 @@ func TestEventsLeaseInQueueOrder(t *testing.T) {
 	assert.Equal(t, 2, invocations(fake), "the retry ran the second event once the first freed the lease")
 }
 
+// TestQueuedLeaseReturned: the lease an Event takes when it is queued is
+// handed back when its try never runs: the function is gone, its
+// reservation fell to 0, or the provider is closing.
+func TestQueuedLeaseReturned(t *testing.T) {
+	queued := func(t *testing.T) (*lambda.Provider, *client, func()) {
+		t.Helper()
+
+		fake := newFakeEngine()
+		p, c := newInvoker(t, fake, time.Hour)
+		start := lambda.HoldTries(p)
+
+		t.Cleanup(start)
+
+		c.create("fn", zipOf(t, "x"), nil)
+		c.active("fn")
+		c.ok(http.StatusOK, http.MethodPut, concurrencyPathOf("fn"), obj{fieldReservedConcurrency: 1})
+
+		got := c.invoke("fn", `{}`, "X-Amz-Invocation-Type", "Event")
+		require.Equal(t, http.StatusAccepted, got.status, got.body)
+		require.Equal(t, 1, lambda.Leases(p))
+
+		return p, c, start
+	}
+
+	t.Run("function deleted", func(t *testing.T) {
+		p, c, start := queued(t)
+
+		c.ok(http.StatusNoContent, http.MethodDelete, functionsPath+"/fn", nil)
+		start()
+		lambda.WaitWork(p)
+		assert.Zero(t, lambda.Leases(p))
+	})
+
+	t.Run("reservation 0", func(t *testing.T) {
+		p, c, start := queued(t)
+
+		c.ok(http.StatusOK, http.MethodPut, concurrencyPathOf("fn"), obj{fieldReservedConcurrency: 0})
+		start()
+		lambda.WaitWork(p)
+		assert.Zero(t, lambda.Leases(p))
+	})
+
+	t.Run("closing", func(t *testing.T) {
+		fake := newFakeEngine()
+		p, c := newInvoker(t, fake, time.Hour)
+
+		c.create("fn", zipOf(t, "x"), nil)
+		c.active("fn")
+		c.ok(http.StatusOK, http.MethodPut, concurrencyPathOf("fn"), obj{fieldReservedConcurrency: 1})
+		p.Close(t.Context())
+
+		got := c.invoke("fn", `{}`, "X-Amz-Invocation-Type", "Event")
+		assert.NotEqual(t, http.StatusAccepted, got.status, got.body)
+		assert.Zero(t, lambda.Leases(p))
+	})
+}
+
 // TestProvisionedConcurrency: a config on a version answers IN_PROGRESS,
 // starts its environments with AWS_LAMBDA_INITIALIZATION_TYPE
 // provisioned-concurrency and turns READY; the version then runs on them,
