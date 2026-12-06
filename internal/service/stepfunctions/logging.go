@@ -91,6 +91,10 @@ func (l *logging) output() *sfnapi.LoggingConfiguration {
 // the resource, which may hold colons itself.
 const arnFields = 6
 
+// arnResourceType is the field of a Step Functions ARN that names its
+// resource type: stateMachine, execution or express.
+const arnResourceType = 5
+
 // logGroupRef names a log group in its account and region.
 type logGroupRef struct {
 	account, region, name string
@@ -129,7 +133,7 @@ func (p *Provider) checkLogGroup(ctx context.Context, l *logging) error {
 		return nil
 	}
 
-	body, err := json.Marshal(map[string]string{"logGroupName": group.name, "logStreamName": validationStream})
+	body, err := json.Marshal(logsRequest{LogGroupName: group.name, LogStreamName: validationStream})
 	if err != nil {
 		return awserr.Internal("encode CreateLogStream: " + err.Error())
 	}

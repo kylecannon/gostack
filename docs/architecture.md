@@ -4104,9 +4104,15 @@ LocalStack's Step Functions is its own provider with an ANTLR parser of the
 Amazon States Language (`services/stepfunctions/provider.py` and `asl/` at
 8b9a79f). gostack builds the definitions: create, describe, list, update and
 delete of state machines, versions, aliases, tags and
-`ValidateStateMachineDefinition`. Executions, activities, map runs and
-`TestState` answer 501 through the generated `Unimplemented`; JSONPath
-execution comes first, and a JSONata engine after it.
+`ValidateStateMachineDefinition`, and the executions of a JSONPath machine:
+`StartExecution`, `StartSyncExecution`, `DescribeExecution`,
+`GetExecutionHistory`, `StopExecution` and `ListExecutions`, and the map runs
+of a distributed Map: `ListMapRuns` and `DescribeMapRun`. Activities,
+`UpdateMapRun` and `TestState` answer 501 through the generated
+`Unimplemented`. A JSONata machine is stored, and its executions fail at
+their start. `DescribeStateMachine` and `DescribeStateMachineForExecution`
+answer `variableReferences`, the variables each state reads, sorted as
+LocalStack's test sorts them.
 
 **State.** A `State` per account and region in a `store.Bundle` holds the
 machines, versions and aliases by ARN under one lock, which every operation
@@ -4128,11 +4134,40 @@ else is, in that exception's `Error=ValueError Args=[...]` text. A JSONata defin
 checked for shape only and stored as written. Unknown fields and unreachable
 states are not checked.
 
+**Executions.** `asl.ParseProgram` compiles the definition and `asl.Start`
+runs it: Pass, Task, Choice, Wait, Succeed, Fail, Parallel and Map,
+with the path fields, intrinsics, variables, Retry and Catch. A Task state
+calls no integration and fails with `States.Runtime`. A distributed Map reads
+its items with `Host.S3` (`getObject` as JSON or CSV, `listObjectsV2`) through
+the in-process client, runs each item with no history events of its own, as
+LocalStack does, keeps a map run record with LocalStack's item and execution
+counts, checks its tolerated failure count and percentage, and writes a
+`ResultWriter` manifest with `putObject`. The history is LocalStack's, event for event, with its
+previous event ids, which `TestExecutionHistory` holds for a machine of Pass,
+Choice, Wait, Parallel and Map. An execution runs in continuation style under
+its own lock, at most 64 steps a turn. A Wait state, a retry interval or a
+timeout parks it with `Host.After` on the provider's timer heap, which arms
+one `time.AfterFunc` for the earliest deadline only, so no goroutine waits
+idle. A panic inside a step fails the execution with `States.Runtime`, and
+so does the event that would take its history past 25,000; a distributed
+Map item counts its muted events against the same limit. Once an execution
+ends, the work it had queued is dropped. A map runs no more items at once
+than it has. `Close` aborts every running execution and empties
+the timer heap; `Shutdown` releases a waiting `StartSyncExecution`, and a
+caller that goes away stops its run.
+`StartSyncExecution` runs an express machine to its end and answers; an
+express execution is dropped from the `State` when it ends, and
+`DescribeExecution` and `GetExecutionHistory` refuse an express ARN, as
+LocalStack does. History is not paged and executions are not persisted.
+
 **Logging.** A logging configuration that names a log group is checked as AWS
 does it: `CreateLogStream` of
 `log_stream_created_by_aws_to_validate_log_delivery_subscriptions` in that
 group, through the in-process client. With Logs unbound or not enabled the
-check passes.
+check passes. An execution of a machine that logs creates a stream of its own,
+`states/` and the execution ARN with each `:` made `/` (Logs refuses a colon
+in a stream name), and writes its events at the configured level, with or
+without execution data.
 
 **Persistence.** `PERSIST_STEPFUNCTIONS`, in the `{"v":1}` envelope. Restore
 checks each machine's ARN against its name, account and region, each version
