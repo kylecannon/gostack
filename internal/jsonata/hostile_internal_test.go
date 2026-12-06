@@ -371,6 +371,12 @@ func Test_boundsKeepOrdinaryResults(t *testing.T) {
 		{expr: `$count($match($pad("", 900000, "a "), /a/))`, want: 450000},
 		{expr: `($s := "é" & $pad("", 12000, "a"); $count([0..11999].$substring($s, $, 1)))`, want: 12000},
 		{expr: `$count([1..100].{"a": $})`, maxLength: 1000, want: 100},
+		// Joins up to the top of the tuple stream's bound, 16Mi values at
+		// 16 for each tuple.
+		{expr: `($x := [1..800]; $count($x@$a.$x@$b))`, want: 640000},
+		{expr: `($x := [1..1024]; $count($x@$a.$x@$b))`, want: 1048576},
+		{expr: `($x := [1..101]; $count($x@$a.$x@$b.$x@$c))`, want: 1030301},
+		{expr: `($x := [1..524288]; $y := [1, 2]; $count($x@$a.$y@$b))`, want: 1048576},
 		{expr: `$length($fromMillis(0))`, maxLength: 100, want: 24},
 		{expr: `$length($fromMillis(0, "[Y0001]-[M01]-[D01]T[H01]:[m01]:[s01]"))`, maxLength: 100, want: 19},
 	}
@@ -432,5 +438,18 @@ func Test_regexReaderMatchesString(t *testing.T) {
 				require.Equal(t, want, viaString, "%s from %d", p.pattern, from)
 			}
 		}
+	}
+}
+
+// Test_regexBenchmarkPaths holds BenchmarkRegexSearch's subjects to the
+// paths its comment names: each pattern's first subject searched as a
+// string, its second through the reader.
+func Test_regexBenchmarkPaths(t *testing.T) {
+	for _, p := range regexPatterns {
+		re, cerr := compileJSRegex(p.pattern, "")
+		require.Nil(t, cerr)
+		require.Len(t, p.subjects, 2, p.name)
+		require.LessOrEqual(t, len(regexSubject(p.subjects[0])), longSearch/re.insts, p.name)
+		require.Greater(t, len(regexSubject(p.subjects[1])), longSearch/re.insts, p.name)
 	}
 }

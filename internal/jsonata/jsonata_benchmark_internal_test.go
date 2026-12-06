@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // benchExprs are the expression shapes a Step Functions state applies: a
@@ -83,6 +84,57 @@ func BenchmarkEvaluate(b *testing.B) {
 					_, err := e.Evaluate(context.Background(), input, nil)
 					if err != nil {
 						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// regexPatterns are the patterns BenchmarkRegexSearch searches with, a
+// literal prefix and a wide pattern, neither of which matches regexSubject,
+// so each search reads all of it. A search whose subject length times the
+// pattern's program size passes longSearch reads the subject through a
+// tickingReader rather than searching the string, and each pattern's
+// subjects, in KiB, are one under that length and one over
+// (Test_regexBenchmarkPaths holds them there): the literal prefix's
+// threshold falls between 64 and 128 KiB, the wide pattern's between 8 and
+// 16 KiB.
+//
+// The wide pattern's 64 and 256 KiB subjects are left out: they took 10.9
+// and 43 ms on an Apple M1, past the 8 ms a cell is held to.
+var regexPatterns = []struct {
+	name, pattern string
+	subjects      []int
+}{
+	{"literal", "sku-9999[0-9]", []int{64, 128}},
+	{"wide", "a.{100}b", []int{8, 16}},
+}
+
+// regexSubject is kib KiB of text with an a every eight characters, which
+// starts a thread of the wide pattern's search at each.
+func regexSubject(kib int) string {
+	return strings.Repeat("abc def ", kib<<10/8)
+}
+
+// BenchmarkRegexSearch searches a subject for a pattern in an evaluation
+// with a timeout, which is what puts a long search on the reader.
+func BenchmarkRegexSearch(b *testing.B) {
+	for _, p := range regexPatterns {
+		e, err := Compile("$contains($, /"+p.pattern+"/)", Options{Timeout: time.Minute})
+		if err != nil {
+			b.Fatal(err)
+		}
+		for _, kib := range p.subjects {
+			subject := regexSubject(kib)
+			b.Run("pattern="+p.name+"/subject="+strconv.Itoa(kib)+"KiB", func(b *testing.B) {
+				b.SetBytes(int64(len(subject)))
+				b.ReportAllocs()
+				for b.Loop() {
+					got, err := e.Evaluate(context.Background(), subject, nil)
+					found, ok := got.(bool)
+					if err != nil || !ok || found {
+						b.Fatal(got, err)
 					}
 				}
 			})

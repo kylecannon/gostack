@@ -381,7 +381,7 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 					indexName = expr.index
 				}
 				sortedItems := items(sorted)
-				err = checkTuples(env.state, len(sortedItems), 2)
+				err = checkTuples(env.state, len(sortedItems))
 				if err == nil {
 					err = env.state.work(len(sortedItems))
 				}
@@ -410,7 +410,7 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 	var bindings []any
 	if tupleBindings == nil {
 		in := items(input)
-		err := checkTuples(env.state, len(in), 1)
+		err := checkTuples(env.state, len(in))
 		if err == nil {
 			err = env.state.work(len(in))
 		}
@@ -425,6 +425,8 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 		bindings = tupleBindings.Items
 	}
 
+	// held is what the stream built so far counts against MaxLength.
+	held := 0
 	for _, tb := range bindings {
 		stepEnv := createFrameFromTuple(env, tb)
 		context := tupleContext(tb)
@@ -461,9 +463,10 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 			}
 			// Each tuple copies the bindings, and one step can make as many
 			// tuples as its input times its result, so the stream is
-			// checked against MaxLength, for the bindings its tuples hold,
-			// and the timeout as it grows.
-			err = checkTuples(env.state, len(result.Items)+1, len(t))
+			// checked against MaxLength, for what its tuples hold, and the
+			// timeout as it grows.
+			held = addTupleCost(held, tupleCost(len(arr.Items), len(t)))
+			err = env.state.checkArray(held)
 			if err == nil {
 				err = env.state.tick()
 			}
@@ -484,23 +487,41 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 	return result, nil
 }
 
-// bindingWeight is how many values each binding of a tuple past its
-// context counts against MaxLength. A tuple is a map that keeps every value
-// bound along the path alive, and a step that binds one more variable
-// holds, measured, about 600 bytes more for each tuple than one that does
-// not: a binding counts as 16 array items, 256 bytes, and a tuple at least
-// one binding's worth, so that a stream binding one variable counts 16
-// values for each tuple.
-const bindingWeight = 16
+// tupleWeight is what one tuple counts for against MaxLength. A tuple is a
+// map of its bindings, which takes about as much memory as sixteen items of
+// an array, so a tuple stream at the bound holds about what an array at the
+// bound does.
+const tupleWeight = 16
 
-// checkTuples fails D2015 for a tuple stream of n tuples, each holding
-// the given number of bindings, past MaxLength.
-func checkTuples(st *evalState, n, bindings int) error {
-	weight := bindingWeight * max(1, bindings-1)
-	if n > 0 && weight > math.MaxInt/n {
+// checkTuples fails D2015 for a tuple stream of n tuples past MaxLength.
+func checkTuples(st *evalState, n int) error {
+	if n > math.MaxInt/tupleWeight {
 		return st.checkArray(math.MaxInt)
 	}
-	return st.checkArray(n * weight)
+	return st.checkArray(n * tupleWeight)
+}
+
+// tupleCost is what one tuple a step makes counts against MaxLength, given
+// how many tuples the step made from the tuple it read and how many
+// bindings the new tuple holds. A step that makes several shares the values
+// it binds among them, as a join does, and each counts tupleWeight. A step
+// that makes one tuple for each it reads, as a chain of focus bindings
+// does, can bind a value of its own to every tuple at every step, and a
+// tuple holding one more binding of an object holds, measured, about 600
+// bytes more: each binding past the context counts tupleWeight.
+func tupleCost(made, bindings int) int {
+	if made > 1 {
+		return tupleWeight
+	}
+	return tupleWeight * max(1, bindings-1)
+}
+
+// addTupleCost adds cost to held, stopping at math.MaxInt.
+func addTupleCost(held, cost int) int {
+	if held > math.MaxInt-cost {
+		return math.MaxInt
+	}
+	return held + cost
 }
 
 func tupleCopy(t any) tuple {
