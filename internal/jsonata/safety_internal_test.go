@@ -13,7 +13,8 @@ import (
 // evaluator flag.
 func requireNoFlags(t *testing.T, v any) {
 	t.Helper()
-	for c := range objectsWithin(v) {
+	seen, _ := objectsWithin(nil, v)
+	for c := range seen {
 		if a, ok := c.(*Array); ok {
 			require.False(t, a.sequence || a.keepSingleton || a.cons || a.tupleStream || a.outerWrapper,
 				"array %s carries a flag: %+v", show(a), *a)

@@ -143,8 +143,8 @@ func parseSignature(sig string) (*signature, *Error) {
 
 // validate checks args against the signature and returns them with the
 // context filled in for a '-' parameter and single values wrapped for an
-// array parameter.
-func (s *signature) validate(args []any, context any) ([]any, error) {
+// array parameter. Checking an array's items counts as work for st.
+func (s *signature) validate(st *evalState, args []any, context any) ([]any, error) {
 	symbols := make([]byte, len(args))
 	for i, a := range args {
 		symbols[i] = typeSymbol(a)
@@ -183,6 +183,10 @@ func (s *signature) validate(args []any, context any) ([]any, error) {
 							ok = false
 						} else if single == 'a' {
 							if arr, _ := arg.(*Array); arr != nil && len(arr.Items) > 0 {
+								err := st.work(len(arr.Items))
+								if err != nil {
+									return nil, err
+								}
 								itemType := typeSymbol(arr.Items[0])
 								if p.subtype == "" || itemType != p.subtype[0] {
 									ok = false

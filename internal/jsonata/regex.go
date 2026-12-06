@@ -1,10 +1,10 @@
 package jsonata
 
 import (
-	"cmp"
+	"io"
 	"math"
 	"regexp"
-	"slices"
+	"regexp/syntax"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -19,8 +19,29 @@ type jsRegex struct {
 	re     *regexp.Regexp
 	// contextual is set when a match depends on the text before the start
 	// of the search (^, \b, \B), so a search from an offset cannot run on
-	// the rest of the string alone.
+	// the rest of the string alone. after then finds the first match that
+	// starts past the first rune of what it searches, which is the rune
+	// before the offset, kept for its context: group 1 is the match and the
+	// groups after it re's groups.
 	contextual bool
+	after      *regexp.Regexp
+	// insts is the size of the program a search from an offset runs, after
+	// or re: the most work the search does for each rune of text.
+	insts int
+}
+
+// programSize is the number of instructions RE2 compiles pattern to, or
+// false for a pattern it cannot compile.
+func programSize(pattern string) (int, bool) {
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return 0, false
+	}
+	prog, err := syntax.Compile(parsed.Simplify())
+	if err != nil {
+		return 0, false
+	}
+	return len(prog.Inst), true
 }
 
 // jsSpace is JavaScript's \s.
@@ -43,15 +64,28 @@ func compileJSRegex(pattern, flags string) (*jsRegex, *Error) {
 	if prefix != "" {
 		translated = "(?" + prefix + ")" + translated
 	}
-	var re *regexp.Regexp
-	var err error
-	if ok {
-		re, err = regexp.Compile(translated)
-	}
-	if !ok || err != nil {
+	if !ok {
 		return nil, &Error{Code: "S0303", Value: pattern}
 	}
-	return &jsRegex{source: pattern, flags: flags, re: re, contextual: contextual}, nil
+	re, err := regexp.Compile(translated)
+	if err != nil {
+		return nil, &Error{Code: "S0303", Value: pattern}
+	}
+	r := &jsRegex{source: pattern, flags: flags, re: re, contextual: contextual}
+	searched := translated
+	if contextual {
+		// \A rather than ^, which the m flag would let match at any line.
+		searched = `\A(?s:.)(?s:.)*?(` + translated + `)`
+		r.after, err = regexp.Compile(searched)
+		if err != nil {
+			return nil, &Error{Code: "S0303", Value: pattern}
+		}
+	}
+	r.insts, ok = programSize(searched)
+	if !ok {
+		return nil, &Error{Code: "S0303", Value: pattern}
+	}
+	return r, nil
 }
 
 // translateRegex rewrites a JavaScript pattern into RE2 syntax. It reports
@@ -211,10 +245,15 @@ type u16 struct {
 	offsets []int // byte offset of each code unit, plus one past the end
 }
 
-func newU16(s string) *u16 {
+// newU16 indexes s, ticking st for the walk over it.
+func newU16(st *evalState, s string) (*u16, error) {
+	err := st.work(len(s) >> 12)
+	if err != nil {
+		return nil, err
+	}
 	u := &u16{s: s, ascii: isASCII(s)}
 	if u.ascii {
-		return u
+		return u, nil
 	}
 	u.offsets = make([]int, 0, len(s)+1)
 	for i, r := range s {
@@ -224,7 +263,7 @@ func newU16(s string) *u16 {
 		}
 	}
 	u.offsets = append(u.offsets, len(s))
-	return u
+	return u, nil
 }
 
 func (u *u16) length() int {
@@ -274,51 +313,95 @@ func (u *u16) substring(from, to int) string {
 type regexSearch struct {
 	re   *jsRegex
 	expr *node
+	st   *evalState
 	str  string
 	u    *u16
-	// all is every match of a contextual pattern, found on the first
-	// search past the start and kept for the ones after it.
-	all     [][]int
-	allDone bool
 }
 
 // exec finds the first match at or after byte offset from, as RegExp.exec
-// with lastIndex does. It returns the submatch byte offsets.
-func (rs *regexSearch) exec(from int) []int {
-	if from == 0 {
-		return rs.re.re.FindStringSubmatchIndex(rs.str)
+// with lastIndex does. It returns the submatch byte offsets. The search is
+// counted as work for st, one tick for each 4 KiB it may scan; a search
+// that could run long ticks as it goes (see find).
+func (rs *regexSearch) exec(from int) ([]int, error) {
+	err := rs.st.work((len(rs.str) - from) >> 12)
+	if err != nil {
+		return nil, err
 	}
-	if !rs.re.contextual {
-		loc := rs.re.re.FindStringSubmatchIndex(rs.str[from:])
-		for i := range loc {
-			if loc[i] >= 0 {
-				loc[i] += from
-			}
+	re, base, shift := rs.re.re, from, 0
+	if from > 0 && rs.re.contextual {
+		// Searched from the rune before from, which after needs for its
+		// context and never lets a match start on.
+		_, size := utf8.DecodeLastRuneInString(rs.str[:from])
+		re, base, shift = rs.re.after, from-size, 2
+	}
+	loc, err := rs.find(re, rs.str[base:])
+	if loc == nil || err != nil {
+		return nil, err
+	}
+	loc = loc[shift:]
+	for i := range loc {
+		if loc[i] >= 0 {
+			loc[i] += base
 		}
-		return loc
 	}
-	if !rs.allDone {
-		rs.all = rs.re.re.FindAllStringSubmatchIndex(rs.str, -1)
-		rs.allDone = true
+	return loc, nil
+}
+
+// longSearch is the most work, in instructions run over runes of text, a
+// search does without ticking as it goes: a few milliseconds.
+const longSearch = 1 << 20
+
+// find is re.FindStringSubmatchIndex(s). Go's regexp cannot be stopped,
+// and it runs in time that grows with len(s) times the size of the
+// program, so a search over more than longSearch of that, in an evaluation
+// that has a timeout or a context to stop it, reads s through a reader that
+// ticks st for each rune and ends the text once st says to stop.
+func (rs *regexSearch) find(re *regexp.Regexp, s string) ([]int, error) {
+	st := rs.st
+	if st == nil || !st.stoppable() || len(s) <= longSearch/max(1, rs.re.insts) {
+		return re.FindStringSubmatchIndex(s), nil
 	}
-	i, _ := slices.BinarySearchFunc(rs.all, from, func(loc []int, from int) int {
-		return cmp.Compare(loc[0], from)
-	})
-	if i < len(rs.all) {
-		return rs.all[i]
+	r := &tickingReader{s: s, st: st, insts: rs.re.insts}
+	loc := re.FindReaderSubmatchIndex(r)
+	if r.err != nil {
+		return nil, r.err
 	}
-	return nil
+	return loc, nil
+}
+
+// tickingReader reads a string rune by rune as the string search API
+// decodes it, ticking st insts times for each rune. Once st fails it
+// keeps the error and reads as the end of the text.
+type tickingReader struct {
+	s     string
+	pos   int
+	st    *evalState
+	insts int
+	err   error
+}
+
+func (r *tickingReader) ReadRune() (rune, int, error) {
+	if r.err != nil || r.pos >= len(r.s) {
+		return 0, 0, io.EOF
+	}
+	r.err = r.st.work(r.insts)
+	if r.err != nil {
+		return 0, 0, io.EOF
+	}
+	c, size := utf8.DecodeRuneInString(r.s[r.pos:])
+	r.pos += size
+	return c, size, nil
 }
 
 // match is the matcher's result for a search from code unit fromIndex:
 // {match, start, end, groups, next}, or nil when nothing matches.
-func (rs *regexSearch) match(fromIndex int) any {
+func (rs *regexSearch) match(fromIndex int) (any, error) {
 	if fromIndex > rs.u.length() {
-		return nil
+		return nil, nil
 	}
-	loc := rs.exec(rs.u.byteAt(fromIndex))
-	if loc == nil {
-		return nil
+	loc, err := rs.exec(rs.u.byteAt(fromIndex))
+	if err != nil || loc == nil {
+		return nil, err
 	}
 	str := rs.str
 	start, end := rs.u.unitAt(loc[0]), rs.u.unitAt(loc[1])
@@ -336,11 +419,14 @@ func (rs *regexSearch) match(fromIndex int) any {
 	result.Set("end", float64(end))
 	result.Set("groups", groups)
 	lastIndex := end
-	result.Set("next", &goFunc{fn: func([]any) (any, error) {
+	result.Set("next", &goFunc{owner: rs.st, fn: func([]any) (any, error) {
 		if lastIndex >= rs.u.length() {
 			return nil, nil
 		}
-		next := rs.match(lastIndex)
+		next, err := rs.match(lastIndex)
+		if err != nil {
+			return nil, err
+		}
 		if o, ok := next.(*Object); ok {
 			if m, _ := o.Get("match"); m == "" {
 				e := &Error{Code: "D1004", Value: rs.re.source}
@@ -350,15 +436,17 @@ func (rs *regexSearch) match(fromIndex int) any {
 		}
 		return next, nil
 	}})
-	return result
+	return result, nil
 }
 
 // evaluateRegex is the matcher function a regex literal evaluates to:
 // called with a string, it returns the first match as {match, start, end,
-// groups, next}.
-func evaluateRegex(expr *node) any {
+// groups, next}. Its searches tick st, the state of the evaluation the
+// literal is evaluated in.
+func evaluateRegex(expr *node, st *evalState) any {
 	re, _ := expr.value.(*jsRegex)
 	return &goFunc{
+		owner:  st,
 		arity:  2,
 		params: []string{"str", "fromIndex"},
 		fn: func(args []any) (any, error) {
@@ -369,8 +457,12 @@ func evaluateRegex(expr *node) any {
 				// rather than converting an out-of-range float.
 				from = int(min(f, math.MaxInt32))
 			}
-			rs := &regexSearch{re: re, expr: expr, str: str, u: newU16(str)}
-			return rs.match(from), nil
+			u, err := newU16(st, str)
+			if err != nil {
+				return nil, err
+			}
+			rs := &regexSearch{re: re, expr: expr, st: st, str: str, u: u}
+			return rs.match(from)
 		},
 	}
 }
