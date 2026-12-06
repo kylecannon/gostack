@@ -407,7 +407,8 @@ func Test_regexReaderMatchesString(t *testing.T) {
 		{pattern: `\Bb`},
 		{pattern: `^é`, flags: "m"},
 		{pattern: `(d)$`, flags: "m"},
-		// Literal prefixes, which the reader search skips to.
+		// Literal prefixes: the reader search skips to those of the patterns with
+		// no context assertion (é x (a), qq(x)), and not to cd\b or x\B.
 		{pattern: `é x (a)`},
 		{pattern: `cd\b`},
 		{pattern: `x\B`},
