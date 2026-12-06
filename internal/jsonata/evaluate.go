@@ -22,6 +22,7 @@ type lambda struct {
 	body       *node
 	nativeBody any // *native or *goFunc: a partially applied builtin
 	thunk      bool
+	site       *callSite // its call site in env.state, the evaluation that made it
 }
 
 // native is a builtin, or a function registered from Go: jsonata.js's
@@ -32,6 +33,11 @@ type native struct {
 	params []string // the implementation's parameter list, used by partial application
 	sig    *signature
 	fn     func(c *callCtx, args []any) (any, error)
+	// owner is the evaluation that made the function, and site its call
+	// site there. A builtin or registered function has none: evaluations
+	// share it, so each keeps its call site in its own map.
+	owner *evalState
+	site  *callSite
 }
 
 // goFunc is a plain function value with no signature: a function passed as
@@ -40,6 +46,8 @@ type goFunc struct {
 	arity  int
 	params []string
 	fn     func(args []any) (any, error)
+	owner  *evalState // as for native
+	site   *callSite
 }
 
 // callCtx is the this of a builtin: the calling scope and the context value.
@@ -103,7 +111,7 @@ func evaluate(expr *node, input any, env *frame) (any, error) {
 			env.bind(expr.lhs.name(), result)
 		}
 	case tokRegex:
-		result = evaluateRegex(expr)
+		result = evaluateRegex(expr, st)
 	case "function":
 		result, err = evaluateFunction(expr, input, env, nil, false)
 	case tokVariable:
@@ -210,6 +218,10 @@ func evaluatePath(expr *node, input any, env *frame) (any, error) {
 		} else {
 			seq := newSequence()
 			if tupleBindings != nil {
+				err = env.state.work(len(tupleBindings.Items))
+				if err != nil {
+					return nil, err
+				}
 				seq.Items = make([]any, 0, len(tupleBindings.Items))
 				for _, t := range tupleBindings.Items {
 					seq.push(tupleContext(t))
@@ -308,10 +320,17 @@ func evaluateStep(expr *node, input any, env *frame, lastStep bool) (any, error)
 			return a, nil
 		}
 	}
+	err := env.state.work(len(result))
+	if err != nil {
+		return nil, err
+	}
 	seq := &Array{sequence: true, Items: make([]any, 0, len(result))}
 	for _, res := range result {
 		if a, ok := res.(*Array); ok && !a.cons {
 			err := env.state.checkArray(len(seq.Items) + len(a.Items))
+			if err == nil {
+				err = env.state.work(len(a.Items))
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -363,6 +382,9 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 				}
 				sortedItems := items(sorted)
 				err = checkTuples(env.state, len(sortedItems))
+				if err == nil {
+					err = env.state.work(len(sortedItems))
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -389,6 +411,9 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 	if tupleBindings == nil {
 		in := items(input)
 		err := checkTuples(env.state, len(in))
+		if err == nil {
+			err = env.state.work(len(in))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -400,6 +425,8 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 		bindings = tupleBindings.Items
 	}
 
+	// held is what the stream built so far counts against MaxLength.
+	held := 0
 	for _, tb := range bindings {
 		stepEnv := createFrameFromTuple(env, tb)
 		context := tupleContext(tb)
@@ -436,12 +463,13 @@ func evaluateTupleStep(expr *node, input any, tupleBindings *Array, env *frame) 
 			}
 			// Each tuple copies the bindings, and one step can make as many
 			// tuples as its input times its result, so the stream is
-			// checked against MaxLength and the timeout as it grows.
-			err = checkTuples(env.state, len(result.Items)+1)
-			if err != nil {
-				return nil, err
+			// checked against MaxLength, for what its tuples hold, and the
+			// timeout as it grows.
+			held = addTupleCost(held, tupleCost(len(arr.Items), len(t)))
+			err = env.state.checkArray(held)
+			if err == nil {
+				err = env.state.tick()
 			}
-			err = env.state.tick()
 			if err != nil {
 				return nil, err
 			}
@@ -467,7 +495,33 @@ const tupleWeight = 16
 
 // checkTuples fails D2015 for a tuple stream of n tuples past MaxLength.
 func checkTuples(st *evalState, n int) error {
+	if n > math.MaxInt/tupleWeight {
+		return st.checkArray(math.MaxInt)
+	}
 	return st.checkArray(n * tupleWeight)
+}
+
+// tupleCost is what one tuple a step makes counts against MaxLength, given
+// how many tuples the step made from the tuple it read and how many
+// bindings the new tuple holds. A step that makes several shares the values
+// it binds among them, as a join does, and each counts tupleWeight. A step
+// that makes one tuple for each it reads, as a chain of focus bindings
+// does, can bind a value of its own to every tuple at every step, and a
+// tuple holding one more binding of an object holds, measured, about 600
+// bytes more: each binding past the context counts tupleWeight.
+func tupleCost(made, bindings int) int {
+	if made > 1 {
+		return tupleWeight
+	}
+	return tupleWeight * max(1, bindings-1)
+}
+
+// addTupleCost adds cost to held, stopping at math.MaxInt.
+func addTupleCost(held, cost int) int {
+	if held > math.MaxInt-cost {
+		return math.MaxInt
+	}
+	return held + cost
 }
 
 func tupleCopy(t any) tuple {
@@ -545,7 +599,7 @@ func evaluateFilter(predicate *node, input any, env *frame, chained bool) (any, 
 		} else {
 			samePosition = false
 		}
-		numbers, err := isArrayOfNumbers(res)
+		numbers, err := isArrayOfNumbers(env.state, res)
 		if err != nil {
 			return nil, err
 		}
@@ -562,17 +616,23 @@ func evaluateFilter(predicate *node, input any, env *frame, chained bool) (any, 
 				}
 				position = ii
 				if ii == float64(index) {
-					results.push(item)
+					err = env.state.push(results, item)
+					if err != nil {
+						return nil, err
+					}
 				}
 			}
 			continue
 		}
-		b, err := boolize(res)
+		b, err := boolize(env.state, res)
 		if err != nil {
 			return nil, err
 		}
 		if b {
-			results.push(item)
+			err = env.state.push(results, item)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if chained && samePosition && len(results.Items) == 1 {
@@ -591,7 +651,8 @@ func evaluateBinary(expr *node, input any, env *frame) (any, error) {
 	op, _ := expr.value.(string)
 
 	if op == "and" || op == "or" {
-		result, berr := evaluateBooleanExpression(lhs, func() (any, error) { return evaluate(expr.rhs, input, env) }, op)
+		rhs := func() (any, error) { return evaluate(expr.rhs, input, env) }
+		result, berr := evaluateBooleanExpression(env.state, lhs, rhs, op)
 		if berr != nil {
 			e := asError(berr)
 			if e != nil {
@@ -618,13 +679,16 @@ func evaluateBinary(expr *node, input any, env *frame) (any, error) {
 	case "=", "!=":
 		result = evaluateEqualityExpression(env.state, lhs, rhs, op)
 	case "<", "<=", ">", ">=":
-		result, err = evaluateComparisonExpression(lhs, rhs, op)
+		err = env.state.work(stringWork(lhs, rhs))
+		if err == nil {
+			result, err = evaluateComparisonExpression(lhs, rhs, op)
+		}
 	case "&":
 		result, err = evaluateStringConcat(env.state, lhs, rhs)
 	case "..":
 		result, err = evaluateRangeExpression(env.state, lhs, rhs)
 	case "in":
-		result = evaluateIncludesExpression(lhs, rhs)
+		result, err = evaluateIncludesExpression(env.state, lhs, rhs)
 	default:
 	}
 	if err != nil {
@@ -669,14 +733,21 @@ func evaluateUnary(expr *node, input any, env *frame) (any, error) {
 			if value == nil {
 				continue
 			}
+			n := 1
+			if va, ok := value.(*Array); ok && item.value != "[" {
+				n = len(va.Items)
+			}
+			err = env.state.checkArray(len(result.Items) + n)
+			if err == nil {
+				err = env.state.work(n)
+			}
+			if err != nil {
+				return nil, err
+			}
 			if item.value == "[" {
 				result.push(value)
 			} else {
 				appendInto(result, value)
-			}
-			err = env.state.checkArray(len(result.Items))
-			if err != nil {
-				return nil, err
 			}
 		}
 		if expr.consarray {
@@ -700,6 +771,10 @@ func evaluateWildcard(st *evalState, input any) (any, error) {
 	var values []any
 	switch t := input.(type) {
 	case *Object:
+		err := st.work(t.Len())
+		if err != nil {
+			return nil, err
+		}
 		values = make([]any, 0, t.Len())
 		for _, k := range t.keys {
 			values = append(values, t.vals[k])
@@ -717,7 +792,10 @@ func evaluateWildcard(st *evalState, input any) (any, error) {
 				return nil, err
 			}
 		} else {
-			out.push(v)
+			err := st.push(out, v)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	return out, nil
@@ -727,8 +805,11 @@ func evaluateWildcard(st *evalState, input any) (any, error) {
 func flatten(st *evalState, arg any, flattened *Array, depth int) error {
 	a, ok := arg.(*Array)
 	if !ok {
-		flattened.push(arg)
-		return st.checkArray(len(flattened.Items))
+		err := st.checkArray(len(flattened.Items) + 1)
+		if err == nil {
+			err = st.push(flattened, arg)
+		}
+		return err
 	}
 	if depth > maxValueDepth {
 		return depthError()
@@ -782,7 +863,10 @@ func recurseDescendants(st *evalState, input any, results *Array, depth int) err
 			}
 		}
 	case *Object:
-		results.push(input)
+		err := st.push(results, input)
+		if err != nil {
+			return err
+		}
 		for _, k := range t.keys {
 			err := recurseDescendants(st, t.vals[k], results, depth+1)
 			if err != nil {
@@ -791,7 +875,10 @@ func recurseDescendants(st *evalState, input any, results *Array, depth int) err
 		}
 	case *lambda, *native, *goFunc:
 	default:
-		results.push(input)
+		err := st.push(results, input)
+		if err != nil {
+			return err
+		}
 	}
 	return st.checkArray(len(results.Items))
 }
@@ -906,23 +993,27 @@ func compareResult(c int, op string) bool {
 	return c >= 0
 }
 
-func evaluateIncludesExpression(lhs, rhs any) any {
+func evaluateIncludesExpression(st *evalState, lhs, rhs any) (any, error) {
 	if lhs == nil || rhs == nil {
-		return false
+		return false, nil
 	}
 	if a, ok := rhs.(*Array); ok {
+		err := st.work(len(a.Items))
+		if err != nil {
+			return nil, err
+		}
 		for _, it := range a.Items {
 			if strictEqual(it, lhs) {
-				return true
+				return true, nil
 			}
 		}
-		return false
+		return false, nil
 	}
-	return strictEqual(rhs, lhs)
+	return strictEqual(rhs, lhs), nil
 }
 
-func evaluateBooleanExpression(lhs any, evalrhs func() (any, error), op string) (any, error) {
-	l, err := boolize(lhs)
+func evaluateBooleanExpression(st *evalState, lhs any, evalrhs func() (any, error), op string) (any, error) {
+	l, err := boolize(st, lhs)
 	if err != nil {
 		return nil, err
 	}
@@ -941,7 +1032,7 @@ func evaluateBooleanExpression(lhs any, evalrhs func() (any, error), op string) 
 	if err != nil {
 		return nil, err
 	}
-	r, err := boolize(rhs)
+	r, err := boolize(st, rhs)
 	if err != nil {
 		return nil, err
 	}
@@ -949,8 +1040,8 @@ func evaluateBooleanExpression(lhs any, evalrhs func() (any, error), op string) 
 }
 
 // boolize is $boolean as a Go bool: undefined is false.
-func boolize(v any) (bool, error) {
-	b, err := boolean(v)
+func boolize(st *evalState, v any) (bool, error) {
+	b, err := boolean(st, v)
 	if err != nil {
 		return false, err
 	}
@@ -1023,6 +1114,7 @@ type groupEntry struct {
 }
 
 func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *frame) (any, error) {
+	st := env.state
 	result := NewObject()
 	var groupKeys []string
 	groups := map[string]*groupEntry{}
@@ -1068,6 +1160,14 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 				if g.exprIndex != pairIndex {
 					return nil, posErr("D1009", k)
 				}
+				n := valueCount(item)
+				if g.owned == nil {
+					n += valueCount(g.data)
+				}
+				err = st.work(n)
+				if err != nil {
+					return nil, err
+				}
 				switch {
 				case g.owned != nil:
 					appendInto(g.owned, item)
@@ -1099,7 +1199,10 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 		context := entry.data
 		genv := env
 		if reduce {
-			t := reduceTupleStream(entry.data)
+			t, err := reduceTupleStream(st, entry.data)
+			if err != nil {
+				return nil, err
+			}
 			context = t["@"]
 			delete(t, "@")
 			genv = createFrameFromTuple(env, t)
@@ -1115,13 +1218,15 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 	return result, nil
 }
 
-func reduceTupleStream(stream any) tuple {
+// reduceTupleStream merges a group's tuples into one, each binding holding
+// every tuple's value for it; each binding it copies ticks st.
+func reduceTupleStream(st *evalState, stream any) (tuple, error) {
 	a, ok := stream.(*Array)
 	if !ok {
-		return tupleCopy(stream)
+		return tupleCopy(stream), nil
 	}
 	if len(a.Items) == 0 {
-		return tuple{}
+		return tuple{}, nil
 	}
 	result := tupleCopy(a.Items[0])
 	// owned holds the arrays this loop built, which it appends to in place
@@ -1130,6 +1235,14 @@ func reduceTupleStream(stream any) tuple {
 	for _, it := range a.Items[1:] {
 		t, _ := it.(tuple)
 		for k, v := range t {
+			n := 1 + valueCount(v)
+			if owned[k] == nil {
+				n += valueCount(result[k])
+			}
+			err := st.work(n)
+			if err != nil {
+				return nil, err
+			}
 			if o := owned[k]; o != nil {
 				appendInto(o, v)
 				continue
@@ -1141,7 +1254,7 @@ func reduceTupleStream(stream any) tuple {
 			result[k] = merged
 		}
 	}
-	return result
+	return result, nil
 }
 
 func evaluateRangeExpression(st *evalState, lhs, rhs any) (any, error) {
@@ -1169,6 +1282,9 @@ func evaluateRangeExpression(st *evalState, lhs, rhs any) (any, error) {
 	}
 	n := int(size)
 	err := st.checkArray(n)
+	if err == nil {
+		err = st.work(n)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1186,7 +1302,7 @@ func evaluateCondition(expr *node, input any, env *frame) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := boolize(cond)
+	b, err := boolize(env.state, cond)
 	if err != nil {
 		return nil, err
 	}
@@ -1278,6 +1394,10 @@ func evaluateSortExpression(expr *node, input any, env *frame) (any, error) {
 				e.setPosition(expr.position)
 				return false, e
 			}
+			err = env.state.work(stringWork(aa, bb))
+			if err != nil {
+				return false, err
+			}
 			switch {
 			case aa == bb:
 				continue
@@ -1298,7 +1418,7 @@ func evaluateSortExpression(expr *node, input any, env *frame) (any, error) {
 	if in == nil || len(in.Items) <= 1 {
 		return input, nil
 	}
-	sorted, err := mergeSort(in.Items, comparator)
+	sorted, err := mergeSort(env.state, in.Items, comparator)
 	if err != nil {
 		return nil, err
 	}
@@ -1315,6 +1435,17 @@ func lessThan(a, b any) bool {
 		return l < r
 	}
 	return false
+}
+
+// stringWork is the ticks comparing a and b counts for when both are
+// strings: one for each 4 KiB of the shorter.
+func stringWork(a, b any) int {
+	l, lok := a.(string)
+	r, rok := b.(string)
+	if !lok || !rok {
+		return 0
+	}
+	return min(len(l), len(r)) >> 12
 }
 
 // compareUTF16 orders two strings by UTF-16 code units, as JavaScript's <
@@ -1354,45 +1485,72 @@ func firstUTF16Unit(s string) (rune, rune) {
 }
 
 // mergeSort is the stable merge sort of functions.js's $sort: swap means
-// the right item goes first.
-func mergeSort(arr []any, swap func(a, b any) (bool, error)) ([]any, error) {
+// the right item goes first. It returns a sorted copy of arr, and makes the
+// comparisons functions.js makes in the same order, but merges through one
+// scratch slice rather than copying each half at every level, so that it
+// allocates two slices of arr's length. The copy ticks st, as each
+// comparison swap makes should.
+func mergeSort(st *evalState, arr []any, swap func(a, b any) (bool, error)) ([]any, error) {
 	if len(arr) <= 1 {
 		return arr, nil
 	}
-	middle := len(arr) / 2
-	left, err := mergeSort(append([]any(nil), arr[:middle]...), swap)
+	err := st.work(len(arr))
 	if err != nil {
 		return nil, err
 	}
-	right, err := mergeSort(append([]any(nil), arr[middle:]...), swap)
+	sorted := slices.Clone(arr)
+	err = mergeSortInto(sorted, make([]any, len(arr)), swap)
 	if err != nil {
 		return nil, err
 	}
-	merged := make([]any, 0, len(arr))
-	l, r := 0, 0
+	return sorted, nil
+}
+
+// mergeSortInto sorts a in place, with scratch as long as a.
+func mergeSortInto(a, scratch []any, swap func(a, b any) (bool, error)) error {
+	if len(a) <= 1 {
+		return nil
+	}
+	middle := len(a) / 2
+	err := mergeSortInto(a[:middle], scratch[:middle], swap)
+	if err != nil {
+		return err
+	}
+	err = mergeSortInto(a[middle:], scratch[middle:], swap)
+	if err != nil {
+		return err
+	}
+	copy(scratch, a)
+	left, right := scratch[:middle], scratch[middle:len(a)]
+	l, r, i := 0, 0, 0
 	for l < len(left) && r < len(right) {
 		s, err := swap(left[l], right[r])
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if s {
-			merged = append(merged, right[r])
+			a[i] = right[r]
 			r++
 		} else {
-			merged = append(merged, left[l])
+			a[i] = left[l]
 			l++
 		}
+		i++
 	}
-	merged = append(merged, left[l:]...)
-	merged = append(merged, right[r:]...)
-	return merged, nil
+	i += copy(a[i:], left[l:])
+	copy(a[i:], right[r:])
+	return nil
 }
 
-// objectsWithin is every object and array reachable from v.
-func objectsWithin(v any) map[any]bool {
+// objectsWithin is every object and array reachable from v. A non-nil st
+// is ticked for every member looked at.
+func objectsWithin(st *evalState, v any) (map[any]bool, error) {
 	seen := map[any]bool{}
-	_, _ = walkContainers(nil, v, func(any) bool { return false }, seen)
-	return seen
+	_, err := walkContainers(st, v, func(any) bool { return false }, seen)
+	if err != nil {
+		return nil, err
+	}
+	return seen, nil
 }
 
 // reaches reports whether target is v or is reachable from v. It ticks st
@@ -1429,22 +1587,26 @@ func walkContainers(st *evalState, v any, stop func(any) bool, seen map[any]bool
 	for len(pending) > 0 {
 		item := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
+		var obj *Object
+		var keys []string
 		var members []any
 		switch t := item.(type) {
 		case *Object:
-			for _, k := range t.keys {
-				members = append(members, t.vals[k])
-			}
+			obj, keys = t, t.keys
 		case *Array:
 			members = t.Items
 		default:
 		}
-		for _, m := range members {
-			if st != nil {
-				err := st.tick()
-				if err != nil {
-					return false, err
-				}
+		for i := range len(keys) + len(members) {
+			err := st.tick()
+			if err != nil {
+				return false, err
+			}
+			var m any
+			if i < len(keys) {
+				m = obj.vals[keys[i]]
+			} else {
+				m = members[i-len(keys)]
 			}
 			if visit(m) {
 				return true, nil
@@ -1491,7 +1653,10 @@ func evaluateTransformExpression(expr *node, env *frame) any {
 		if a, ok := matches.(*Array); ok {
 			list = a.Items
 		}
-		copied := objectsWithin(result)
+		copied, err := objectsWithin(env.state, result)
+		if err != nil {
+			return nil, err
+		}
 		for _, m := range list {
 			switch m.(type) {
 			case *Object, *Array:
@@ -1551,11 +1716,20 @@ func evaluateTransformExpression(expr *node, env *frame) any {
 				if !ok {
 					dl = &Array{Items: []any{deletions}}
 				}
-				if !isArrayOfStrings(dl) {
+				strs, err := isArrayOfStrings(env.state, dl)
+				if err != nil {
+					return nil, err
+				}
+				if !strs {
 					return nil, posError("T2012", expr.del, val)
 				}
 				if target, ok := m.(*Object); ok {
 					for _, d := range dl.Items {
+						// A delete searches and shifts the key order.
+						err = env.state.work(1 + target.Len())
+						if err != nil {
+							return nil, err
+						}
 						if key, ok := d.(string); ok {
 							target.Delete(key)
 						}
@@ -1565,7 +1739,10 @@ func evaluateTransformExpression(expr *node, env *frame) any {
 		}
 		return result, nil
 	}
-	return &native{name: "transformer", arity: 1, params: []string{"obj"}, sig: transformerSig, fn: transformer}
+	return &native{
+		name: "transformer", arity: 1, params: []string{"obj"}, sig: transformerSig, fn: transformer,
+		owner: env.state,
+	}
 }
 
 var chainAST = mustParse("function($f, $g) { function($x){ $g($f($x)) } }")
@@ -1686,6 +1863,7 @@ func wrapFunction(fn any, env *frame) *goFunc {
 		fn: func(params []any) (any, error) {
 			return apply(fn, params, nil, env)
 		},
+		owner: env.state,
 	}
 }
 
@@ -1758,7 +1936,7 @@ func applyCall(proc any, args []any, input any, env *frame) (any, error) {
 		validated := args
 		if p.sig != nil {
 			var err error
-			validated, err = p.sig.validate(args, input)
+			validated, err = p.sig.validate(env.state, args, input)
 			if err != nil {
 				return nil, err
 			}
@@ -1768,7 +1946,7 @@ func applyCall(proc any, args []any, input any, env *frame) (any, error) {
 		validated := args
 		if p.sig != nil {
 			var err error
-			validated, err = p.sig.validate(args, input)
+			validated, err = p.sig.validate(env.state, args, input)
 			if err != nil {
 				return nil, err
 			}

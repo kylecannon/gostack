@@ -20,6 +20,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/kylecannon/gostack/codegen/spec"
 	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/kylecannon/gostack/internal/inproc"
@@ -477,6 +480,45 @@ func Test_wire(t *testing.T) {
 		diffPaths(base, answer(headers("", "r1"), `{"Count": 1}`), "", nil))
 	assert.Equal(t, []string{".Wire.Body.Extra: only b has it"},
 		diffPaths(base, answer(headers("1", "r1"), `{"Count": 1, "Extra": 0}`), "", nil))
+}
+
+// lateCheck answers each request at once, having read only ContentLength
+// bytes of its body, and keeps the body: the transport's check that nothing
+// follows the body can run after the answer arrived, and the test runs it
+// then.
+type lateCheck struct{ body io.ReadCloser }
+
+func (l *lateCheck) RoundTrip(req *http.Request) (*http.Response, error) {
+	_, err := io.Copy(io.Discard, io.LimitReader(req.Body, req.ContentLength))
+	if err != nil {
+		return nil, fmt.Errorf("read request body: %w", err)
+	}
+
+	l.body = req.Body
+
+	return &http.Response{
+		StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), Request: req,
+	}, nil
+}
+
+// Test_capturingRequestBody checks that the request body capturing sends
+// still finds its end after the SDK closed it, which it does once the answer
+// arrives. One whose WriteTo answers io.EOF fails the transport's late check,
+// and the transport then closes the connection an answer is being read from.
+func Test_capturingRequestBody(t *testing.T) {
+	late := &lateCheck{}
+	c := sqs.NewFromConfig(aws.Config{
+		Region: region, Credentials: credentials.NewStaticCredentialsProvider("test", "test", ""),
+		BaseEndpoint: aws.String("http://127.0.0.1:1"), RetryMaxAttempts: 1,
+		HTTPClient: &http.Client{Transport: capturing{next: late}},
+	})
+
+	_, err := c.ReceiveMessage(t.Context(), &sqs.ReceiveMessageInput{QueueUrl: aws.String("http://127.0.0.1:1/q")})
+	require.NoError(t, err)
+	require.NotNil(t, late.body)
+
+	_, err = io.Copy(io.Discard, late.body)
+	assert.NoError(t, err, "the body the SDK closed reads as ended")
 }
 
 func Test_setupFailure(t *testing.T) {
@@ -1066,7 +1108,8 @@ func Test_committedKnown(t *testing.T) {
 
 			sd := newSide("a", newServer(t, nil))
 			for _, cs := range c.first {
-				newSession(sd, svc).run(t.Context(), cs)
+				_, err := replay(t.Context(), sd, svc, cs)
+				require.NoError(t, err, cs.Name)
 			}
 
 			for _, id := range replayOrder(slices.Collect(maps.Keys(known.calls)), c.last) {
@@ -1078,13 +1121,67 @@ func Test_committedKnown(t *testing.T) {
 				n, err := strconv.Atoi(index)
 				require.NoError(t, err, id)
 
-				calls := newSession(sd, svc).run(t.Context(), cs)
+				calls, err := replay(t.Context(), sd, svc, cs)
+				require.NoError(t, err, id)
 				require.True(t, n >= 1 && n <= len(calls), "%s: the case makes %d calls", id, len(calls))
 				assert.Equal(t, k.Op, calls[n-1].Op, id)
 				assert.Equal(t, k.A, pinOf(&calls[n-1].Answer), id)
 			}
 		})
 	}
+}
+
+// errReplayUnmet is a replayed case whose setup answered nothing the case
+// needs.
+var errReplayUnmet = errors.New("a setup answered nothing the case needs")
+
+// replay runs cs on sd and answers its calls, with an error when they are not
+// gostack's answers to the case: a call that got no answer (the session's
+// fatal error) or a setup left unmet. A drain whose ReceiveMessage lost its
+// connection returns what it read before, often nothing, and the fact made of
+// it would otherwise be compared as gostack's answer.
+func replay(ctx context.Context, sd *side, svc string, cs *Case) ([]Call, error) {
+	s := newSession(sd, svc)
+	calls := s.run(ctx, cs)
+
+	if s.fatal != nil {
+		return calls, s.fatal
+	}
+
+	if len(s.unmet) > 0 && !cs.SetupMayFail {
+		return calls, fmt.Errorf("%w: the setup ending at call %d", errReplayUnmet, s.unmet[0])
+	}
+
+	return calls, nil
+}
+
+// Test_replayNoAnswer checks that replay reports a drain cut off by the
+// transport, which leaves sns/gen/filter/seed=107's fact empty: the answer
+// Test_committedKnown once compared and failed on, now and then in CI.
+func Test_replayNoAnswer(t *testing.T) {
+	cut := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Amz-Target") != "AmazonSQS.ReceiveMessage" {
+				h.ServeHTTP(w, r)
+
+				return
+			}
+
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		})
+	}
+
+	sd := newSide("a", newServer(t, cut))
+	calls, err := replay(t.Context(), sd, serviceSNS, filterCase(107))
+	require.ErrorIs(t, err, errNoAnswer)
+	require.Len(t, calls, 16)
+	assert.Equal(t, "ok 03b7f5aeab01", pinOf(&calls[13].Answer), "the fact of a drain that read nothing")
+
+	_, err = replay(t.Context(), newSide("a", newServer(t, nil)), serviceSNS, filterCase(107))
+	require.NoError(t, err)
 }
 
 // loadModel reads the botocore model of the service svc, as the generator
