@@ -170,6 +170,8 @@ type function struct {
 	// $LATEST for the unqualified function. A slice is never changed once
 	// stored: a change stores a new one.
 	Policies map[string][]*statement
+	// URLs are the function URLs by qualifier: $LATEST or an alias.
+	URLs map[string]*urlConfig
 }
 
 // latest is the function's $LATEST version, which every function has.

@@ -260,6 +260,8 @@ func (p *Provider) DeleteAlias(
 	}
 
 	delete(fn.Aliases, str(in.Name))
+	// The alias's URL goes with it, as LocalStack's delete_alias removes it.
+	delete(fn.URLs, str(in.Name))
 
 	return &lambdaapi.DeleteAliasOutput{}, nil
 }

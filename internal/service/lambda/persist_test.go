@@ -181,6 +181,8 @@ func TestPersistedFunctionsSurviveARestart(t *testing.T) {
 	c.ok(http.StatusNoContent, http.MethodDelete, functionsPath+"/gone", nil)
 
 	before := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/fn", nil)
+	fnURL := c.ok(http.StatusCreated, http.MethodPost, "/2021-10-31/functions/fn/url?Qualifier=live",
+		obj{fieldAuthType: authNone})
 
 	require.NoError(t, eng.Flush(t.Context()))
 	assert.Equal(t, 2, assetFiles(t, dir), "the two packages versions name, and not the deleted function's")
@@ -198,6 +200,10 @@ func TestPersistedFunctionsSurviveARestart(t *testing.T) {
 	byAlias := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/fn?Qualifier=live", nil)
 	_, body = c.download(location(t, byAlias))
 	assert.Equal(t, first, body)
+
+	gotURL := c.ok(http.StatusOK, http.MethodGet, "/2021-10-31/functions/fn/url?Qualifier=live", nil)
+	assert.Equal(t, fnURL["FunctionUrl"], gotURL["FunctionUrl"])
+	assert.Equal(t, fnURL["CreationTime"], gotURL["CreationTime"])
 }
 
 // TestResetRemovesPackages: a reset of every account empties Lambda and

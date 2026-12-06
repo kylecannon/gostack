@@ -62,6 +62,8 @@ type functionData struct {
 	Reserved      *int32          `json:"reservedConcurrency,omitzero"`
 	// Policies are the resource-based policies' statements by qualifier.
 	Policies map[string][]*statement `json:"policies,omitzero"`
+	// URLs are the function URLs in the order they were created.
+	URLs []*urlConfig `json:"urls,omitzero"`
 }
 
 // Snapshot writes every function to w as json. It implements
@@ -118,6 +120,11 @@ func (s *State) save(account, region string) stateData {
 		for _, ic := range fn.orderedInvokeConfigs() {
 			copied := *ic
 			one.InvokeConfigs = append(one.InvokeConfigs, &copied)
+		}
+
+		for _, u := range fn.orderedURLs() {
+			copied := *u
+			one.URLs = append(one.URLs, &copied)
 		}
 
 		saved.Functions = append(saved.Functions, one)
@@ -383,6 +390,11 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 			return nil, err
 		}
 
+		err = fn.buildURLs(data.URLs, saved.Seq)
+		if err != nil {
+			return nil, err
+		}
+
 		functions[fn.Name] = fn
 	}
 
@@ -423,6 +435,23 @@ func (f *function) buildVersions(saved []*version) error {
 
 	if f.Versions[latest] == nil {
 		return fmt.Errorf("function %q has no $LATEST", f.Name)
+	}
+
+	return nil
+}
+
+// buildURLs checks the saved function URLs of f and puts them in it.
+func (f *function) buildURLs(saved []*urlConfig, seq uint64) error {
+	for _, u := range saved {
+		if u == nil || u.Qualifier == "" || u.ID == "" || u.Seq > seq || f.URLs[u.Qualifier] != nil {
+			return fmt.Errorf("function %q: a function URL is not valid or appears twice", f.Name)
+		}
+
+		if f.URLs == nil {
+			f.URLs = map[string]*urlConfig{}
+		}
+
+		f.URLs[u.Qualifier] = u
 	}
 
 	return nil

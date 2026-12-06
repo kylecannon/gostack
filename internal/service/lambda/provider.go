@@ -163,6 +163,7 @@ func (p *Provider) Registration() service.Registration {
 	return service.Registration{
 		Metadata:       lambdaapi.Metadata,
 		Serve:          p.serve,
+		ClaimHost:      claimHost,
 		Mount:          p.mount,
 		DeveloperMount: p.mountDeveloper,
 		Mutating:       mutating,
@@ -198,6 +199,9 @@ var mutatingOperations = map[string]bool{
 	"DeleteFunctionConcurrency":       true,
 	"AddPermission":                   true,
 	"RemovePermission":                true,
+	"CreateFunctionUrlConfig":         true,
+	"UpdateFunctionUrlConfig":         true,
+	"DeleteFunctionUrlConfig":         true,
 }
 
 // mutating is the persistence rule of Lambda: only the operations it
@@ -277,10 +281,16 @@ const createRequestLimit = 70_167_211
 // serve runs a call through the generated dispatcher. A CreateFunction whose
 // stated length is over LocalStack's limit is answered before its body is read.
 func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
+	if r := rc.Request; r != nil && claimHost(r.Host) {
+		p.serveURL(w, rc)
+
+		return
+	}
+
 	if r := rc.Request; r != nil && r.Method == http.MethodPost && r.ContentLength > createRequestLimit &&
 		r.URL.Path == "/2015-03-31/functions" {
 		err := tooLarge("Request must be smaller than 70167211 bytes for the CreateFunction operation")
-		awsjson.WriteError(w, r, rc.RequestID, err, awsjson.ErrorOptions{ContentType: "application/json"})
+		awsjson.WriteError(w, r, rc.RequestID, err, awsjson.ErrorOptions{ContentType: contentJSON})
 
 		return
 	}

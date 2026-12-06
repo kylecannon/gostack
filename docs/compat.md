@@ -1018,8 +1018,13 @@ sets.
 
 gostack serves Lambda's control plane: functions, their code and
 configuration, versions, aliases and tags, event source mappings, event
-invoke configs, reserved concurrency, resource policies, and `Invoke`
-(`docs/features.md` lists the operations). The operations it does not build
+invoke configs, reserved concurrency, resource policies, function URLs, and
+`Invoke` (`docs/features.md` lists the operations). A function URL answers at
+`http://<url-id>.lambda-url.<region>.<LOCALSTACK_HOST>/`, as in LocalStack;
+an `AWS_IAM` URL checks no signature. A URL's `Cors` is stored and answered
+by the config operations; its call gets the gateway's CORS headers, as every
+call does, and LocalStack's `urlrouter.py` applies the URL's own `Cors` no
+more than gostack does. The operations it does not build
 answer `501 InternalFailure`. `Invoke` runs a zip function as LocalStack
 does: in a container of `public.ecr.aws/lambda/<runtime>` with LocalStack's
 lambda-runtime-init, through the Docker socket mounted at
@@ -1047,7 +1052,7 @@ event pattern rules.
 | `GetFunctionConfiguration` with a `Qualifier`, or a qualified ARN, that names an alias | Looks the qualifier up as a version only: `404 ResourceNotFoundException` | Answers the configuration of the version the alias points at, with the alias's ARN as `FunctionArn`, as `GetFunction` does in both. `TestGetFunctionConfigurationResolvesAnAlias` pins it | The botocore model's `Qualifier` documentation: "Specify a version or alias to get details about a published version of the function." |
 | `AdditionalVersionWeights` of `CreateAlias` and `UpdateAlias` with a weight of `1.0` | `400 ValidationException`: it refuses a weight of 1.0 or more | Takes it; a weight over `1.0` or under `0.0` answers LocalStack's `ValidationException`. `TestAliasTakesAWeightOfOne` pins it | The model's `Weight` shape has `max` 1.0, and the message itself says "less than or equal to 1.0" |
 | `MaxItems` of `ListFunctions`, `ListVersionsByFunction` and `ListAliases` outside 1 to 10000 | Not checked: the page is cut at the value as given | `400 ValidationException`, "1 validation error detected: Value '0' at 'maxItems' failed to satisfy constraint: Member must have value greater than or equal to 1" (or "less than or equal to 10000"). `TestListsRefuseMaxItemsOutsideItsBounds` pins it. Above 50, `ListFunctions` and `ListVersionsByFunction` still answer at most 50 items and a `NextMarker`, where LocalStack answers as many as asked (`TestListFunctionsAnswersAtMost50`, `TestListVersionsByFunctionAnswersAtMost50`) | The model's `MaxListItems` shape bounds it to 1..10000. A `MaxItems` of `0` would answer an empty page whose `NextMarker` names the first item, so a paginating client never ends |
-| What persists | localstack-persist pickles the function store, and the packages in LocalStack's internal bucket | Functions, versions, aliases and tags, event source mappings, event invoke configs, reserved concurrency and resource policies persist under `PERSIST_LAMBDA`; each zip package is an asset of Lambda's state directory, never inside `store.json` or `store.bin`. A version caught `Pending` or `InProgress` by a save finishes its transition after the restart, and an enabled mapping's poller starts again. An `Event` invocation still queued or waiting for a retry, and a stream mapping's position, do not persist | `architecture.md`, Persistence, Assets |
+| What persists | localstack-persist pickles the function store, and the packages in LocalStack's internal bucket | Functions, versions, aliases and tags, event source mappings, event invoke configs, reserved concurrency, resource policies and function URL configs persist under `PERSIST_LAMBDA`; each zip package is an asset of Lambda's state directory, never inside `store.json` or `store.bin`. A version caught `Pending` or `InProgress` by a save finishes its transition after the restart, and an enabled mapping's poller starts again. An `Event` invocation still queued or waiting for a retry, and a stream mapping's position, do not persist | `architecture.md`, Persistence, Assets |
 ## Step Functions
 
 gostack builds state machine definitions: create, describe, list, update,

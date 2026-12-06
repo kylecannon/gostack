@@ -34,6 +34,8 @@ func Test_implemented(t *testing.T) {
 		"GetFunctionEventInvokeConfig", "UpdateFunctionEventInvokeConfig", "DeleteFunctionEventInvokeConfig",
 		"ListFunctionEventInvokeConfigs", "PutFunctionConcurrency", "GetFunctionConcurrency",
 		"DeleteFunctionConcurrency", "AddPermission", "RemovePermission", "GetPolicy",
+		"CreateFunctionUrlConfig", "GetFunctionUrlConfig", "UpdateFunctionUrlConfig", "DeleteFunctionUrlConfig",
+		"ListFunctionUrlConfigs",
 	}, implemented)
 }
 
