@@ -42,9 +42,17 @@ project's own conventions and the repository's `.golangci.yml`.
   - Locks are per shard and per resource. There is no global lock. The one
     exception: a service may hold a single reader-writer lock across its state,
     taken for writing by snapshot, restore and reset and for reading by every
-    write (S3's `transfer`), which makes a save wait for writes in flight and
-    makes writes wait while the save copies the state; that cost is known and
-    recorded in the persistence PR.
+    write (S3's and Lambda's `transfer`), which makes a save wait for writes in
+    flight and makes writes wait while the save copies the state; that cost is
+    known and recorded in the persistence PR. Lambda's is also taken for
+    writing by the three operations that may release a layer package, since a
+    package goes only when no function or layer version of any account names
+    it: `DeleteLayerVersion`, `DeleteFunction` when a version it deletes names
+    layers, and `UpdateFunctionConfiguration` that sets `Layers` on a function
+    whose `$LATEST` named some. Each looks through every State for another
+    name of the package while it holds it; with 1,000 functions in the region
+    a delete took 72 µs with a layer and 10 µs without on an M1 Max
+    (`BenchmarkDeleteFunction`, persistence off).
   - State types must serialize for persistence.
 - **Cross-service calls** (SNS to SQS, Events to Lambda, CloudFormation to
   everything) go through an in-process client that dispatches through the same

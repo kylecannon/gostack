@@ -2,7 +2,7 @@
 paths:
   - "internal/service/lambda/**"
   - "internal/container/**"
-verified-at: 309fbea68241adebaad52f9237a6b87ccc8469dd
+verified-at: 1f7741558346f11171d343fe50f4470f6a71e14b
 ---
 # Lambda
 Functions, versions, aliases, tags, Docker Invoke, mappings (SQS, DynamoDB Streams), async invocation, URLs, layers, concurrency, policies, code signing.

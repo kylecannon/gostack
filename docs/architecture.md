@@ -3994,9 +3994,9 @@ by id and `References` hands the engine the ids it keeps. A function's package
 is removed when no version of any function names it. A layer version's
 package is removed when the version is deleted and no function version names
 it, or else when the last function version that names it goes: a function or
-version delete, an update that changes its layers, or a reset. The function's
-container gets each layer unpacked into `/opt`, in the order the function
-names them. `GetFunction` answers a
+version delete, an update that changes its layers, or a reset. `start.go`
+unpacks the layer packages into the function's container; `docs/compat.md`,
+"Lambda", has where, in what order, and how LocalStack differs. `GetFunction` answers a
 `Code.Location` under Lambda's developer routes (`/_gostack/services/lambda/code/<id>`),
 which streams the blob.
 
@@ -4069,30 +4069,34 @@ less what its versions provision, then the region's 1000 less every
 reservation, every provisioned config of a function with none, and the
 on-demand invocations running of functions with none. A `State` keeps that
 allocation as each call changes it, and the leases count the running
-invocations per account and region, so a lease reads two numbers. With none
-free a `RequestResponse` invoke answers `429 TooManyRequestsException` and an
-`Event` waits 1 s and tries again, uncounted. An `Event` takes the lease of
-its first try before it answers 202, so a function's events lease in the
-order they were queued, as LocalStack's queue hands them out. A provisioned
-config starts its containers when it is put; they stay until the config, its
-version or its alias moves or goes, with no keep-alive. An alias update moves
-its config to the new version.
+invocations per account and region, so a lease reads two numbers; an
+invocation stays in the count it took its lease under until it ends, which is
+where gostack's count parts from LocalStack's (`docs/compat.md`, "Lambda").
+With none free a `RequestResponse` invoke answers `429
+TooManyRequestsException` and an `Event` waits for a retry on a timer in
+`later`, uncounted. An `Event` takes the lease of its first try before it
+answers 202, so a function's events lease in the order they were queued, as
+LocalStack's queue hands them out. A provisioned config starts its containers
+when it is put; they stay until the config, its version or its alias moves or
+goes, with no keep-alive. An alias update moves its config to the new
+version. What a restart leaves of a config is in `docs/compat.md`, "Lambda".
 
-**Function URLs.** A URL's host is `<id>.lambda-url.<region>.<host>`, which
-Lambda's `ClaimHost` takes (`url-invoke.go`). The id is found in an index of
-the region's URLs, kept with every change to them. Two functions given the
-same id with the `_custom_id_` tag both hold it; a call reaches the one
-LocalStack's router keeps, the function created last (accounts in id order).
-The body is held to `GOSTACK_MAX_REQUEST_BODY`.
+**Function URLs.** `ClaimHost` takes a function URL's host (`url-invoke.go`),
+whose shape `docs/compat.md`, "Lambda", gives; the config keeps the id alone,
+and every answer builds the URL from the host the settings name then. The id
+is found in an index of the region's URLs, kept with every change to them.
+Two functions given the same id with the `_custom_id_` tag both hold it;
+`docs/compat.md`, "Lambda", says which one a call reaches. The body is held
+to `GOSTACK_MAX_REQUEST_BODY`.
 
 **Settings.** Event invoke configs are kept per function and qualifier,
 reserved concurrency per function, held to LocalStack's account limits, and
 resource policies per function and qualifier. A reservation of `0` sends an
 `Event` invocation straight to its on-failure destination. No resource,
 layer or code signing policy is enforced (`docs/compat.md`, "Lambda").
-Mappings, invoke configs, reservations, provisioned configs, URLs, layers and
-policies persist with the functions; queued events, stream positions and
-provisioned containers do not.
+`snapshot.go` saves all of it with the functions, mappings, layers and code
+signing configs of each account and region; `docs/compat.md`, "Lambda",
+lists what persists and what does not.
 
 ### Step Functions (`internal/service/stepfunctions`)
 
