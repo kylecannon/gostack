@@ -1,0 +1,2402 @@
+{
+ "arrays": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "resources": [
+    "arn:aws:autoscaling:us-east-1:123456789012:autoScalingGroup:eb56d16b-bbf0-401d-b893-d5978ed4a025:autoScalingGroupName/ASGTerminate",
+    "arn:aws:ec2:us-east-1:123456789012:instance/i-b188560f"
+   ],
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"resources\": [\"arn:aws:ec2:us-east-1:123456789012:instance/i-b188560f\", \"arn:aws:ec2:us-east-1:111122223333:instance/i-b188560f\", \"arn:aws:ec2:us-east-1:444455556666:instance/i-b188560f\"]}"
+ },
+ "arrays_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "resources": [
+    "arn:aws:autoscaling:us-east-1:123456789012:autoScalingGroup:eb56d16b-bbf0-401d-b893-d5978ed4a025:autoScalingGroupName/ASGTerminate"
+   ],
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"resources\": [\"arn:aws:ec2:us-east-1:123456789012:instance/i-b188560f\", \"arn:aws:ec2:us-east-1:111122223333:instance/i-b188560f\", \"arn:aws:ec2:us-east-1:444455556666:instance/i-b188560f\"]}"
+ },
+ "arrays_empty_EXC": {
+  "error": "Event pattern is not valid. Reason: Empty arrays are not allowed",
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "resources": [],
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"resources\": []}"
+ },
+ "arrays_empty_null_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "resources": [],
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"resources\": [null]}"
+ },
+ "boolean": {
+  "event": {
+   "account": "123456789012",
+   "boolean": false,
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"boolean\": [false]}"
+ },
+ "boolean_NEG": {
+  "event": {
+   "account": "123456789012",
+   "boolean": true,
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"boolean\": [false]}"
+ },
+ "complex_many_rules": {
+  "event": {
+   "EventBusName": "my-event-bus-name",
+   "account": "123456789012",
+   "detail": {
+    "admins": "admin",
+    "amount": 200,
+    "description": "this-is-event-details",
+    "env": "prod",
+    "ip": "10.102.1.100",
+    "num-test1": 100,
+    "num-test2": 200,
+    "num-test3": 300,
+    "num-test4": 200,
+    "num-test5": 500,
+    "num-test6": 300,
+    "num-test7": 300,
+    "salary": 2000,
+    "test1": 300,
+    "test2": "test22",
+    "test3": "test333",
+    "test4": "this test4",
+    "user": "user3"
+   },
+   "detail-type": "core.app.backend",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "core.update-account-command",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"source\": [{\"exists\": true}], \"detail-type\": [{\"prefix\": \"core.app\"}], \"detail\": {\"description\": [\"this-is-event-details\"], \"amount\": [200], \"salary\": [2000, 4000], \"env\": [\"dev\", \"prod\"], \"user\": [\"user1\", \"user2\", \"user3\"], \"admins\": [\"skyli\", {\"prefix\": \"hey\"}, {\"prefix\": \"ad\"}], \"test1\": [{\"anything-but\": 200}], \"test2\": [{\"anything-but\": \"test2\"}], \"test3\": [{\"anything-but\": [\"test3\", \"test33\"]}], \"test4\": [{\"anything-but\": {\"prefix\": \"test4\"}}], \"num-test1\": [{\"numeric\": [\"<\", 200]}], \"num-test2\": [{\"numeric\": [\"<=\", 200]}], \"num-test3\": [{\"numeric\": [\">\", 200]}], \"num-test4\": [{\"numeric\": [\">=\", 200]}], \"num-test5\": [{\"numeric\": [\">=\", 200, \"<=\", 500]}], \"num-test6\": [{\"numeric\": [\">\", 200, \"<\", 500]}], \"num-test7\": [{\"numeric\": [\">=\", 200, \"<\", 500]}]}}"
+ },
+ "complex_multi_match": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 3,
+    "d-count": 9,
+    "state": "processing",
+    "x-limit": 999
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"time\": [{\"prefix\": \"2022-07-13\"}], \"detail\": {\"state\": [{\"anything-but\": \"initializing\"}], \"c-count\": [{\"numeric\": [\">\", 0, \"<=\", 5]}], \"d-count\": [{\"numeric\": [\"<\", 10]}], \"x-limit\": [{\"anything-but\": [100, 200, 300]}]}}"
+ },
+ "complex_multi_match_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 3,
+    "d-count": 9,
+    "state": "processing",
+    "x-limit": 300
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"time\": [{\"prefix\": \"2022-07-13\"}], \"detail\": {\"state\": [{\"anything-but\": \"initializing\"}], \"c-count\": [{\"numeric\": [\">\", 0, \"<=\", 5]}], \"d-count\": [{\"numeric\": [\"<\", 10]}], \"x-limit\": [{\"anything-but\": [100, 200, 300]}]}}"
+ },
+ "complex_or": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 0,
+    "d-count": 0,
+    "x-limit": 901.8
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"$or\": [{\"c-count\": [{\"numeric\": [\">\", 0, \"<=\", 5]}]}, {\"d-count\": [{\"numeric\": [\"<\", 10]}]}, {\"x-limit\": [{\"numeric\": [\"=\", 301.8]}]}]}}"
+ },
+ "complex_or_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 0,
+    "d-count": 10,
+    "x-limit": 901.8
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"$or\": [{\"c-count\": [{\"numeric\": [\">\", 0, \"<=\", 5]}]}, {\"d-count\": [{\"numeric\": [\"<\", 10]}]}, {\"x-limit\": [{\"numeric\": [\"=\", 301.8]}]}]}}"
+ },
+ "content_anything_but_ignorecase": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": \"initializing\"}}]}}"
+ },
+ "content_anything_but_ignorecase_EXC": {
+  "error": "Event pattern is not valid. Reason: Inside anything-but/equals-ignore-case list, number|start|null|boolean is not supported.",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": 123}}]}}"
+ },
+ "content_anything_but_ignorecase_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "INITIALIZING"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": \"initializing\"}}]}}"
+ },
+ "content_anything_but_ignorecase_list": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": [\"initializing\", \"stopped\"]}}]}}"
+ },
+ "content_anything_but_ignorecase_list_EXC": {
+  "error": "Event pattern is not valid. Reason: Inside anything-but/equals-ignore-case list, number|start|null|boolean is not supported.",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": [123, 456]}}]}}"
+ },
+ "content_anything_but_ignorecase_list_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "Stopped"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": [\"initializing\", \"stopped\"]}}]}}"
+ },
+ "content_anything_but_ignorecase_list_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": [\"initializing\", \"stopped\"]}}]}}"
+ },
+ "content_anything_but_ignorecase_list_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": [\"initializing\", \"stopped\"]}}]}}"
+ },
+ "content_anything_but_ignorecase_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": \"initializing\"}}]}}"
+ },
+ "content_anything_but_ignorecase_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"equals-ignore-case\": \"initializing\"}}]}}"
+ },
+ "content_anything_but_number": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "x-limit": 789
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"x-limit\": [{\"anything-but\": 123}]}}"
+ },
+ "content_anything_but_number_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "x-limit": 123
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"x-limit\": [{\"anything-but\": 123}]}}"
+ },
+ "content_anything_but_number_list": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "x-limit": 999
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"x-limit\": [{\"anything-but\": [100, 200, 300]}]}}"
+ },
+ "content_anything_but_number_list_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "x-limit": 100
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"x-limit\": [{\"anything-but\": [100, 200, 300]}]}}"
+ },
+ "content_anything_but_number_zero": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "x-limit": 789
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"x-limit\": [{\"anything-but\": 0}]}}"
+ },
+ "content_anything_but_string": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": \"initializing\"}]}}"
+ },
+ "content_anything_but_string_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "initializing"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": \"initializing\"}]}}"
+ },
+ "content_anything_but_string_list": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": [\"stopped\", \"overloaded\"]}]}}"
+ },
+ "content_anything_but_string_list_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "stopped"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": [\"stopped\", \"overloaded\"]}]}}"
+ },
+ "content_anything_but_string_list_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": [\"stopped\", \"overloaded\"]}]}}"
+ },
+ "content_anything_but_string_list_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": [\"stopped\", \"running\"]}]}}"
+ },
+ "content_anything_but_string_list_null_type_EXC": {
+  "error": "Event pattern is not valid. Reason: Inside anything but list, start|null|boolean is not supported.",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": [\"stopped\", null]}]}}"
+ },
+ "content_anything_but_string_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": \"initializing\"}]}}"
+ },
+ "content_anything_but_string_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": \"initializing\"}]}}"
+ },
+ "content_anything_but_string_null_type_EXC": {
+  "error": "Event pattern is not valid. Reason: Value of anything-but must be an array or single string/number value.",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": null}]}}"
+ },
+ "content_anything_prefix": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "post-init"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": \"init\"}}]}}"
+ },
+ "content_anything_prefix_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "init-prefix"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": \"init\"}}]}}"
+ },
+ "content_anything_prefix_empty_EXC": {
+  "error": "Event pattern is not valid. Reason: Null prefix/suffix not allowed",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"prefix\": \"\"}}]}}"
+ },
+ "content_anything_prefix_ignorecase_EXC": {
+  "error": "Event pattern is not valid. Reason: Value of anything-but must be an array or single string/number value.",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"prefix\": {\"equals-ignore-case\": \"file\"}}}]}}"
+ },
+ "content_anything_prefix_int_EXC": {
+  "error": "Event pattern is not valid. Reason: prefix/suffix match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "post-init"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": 123}}]}}"
+ },
+ "content_anything_prefix_int_value": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": 12
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": \"init\"}}]}}"
+ },
+ "content_anything_prefix_list": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "post-init"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": [\"init\", \"test\"]}}]}}"
+ },
+ "content_anything_prefix_list_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "post-init"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": [\"init\", \"post\"]}}]}}"
+ },
+ "content_anything_prefix_list_int": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": 12
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": [\"init\", \"test\"]}}]}}"
+ },
+ "content_anything_prefix_list_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": [\"init\", \"post\"]}}]}}"
+ },
+ "content_anything_prefix_list_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": [\"init\", \"test\"]}}]}}"
+ },
+ "content_anything_prefix_list_type_EXC": {
+  "error": "Event pattern is not valid. Reason: prefix/suffix match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "post-init"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": [123, \"test\"]}}]}}"
+ },
+ "content_anything_prefix_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": \"init\"}}]}}"
+ },
+ "content_anything_prefix_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"prefix\": \"init\"}}]}}"
+ },
+ "content_anything_suffix": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": \".txt\"}}]}}"
+ },
+ "content_anything_suffix_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": \".txt\"}}]}}"
+ },
+ "content_anything_suffix_empty_EXC": {
+  "error": "Event pattern is not valid. Reason: Null prefix/suffix not allowed",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": \"\"}}]}}"
+ },
+ "content_anything_suffix_ignorecase_EXC": {
+  "error": "Event pattern is not valid. Reason: Value of anything-but must be an array or single string/number value.",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": {\"equals-ignore-case\": \".png\"}}}]}}"
+ },
+ "content_anything_suffix_int_EXC": {
+  "error": "Event pattern is not valid. Reason: prefix/suffix match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": 123}}]}}"
+ },
+ "content_anything_suffix_list": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": [\".txt\", \".jpg\"]}}]}}"
+ },
+ "content_anything_suffix_list_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.jpg"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": [\".txt\", \".jpg\"]}}]}}"
+ },
+ "content_anything_suffix_list_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": [\".txt\", \".jpg\"]}}]}}"
+ },
+ "content_anything_suffix_list_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": [\".txt\", \".jpg\"]}}]}}"
+ },
+ "content_anything_suffix_list_null_type_EXC": {
+  "error": "Event pattern is not valid. Reason: prefix/suffix match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": [null, \".txt\"]}}]}}"
+ },
+ "content_anything_suffix_list_type_EXC": {
+  "error": "Event pattern is not valid. Reason: prefix/suffix match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "file.txt.bak"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": [123, \".txt\"]}}]}}"
+ },
+ "content_anything_suffix_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": \".txt\"}}]}}"
+ },
+ "content_anything_suffix_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FileName\": [{\"anything-but\": {\"suffix\": \".txt\"}}]}}"
+ },
+ "content_anything_wildcard": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FilePath": "dir/init/file"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FilePath\": [{\"anything-but\": {\"wildcard\": \"*/dir/*\"}}]}}"
+ },
+ "content_anything_wildcard_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FilePath": "dir/init/file"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"FilePath\": [{\"anything-but\": {\"wildcard\": \"*/init/*\"}}]}}"
+ },
+ "content_anything_wildcard_empty": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FilePath": "dir/init/file"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FilePath\": [{\"anything-but\": {\"wildcard\": \"\"}}]}}"
+ },
+ "content_anything_wildcard_int": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FilePath": 123
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FilePath\": [{\"anything-but\": {\"wildcard\": \"*/dir/*\"}}]}}"
+ },
+ "content_anything_wildcard_list": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "dir/post/dir"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"wildcard\": [\"*/init/*\", \"*/dir/*\"]}}]}}"
+ },
+ "content_anything_wildcard_list_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "dir/init/dir"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"wildcard\": [\"*/init/*\", \"*/dir/*\"]}}]}}"
+ },
+ "content_anything_wildcard_list_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"wildcard\": [\"*/init/*\", \"*/dir/*\"]}}]}}"
+ },
+ "content_anything_wildcard_list_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"wildcard\": [\"*/init/*\", \"*/dir/*\"]}}]}}"
+ },
+ "content_anything_wildcard_list_type_EXC": {
+  "error": "Event pattern is not valid. Reason: wildcard match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "dir/post/dir"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"state\": [{\"anything-but\": {\"wildcard\": [123, \"*/dir/*\"]}}]}}"
+ },
+ "content_anything_wildcard_missing_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {},
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"FilePath\": [{\"anything-but\": {\"wildcard\": \"*/init/*\"}}]}}"
+ },
+ "content_anything_wildcard_null": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FilePath": null
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FilePath\": [{\"anything-but\": {\"wildcard\": \"*/dir/*\"}}]}}"
+ },
+ "content_anything_wildcard_type_EXC": {
+  "error": "Event pattern is not valid. Reason: wildcard match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FilePath": "dir/init/file"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"FilePath\": [{\"anything-but\": {\"wildcard\": 123}}]}}"
+ },
+ "content_exists": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "instance-id": "i-abcd1111",
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": [{\"exists\": true}]}}"
+ },
+ "content_exists_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": {
+     "c1": 100
+    }
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": [{\"exists\": true}]}}"
+ },
+ "content_exists_false": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "level1": {
+     "level2": "l2 value"
+    }
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"level1\": {\"level2:\": {\"level3\": {\"level4\": [{\"exists\": false}]}}}}}"
+ },
+ "content_exists_false_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "level1": {
+     "level2": {
+      "level3": {
+       "level4": "l4 value"
+      }
+     }
+    }
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"level1\": {\"level2\": {\"level3\": {\"level4\": [{\"exists\": false}]}}}}}"
+ },
+ "content_ignorecase": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": [
+    "EC2 Instance State-change Notification"
+   ],
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail-type\": [{\"equals-ignore-case\": \"ec2 instance state-change notification\"}]}"
+ },
+ "content_ignorecase_EXC": {
+  "error": "Event pattern is not valid. Reason: equals-ignore-case match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail-type": [
+    "EC2 Instance State-change Notification"
+   ],
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail-type\": [{\"equals-ignore-case\": [\"ec2 instance state-change notification\"]}]}"
+ },
+ "content_ignorecase_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": [
+    "EC2 Instance State-change Notification"
+   ],
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail-type\": [{\"equals-ignore-case\": \"I do not match\"}]}"
+ },
+ "content_ignorecase_empty": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "value": ""
+   },
+   "detail-type": "random-value",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"value\": [{\"equals-ignore-case\": \"\"}]}}"
+ },
+ "content_ignorecase_empty_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "value": "test-value"
+   },
+   "detail-type": "random-value",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"value\": [{\"equals-ignore-case\": \"\"}]}}"
+ },
+ "content_ignorecase_list_EXC": {
+  "error": "Event pattern is not valid. Reason: equals-ignore-case match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail-type": [
+    "EC2 Instance State-change Notification"
+   ],
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail-type\": [{\"equals-ignore-case\": {\"prefix\": \"ec2\"}}]}"
+ },
+ "content_ip_address": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "10.0.0.255"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"10.0.0.0/24\"}]}}"
+ },
+ "content_ip_address_EXC": {
+  "error": "Event pattern is not valid. Reason: Malformed CIDR, one '/' required",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "10.0.0.255"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"bad-filter\"}]}}"
+ },
+ "content_ip_address_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "10.0.0.256"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"10.0.0.0/24\"}]}}"
+ },
+ "content_ip_address_bad_ip_EXC": {
+  "error": "Event pattern is not valid. Reason: Nonstandard IP address: xx.11.xx",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "10.0.0.255"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"xx.11.xx/8\"}]}}"
+ },
+ "content_ip_address_bad_mask_EXC": {
+  "error": "Event pattern is not valid. Reason: Malformed CIDR, mask bits must be an integer",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "10.0.0.255"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"bad-/64filter\"}]}}"
+ },
+ "content_ip_address_bad_type_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": 123
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"10.0.0.0/24\"}]}}"
+ },
+ "content_ip_address_type_EXC": {
+  "error": "Event pattern is not valid. Reason: prefix match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "10.0.0.255"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": [\"bad-type\"]}]}}"
+ },
+ "content_ip_address_v6": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "2001:0db8:1234:1a00:0000:0000:0000:0000"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"2001:db8:1234:1a00::/64\"}]}}"
+ },
+ "content_ip_address_v6_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "2001:0db8:123f:1a01:0000:0000:0000:0000"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"2001:db8:1234:1a00::/64\"}]}}"
+ },
+ "content_ip_address_v6_bad_ip_EXC": {
+  "error": "Event pattern is not valid. Reason: Nonstandard IP address: xxxx:db8:1234:1a00::",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "sourceIPAddress": "10.0.0.255"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"sourceIPAddress\": [{\"cidr\": \"xxxx:db8:1234:1a00::/64\"}]}}"
+ },
+ "content_numeric_EXC": {
+  "error": "Event pattern is not valid. Reason: Bad numeric range operator: >",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 3
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"c-count\": [{\"numeric\": [\">\", 0, \">\", 0]}]}}"
+ },
+ "content_numeric_and": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 3,
+    "d-count": 9,
+    "x-limit": 301.8
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"c-count\": [{\"numeric\": [\">\", 0, \"<=\", 5]}], \"d-count\": [{\"numeric\": [\"<\", 10]}], \"x-limit\": [{\"numeric\": [\"=\", 301.8]}]}}"
+ },
+ "content_numeric_and_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 42,
+    "d-count": 9,
+    "x-limit": 301.8
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"c-count\": [{\"numeric\": [\">\", 0, \"<=\", 5]}], \"d-count\": [{\"numeric\": [\"<\", 10]}], \"x-limit\": [{\"numeric\": [\"=\", 301.8]}]}}"
+ },
+ "content_numeric_number_EXC": {
+  "error": "Event pattern is not valid. Reason: Value of numeric must be an array.",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 3
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"c-count\": [{\"numeric\": 10}]}}"
+ },
+ "content_numeric_operatorcasing_EXC": {
+  "error": "Event pattern is not valid. Reason: Unrecognized match type NUMERIC",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "equal": 5
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"equal\": [{\"NUMERIC\": [\"=\", 5]}]}}"
+ },
+ "content_numeric_syntax_EXC": {
+  "error": "Event pattern is not valid. Reason: Value of < must be numeric",
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "c-count": 3
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"detail\": {\"c-count\": [{\"numeric\": [\">\", 0, \"<\"]}]}}"
+ },
+ "content_prefix": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"time\": [{\"prefix\": \"2022-07-13\"}]}"
+ },
+ "content_prefix_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"time\": [{\"prefix\": \"2022-07-99\"}]}"
+ },
+ "content_prefix_empty": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"source\": [{\"prefix\": \"\"}]}"
+ },
+ "content_prefix_ignorecase": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "service": "EvEnTb"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"service\": [{\"prefix\": {\"equals-ignore-case\": \"EventB\"}}]}}"
+ },
+ "content_prefix_int_EXC": {
+  "error": "Event pattern is not valid. Reason: prefix match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"time\": [{\"prefix\": 123}]}"
+ },
+ "content_prefix_list_EXC": {
+  "error": "Event pattern is not valid. Reason: prefix match pattern must be a string",
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"time\": [{\"prefix\": [\"2022-07-13\"]}]}"
+ },
+ "content_suffix": {
+  "event": {
+   "FileName": "image.png",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"FileName\": [{\"suffix\": \".png\"}]}"
+ },
+ "content_suffix_NEG": {
+  "event": {
+   "FileName": "image.png",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"FileName\": [{\"suffix\": \".PNG\"}]}"
+ },
+ "content_suffix_empty": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": "pending"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"source\": [{\"suffix\": \"\"}]}"
+ },
+ "content_suffix_ignorecase": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "image.PNG"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"FileName\": [{\"suffix\": {\"equals-ignore-case\": \".png\"}}]}}"
+ },
+ "content_suffix_ignorecase_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "FileName": "image.jpg"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"FileName\": [{\"suffix\": {\"equals-ignore-case\": \".png\"}}]}}"
+ },
+ "content_suffix_int_EXC": {
+  "error": "Event pattern is not valid. Reason: suffix match pattern must be a string",
+  "event": {
+   "FileName": "image.png",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"FileName\": [{\"suffix\": 123}]}"
+ },
+ "content_suffix_list_EXC": {
+  "error": "Event pattern is not valid. Reason: suffix match pattern must be a string",
+  "event": {
+   "FileName": "image.png",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"FileName\": [{\"suffix\": [\".png\"]}]}"
+ },
+ "content_wildcard_complex_EXC": {
+  "error": "Event pattern is not valid. Reason: Rule is too complex - try using fewer wildcard characters or fewer repeating character sequences after a wildcard character",
+  "event": {
+   "EventBusArn": "arn:aws:events:us-east-1:123456789012:event-bus/myEventBus",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"EventBusArn\": [{\"wildcard\": \"*:*:*:*:*:event-bus/*\"}]}"
+ },
+ "content_wildcard_empty_NEG": {
+  "event": {
+   "EventBusArn": "arn:aws:events:us-east-1:123456789012:event-bus/myEventBus",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"EventBusArn\": [{\"wildcard\": \"\"}]}"
+ },
+ "content_wildcard_int_EXC": {
+  "error": "Event pattern is not valid. Reason: wildcard match pattern must be a string",
+  "event": {
+   "EventBusArn": "arn:aws:events:us-east-1:123456789012:event-bus/myEventBus",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"EventBusArn\": [{\"wildcard\": 123}]}"
+ },
+ "content_wildcard_list_EXC": {
+  "error": "Event pattern is not valid. Reason: wildcard match pattern must be a string",
+  "event": {
+   "EventBusArn": "arn:aws:events:us-east-1:123456789012:event-bus/myEventBus",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"EventBusArn\": [{\"wildcard\": [\"arn:aws:events:us-east-1:**:event-bus/*\"]}]}"
+ },
+ "content_wildcard_nonrepeating": {
+  "event": {
+   "FileName": "/Users/ls_user/dir/dir/dir/dir/dir/doc.txt",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"FileName\": [{\"wildcard\": \"/Users/*/doc.txt\"}]}"
+ },
+ "content_wildcard_nonrepeating_NEG": {
+  "event": {
+   "FileName": "/Users/ls_user/dir/dir/dir/dir/dir/notmatchingdoc.txt",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"FileName\": [{\"wildcard\": \"/Users/*/doc.txt\"}]}"
+ },
+ "content_wildcard_repeating": {
+  "event": {
+   "FileName": "/Users/ls_user/dir/dir/dir/dir/dir/doc.txt",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"FileName\": [{\"wildcard\": \"/Users/*/dir/dir/dir/dir/dir/doc.txt\"}]}"
+ },
+ "content_wildcard_repeating_NEG": {
+  "event": {
+   "FileName": "/Users/ls_user/dir/dir/dir/dir/otherdir/doc.txt",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"FileName\": [{\"wildcard\": \"/Users/*/dir/dir/dir/dir/dir/doc.txt\"}]}"
+ },
+ "content_wildcard_repeating_star_EXC": {
+  "error": "Event pattern is not valid. Reason: Consecutive wildcard characters at pos 26",
+  "event": {
+   "EventBusArn": "arn:aws:events:us-east-1:123456789012:event-bus/myEventBus",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"EventBusArn\": [{\"wildcard\": \"arn:aws:events:us-east-1:**:event-bus/*\"}]}"
+ },
+ "content_wildcard_simplified": {
+  "event": {
+   "EventBusArn": "arn:aws:events:us-east-1:123456789012:event-bus/myEventBus",
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"EventBusArn\": [{\"wildcard\": \"arn:aws:events:us-east-1:*:event-bus/*\"}]}"
+ },
+ "dot_joining_event": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state.status": "running"
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state\": {\"status\": [\"running\"]}}}"
+ },
+ "dot_joining_event_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state.status": {
+     "status": "running"
+    }
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state\": {\"status\": [\"running\"]}}}"
+ },
+ "dot_joining_pattern": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": {
+     "status": "running"
+    }
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"state.status\": [\"running\"]}}"
+ },
+ "dot_joining_pattern_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "state": {
+     "status": "running"
+    }
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"state.status\": {\"status\": [\"running\"]}}}"
+ },
+ "dynamodb": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "Test",
+   "dynamodb": {
+    "NewImage": {
+     "homemade": {
+      "N": "1234",
+      "S": "ABCD"
+     }
+    }
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "order",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"dynamodb\": {\"NewImage\": {\"homemade\": {\"N\": [\"1234\"]}}}}"
+ },
+ "exists_dynamodb": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "dynamodb": {
+    "id": {
+     "S": "test1234"
+    },
+    "presentKey": {
+     "S": "test123"
+    }
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"dynamodb\": {\"presentKey\": {\"S\": [{\"exists\": true}]}}}"
+ },
+ "exists_dynamodb_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "dynamodb": {
+    "id": {
+     "S": "test1234"
+    },
+    "presentKey": {
+     "S": "test123"
+    }
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"dynamodb\": {\"presentKey\": [{\"exists\": true}]}}"
+ },
+ "exists_list_empty_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "eventVersion": "",
+    "responseElements": null
+   },
+   "detail-type": "EC2 Instance Launch Successful",
+   "id": "3e3c153a-8339-4e30-8c35-687ebef853fe",
+   "region": "us-east-1",
+   "resources": [],
+   "source": "aws.autoscaling",
+   "time": "2015-11-11T21:31:47Z",
+   "version": "0"
+  },
+  "match": false,
+  "pattern": "{\"resources\": [{\"exists\": true}]}"
+ },
+ "int_nolist_EXC": {
+  "error": "Event pattern is not valid. Reason: \"int\" must be an object or an array",
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "int": 42,
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"int\": 42}"
+ },
+ "key_case_sensitive_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "my_key": "my-value",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"MY_KEY\": [\"my-value\"]}"
+ },
+ "list_within_dict": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "automations": [
+     {
+      "key1": "value1"
+     },
+     {
+      "id": "match-does-exist"
+     },
+     {
+      "key2": "value2"
+     }
+    ]
+   },
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"automations\": {\"id\": [{\"exists\": true}]}}}"
+ },
+ "minimal": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"id\": [\"1\"]}"
+ },
+ "nested_json_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": "{\"my-key\": \"my-value\"}",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"my-key\": [\"my-value\"]}}"
+ },
+ "null_value": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "eventVersion": "",
+    "responseElements": null
+   },
+   "detail-type": "EC2 Instance Launch Successful",
+   "id": "3e3c153a-8339-4e30-8c35-687ebef853fe",
+   "region": "us-east-1",
+   "resources": [],
+   "source": "aws.autoscaling",
+   "time": "2015-11-11T21:31:47Z",
+   "version": "0"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"responseElements\": [null]}}"
+ },
+ "null_value_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "eventVersion": "",
+    "responseElements": "null"
+   },
+   "detail-type": "EC2 Instance Launch Successful",
+   "id": "3e3c153a-8339-4e30-8c35-687ebef853fe",
+   "region": "us-east-1",
+   "resources": [],
+   "source": "aws.autoscaling",
+   "time": "2015-11-11T21:31:47Z",
+   "version": "0"
+  },
+  "match": false,
+  "pattern": "{\"detail\": {\"responseElements\": [null]}}"
+ },
+ "number_comparison_float": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "number": 300.0,
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"number\": [300]}"
+ },
+ "numeric-int-float": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "number": 101.0,
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"number\": [{\"numeric\": [\">\", 100]}]}"
+ },
+ "numeric-null_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "number": null,
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"number\": [{\"numeric\": [\">\", 100]}]}"
+ },
+ "numeric-string_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "number": "300",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"number\": [{\"numeric\": [\">\", 100]}]}"
+ },
+ "operator_case_sensitive_EXC": {
+  "error": "Event pattern is not valid. Reason: Unrecognized match type EXISTS",
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "my_key": "my-value",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"my_key\": [{\"EXISTS\": true}]}"
+ },
+ "operator_multiple_list": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "my_key": "my-value",
+   "region": "us-east-2",
+   "source": "test-source",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"my_key\": [{\"exists\": true}, {\"prefix\": \"IGNORED\"}, {\"suffix\": \"IGNORED\"}]}"
+ },
+ "or-anything-but": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "Test",
+   "dynamodb": {
+    "NewImage": {
+     "homemade": {
+      "N": "1234",
+      "S": "ABCD"
+     }
+    }
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "order",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"dynamodb\": {\"NewImage\": {\"homemade\": {\"S\": [{\"anything-but\": [\"roses\"]}, {\"exists\": false}]}}}}"
+ },
+ "or-exists": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "Test",
+   "dynamodb": {
+    "NewImage": {
+     "homemade": {
+      "N": "789"
+     }
+    }
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "order",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"dynamodb\": {\"NewImage\": {\"homemade\": {\"S\": [{\"anything-but\": [\"roses\"]}, {\"exists\": false}]}}}}"
+ },
+ "or-exists-parent": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "Test",
+   "dynamodb": {
+    "NewImage": {
+     "purchased": {
+      "N": "789"
+     }
+    }
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "order",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"dynamodb\": {\"NewImage\": {\"homemade\": {\"S\": [{\"anything-but\": [\"roses\"]}, {\"exists\": false}]}}}}"
+ },
+ "or-numeric-anything-but": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "Test",
+   "dynamodb": {
+    "ApproximateCreationDateTime": 1733418659.0,
+    "Keys": {
+     "id": {
+      "S": "id_value_1"
+     }
+    },
+    "NewImage": {
+     "id": {
+      "S": "id_value_1"
+     },
+     "numericFilter": {
+      "N": "42"
+     }
+    },
+    "SequenceNumber": "49658361752382621885697088319781165717078428243510427650",
+    "SizeBytes": 52,
+    "StreamViewType": "NEW_AND_OLD_IMAGES"
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "order",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"dynamodb\": {\"NewImage\": {\"numericFilter\": {\"N\": [{\"numeric\": [\">\", 100]}, {\"anything-but\": \"101\"}]}}}}"
+ },
+ "or-numeric-anything-but_NEG": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "Test",
+   "dynamodb": {
+    "ApproximateCreationDateTime": 1733418659.0,
+    "Keys": {
+     "id": {
+      "S": "id_value_1"
+     }
+    },
+    "NewImage": {
+     "id": {
+      "S": "id_value_1"
+     },
+     "numericFilter": {
+      "N": "101"
+     }
+    },
+    "SequenceNumber": "49658361752382621885697088319781165717078428243510427650",
+    "SizeBytes": 52,
+    "StreamViewType": "NEW_AND_OLD_IMAGES"
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "order",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": false,
+  "pattern": "{\"dynamodb\": {\"NewImage\": {\"numericFilter\": {\"N\": [{\"numeric\": [\">\", 100]}, {\"anything-but\": \"101\"}]}}}}"
+ },
+ "prefix": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "Test",
+   "dynamodb": {
+    "ApproximateCreationDateTime": 1664559083.0,
+    "Keys": {
+     "PK": {
+      "S": "COMPANY#1000"
+     },
+     "SK": {
+      "S": "PRODUCT#CHOCOLATE#DARK#1000"
+     }
+    },
+    "NewImage": {
+     "PK": {
+      "S": "COMPANY#1000"
+     },
+     "SK": {
+      "S": "PRODUCT#CHOCOLATE#DARK#1000"
+     },
+     "company_id": {
+      "S": "1000"
+     },
+     "fabric": {
+      "S": "Florida Chocolates"
+     },
+     "price": {
+      "N": "15"
+     },
+     "product_id": {
+      "S": "1000"
+     },
+     "quantity": {
+      "N": "50"
+     },
+     "state": {
+      "S": "FL"
+     },
+     "stores": {
+      "N": "5"
+     },
+     "type": {
+      "S": ""
+     }
+    },
+    "SequenceNumber": "700000000000888747038",
+    "SizeBytes": 174,
+    "StreamViewType": "NEW_AND_OLD_IMAGES"
+   },
+   "id": "1",
+   "region": "us-east-2",
+   "source": "order",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"dynamodb\": {\"Keys\": {\"PK\": {\"S\": [{\"prefix\": \"COMPANY\"}]}, \"SK\": {\"S\": [{\"prefix\": \"PRODUCT\"}]}}}}"
+ },
+ "sample1": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "Test",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "order",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"source\": [\"order\"], \"detail-type\": [\"Test\"]}"
+ },
+ "string": {
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "string": "A CamelCase string with an emoji \ud83d\ude80 and trailing whitespace ",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "match": true,
+  "pattern": "{\"string\": [\"A CamelCase string with an emoji \\ud83d\\ude80 and trailing whitespace \"]}"
+ },
+ "string_empty": {
+  "event": {
+   "account": "123456789012",
+   "detail": {
+    "eventVersion": "",
+    "responseElements": null
+   },
+   "detail-type": "EC2 Instance Launch Successful",
+   "id": "3e3c153a-8339-4e30-8c35-687ebef853fe",
+   "region": "us-east-1",
+   "resources": [],
+   "source": "aws.autoscaling",
+   "time": "2015-11-11T21:31:47Z",
+   "version": "0"
+  },
+  "match": true,
+  "pattern": "{\"detail\": {\"eventVersion\": [\"\"]}}"
+ },
+ "string_nolist_EXC": {
+  "error": "Event pattern is not valid. Reason: \"string\" must be an object or an array",
+  "event": {
+   "account": "123456789012",
+   "detail-type": "test-detail-type",
+   "id": "1",
+   "region": "us-east-2",
+   "source": "test-source",
+   "string": "my-value",
+   "time": "2022-07-13T13:48:01Z"
+  },
+  "pattern": "{\"string\": \"my-value\"}"
+ }
+}

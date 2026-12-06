@@ -3,6 +3,7 @@ package lambda_test
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kylecannon/gostack/internal/blob"
+	"github.com/kylecannon/gostack/internal/container"
 	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/kylecannon/gostack/internal/service"
 	"github.com/kylecannon/gostack/internal/service/lambda"
@@ -24,6 +26,9 @@ import (
 
 // role is a role ARN Lambda takes.
 const role = "arn:aws:iam::000000000000:role/lambda-role"
+
+// listenAddr is the address the test gateways say they listen on.
+const listenAddr = "0.0.0.0:4566"
 
 // functionsPath is the path of CreateFunction and ListFunctions.
 const functionsPath = "/2015-03-31/functions"
@@ -165,6 +170,7 @@ func newProvider(t testing.TB, delay time.Duration) (*lambda.Provider, *client) 
 	c := &client{t: t}
 	p := lambda.New(func() lambda.Settings { return lambda.Settings{Host: c.host} }, func(string) {})
 	lambda.SetTransitionDelay(p, delay)
+	lambda.SetConnect(p, func(context.Context) (lambda.Engine, error) { return nil, container.ErrUnavailable })
 
 	t.Cleanup(func() { p.Close(t.Context()) })
 
@@ -176,7 +182,7 @@ func newProvider(t testing.TB, delay time.Duration) (*lambda.Provider, *client) 
 
 // serve starts the gateway in front of c.p.
 func (c *client) serve(eng gateway.Dirtier) {
-	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }
+	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{listenAddr}} }
 
 	g, err := gateway.New(settings, []service.Registration{c.p.Registration()}, nil, eng)
 	require.NoError(c.t, err)

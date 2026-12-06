@@ -160,6 +160,16 @@ type function struct {
 	Aliases     map[string]*alias
 	NextVersion int
 	Tags        map[string]string
+	// InvokeConfigs are the FunctionEventInvokeConfigs by qualifier: $LATEST,
+	// a version or an alias.
+	InvokeConfigs map[string]*invokeConfig
+	// Reserved is the function's ReservedConcurrentExecutions, nil when it
+	// reserves none.
+	Reserved *int32
+	// Policies are the resource-based policies' statements by qualifier,
+	// $LATEST for the unqualified function. A slice is never changed once
+	// stored: a change stores a new one.
+	Policies map[string][]*statement
 }
 
 // latest is the function's $LATEST version, which every function has.
@@ -207,17 +217,21 @@ func (f *function) codeUsed(c *codeRef) bool {
 	return false
 }
 
-// State is the functions of one account and region. Its lock guards the map
-// and everything in each function.
+// State is the functions and event source mappings of one account and
+// region. Its lock guards the maps and everything in each function and
+// mapping.
 type State struct {
 	mu        sync.RWMutex
 	functions map[string]*function
-	// seq numbers functions and aliases in the order they were created.
+	// mappings are the event source mappings by UUID.
+	mappings map[string]*mapping
+	// seq numbers functions, aliases and mappings in the order they were
+	// created.
 	seq uint64
 }
 
 func newState(string, string) *State {
-	return &State{functions: map[string]*function{}}
+	return &State{functions: map[string]*function{}, mappings: map[string]*mapping{}}
 }
 
 // reset empties the State in place.
@@ -226,18 +240,19 @@ func (s *State) reset() {
 	defer s.mu.Unlock()
 
 	s.functions = map[string]*function{}
+	s.mappings = map[string]*mapping{}
 }
 
-// take empties the State and returns the functions it held. The caller
-// removes their code.
-func (s *State) take() map[string]*function {
+// take empties the State and returns the functions and mappings it held. The
+// caller removes their code and stops their pollers.
+func (s *State) take() (map[string]*function, map[string]*mapping) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	taken := s.functions
-	s.functions = map[string]*function{}
+	functions, mappings := s.functions, s.mappings
+	s.functions, s.mappings = map[string]*function{}, map[string]*mapping{}
 
-	return taken
+	return functions, mappings
 }
 
 // next is the State's next sequence number. The caller holds the lock.

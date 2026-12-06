@@ -115,17 +115,17 @@ class TestDirTest(unittest.TestCase):
 class AffectedServicesTest(ServedTestCase):
     def test_change_under_a_service_directory_selects_that_service(self) -> None:
         got = ledger.affected_services(["internal/service/lambda/function.go"], KNOWN)
-        self.assertEqual(got, {"lambda"})
+        self.assertEqual(got, {"lambda", "s3"})
         self.assertEqual(ledger.test_dir("lambda"), "tests/aws/services/lambda_")
 
     def test_two_service_directories_select_both(self) -> None:
         paths = ["internal/service/ssm/keys.go", "internal/service/lambda/a.go"]
-        self.assertEqual(ledger.affected_services(paths, KNOWN), {"ssm", "lambda"})
+        self.assertEqual(ledger.affected_services(paths, KNOWN), {"ssm", "lambda", "s3"})
 
     def test_a_change_to_a_dependency_also_selects_the_services_that_depend_on_it(self) -> None:
         # s3 calls sqs in this process. Both reach other services' requests
         # too, so a fake table shows the dependents rule on its own.
-        self.assertEqual(ledger.DEPENDS_ON["s3"], ("kms", "sns", "sqs"))
+        self.assertEqual(ledger.DEPENDS_ON["s3"], ("kms", "lambda", "sns", "sqs"))
         with (
             mock.patch.object(ledger, "DEPENDS_ON", {"lambda": ("ssm",), "events": ("lambda",)}),
             mock.patch.object(ledger, "service_dirs", return_value={"ssm", "lambda", "events"}),
@@ -196,7 +196,7 @@ class AffectedServicesTest(ServedTestCase):
         # queue-URL mount see requests meant for any service. dynamodb's two
         # DELETE routes are under GATEWAY_NAMESPACES, so it is not here.
         self.assertEqual(set(ledger.ROUTING_REACH), {"s3", "sqs"})
-        self.assertEqual(ledger.GATEWAY_NAMESPACES, ("/_aws/", "/_gostack/", "/_localstack/"))
+        self.assertEqual(ledger.GATEWAY_NAMESPACES, ("/_aws/", "/_gostack/", "/_localstack/", "/_localstack_lambda/"))
         for path in ("internal/service/s3/object.go", "internal/service/sqs/routes.go", "internal/api/s3/types.go", "internal/api/sqs/types.go"):
             with self.subTest(path=path):
                 self.assertEqual(ledger.affected_services([path], KNOWN), KNOWN | {"s3", "lambda"})
@@ -279,7 +279,7 @@ class AffectedServicesTest(ServedTestCase):
 
     def test_a_shared_path_beside_a_service_selects_every_service_and_that_one(self) -> None:
         got = ledger.affected_services(["internal/gateway/gateway.go", "internal/service/lambda/a.go"], KNOWN)
-        self.assertEqual(got, KNOWN | {"lambda"})
+        self.assertEqual(got, KNOWN | {"lambda", "s3"})
 
     def test_paths_that_cannot_change_the_image_select_nothing(self) -> None:
         for path in (
@@ -317,12 +317,12 @@ class AffectedServicesTest(ServedTestCase):
 
     def test_registration_file_is_shared_unless_its_lines_are_attributed(self) -> None:
         paths = ["internal/service/lambda/lambda.go", REGISTRATION]
-        self.assertEqual(ledger.affected_services(paths, KNOWN), KNOWN | {"lambda"})
-        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"lambda"}), {"lambda"})
+        self.assertEqual(ledger.affected_services(paths, KNOWN), KNOWN | {"lambda", "s3"})
+        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"lambda"}), {"lambda", "s3"})
 
     def test_registration_lines_naming_another_service_select_it_too(self) -> None:
         paths = ["internal/service/lambda/lambda.go", REGISTRATION]
-        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"ssm"}), {"lambda", "ssm"})
+        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"ssm"}), {"lambda", "s3", "ssm"})
         # sts selects every known service, and sqs among them selects s3.
         self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"sts"}), KNOWN | {"lambda", "s3"})
         # sqs's mount reaches every service's requests.
@@ -330,7 +330,7 @@ class AffectedServicesTest(ServedTestCase):
 
     def test_attributed_registration_does_not_excuse_another_shared_path(self) -> None:
         paths = ["internal/service/lambda/lambda.go", REGISTRATION, "internal/gateway/gateway.go"]
-        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"lambda"}), KNOWN | {"lambda"})
+        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"lambda"}), KNOWN | {"lambda", "s3"})
 
 
 class RegistrationServicesTest(unittest.TestCase):
@@ -483,7 +483,7 @@ class ServicesCommandTest(unittest.TestCase):
     def test_registration_line_for_another_service_beside_one_services_change_selects_both(self) -> None:
         # S2: before, the lambda change excused any added line.
         diff = whole_diff(SERVICES_GO, edited(("\t\tsts.Registration(),\n", "\t\tsts.Registration(),\n\t\tssm.New().Registration(),\n")))
-        self.assertEqual(self.run_services(["internal/service/lambda/a.go", REGISTRATION], diff), "lambda,ssm")
+        self.assertEqual(self.run_services(["internal/service/lambda/a.go", REGISTRATION], diff), "lambda,s3,ssm")
 
     def test_registration_edit_naming_no_service_selects_everything(self) -> None:
         paths = ["internal/service/foo/foo.go", REGISTRATION]
@@ -498,7 +498,7 @@ class ServicesCommandTest(unittest.TestCase):
         self.assertEqual(self.run_services([REGISTRATION], None), "sqs,ssm,sts")
 
     def test_a_change_under_lambda_selects_lambda_without_a_ledger_row(self) -> None:
-        self.assertEqual(self.run_services(["internal/service/lambda/a.go"], None), "lambda")
+        self.assertEqual(self.run_services(["internal/service/lambda/a.go"], None), "lambda,s3")
 
     def test_newline_separated_input_is_refused(self) -> None:
         args = argparse.Namespace(ledger=self.ledger, changed=True, range=None)
@@ -507,7 +507,7 @@ class ServicesCommandTest(unittest.TestCase):
         self.assertIn("NUL-separated", str(raised.exception))
 
     def test_a_name_with_a_newline_is_one_path(self) -> None:
-        self.assertEqual(self.run_services(["internal/service/lambda/a\nb.go"], None), "lambda")
+        self.assertEqual(self.run_services(["internal/service/lambda/a\nb.go"], None), "lambda,s3")
 
 
 class ParityFileSelectionTest(ServedTestCase):
@@ -728,7 +728,7 @@ class RealDiffSelectionTest(unittest.TestCase):
         # sns has ledger rows and no directory under internal/service/, and
         # s3 and sqs depend on it in DEPENDS_ON. Each case is a change that
         # selects every known service, or a dependent, or the service itself.
-        self.assertEqual(ledger.DEPENDS_ON["s3"], ("kms", "sns", "sqs"))
+        self.assertEqual(ledger.DEPENDS_ON["s3"], ("kms", "lambda", "sns", "sqs"))
         cases = {
             "internal/service/sqs/routes.go": "s3,sqs,ssm,sts",
             "internal/service/s3/website.go": "s3,sqs,ssm,sts",

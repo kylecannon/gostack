@@ -14,6 +14,7 @@ import (
 	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/blob"
 	"github.com/kylecannon/gostack/internal/inproc"
+	"github.com/kylecannon/gostack/internal/logsink"
 	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 	"github.com/kylecannon/gostack/internal/request"
@@ -34,11 +35,53 @@ const transitionDelay = 100 * time.Millisecond
 type Settings struct {
 	// Host is LOCALSTACK_HOST, host:port, which Code.Location URLs point at.
 	Host string
+	// GatewayPort is the port of the first GATEWAY_LISTEN address, which a
+	// function reaches gostack on.
+	GatewayPort int
+	// InDocker is whether gostack runs in a container, whose network a
+	// function's container then joins.
+	InDocker bool
+	// MainContainerName is MAIN_CONTAINER_NAME, the name a function's
+	// container name starts with when gostack cannot find its own container.
+	MainContainerName string
+	// DockerNetwork is LAMBDA_DOCKER_NETWORK: the networks a function's
+	// container joins, the first of them its main one.
+	DockerNetwork string
+	// HostnameFromLambda is HOSTNAME_FROM_LAMBDA, the host a function reaches
+	// gostack by, in place of gostack's address on the main network.
+	HostnameFromLambda string
+	// KeepAlive is LAMBDA_KEEPALIVE_MS: how long a function's container waits
+	// idle for its next invocation before it is removed. Zero removes it
+	// right after each invocation; the configuration sets the default.
+	KeepAlive time.Duration
+	// StartupTimeout is LAMBDA_RUNTIME_ENVIRONMENT_TIMEOUT: how long a new
+	// container has to report ready.
+	StartupTimeout time.Duration
+	// InitPath is LAMBDA_INIT_BIN_PATH: LocalStack's lambda-runtime-init,
+	// which is copied into every function's container as its entrypoint.
+	// Empty is DefaultInitPath.
+	InitPath string
+	// RetryBaseDelay is LAMBDA_RETRY_BASE_DELAY_SECONDS: the n-th retry of an
+	// asynchronous invocation waits n times it.
+	RetryBaseDelay time.Duration
+	// DockerFlags is LAMBDA_DOCKER_FLAGS: docker run flags every function's
+	// container is made with (dockerFlagsOf).
+	DockerFlags string
+	// IgnoreArchitecture is LAMBDA_IGNORE_ARCHITECTURE: a container runs on
+	// the Docker host's platform, whatever its function's architecture.
+	IgnoreArchitecture bool
+	// InitUser is LAMBDA_INIT_USER: lambda-runtime-init's LOCALSTACK_USER,
+	// unset when nil and empty when set empty, as LocalStack sets it.
+	InitUser *string
+	// MaxPayloadSize is LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES:
+	// lambda-runtime-init's LOCALSTACK_MAX_PAYLOAD_SIZE, unset when zero.
+	MaxPayloadSize int64
 }
 
-// Provider implements Lambda's control plane: functions, their code, versions,
-// aliases and tags. Every other operation, Invoke among them, answers 501,
-// because it embeds lambdaapi.Unimplemented.
+// Provider implements Lambda's control plane, functions, their code,
+// versions, aliases and tags, and Invoke, which runs a function in a
+// container. Every other operation answers 501, because it embeds
+// lambdaapi.Unimplemented.
 type Provider struct {
 	lambdaapi.Unimplemented
 
@@ -50,6 +93,8 @@ type Provider struct {
 	blobs blob.Store
 	// client calls S3 for a package named by bucket and key.
 	client *inproc.Client
+	// sink writes functions' output to CloudWatch Logs.
+	sink *logsink.Sink
 	// now is the clock, replaced in tests.
 	now func() time.Time
 	// delay is transitionDelay, replaced in tests.
@@ -67,6 +112,24 @@ type Provider struct {
 	timers transitions
 	// gen numbers the transitions armed (start).
 	gen atomic.Uint64
+
+	// pollers run the event source mappings' pollers, which start once bound
+	// is set: bind sets it once the in-process client can reach the sources.
+	pollers *pollers
+	bound   atomic.Bool
+	// later holds the timers of asynchronous invocations waiting to be
+	// retried. It is apart from timers, which tests fire to settle versions.
+	later transitions
+
+	// envs are the containers functions run in.
+	envs *environments
+	// connect reaches the container engine, Docker unless a test replaces it.
+	connect func(context.Context) (Engine, error)
+	// engine and host are set by the first invocation that reaches the
+	// engine, under engineMu.
+	engineMu sync.Mutex
+	engine   Engine
+	host     host
 }
 
 var _ lambdaapi.Handler = (*Provider)(nil)
@@ -80,10 +143,15 @@ func New(settings func() Settings, changed func(name string)) *Provider {
 		states:       store.NewBundle(newState, (*State).reset),
 		blobs:        blob.NewEphemeral(blob.DefaultSpillDir),
 		client:       inproc.New(),
+		sink:         logsink.New(),
 		now:          time.Now,
 		delay:        transitionDelay,
-		requestLimit: requestBodyLimit,
 		timers:       transitions{armed: map[*time.Timer]func(){}},
+		pollers:      newPollers(),
+		later:        transitions{armed: map[*time.Timer]func(){}},
+		envs:         newEnvironments(),
+		connect:      connectDocker,
+		requestLimit: requestBodyLimit,
 	}
 }
 
@@ -100,12 +168,14 @@ func (p *Provider) Registration() service.Registration {
 	return service.Registration{
 		Metadata:       lambdaapi.Metadata,
 		Serve:          p.serve,
+		Mount:          p.mount,
 		DeveloperMount: p.mountDeveloper,
 		Mutating:       mutating,
 		Persist:        p,
 		Reset:          p.Reset,
+		Shutdown:       p.shutdown,
 		Close:          p.Close,
-		Bind:           p.client.Bind,
+		Bind:           p.bind,
 		Handler:        p,
 		RaisedBody:     p.requestLimit,
 	}
@@ -114,16 +184,26 @@ func (p *Provider) Registration() service.Registration {
 // mutatingOperations are the operations that change state. Every other one,
 // the reads and the 501s, leaves it as it was.
 var mutatingOperations = map[string]bool{
-	opCreateFunction:              true,
-	opUpdateFunctionCode:          true,
-	opUpdateFunctionConfiguration: true,
-	opDeleteFunction:              true,
-	"PublishVersion":              true,
-	"CreateAlias":                 true,
-	"UpdateAlias":                 true,
-	"DeleteAlias":                 true,
-	"TagResource":                 true,
-	"UntagResource":               true,
+	opCreateFunction:                  true,
+	opUpdateFunctionCode:              true,
+	opUpdateFunctionConfiguration:     true,
+	opDeleteFunction:                  true,
+	"PublishVersion":                  true,
+	"CreateAlias":                     true,
+	"UpdateAlias":                     true,
+	"DeleteAlias":                     true,
+	"TagResource":                     true,
+	"UntagResource":                   true,
+	"CreateEventSourceMapping":        true,
+	"UpdateEventSourceMapping":        true,
+	"DeleteEventSourceMapping":        true,
+	"PutFunctionEventInvokeConfig":    true,
+	"UpdateFunctionEventInvokeConfig": true,
+	"DeleteFunctionEventInvokeConfig": true,
+	"PutFunctionConcurrency":          true,
+	"DeleteFunctionConcurrency":       true,
+	"AddPermission":                   true,
+	"RemovePermission":                true,
 }
 
 // mutating is the persistence rule of Lambda: only the operations it
@@ -132,9 +212,9 @@ func mutating(operation string) bool {
 	return mutatingOperations[operation]
 }
 
-// Reset empties the functions of an account and region in place and removes
-// their code. An empty account or region matches every one, as in
-// store.Bundle.Reset.
+// Reset empties the functions of an account and region in place, removes
+// their code and retires their containers. An empty account or region
+// matches every one, as in store.Bundle.Reset.
 func (p *Provider) Reset(accountID, region string) {
 	p.transfer.Lock()
 	defer p.transfer.Unlock()
@@ -144,23 +224,56 @@ func (p *Provider) Reset(accountID, region string) {
 			return true
 		}
 
-		for _, fn := range s.take() {
+		functions, mappings := s.take()
+
+		for _, m := range mappings {
+			p.disarm(m)
+		}
+
+		for name, fn := range functions {
 			p.dropCode(fn)
+			p.retire(context.Background(), functionKey(a, r, name))
 		}
 
 		return true
 	})
 }
 
-// Close stops the transitions still armed and lets go of the packages the
-// store holds, when it is one that can be closed.
+// Close stops the pollers, the transitions and retries still armed, removes
+// every function's container and lets go of the packages the store holds,
+// when it is one that can be closed.
 func (p *Provider) Close(ctx context.Context) {
+	p.pollers.close(ctx)
+	p.later.stop(ctx)
 	p.timers.stop(ctx)
+
+	eng := p.engineIfConnected()
+	p.envs.close(ctx, eng)
+
+	if closer, ok := eng.(interface{ Close() }); ok {
+		closer.Close()
+	}
+
 	p.client.Close()
 
 	if closer, ok := p.blobs.(interface{ Close() }); ok {
 		closer.Close()
 	}
+}
+
+// shutdown stops the pollers and ends every wait for a container, so neither
+// holds the gateway's drain.
+func (p *Provider) shutdown() {
+	p.pollers.shutdown()
+	p.envs.shutdown()
+}
+
+// bind gives Lambda's in-process clients the gateway's handler.
+func (p *Provider) bind(h http.Handler) {
+	p.client.Bind(h)
+	p.sink.Bind(h)
+	p.bound.Store(true)
+	p.armAll()
 }
 
 // requestBodyLimit is LAMBDA_LIMITS_CREATE_FUNCTION_REQUEST_SIZE: the longest

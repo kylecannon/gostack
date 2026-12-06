@@ -39,6 +39,25 @@ func Test_Restore_loadsVersion1(t *testing.T) {
 	require.Equal(t, string(saved), again.String())
 }
 
+// Test_Restore_loadsVersion1Extras does the same for
+// testdata/snapshot-v1-extras.json, the version 1 fixture that also holds the
+// event source mappings added after the frozen file: an enabled one, whose
+// poller has not started, and a disabled one.
+func Test_Restore_loadsVersion1Extras(t *testing.T) {
+	saved, err := os.ReadFile("testdata/snapshot-v1-extras.json")
+	require.NoError(t, err)
+
+	p := lambda.New(func() lambda.Settings { return lambda.Settings{} }, func(string) {})
+	lambda.SetTransitionDelay(p, time.Hour)
+	t.Cleanup(func() { p.Close(t.Context()) })
+
+	require.NoError(t, p.Restore(bytes.NewReader(saved)))
+
+	var again bytes.Buffer
+	require.NoError(t, p.Snapshot(&again))
+	require.Equal(t, string(saved), again.String())
+}
+
 // TestRestoredTransitionsEnd: a version the snapshot caught Pending or
 // InProgress has its transition armed again by a restore, and turns Active and
 // Successful when it ends.

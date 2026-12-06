@@ -81,8 +81,18 @@ type benchLambda struct {
 	h http.Handler
 }
 
-//nolint:revive // flag-parameter: persisted is the persistence axis of the matrix.
 func newBenchLambda(b *testing.B, persisted bool) *benchLambda {
+	b.Helper()
+
+	return newBenchLambdaWith(b, persisted)
+}
+
+// newBenchLambdaWith is newBenchLambda with the services of extra served
+// beside Lambda and every service bound to the gateway, so that Lambda's
+// calls to them go through it.
+//
+//nolint:revive // flag-parameter: persisted is the persistence axis of the matrix.
+func newBenchLambdaWith(b *testing.B, persisted bool, extra ...service.Registration) *benchLambda {
 	b.Helper()
 
 	p := lambda.New(func() lambda.Settings { return lambda.Settings{} }, func(string) {})
@@ -110,10 +120,26 @@ func newBenchLambda(b *testing.B, persisted bool) *benchLambda {
 		eng = engine
 	}
 
-	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }
+	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{listenAddr}} }
 
-	g, err := gateway.New(settings, []service.Registration{p.Registration()}, nil, eng)
+	regs := append([]service.Registration{p.Registration()}, extra...)
+
+	g, err := gateway.New(settings, regs, nil, eng)
 	require.NoError(b, err)
+
+	if len(extra) > 0 {
+		for _, reg := range regs {
+			if reg.Bind != nil {
+				reg.Bind(g.Handler())
+			}
+		}
+
+		for _, reg := range extra {
+			if reg.Close != nil {
+				b.Cleanup(func() { reg.Close(context.Background()) })
+			}
+		}
+	}
 
 	return &benchLambda{p: p, h: g.Handler()}
 }
@@ -126,7 +152,7 @@ func (l *benchLambda) send(w *sink, method, path string, body []byte, want int) 
 		return fmt.Errorf("build %s %s: %w", method, path, err)
 	}
 
-	req.Header = http.Header{"Authorization": {benchAuth}, "Content-Type": {"application/json"}}
+	req.Header = lambdaHeader()
 	w.status = http.StatusOK
 	clear(w.header)
 	l.h.ServeHTTP(w, req)
@@ -136,6 +162,11 @@ func (l *benchLambda) send(w *sink, method, path string, body []byte, want int) 
 	}
 
 	return nil
+}
+
+// lambdaHeader is the header of a signed Lambda call with a json body.
+func lambdaHeader() http.Header {
+	return http.Header{headerAuthorization: {benchAuth}, "Content-Type": {"application/json"}}
 }
 
 // must is send in setup, where a failure ends the benchmark.

@@ -24,8 +24,14 @@
 #     d19d8d7cb (read from the tarball's own commit id): the language-neutral
 #     test suite test/test-suite/** and LICENSE, into specs/jsonata/. The
 #     suite test in internal/jsonata reads them.
+#   - localstack/lambda-runtime-init at the release LocalStack pins
+#     (LAMBDA_RUNTIME_INIT_VERSION): the SHA-256 of its two release binaries,
+#     which the image builds download and check against SOURCES.lock, and its
+#     LICENSE, NOTICE and THIRD-PARTY-LICENSES.md from the tag tarball, into
+#     specs/lambda-runtime-init/, which the images ship beside the binary.
 #
-# Idempotent: specs/botocore, specs/localstack, specs/jsonata and the fixture
+# Idempotent: specs/botocore, specs/localstack, specs/jsonata,
+# specs/lambda-runtime-init and the fixture
 # directory are rebuilt from scratch on every run, so a re-run over unchanged sources leaves
 # no git diff. Everything is staged in a temp directory first and the
 # destinations are replaced only after every step has succeeded, so a failure
@@ -46,6 +52,10 @@
 #   jsonata_version <jsonata-js release tag>
 #   jsonata_commit <full 40-char commit sha of that tag>
 #   jsonata_tarball_sha256 <sha256 of the downloaded tag tarball>
+#   lambda_init_repo <url>
+#   lambda_init_version <release tag>
+#   lambda_init_sha256_x86_64 <sha256 of the release's aws-lambda-rie-x86_64>
+#   lambda_init_sha256_arm64 <sha256 of the release's aws-lambda-rie-arm64>
 #   file <sha256> <path relative to specs/>     (one per vendored file, sorted by path)
 #   fixture <sha256> <path relative to the repo root>   (one per fixture, sorted by path)
 set -euo pipefail
@@ -58,6 +68,10 @@ MOTO_REPO=https://github.com/localstack/moto.git
 JSONATA_VERSION=v2.3.0
 JSONATA_COMMIT=d19d8d7cb1a63d33a4a2b06abd20f42c0693f764
 JSONATA_TARBALL_URL=https://github.com/jsonata-js/jsonata/archive/refs/tags/$JSONATA_VERSION.tar.gz
+# LocalStack's lambda/packages.py pins this release of lambda-runtime-init.
+LAMBDA_INIT_REPO=https://github.com/localstack/lambda-runtime-init
+LAMBDA_INIT_VERSION=v0.1.41-pre
+LAMBDA_INIT_FILES=(LICENSE NOTICE THIRD-PARTY-LICENSES.md)
 
 # Fixtures taken from the tarball, relative to tests/unit/protocols/.
 FIXTURES=(
@@ -186,6 +200,24 @@ tar -xzf "$JSONATA_TARBALL" -C "$STAGE/jsonata" --strip-components=1 "$JSONATA_T
 { [ -d "$STAGE/jsonata/test-suite/groups" ] && [ -d "$STAGE/jsonata/test-suite/datasets" ]; } ||
   { echo "test/test-suite missing from the jsonata-js tarball" >&2; exit 1; }
 
+# lambda-runtime-init: the release binaries are hashed, never run; the licence
+# files are taken from the tag tarball by name.
+LAMBDA_INIT_DL="$TMP/lambda-runtime-init"
+mkdir -p "$LAMBDA_INIT_DL" "$STAGE/lambda-runtime-init"
+for arch in x86_64 arm64; do
+  curl -fsSL --retry 3 -o "$LAMBDA_INIT_DL/aws-lambda-rie-$arch" \
+    "$LAMBDA_INIT_REPO/releases/download/$LAMBDA_INIT_VERSION/aws-lambda-rie-$arch"
+done
+curl -fsSL --retry 3 -o "$LAMBDA_INIT_DL/src.tar.gz" \
+  "$LAMBDA_INIT_REPO/archive/refs/tags/$LAMBDA_INIT_VERSION.tar.gz"
+LAMBDA_INIT_TOP="lambda-runtime-init-${LAMBDA_INIT_VERSION#v}"
+members=()
+for f in "${LAMBDA_INIT_FILES[@]}"; do members+=("$LAMBDA_INIT_TOP/$f"); done
+tar -xzf "$LAMBDA_INIT_DL/src.tar.gz" -C "$STAGE/lambda-runtime-init" --strip-components=1 "${members[@]}"
+for f in "${LAMBDA_INIT_FILES[@]}"; do
+  [ -s "$STAGE/lambda-runtime-init/$f" ] || { echo "$f missing from the lambda-runtime-init tarball" >&2; exit 1; }
+done
+
 ls_show "$LS_SRC/aws/spec-patches.json" >"$STAGE/localstack/spec-patches.json"
 ls_show "$LS_SRC/aws/data/sqs-query/2012-11-05/service-2.json" >"$STAGE/localstack/sqs-query/2012-11-05/service-2.json"
 ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
@@ -204,7 +236,11 @@ ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
   echo "jsonata_version $JSONATA_VERSION"
   echo "jsonata_commit $JSONATA_COMMIT"
   echo "jsonata_tarball_sha256 $(sha256 "$JSONATA_TARBALL")"
-  (cd "$STAGE" && find botocore jsonata localstack moto -type f | LC_ALL=C sort) | while IFS= read -r f; do
+  echo "lambda_init_repo $LAMBDA_INIT_REPO"
+  echo "lambda_init_version $LAMBDA_INIT_VERSION"
+  echo "lambda_init_sha256_x86_64 $(sha256 "$LAMBDA_INIT_DL/aws-lambda-rie-x86_64")"
+  echo "lambda_init_sha256_arm64 $(sha256 "$LAMBDA_INIT_DL/aws-lambda-rie-arm64")"
+  (cd "$STAGE" && find botocore jsonata lambda-runtime-init localstack moto -type f | LC_ALL=C sort) | while IFS= read -r f; do
     echo "file $(sha256 "$STAGE/$f") $f"
   done
   (cd "$FIXTURE_STAGE" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | while IFS= read -r f; do
@@ -214,8 +250,10 @@ ls_show "$LS_SRC/openapi.yaml" >"$STAGE/localstack/openapi.yaml"
 
 # Every step succeeded: replace specs/ and the fixtures from the staged copies.
 mkdir -p "$SPECS" "$ROOT/$FIXTURE_DIR"
-rm -rf "$SPECS/botocore" "$SPECS/jsonata" "$SPECS/localstack" "$SPECS/moto" "$ROOT/$FIXTURE_DIR"
-cp -R "$STAGE/botocore" "$STAGE/jsonata" "$STAGE/localstack" "$STAGE/moto" "$STAGE/SOURCES.lock" "$SPECS/"
+rm -rf "$SPECS/botocore" "$SPECS/jsonata" "$SPECS/lambda-runtime-init" "$SPECS/localstack" "$SPECS/moto" \
+  "$ROOT/$FIXTURE_DIR"
+cp -R "$STAGE/botocore" "$STAGE/jsonata" "$STAGE/lambda-runtime-init" "$STAGE/localstack" "$STAGE/moto" \
+  "$STAGE/SOURCES.lock" "$SPECS/"
 cp -R "$FIXTURE_STAGE" "$ROOT/$FIXTURE_DIR"
 
 echo "vendored $(find "$SPECS" -type f | wc -l | tr -d ' ') files into $SPECS" \

@@ -66,7 +66,7 @@ func TestBodyOverLimit(t *testing.T) {
 	c.create("fn", zipOf(t, "x"), nil)
 
 	c.fail(http.StatusRequestEntityTooLarge, http.MethodPut, functionsPath+"/fn/configuration",
-		obj{"Environment": obj{"Variables": obj{"k": strings.Repeat("v", 2<<10)}}},
+		obj{fieldEnvironment: obj{fieldVariables: obj{"k": strings.Repeat("v", 2<<10)}}},
 		"RequestEntityTooLarge", protocol.BodyTooLarge().Message)
 }
 
@@ -116,7 +116,7 @@ func TestZipCallsTakeTheirOwnCap(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, status, "%v", out)
 
 	c.fail(http.StatusRequestEntityTooLarge, http.MethodPut, functionsPath+"/fn/configuration",
-		obj{"Environment": obj{"Variables": obj{"k": strings.Repeat("v", smallMaxBody)}}},
+		obj{fieldEnvironment: obj{fieldVariables: obj{"k": strings.Repeat("v", smallMaxBody)}}},
 		"RequestEntityTooLarge", protocol.BodyTooLarge().Message)
 
 	assert.Zero(t, held())
