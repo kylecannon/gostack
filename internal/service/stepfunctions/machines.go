@@ -112,10 +112,10 @@ func (p *Provider) CreateStateMachine(
 // configuration is not one AWS accepts.
 func bodyOf(in *sfnapi.CreateStateMachineInput) (body, error) {
 	b := body{
-		Definition: deref(in.Definition), RoleARN: deref(in.RoleArn),
-		Type: cmp.Or(deref(in.Type), typeStandard), Tracing: tracingOf(in.TracingConfiguration),
-		Encryption: encryptionOf(in.EncryptionConfiguration),
+		RoleARN: deref(in.RoleArn), Type: cmp.Or(deref(in.Type), typeStandard),
+		Tracing: tracingOf(in.TracingConfiguration), Encryption: encryptionOf(in.EncryptionConfiguration),
 	}
+	b.withDefinition(deref(in.Definition))
 
 	if b.Type != typeStandard && b.Type != typeExpress {
 		return b, sfnapi.NewValidationException("1 validation error detected: Value '" + b.Type +
@@ -207,6 +207,7 @@ func (b *body) describe(arn, name string, created protocol.Time) *sfnapi.Describ
 		StateMachineArn: new(arn), Name: new(name), Status: new(statusActive), Definition: new(b.Definition),
 		RoleArn: new(b.RoleARN), Type: new(b.Type), CreationDate: &created, LoggingConfiguration: b.Logging.output(),
 		TracingConfiguration: &sfnapi.TracingConfiguration{Enabled: new(b.Tracing != nil && *b.Tracing)},
+		VariableReferences:   b.variableReferences(),
 	}
 
 	if b.RevisionID != "" {
@@ -407,7 +408,7 @@ func (m *machine) updated(in *sfnapi.UpdateStateMachineInput) (body, error) {
 
 	if in.Definition != nil {
 		if !sameJSON(*in.Definition, m.Definition) {
-			next.Definition = *in.Definition
+			next.withDefinition(*in.Definition)
 		}
 	}
 
