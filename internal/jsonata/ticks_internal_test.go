@@ -98,12 +98,8 @@ var knownUnticked = map[string]bool{
 	"eval/string":           true,
 	"eval/array":            true,
 	"formatInteger/generic": true,
-	"number/digits":         true,
-	"parseInteger/words":    true,
 	"sort/comparator":       true,
 	"string/array":          true,
-	"toMillis/iso fraction": true,
-	"trim/generic":          true,
 
 	"stage/index":                        true,
 	"operator/result":                    true,

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -406,21 +405,36 @@ func fnLength(c *callCtx, args []any) (any, error) {
 	return float64(codePointCount(s)), nil
 }
 
-var whitespaceRun = regexp.MustCompile(`[ \t\n\r]+`)
-
 func fnTrim(c *callCtx, args []any) (any, error) {
 	s, ok := strArg(args, 0)
 	if !ok {
 		return nil, nil
 	}
-	err := c.env.state.work(len(s) >> 12)
-	if err != nil {
-		return nil, err
+	st := c.env.state
+	// Each run of space, tab, newline or carriage return becomes one space,
+	// then a space at either end goes: the bytes are ASCII, so a byte loop
+	// leaves the rest of the UTF-8 as it is.
+	var b strings.Builder
+	b.Grow(len(s))
+	space := false
+	for i := range len(s) {
+		if i&4095 == 4095 {
+			err := st.tick()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if ch := s[i]; ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+			space = true
+			continue
+		}
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteByte(s[i])
 	}
-	r := whitespaceRun.ReplaceAllString(s, " ")
-	r = strings.TrimPrefix(r, " ")
-	r = strings.TrimSuffix(r, " ")
-	return r, nil
+	return b.String(), nil
 }
 
 func fnPad(c *callCtx, args []any) (any, error) {
@@ -960,10 +974,76 @@ func fnFormatBase(_ *callCtx, args []any) (any, error) {
 	return formatRadix(v, int(radix)), nil
 }
 
-var (
-	decimalNumber  = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?([Ee][-+]?[0-9]+)?$`)
-	prefixedNumber = regexp.MustCompile(`^(0[xX][0-9A-Fa-f]+)|(0[oO][0-7]+)|(0[bB][0-1]+)$`)
-)
+// isDecimalNumber matches ^-?[0-9]+(\.[0-9]+)?([Ee][-+]?[0-9]+)?$, the
+// strings $number reads as decimal, ticking st for each 4 KiB it reads.
+func isDecimalNumber(st *evalState, s string) (bool, error) {
+	i := 0
+	digits := func() (int, error) {
+		from := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+			if (i-from)&4095 == 0 {
+				err := st.tick()
+				if err != nil {
+					return 0, err
+				}
+			}
+		}
+		return i - from, nil
+	}
+	if i < len(s) && s[i] == '-' {
+		i++
+	}
+	n, err := digits()
+	if err != nil || n == 0 {
+		return false, err
+	}
+	if i < len(s) && s[i] == '.' {
+		i++
+		n, err = digits()
+		if err != nil || n == 0 {
+			return false, err
+		}
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		n, err = digits()
+		if err != nil || n == 0 {
+			return false, err
+		}
+	}
+	return i == len(s), nil
+}
+
+// isPrefixedNumber is jsonata-js's ^(0[xX][0-9A-Fa-f]+)|(0[oO][0-7]+)|(0[bB][0-1]+)$,
+// whose anchors bind only to the first and last alternatives: a 0x number
+// at the start, a 0o number anywhere, or a 0b number at the end.
+// jsNumberPrefixed then reads the whole string or makes it NaN.
+func isPrefixedNumber(s string) bool {
+	if len(s) >= 3 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X') && isHexDigit(s[2]) {
+		return true
+	}
+	end := len(s)
+	for end > 0 && (s[end-1] == '0' || s[end-1] == '1') {
+		end--
+	}
+	if end < len(s) && end >= 2 && s[end-2] == '0' && (s[end-1] == 'b' || s[end-1] == 'B') {
+		return true
+	}
+	for i := 0; i+2 < len(s); i++ {
+		if s[i] == '0' && (s[i+1] == 'o' || s[i+1] == 'O') && s[i+2] >= '0' && s[i+2] <= '7' {
+			return true
+		}
+	}
+	return false
+}
+
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
 
 func fnNumber(c *callCtx, args []any) (any, error) {
 	switch v := arg(args, 0).(type) {
@@ -977,18 +1057,24 @@ func fnNumber(c *callCtx, args []any) (any, error) {
 		}
 		return 0.0, nil
 	case string:
-		// The two patterns below each scan v.
-		err := c.env.state.work(1 + len(v)>>11)
+		// isDecimalNumber ticks as it reads; ParseFloat and isPrefixedNumber
+		// are each a pass over v, charged here before them.
+		st := c.env.state
+		err := st.work(1 + len(v)>>11)
 		if err != nil {
 			return nil, err
 		}
-		if decimalNumber.MatchString(v) {
+		decimal, err := isDecimalNumber(st, v)
+		if err != nil {
+			return nil, err
+		}
+		if decimal {
 			f, err := strconv.ParseFloat(v, 64)
 			if err == nil && !math.IsInf(f, 0) {
 				return f, nil
 			}
 		}
-		if prefixedNumber.MatchString(v) {
+		if isPrefixedNumber(v) {
 			return jsNumberPrefixed(v), nil
 		}
 	default:
