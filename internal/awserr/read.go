@@ -18,8 +18,7 @@ import (
 // detail after ':' are dropped. The message is a json body's "message" or
 // "Message", or the XML Error/Message. When nothing names a code, the code is
 // the status as a number, as botocore fills it; when the body is empty or
-// not a document either, the message is the status's reason phrase, as
-// botocore's rest-xml parser gives it for S3's body-less HEAD answers.
+// not a document either, the message is what untypedMessage gives.
 func Read(status int, header http.Header, body []byte) *Error {
 	e := &Error{StatusCode: status}
 
@@ -44,7 +43,7 @@ func Read(status int, header http.Header, body []byte) *Error {
 		e.Code = strconv.Itoa(status)
 
 		if !document && e.Message == "" {
-			e.Message = http.StatusText(status)
+			e.Message = untypedMessage(status, header, trimmed)
 		}
 	}
 
@@ -53,6 +52,18 @@ func Read(status int, header http.Header, body []byte) *Error {
 	}
 
 	return e
+}
+
+// untypedMessage is the message of an answer whose body is empty or not a
+// document, as botocore's parsers give it: a json answer keeps the body as
+// it came, "" when empty (BaseJSONParser), and the XML protocols take the
+// status's reason phrase (_do_generic_error_parsing).
+func untypedMessage(status int, header http.Header, body []byte) string {
+	if strings.Contains(header.Get("Content-Type"), "json") {
+		return string(body)
+	}
+
+	return http.StatusText(status)
 }
 
 // bareCode is code without a namespace before '#' and a detail after ':'.

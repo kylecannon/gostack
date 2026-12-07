@@ -153,6 +153,9 @@ patches, which `internal/protocol/client` builds requests and parses answers
 from. LocalStack's Step Functions calls services with boto3 over stock
 botocore, so its service integrations see the unpatched shapes: S3's
 GetObject answer has no StatusCode member there, for one.
+`internal/protocol/client` is the one package outside a service's own that
+imports `internal/api/<svc>`; `cmd/gostack/parity-tables_internal_test.go`
+allows it and follows its imports when it checks the parity selection.
 
 ### moto counts as spec
 

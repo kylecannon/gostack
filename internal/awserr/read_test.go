@@ -11,6 +11,9 @@ import (
 // errorTypeHeader is the header a rest-json answer names its error type in.
 const errorTypeHeader = "X-Amzn-Errortype"
 
+// garbage is a body that is no error document.
+const garbage = "oops"
+
 func Test_Read(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -54,7 +57,18 @@ func Test_Read(t *testing.T) {
 			want: awserr.Error{Code: "NoSuchBucket", Message: "The specified bucket does not exist", StatusCode: 400},
 		},
 		{name: "empty body", want: awserr.Error{Code: "400", Message: "Bad Request", StatusCode: 400}},
-		{name: "not a document", giveBody: "oops", want: awserr.Error{Code: "400", Message: "Bad Request", StatusCode: 400}},
+		{name: "not a document", giveBody: garbage, want: awserr.Error{Code: "400", Message: "Bad Request", StatusCode: 400}},
+		{
+			name:       "json empty body keeps an empty message",
+			giveHeader: http.Header{"Content-Type": {"application/x-amz-json-1.0"}},
+			want:       awserr.Error{Code: "400", StatusCode: 400},
+		},
+		{
+			name:       "json body that is not a document is the message",
+			giveHeader: http.Header{"Content-Type": {"application/json"}},
+			giveBody:   garbage,
+			want:       awserr.Error{Code: "400", Message: garbage, StatusCode: 400},
+		},
 		{
 			name:     "json without a type",
 			giveBody: `{"message":"no type"}`,
