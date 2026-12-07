@@ -13,7 +13,7 @@ import (
 
 // Test_modelFile writes the model a client reads: the protocol botocore picks
 // among those declared, the members in the spec's order with their traits,
-// and each exception's code; and the Model constant reads back to it.
+// each exception's code, idempotency tokens and the request checksum trait; and the Model constant reads back to it.
 func Test_modelFile(t *testing.T) {
 	t.Parallel()
 
@@ -21,9 +21,11 @@ func Test_modelFile(t *testing.T) {
 		"endpointPrefix":"box","targetPrefix":"Box","jsonVersion":"1.0","serviceId":"Box Service",
 		"awsQueryCompatible":{}},
 		"operations":{"Put":{"name":"Put","http":{"method":"POST","requestUri":"/"},
-			"input":{"shape":"PutIn"},"output":{"shape":"PutOut","resultWrapper":"PutResult"}}},
+			"input":{"shape":"PutIn"},"output":{"shape":"PutOut","resultWrapper":"PutResult"},
+			"httpChecksum":{"requestAlgorithmMember":"Algo","requestChecksumRequired":true}}},
 		"shapes":{"S":{"type":"string"},"T":{"type":"timestamp","timestampFormat":"iso8601"},
-			"PutIn":{"type":"structure","members":{"Zeta":{"shape":"S"},"Alpha":{"shape":"T","locationName":"a"}}},
+			"PutIn":{"type":"structure","members":{"Zeta":{"shape":"S"},
+				"Alpha":{"shape":"T","locationName":"a"},"Token":{"shape":"S","idempotencyToken":true}}},
 			"PutOut":{"type":"structure","members":{"Id":{"shape":"S"}}},
 			"Gone":{"type":"structure","members":{},"exception":true,
 				"error":{"code":"Box.Gone","httpStatusCode":404,"senderFault":true}}}}`
@@ -34,7 +36,7 @@ func Test_modelFile(t *testing.T) {
 	g, err := newModel("box", serviceOptions{}, svc, nil)
 	require.NoError(t, err)
 
-	body, err := g.modelFile()
+	body, err := g.modelFile(svc)
 	require.NoError(t, err)
 
 	_, lit, ok := strings.Cut(body, "const Model = ")
@@ -63,6 +65,9 @@ func Test_modelFile(t *testing.T) {
 	require.Equal(t, []string{"Zeta", "Alpha"}, []string{in.Members[0].Name, in.Members[1].Name})
 	require.Equal(t, "a", in.Lookup("Alpha").LocationName)
 	require.Equal(t, "iso8601", m.Shape(in.Lookup("Alpha")).TimestampFormat)
+	require.True(t, in.Lookup("Token").IdempotencyToken)
+	require.Equal(t, "Algo", op.ChecksumMember)
+	require.True(t, op.ChecksumRequired)
 
 	gone := m.Shapes["Gone"]
 	require.True(t, gone.Exception)

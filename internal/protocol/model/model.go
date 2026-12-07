@@ -1,8 +1,9 @@
 // Package model is the part of a botocore service model a client needs at run
 // time: the metadata, the operations and the shapes, without documentation or
 // constraints. gostack-codegen writes each generated service's model in this
-// form, as the Model constant of internal/api/<service>, from the same patched
-// spec its codecs come from; Parse reads it back.
+// form, as the Model constant of internal/api/<service>, from botocore's spec
+// without LocalStack's patches, as a boto3 client reads it; Parse reads it
+// back.
 package model
 
 import (
@@ -64,6 +65,11 @@ type Operation struct {
 	RequestURI string `json:"requestUri,omitempty"`
 	Input      *Ref   `json:"input,omitempty"`
 	Output     *Ref   `json:"output,omitempty"`
+	// ChecksumMember is the input member that names the request checksum's
+	// algorithm, from the "httpChecksum" trait; ChecksumRequired is that
+	// trait's requestChecksumRequired.
+	ChecksumMember   string `json:"checksumMember,omitempty"`
+	ChecksumRequired bool   `json:"checksumRequired,omitempty"`
 }
 
 // Ref points at a shape and adds the traits of a member, input or output.
@@ -81,6 +87,9 @@ type Ref struct {
 	ResultWrapper   string `json:"resultWrapper,omitempty"`
 	Streaming       bool   `json:"streaming,omitempty"`
 	HostLabel       bool   `json:"hostLabel,omitempty"`
+	// IdempotencyToken marks a member a client fills with a new UUID when
+	// it is not given.
+	IdempotencyToken bool `json:"idempotencyToken,omitempty"`
 }
 
 // Shape is one shape. Members keep the order of the spec.

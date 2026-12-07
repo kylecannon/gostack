@@ -18,8 +18,8 @@ var clientProtocols = []string{protoJSON, protoRestJSON, protoRestXML, protoQuer
 
 // modelFile is model.go: the Model constant, the service's botocore model in
 // the form internal/protocol/model reads, for a client in the same process.
-func (g *generator) modelFile() (string, error) {
-	m := clientModel(g.p)
+func (g *generator) modelFile(client *spec.Service) (string, error) {
+	m := clientModel(client)
 
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -60,6 +60,11 @@ func clientModel(svc *spec.Service) *model.Service {
 		o := &model.Operation{Name: op.Name, Input: clientRef(op.Input), Output: clientRef(op.Output)}
 		if op.HTTP != nil {
 			o.Method, o.RequestURI = op.HTTP.Method, op.HTTP.RequestURI
+		}
+
+		if op.HTTPChecksum != nil {
+			o.ChecksumMember = op.HTTPChecksum.RequestAlgorithmMember
+			o.ChecksumRequired = op.HTTPChecksum.RequestChecksumRequired
 		}
 
 		out.Operations[name] = o
@@ -114,6 +119,7 @@ func clientRef(r *spec.Ref) *model.Ref {
 		Shape: r.Shape, Location: r.Location, LocationName: r.LocationName, XMLNamespace: namespaceURI(r.XMLNamespace),
 		XMLAttribute: r.XMLAttribute, Flattened: r.Flattened, TimestampFormat: r.TimestampFormat,
 		JSONValue: r.JSONValue, ResultWrapper: r.ResultWrapper, Streaming: r.Streaming, HostLabel: r.HostLabel,
+		IdempotencyToken: r.IdempotencyToken,
 	}
 }
 

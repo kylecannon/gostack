@@ -5,7 +5,7 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: 555e73a3411534f3440b27ab1764687d211e54f2
+verified-at: 11a6f5a0d18936393f6406f6ddfe8144ceed98d8
 ---
 # Wire layer and codegen
 AWS wire codecs, and a generator writing each service's code from vendored botocore specs.
@@ -18,8 +18,8 @@ AWS wire codecs, and a generator writing each service's code from vendored botoc
     - `awschunked`.
   - Top-level files (`charge.go`, `in-flight.go`, `max-body.go`, `raise-body.go`, `reserve-heap.go`, `dense-queue.go`) account body size and decode memory; `RaiseBody` lifts the cap for Lambda zips. No cbor, ec2, event-stream.
   - `RawMembers` keeps an input member as json (`awsjson/raw.go`): `PutItemInput.ItemJSON`.
-  - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` patched by `specs/localstack/spec-patches.json` (RFC 6902). SQS query uses `specs/localstack/sqs-query`.
-  - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go` (the interface and an `Unimplemented` answering 501), `errors.go`, `model.go` (the client model `internal/protocol/model` parses), validation and REST routes.
+  - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` patched by `specs/localstack/spec-patches.json`. SQS query uses `specs/localstack/sqs-query`.
+  - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go` (the interface and an `Unimplemented` answering 501), `errors.go`, `model.go` (the unpatched client model `internal/protocol/model` parses), validation and REST routes.
   - `make gen` generates `GEN_SERVICES` (every registered service) and conformance tests from `testdata/botocore`. `make gen-check` fails on a diff or untracked file in the generated dirs.
 - Touches:
   - Providers in `internal/service/<svc>` implement the generated interfaces (`<svc>.Serve`).

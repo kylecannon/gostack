@@ -30,6 +30,9 @@ type blob []byte
 // errNotObject is the error of a structure given a value that is not one.
 var errNotObject = errors.New("'NoneType' object has no attribute 'items'")
 
+// errNotList is the error of a list given null.
+var errNotList = errors.New("'NoneType' object is not iterable")
+
 // Normalize is params as LocalStack's StateTaskService._to_boto_request
 // leaves them for op: each key that names a member of the input, compared in
 // snake case, renamed to the member and moved last; a string member that is
@@ -119,6 +122,8 @@ func (s *Service) Request(op *model.Operation, params any, account, region strin
 		in = asl.NewObject()
 	}
 
+	in = withTokens(in, s.Shape(op.Input))
+
 	var err error
 
 	switch md.Protocol {
@@ -175,19 +180,7 @@ func (s *Service) jsonValue(v any, sh *model.Shape, tsFormat string) (any, error
 
 		return s.jsonStructure(o, sh, tsFormat)
 	case model.TypeList:
-		l, _ := v.([]any)
-		out := make([]any, 0, len(l))
-
-		for _, e := range l {
-			jv, err := s.jsonValue(e, s.Shape(sh.Member), tsFormat)
-			if err != nil {
-				return nil, err
-			}
-
-			out = append(out, jv)
-		}
-
-		return out, nil
+		return s.jsonList(v, sh, tsFormat)
 	case model.TypeMap:
 		o, ok := v.(*asl.Object)
 		if !ok {
@@ -222,19 +215,69 @@ func (s *Service) jsonValue(v any, sh *model.Shape, tsFormat string) (any, error
 	}
 }
 
+// jsonList is the list v as jsonValue writes it.
+func (s *Service) jsonList(v any, sh *model.Shape, tsFormat string) (any, error) {
+	if v == nil {
+		return nil, errNotList
+	}
+
+	l, _ := v.([]any)
+	out := make([]any, 0, len(l))
+
+	for _, e := range l {
+		jv, err := s.jsonValue(e, s.Shape(sh.Member), tsFormat)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, jv)
+	}
+
+	return out, nil
+}
+
+// withTokens is in with a new UUID for each idempotency token member of sh it
+// lacks, as botocore's generate_idempotent_uuid fills them.
+func withTokens(in *asl.Object, sh *model.Shape) *asl.Object {
+	if sh == nil {
+		return in
+	}
+
+	for i := range sh.Members {
+		m := &sh.Members[i]
+		if !m.IdempotencyToken {
+			continue
+		}
+
+		if _, ok := in.Get(m.Name); ok {
+			continue
+		}
+
+		if out, ok := asl.Copy(in).(*asl.Object); ok {
+			in = out
+		}
+
+		in.Set(m.Name, asl.NewUUID())
+	}
+
+	return in
+}
+
 // jsonStructure is o as the JSON serializer writes a structure of shape sh.
 func (s *Service) jsonStructure(o *asl.Object, sh *model.Shape, tsFormat string) (*asl.Object, error) {
 	out := asl.NewObject()
 
 	for _, k := range o.Keys() {
-		x, _ := o.Get(k)
-		if x == nil {
-			continue
-		}
-
 		m := sh.Lookup(k)
 		if m == nil {
 			return nil, keyError(k)
+		}
+
+		// botocore sends a null scalar as null, which a service reads as
+		// absent, and fails on a null structure, map or list.
+		x, _ := o.Get(k)
+		if x == nil && !container(s.Shape(m)) {
+			continue
 		}
 
 		jv, err := s.jsonValue(x, s.Shape(m), memberFormat(m, s.Shape(m), tsFormat))
@@ -246,6 +289,16 @@ func (s *Service) jsonStructure(o *asl.Object, sh *model.Shape, tsFormat string)
 	}
 
 	return out, nil
+}
+
+// container reports whether sh holds other values: a structure, list or map
+// botocore walks, which it cannot do with a null.
+func container(sh *model.Shape) bool {
+	if sh == nil || sh.Document || sh.JSONValue {
+		return false
+	}
+
+	return sh.Type == model.TypeStructure || sh.Type == model.TypeList || sh.Type == model.TypeMap
 }
 
 // memberFormat is the timestamp format of a member: its own, its shape's, or

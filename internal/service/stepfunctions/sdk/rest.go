@@ -2,7 +2,9 @@ package sdk
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/xml"
+	"hash/crc32"
 	"maps"
 	"net/http"
 	"net/url"
@@ -63,8 +65,46 @@ func (s *Service) restRequest(call *inproc.Call, op *model.Operation, in *asl.Ob
 
 	call.Path = expandURI(path, labels)
 
-	return s.restBody(call, sh, body)
+	err := s.restBody(call, sh, body)
+	if err != nil {
+		return err
+	}
+
+	requestChecksum(call, op, sh, in)
+
+	return nil
 }
+
+// requestChecksum adds the CRC32 checksum botocore sends by default with an
+// operation that takes one, unless in names an algorithm or a checksum header
+// is set.
+func requestChecksum(call *inproc.Call, op *model.Operation, sh *model.Shape, in *asl.Object) {
+	if op.ChecksumMember == "" && !op.ChecksumRequired {
+		return
+	}
+
+	if _, ok := in.Get(op.ChecksumMember); ok {
+		return
+	}
+
+	for k := range call.Header {
+		if strings.HasPrefix(strings.ToLower(k), checksumHeader) {
+			return
+		}
+	}
+
+	var sum [crc32.Size]byte
+
+	binary.BigEndian.PutUint32(sum[:], crc32.ChecksumIEEE(call.Body))
+	call.Header.Set(checksumHeader+"crc32", base64.StdEncoding.EncodeToString(sum[:]))
+
+	if m := sh.Lookup(op.ChecksumMember); m != nil && m.Location == model.LocationHeader {
+		call.Header.Set(m.LocationName, "CRC32")
+	}
+}
+
+// checksumHeader prefixes the header of each request checksum algorithm.
+const checksumHeader = "x-amz-checksum-"
 
 // bindMember puts the member m, which a rest protocol binds outside the body,
 // with its value v into its URI label, query string or headers.
