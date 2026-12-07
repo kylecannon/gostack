@@ -33,14 +33,15 @@ import (
 // a child, and a standard parent waits 500 ms between polls of a child that
 // is still running, so one operation is never under 8 ms.
 //
-// The 16 KiB input runs at concurrency 1 only (tooSlowToGate): at 16 the
-// cells took 7.6 to 12.8 ms on a 4 CPU container, the DynamoDB ones 9.1 to
-// 11.5 and the SNS ones 11.3 to 12.8, so the payload axis at 16 is the small
-// input.
+// The 16 KiB input runs at concurrency 1 only for the tasks in slowAt16KiB
+// (tooSlowToGate): at 16, on a 4 CPU container at 500ms benchtime, dynamodb
+// took 8.8 and 11.9 ms, sns 12.7 and 13.2, sdk-dynamodb 10.3 and 11.0,
+// sdk-sns 12.5 and 13.7, and sdk-s3 7.95 and 8.01, so the payload axis at 16
+// is the small input for each of them.
 var integrationTasks = []struct {
 	name, resource, params string
 }{
-	{"dynamodb", "arn:aws:states:::dynamodb:putItem", ddbPutParams},
+	{nameDynamo, "arn:aws:states:::dynamodb:putItem", ddbPutParams},
 	{nameSNS, "arn:aws:states:::sns:publish", `{"TopicArn":"` + benchTopic + `","Message.$":"$"}`},
 	{nameSDKDynamo, "arn:aws:states:::aws-sdk:dynamodb:putItem", ddbPutParams},
 	{"sdk-sns", "arn:aws:states:::aws-sdk:sns:publish", `{"TopicArn":"` + benchTopic + `","Message.$":"$"}`},
@@ -60,25 +61,56 @@ func BenchmarkIntegrationTask(b *testing.B) {
 	for _, task := range integrationTasks {
 		for _, in := range syncInputs {
 			for _, callers := range []int{1, 16} {
-				if tooSlowToGate(len(in.input), callers) {
+				if tooSlowToGate(task.name, len(in.input), callers) {
 					continue
 				}
 
 				name := fmt.Sprintf("task=%s/input=%s/concurrency=%d", task.name, in.name, callers)
 				definition := oneTask(task.resource, task.params)
 
-				b.Run(name, func(b *testing.B) { benchIntegration(b, definition, in.input, callers) })
+				b.Run(name, func(b *testing.B) { benchIntegration(b, definition, in.input, callers, statusDone) })
 			}
 		}
 	}
 }
 
-// tooSlowToGate reports a cell whose input of size bytes, at callers
-// simultaneous executions, is over 8 ms on the gate's runners: a 16 KiB input
-// at 16.
-func tooSlowToGate(size, callers int) bool { return size > 1<<10 && callers > 1 }
+// tooSlowToGate reports a cell of task whose input of size bytes, at callers
+// simultaneous executions, was measured over 8 ms: a 16 KiB input at 16 for
+// the tasks in slowAt16KiB.
+func tooSlowToGate(task string, size, callers int) bool {
+	return size >= 16<<10 && callers >= 16 && slowAt16KiB[task]
+}
 
-func benchIntegration(b *testing.B, definition, input string, callers int) {
+// BenchmarkIntegrationFailure runs a machine of one Task state whose call
+// fails, so one operation names the failure from the service's error answer
+// as botocore and LocalStack do: a json __type (DynamoDB), S3's Error
+// document, and the status of an answer to HEAD, which has no body.
+func BenchmarkIntegrationFailure(b *testing.B) {
+	tasks := []struct{ name, resource, params string }{
+		{nameSDKDynamo, "arn:aws:states:::aws-sdk:dynamodb:putItem", `{"TableName":"none","Item":{"id":{"S":"1"}}}`},
+		{nameSDKS3, "arn:aws:states:::aws-sdk:s3:getObject", `{"Bucket":"data","Key":"none"}`},
+		{"sdk-s3-head", "arn:aws:states:::aws-sdk:s3:headObject", `{"Bucket":"data","Key":"none"}`},
+	}
+
+	for _, task := range tasks {
+		for _, callers := range []int{1, 16} {
+			name := fmt.Sprintf("task=%s/concurrency=%d", task.name, callers)
+			definition := oneTask(task.resource, task.params)
+
+			b.Run(name, func(b *testing.B) { benchIntegration(b, definition, syncInputs[0].input, callers, statusFailed) })
+		}
+	}
+}
+
+// slowAt16KiB are the tasks measured over 8 ms at 16 KiB and 16 executions;
+// a task added later runs that cell until it is measured.
+var slowAt16KiB = map[string]bool{
+	nameDynamo: true, nameSNS: true, nameSDKDynamo: true, "sdk-sns": true, nameSDKS3: true,
+}
+
+// benchIntegration runs definition with input from callers simultaneous
+// executions on each call; each execution ends with status.
+func benchIntegration(b *testing.B, definition, input string, callers int, status string) {
 	h := servicesHandler(b, stepfunctions.New(nil))
 
 	serveOnce(b, h, dynamoDBTarget, "dynamodb", "CreateTable", createTable)
@@ -93,7 +125,7 @@ func benchIntegration(b *testing.B, definition, input string, callers int) {
 	body := marshal(b, start)
 
 	out := serveOnce(b, h, targetSFN, signStates, opStartSync, start)
-	require.Equal(b, statusDone, out[kStatus], "%v", out)
+	require.Equal(b, status, out[kStatus], "%v", out)
 
 	sinks := make([]*sink, callers)
 	for caller := range callers {

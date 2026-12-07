@@ -29,6 +29,7 @@ const (
 	kTableName     = "TableName"
 	kAttributeName = "AttributeName"
 	signStates     = "states"
+	nameDynamo     = "dynamodb"
 	nameSNS        = "sns"
 	nameSDKDynamo  = "sdk-dynamodb"
 	nameSDKS3      = "sdk-s3"
