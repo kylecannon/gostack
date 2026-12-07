@@ -74,7 +74,7 @@ func (h *DecodeHold) Cover(ctx context.Context, cost int64) (int64, error) {
 	}
 
 	if h.pool == nil {
-		pool := inFlight.Load()
+		pool := h.source()
 		if pool == nil {
 			h.free = true
 
@@ -176,6 +176,17 @@ func (h *DecodeHold) owner() *grower {
 	}
 
 	return h.body.grower
+}
+
+// source is the pool the hold charges: its body's, the raised bound when
+// RaiseBody moved the body there, and otherwise the in-flight bound, or nil
+// when there is none.
+func (h *DecodeHold) source() *bodyPool {
+	if h.body != nil && h.body.pool != nil {
+		return h.body.pool
+	}
+
+	return inFlight.Load()
 }
 
 // planned is what Cover would hold from pool for a decoding that costs cost, for

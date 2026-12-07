@@ -198,7 +198,7 @@ func TestInvoke(t *testing.T) {
 	fake := newFakeEngine()
 	_, c := newInvoker(t, fake, time.Hour)
 
-	c.create("fn", zipOf(t, "x"), obj{"Environment": obj{"Variables": obj{"FOO": "bar"}}})
+	c.create("fn", zipOf(t, "x"), obj{fieldEnvironment: obj{fieldVariables: obj{"FOO": "bar"}}})
 	c.active("fn")
 
 	got := c.invoke("fn", `{"hello":"world"}`)
