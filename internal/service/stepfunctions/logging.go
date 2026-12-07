@@ -148,25 +148,9 @@ func (p *Provider) checkLogGroup(ctx context.Context, l *logging) error {
 		return nil
 	case err != nil:
 		return awserr.Internal("logs CreateLogStream: " + err.Error())
-	case resp.OK() || errorType(resp.Body) == "ResourceAlreadyExistsException":
+	case resp.OK() || resp.Failure().Code == "ResourceAlreadyExistsException":
 		return nil
 	default:
 		return errNoDestination
 	}
-}
-
-// errorType is the type of an error answer, without its namespace, empty when
-// the body names none.
-func errorType(body []byte) string {
-	var failure struct {
-		Type string `json:"__type"`
-	}
-
-	_ = json.Unmarshal(body, &failure)
-
-	if i := strings.LastIndexByte(failure.Type, '#'); i >= 0 {
-		return failure.Type[i+1:]
-	}
-
-	return failure.Type
 }
