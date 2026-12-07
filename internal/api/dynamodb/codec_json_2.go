@@ -6,6 +6,43 @@ import (
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 )
 
+// appendJSONLocalSecondaryIndexDescription appends v as a json object.
+func appendJSONLocalSecondaryIndexDescription(w *awsjson.Writer, v *LocalSecondaryIndexDescription) {
+	start := w.ObjectStart()
+	if v.IndexName != nil {
+		w.Raw(`,"IndexName":`)
+		w.String(*v.IndexName)
+	}
+	if v.KeySchema != nil {
+		w.Raw(`,"KeySchema":`)
+		w.Byte('[')
+		for i0 := range v.KeySchema {
+			if i0 > 0 {
+				w.Byte(',')
+			}
+			appendJSONKeySchemaElement(w, &v.KeySchema[i0])
+		}
+		w.Byte(']')
+	}
+	if v.Projection != nil {
+		w.Raw(`,"Projection":`)
+		appendJSONProjection(w, v.Projection)
+	}
+	if v.IndexSizeBytes != nil {
+		w.Raw(`,"IndexSizeBytes":`)
+		w.Int64(*v.IndexSizeBytes)
+	}
+	if v.ItemCount != nil {
+		w.Raw(`,"ItemCount":`)
+		w.Int64(*v.ItemCount)
+	}
+	if v.IndexArn != nil {
+		w.Raw(`,"IndexArn":`)
+		w.String(*v.IndexArn)
+	}
+	w.ObjectEnd(start)
+}
+
 // appendJSONLocalSecondaryIndexInfo appends v as a json object.
 func appendJSONLocalSecondaryIndexInfo(w *awsjson.Writer, v *LocalSecondaryIndexInfo) {
 	start := w.ObjectStart()

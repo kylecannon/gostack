@@ -13,7 +13,7 @@ AWS wire codecs, and a generator writing each service's types, dispatcher and co
 - How it works:
   - Codecs live under `internal/protocol/`:
     - `query`: SQS, SNS, STS, IAM, SES forms;
-    - `awsjson`: json 1.0 and 1.1, DynamoDB, KMS, SSM, Secrets Manager, Logs, Step Functions;
+    - `awsjson`: every json 1.0 and 1.1 service (SQS too);
     - `rest`, with `awsjson` for Lambda's rest-json and `restxml` for S3 (`restjson/` is fixtures only);
     - `awschunked`.
   - Top-level files (`charge.go`, `in-flight.go`, `max-body.go`, `raise-body.go`, `reserve-heap.go`, `dense-queue.go`) account body size and decode memory; `RaiseBody` lifts the cap for Lambda zips. No cbor, ec2, event-stream.

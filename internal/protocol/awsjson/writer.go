@@ -13,13 +13,14 @@ import (
 
 // Appender is a value with a generated json encoder. Every output type of a
 // json service is one: AppendJSON appends the value to b, byte for byte as
-// encoding/json/v2 writes it with the options of this package, without
-// reflection. The error is the first value v2 refuses, invalid UTF-8 in a
-// string; Encode then runs v2 itself, so the error is v2's own, unless the
-// value holds a member written from its encoded sibling (Result). The encoder
-// does not count depth: v2 refuses a value nested past 10000 levels, and the
-// encoder writes it. No output nests that deep: DynamoDB refuses an attribute
-// value past 32 levels.
+// encoding/json/v2 writes it with the options of this package but for a whole
+// float, which keeps a fraction (25.0) as AWS writes it, without reflection.
+// The error is the first value v2 refuses, invalid UTF-8 in a string; Encode
+// then runs v2 itself, so the error is v2's own, unless the value holds a
+// member written from its encoded sibling (Result). The encoder does not count
+// depth: v2 refuses a value nested past 10000 levels, and the encoder writes
+// it. No output nests that deep: DynamoDB refuses an attribute value past 32
+// levels.
 type Appender interface {
 	AppendJSON(b []byte) ([]byte, error)
 }
@@ -35,7 +36,8 @@ var errInvalidUTF8 = errors.New("string is not valid UTF-8")
 var errEncodedRefused = errors.New("a response with pre-encoded members holds a value json cannot write")
 
 // Writer appends json to a buffer for the generated encoders. Its methods
-// write what v2 writes for the same Go value. After an error it keeps
+// write what v2 writes for the same Go value, except Float64, which writes a
+// whole number with a fraction. After an error it keeps
 // appending, and Result reports the first error.
 type Writer struct {
 	buf []byte
@@ -150,8 +152,13 @@ func (w *Writer) Bool(v bool) {
 	w.buf = strconv.AppendBool(w.buf, v)
 }
 
-// Float64 appends v as v2 does, and NaN and the infinities as the strings
-// marshalNonFinite writes on the lenient pass.
+// Float64 appends v, the value of a float or double member, as v2 does, but
+// with a whole number written with a fraction, 25.0 for 25 and -0.0 for -0, as
+// AWS and LocalStack write it: botocore then reads it back as a float, not an
+// int. A whole number from 1e16 to 1e21 keeps all its digits (Python writes
+// 1e+16). NaN and the infinities are the strings marshalNonFinite writes on
+// the lenient pass. v2 by reflection, which Marshal and the rest-json and
+// error paths use, still writes a whole float without the fraction.
 func (w *Writer) Float64(v float64) {
 	switch {
 	case math.IsNaN(v):
@@ -162,6 +169,10 @@ func (w *Writer) Float64(v float64) {
 		w.buf = append(w.buf, `"-Infinity"`...)
 	default:
 		w.buf = appendFloat(w.buf, v)
+
+		if v == math.Trunc(v) && math.Abs(v) < expFrom {
+			w.buf = append(w.buf, ".0"...)
+		}
 	}
 }
 
@@ -170,7 +181,7 @@ func (w *Writer) Float64(v float64) {
 // one-digit negative exponent written without its leading zero.
 func appendFloat(dst []byte, f float64) []byte {
 	format := byte('f')
-	if abs := math.Abs(f); abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+	if abs := math.Abs(f); abs != 0 && (abs < 1e-6 || abs >= expFrom) {
 		format = 'e'
 	}
 
@@ -229,3 +240,6 @@ const (
 	decimalBase = 10
 	float64Bits = 64
 )
+
+// expFrom is the magnitude from which a float is written in exponent form.
+const expFrom = 1e21
