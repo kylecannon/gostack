@@ -244,6 +244,13 @@ const (
 	typeMap      = "Map"
 )
 
+// The fields of a Map state that hold its processor: ItemProcessor, or the
+// older Iterator.
+const (
+	fieldItemProcessor = "ItemProcessor"
+	fieldIterator      = "Iterator"
+)
+
 func readState(name string, o *Object, language string) (*State, error) {
 	st := &State{Name: name, Language: language}
 	st.Type, _ = str(o, "Type")
@@ -362,9 +369,9 @@ func (st *State) readParallel(o *Object) error {
 }
 
 func (st *State) readMap(o *Object) error {
-	processor, ok := o.Get("ItemProcessor")
+	processor, ok := o.Get(fieldItemProcessor)
 	if !ok {
-		processor, _ = o.Get("Iterator")
+		processor, _ = o.Get(fieldIterator)
 	}
 
 	po, ok := processor.(*Object)
