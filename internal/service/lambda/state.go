@@ -68,10 +68,16 @@ func (s *status) settle() {
 // configuration as LocalStack's VersionFunctionConfiguration holds it. Its
 // fields are the snapshot's.
 type version struct {
-	Qualifier     string                      `json:"qualifier"`
-	Description   string                      `json:"description"`
-	Role          string                      `json:"role"`
-	Timeout       int32                       `json:"timeout"`
+	Qualifier   string `json:"qualifier"`
+	Description string `json:"description"`
+	Role        string `json:"role"`
+	Timeout     int32  `json:"timeout"`
+	// starting is set while a transition is armed for the version: an update
+	// of $LATEST then conflicts. It is not saved: Restore starts again the
+	// transition of a version saved in one. It sits in the padding after
+	// Timeout, which keeps a version in the 448-byte size class; moving a
+	// saved field instead would change the order of the snapshot's keys.
+	starting      bool
 	Runtime       string                      `json:"runtime,omitzero"`
 	MemorySize    int32                       `json:"memorySize"`
 	Handler       string                      `json:"handler,omitzero"`
@@ -98,12 +104,8 @@ type version struct {
 	Internal string `json:"internal"`
 	Status   status `json:"status"`
 
-	// starting is set while a transition is armed for the version: an update
-	// of $LATEST then conflicts. gen tells the transition armed last from an
-	// older one. Neither is saved: Restore starts again the transition of a
-	// version saved in one.
-	starting bool
-	gen      uint64
+	// gen tells the transition armed last from an older one. It is not saved.
+	gen uint64
 }
 
 // clone copies v deeply enough that changing the copy's fields leaves v as it

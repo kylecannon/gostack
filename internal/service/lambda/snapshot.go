@@ -67,6 +67,15 @@ type functionData struct {
 	Reserved      *int32          `json:"reservedConcurrency,omitzero"`
 	// Policies are the resource-based policies' statements by qualifier.
 	Policies map[string][]*statement `json:"policies,omitzero"`
+	// Extras are written as members of the function itself. They sit behind
+	// one pointer, nil for a function that has none of them, so a saved
+	// function costs no more for settings most functions never have.
+	Extras *functionExtras `json:",embed"` //nolint:revive // struct-tag: revive does not know json/v2's embed
+}
+
+// functionExtras are the settings of a saved function that most functions
+// do not have.
+type functionExtras struct {
 	// URLs are the function URLs in the order they were created.
 	URLs []*urlConfig `json:"urls,omitzero"`
 	// CodeSigning is the ARN of the code signing configuration it names.
@@ -111,19 +120,62 @@ func (d *stateData) empty() bool {
 	return len(d.Functions) == 0 && len(d.Mappings) == 0 && len(d.CodeSigningConfigs) == 0 && len(d.Layers) == 0
 }
 
+// hasExtras reports whether f has a setting functionExtras saves. A map is
+// saved when it is not nil, as omitzero writes it.
+func (f *function) hasExtras() bool {
+	return len(f.URLs) > 0 || f.CodeSigning != "" || f.Recursion != "" || f.Runtimes != nil || f.Provisioned != nil
+}
+
+// extrasOf is an empty slice with room for the extras of every function of
+// functions that has them. The saved functions' extras share it, so no
+// append may move it.
+func extrasOf(functions []*function) []functionExtras {
+	var n int
+
+	for _, fn := range functions {
+		if fn.hasExtras() {
+			n++
+		}
+	}
+
+	return make([]functionExtras, 0, n)
+}
+
+// saveExtras copies the settings functionExtras saves of f. The caller holds
+// the lock.
+func (f *function) saveExtras() functionExtras {
+	e := functionExtras{
+		CodeSigning: f.CodeSigning, Recursion: f.Recursion, Runtimes: maps.Clone(f.Runtimes),
+		Provisioned: maps.Clone(f.Provisioned),
+	}
+
+	for _, u := range f.orderedURLs() {
+		copied := *u
+		e.URLs = append(e.URLs, &copied)
+	}
+
+	return e
+}
+
 // save copies one State.
 func (s *State) save(account, region string) stateData {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	saved := stateData{Account: account, Region: region, Seq: s.seq, Functions: make([]functionData, 0, len(s.functions))}
+	ordered := s.ordered()
+	extras := extrasOf(ordered)
 
-	for _, fn := range s.ordered() {
+	for _, fn := range ordered {
 		one := functionData{
 			Name: fn.Name, Seq: fn.Seq, NextVersion: fn.NextVersion, Tags: maps.Clone(fn.Tags), Reserved: fn.Reserved,
-			Policies: maps.Clone(fn.Policies), CodeSigning: fn.CodeSigning, Recursion: fn.Recursion,
-			Runtimes: maps.Clone(fn.Runtimes), Provisioned: maps.Clone(fn.Provisioned),
+			Policies: maps.Clone(fn.Policies),
 			Versions: make([]*version, 0, len(fn.Versions)), Aliases: make([]*alias, 0, len(fn.Aliases)),
+		}
+
+		if fn.hasExtras() {
+			extras = append(extras, fn.saveExtras())
+			one.Extras = &extras[len(extras)-1]
 		}
 
 		for _, v := range fn.orderedVersions() {
@@ -139,11 +191,6 @@ func (s *State) save(account, region string) stateData {
 		for _, ic := range fn.orderedInvokeConfigs() {
 			copied := *ic
 			one.InvokeConfigs = append(one.InvokeConfigs, &copied)
-		}
-
-		for _, u := range fn.orderedURLs() {
-			copied := *u
-			one.URLs = append(one.URLs, &copied)
 		}
 
 		saved.Functions = append(saved.Functions, one)
@@ -201,11 +248,11 @@ func (p *Provider) Restore(r io.Reader) error {
 	p.transfer.Lock()
 	defer p.transfer.Unlock()
 
-	var replaced []string
+	var replaced []taken
 
 	p.states.Range(func(a, r string, s *State) bool {
 		gone := s.take()
-		replaced = slices.AppendSeq(replaced, blobsOf(gone.functions, gone.layers))
+		replaced = append(replaced, gone)
 
 		for _, fn := range gone.functions {
 			p.urls.removeFunction(a, r, fn)
@@ -227,9 +274,11 @@ func (p *Provider) Restore(r io.Reader) error {
 	p.restored = slices.Sorted(maps.Keys(keep))
 
 	if err == nil {
-		for _, blob := range replaced {
-			if _, named := keep[blob]; !named {
-				_ = p.blobs.Remove(blob)
+		for _, gone := range replaced {
+			for blob := range blobsOf(gone.functions, gone.layers) {
+				if _, named := keep[blob]; !named {
+					_ = p.blobs.Remove(blob)
+				}
 			}
 		}
 	}
@@ -447,9 +496,15 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 
 		fn := &function{
 			Name: data.Name, Seq: data.Seq, NextVersion: data.NextVersion, Tags: data.Tags, Reserved: data.Reserved,
-			Policies: data.Policies, CodeSigning: data.CodeSigning, Recursion: data.Recursion, Runtimes: data.Runtimes,
-			Provisioned: data.Provisioned,
-			Versions:    make(map[string]*version, len(data.Versions)), Aliases: make(map[string]*alias, len(data.Aliases)),
+			Policies: data.Policies,
+			Versions: make(map[string]*version, len(data.Versions)), Aliases: make(map[string]*alias, len(data.Aliases)),
+		}
+
+		var urls []*urlConfig
+
+		if e := data.Extras; e != nil {
+			fn.CodeSigning, fn.Recursion, fn.Runtimes, fn.Provisioned = e.CodeSigning, e.Recursion, e.Runtimes, e.Provisioned
+			urls = e.URLs
 		}
 
 		if fn.Tags == nil {
@@ -474,7 +529,7 @@ func buildFunctions(saved *stateData) (map[string]*function, error) {
 			return nil, err
 		}
 
-		err = fn.buildURLs(data.URLs, saved.Seq)
+		err = fn.buildURLs(urls, saved.Seq)
 		if err != nil {
 			return nil, err
 		}
