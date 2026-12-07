@@ -16,7 +16,7 @@ const (
 	region  = "us-east-1"
 )
 
-func params(t *testing.T, text string) *pyjson.Object {
+func params(t testing.TB, text string) *pyjson.Object {
 	t.Helper()
 
 	v, err := pyjson.Parse(text)

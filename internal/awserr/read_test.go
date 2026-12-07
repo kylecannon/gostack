@@ -8,6 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// errorTypeHeader is the header a rest-json answer names its error type in.
+const errorTypeHeader = "X-Amzn-Errortype"
+
 func Test_Read(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -28,7 +31,7 @@ func Test_Read(t *testing.T) {
 		{
 			name: "header wins, detail after colon dropped",
 			giveHeader: http.Header{
-				"X-Amzn-Errortype":   {"ResourceNotFoundException:http://internal.amazon.com/"},
+				errorTypeHeader:      {"ResourceNotFoundException:http://internal.amazon.com/"},
 				"X-Amzn-Query-Error": {"AWS.SimpleQueueService.NonExistentQueue;Sender"},
 			},
 			giveBody: `{"__type":"Other","message":"m"}`,
@@ -59,7 +62,7 @@ func Test_Read(t *testing.T) {
 		},
 		{
 			name:       "header names the code of an empty body",
-			giveHeader: http.Header{"X-Amzn-Errortype": {"ThrottlingException"}},
+			giveHeader: http.Header{errorTypeHeader: {"ThrottlingException"}},
 			want:       awserr.Error{Code: "ThrottlingException", StatusCode: 400},
 		},
 	}
