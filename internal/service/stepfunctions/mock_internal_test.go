@@ -34,6 +34,10 @@ func Test_mockCase(t *testing.T) {
 		{name: "a backward range is refused", steps: `{"0":{"Return":1},"3-1":{"Return":2}}`},
 		{name: "both Return and Throw is refused", steps: `{"0":{"Return":1,"Throw":{"Error":"E","Cause":"c"}}}`},
 		{name: "neither is refused", steps: `{"0":{}}`},
+		// RawResponseModel checks which keys are there, so null counts.
+		{name: "a null Return is accepted", steps: `{"0":{"Return":null}}`, calls: 1},
+		{name: "a Return beside a null Throw is refused", steps: `{"0":{"Return":1,"Throw":null}}`},
+		{name: "a null Throw builds no test case", steps: `{"0":{"Throw":null}}`},
 		{name: "a Throw needs its Cause", steps: `{"0":{"Throw":{"Error":"E"}}}`},
 		{name: "no steps is refused", steps: `{}`},
 	}
@@ -85,6 +89,29 @@ func Test_mockCase_missing(t *testing.T) {
 
 	_, err = New(func() Settings { return Settings{MockConfig: path + ".none"} }).mockCase("m", "tc")
 	require.Error(t, err, "a file that is not there")
+}
+
+// A null Return answers null, and a null Throw that a test case does not use
+// leaves the test cases that do not use it alone.
+func Test_mockCase_null(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mock.json")
+	body := `{"StateMachines":{"m":{"TestCases":{"tc":{"S":"r"},"bad":{"S":"t"}}}},` +
+		`"MockedResponses":{"r":{"0":{"Return":null}},"t":{"0":{"Throw":null}}}}`
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+
+	p := New(func() Settings { return Settings{MockConfig: path} })
+
+	_, err := p.mockCase("m", "tc")
+	require.NoError(t, err)
+
+	responses, err := p.mock.config.testCase("m", "tc")
+	require.NoError(t, err)
+	require.Len(t, responses["S"], 1)
+	require.Nil(t, responses["S"][0].Return)
+	require.False(t, responses["S"][0].Throw)
+
+	_, err = p.mockCase("m", "bad")
+	require.Error(t, err)
 }
 
 // The file is read again once it changes, as LocalStack reads it again.

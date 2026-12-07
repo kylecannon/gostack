@@ -37,11 +37,14 @@ type mockConfig struct {
 	MockedResponses map[string]map[string]mockResponse `json:"MockedResponses"`
 }
 
-// mockResponse is one response of a mocked response: exactly one of Return
-// and Throw, which names its Error and Cause.
+// mockResponse is one response of a mocked response: exactly one of the keys
+// Return and Throw, as RawResponseModel checks key by key, so a null value
+// counts. A Throw that is not null names its Error and Cause.
 type mockResponse struct {
 	Return jsontext.Value `json:"Return"`
-	Throw  *mockThrow     `json:"Throw"`
+	Throw  jsontext.Value `json:"Throw"`
+
+	parsed *mockThrow
 }
 
 // mockThrow is the error a response fails its task with.
@@ -66,16 +69,41 @@ func (c *mockConfig) check() error {
 
 	for name, steps := range c.MockedResponses {
 		for key, r := range steps {
-			hasReturn, hasThrow := len(r.Return) > 0 && string(r.Return) != "null", r.Throw != nil
-			if hasReturn == hasThrow {
-				return fmt.Errorf("%w: response %q %q must contain one of 'Return' or 'Throw'", errMockConfig, name, key)
+			err := r.check()
+			if err != nil {
+				return fmt.Errorf("%w: response %q %q: %w", errMockConfig, name, key, err)
 			}
 
-			if hasThrow && (r.Throw.Error == nil || r.Throw.Cause == nil) {
-				return fmt.Errorf("%w: response %q %q throws no Error or Cause", errMockConfig, name, key)
-			}
+			steps[key] = r
 		}
 	}
+
+	return nil
+}
+
+// check refuses a response RawResponseModel does not validate, and reads its
+// Throw.
+func (r *mockResponse) check() error {
+	if (len(r.Return) > 0) == (len(r.Throw) > 0) {
+		return errors.New("must contain one of 'Return' or 'Throw'")
+	}
+
+	if len(r.Throw) == 0 || string(r.Throw) == "null" {
+		return nil
+	}
+
+	var t mockThrow
+
+	err := json.Unmarshal(r.Throw, &t)
+	if err != nil {
+		return fmt.Errorf("throw: %w", err)
+	}
+
+	if t.Error == nil || t.Cause == nil {
+		return errors.New("throws no Error or Cause")
+	}
+
+	r.parsed = &t
 
 	return nil
 }
@@ -232,9 +260,14 @@ func (c *mockConfig) responses(name string) ([]asl.MockResponse, error) {
 		r := mockRange{first: first, last: last}
 		r.response.Calls = last - first + 1
 
-		if step.Throw != nil {
-			r.response.Throw, r.response.Error, r.response.Cause = true, *step.Throw.Error, *step.Throw.Cause
-		} else {
+		switch {
+		case step.parsed != nil:
+			r.response.Throw, r.response.Error, r.response.Cause = true, *step.parsed.Error, *step.parsed.Cause
+		case len(step.Throw) > 0:
+			// A null Throw passes the file's check but builds no response:
+			// LocalStack fails the test case's start on it.
+			return nil, fmt.Errorf("%w: response %q %q throws null", errMockConfig, name, key)
+		default:
 			v, err := asl.ParseJSON(string(step.Return))
 			if err != nil {
 				return nil, fmt.Errorf("%w: %w", errMockConfig, err)

@@ -218,6 +218,12 @@ func (p *Provider) GetActivityTask(
 	defer stop()
 
 	for first := true; ; first = false {
+		// A select that took wake may have had the caller gone too: a task
+		// taken now would go to nobody and wait out its timeout.
+		if ctx.Err() != nil {
+			return &sfnapi.GetActivityTaskOutput{}, nil
+		}
+
 		t, wake, ok := c.state.takeTask(arn)
 
 		switch {

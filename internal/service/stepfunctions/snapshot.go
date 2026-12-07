@@ -140,6 +140,8 @@ func (b *body) clone() body {
 func (p *Provider) Restore(r io.Reader) error {
 	built, err := readSnapshot(r)
 
+	// Reset stops the runs and signals the pollers of every activity it drops;
+	// a poller of an ARN the snapshot holds waits on the restored activity.
 	p.states.Reset("", "")
 
 	if err != nil {

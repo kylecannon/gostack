@@ -2,6 +2,7 @@ package stepfunctions_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -361,11 +362,11 @@ func TestActivityTask(t *testing.T) {
 		task := <-got
 		require.Equal(t, `{"v": 7}`, task[kInput])
 
-		l.ok(opSendSuccess, obj{kTaskToken: task[kTaskToken], kOutput: `{"r":1}`})
+		l.ok(opSendSuccess, obj{kTaskToken: task[kTaskToken], kOutput: taskAnswer})
 
 		out := l.awaitEnd(exec)
 		require.Equal(t, statusDone, out[kStatus], "%v", out)
-		require.JSONEq(t, `{"r":1}`, str(t, out[kOutput]))
+		require.JSONEq(t, taskAnswer, str(t, out[kOutput]))
 		require.Equal(t, []string{
 			evExecStarted, evTaskEntered, "ActivityScheduled", "ActivityStarted", "ActivitySucceeded",
 			evTaskExited, evExecSucceeded,
@@ -413,6 +414,78 @@ func TestActivityAPI(t *testing.T) {
 	l.fail("CreateActivity", obj{kName: "a b"}, "InvalidName", "Invalid Name: 'a b'")
 	l.fail("DescribeActivity", obj{kActivityArn: "no_an_activity_arn"}, "InvalidArn",
 		"Invalid Arn: 'Invalid ARN prefix: no_an_activity_arn'")
+}
+
+// A poller whose caller is gone takes no task, so the next poller gets it.
+func TestActivityTaskForGoneCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLocal(t)
+		arn := str(t, l.ok("CreateActivity", obj{kName: activityWork})[kActivityArn])
+		l.start(l.machine("act", activityTask(arn), nil), `{"in":3}`, nil)
+		synctest.Wait()
+
+		gone, cancel := context.WithCancel(t.Context())
+		cancel()
+		l.callContext(gone, targetSFN, opGetTask, obj{kActivityArn: arn})
+
+		start := time.Now()
+		task := l.ok(opGetTask, obj{kActivityArn: arn})
+		require.Equal(t, `{"v": 3}`, task[kInput], "the task stayed queued")
+		require.Zero(t, time.Since(start))
+	})
+}
+
+// A DeleteActivity releases the pollers waiting on it with no task.
+func TestDeleteActivityDuringPoll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLocal(t)
+		arn := str(t, l.ok("CreateActivity", obj{kName: activityWork})[kActivityArn])
+
+		done := make(chan map[string]any)
+
+		go func() { done <- l.ok(opGetTask, obj{kActivityArn: arn}) }()
+
+		synctest.Wait()
+
+		start := time.Now()
+
+		l.ok("DeleteActivity", obj{kActivityArn: arn})
+		require.Empty(t, <-done)
+		require.Zero(t, time.Since(start))
+	})
+}
+
+// A Restore releases the pollers of the activities it replaces: one whose
+// activity the snapshot lacks answers empty at once, and one whose activity
+// it holds waits on the restored activity and gets its next task.
+func TestRestoreReleasesActivityPollers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := stepfunctions.New(nil)
+		l := &local{t: t, h: handlerFor(t, p, nil)}
+		kept := str(t, l.ok("CreateActivity", obj{kName: activityWork})[kActivityArn])
+
+		var saved bytes.Buffer
+		require.NoError(t, p.Snapshot(&saved))
+
+		gone := str(t, l.ok("CreateActivity", obj{kName: "dropped"})[kActivityArn])
+
+		goneDone, keptDone := make(chan map[string]any), make(chan map[string]any)
+
+		go func() { goneDone <- l.ok(opGetTask, obj{kActivityArn: gone}) }()
+		go func() { keptDone <- l.ok(opGetTask, obj{kActivityArn: kept}) }()
+
+		synctest.Wait()
+
+		start := time.Now()
+
+		require.NoError(t, p.Restore(bytes.NewReader(saved.Bytes())))
+		require.Empty(t, <-goneDone)
+		require.Zero(t, time.Since(start))
+
+		l.start(l.machine("act", activityTask(kept), nil), `{"in":5}`, nil)
+		require.Equal(t, `{"v": 5}`, (<-keptDone)[kInput])
+		require.Zero(t, time.Since(start))
+	})
 }
 
 // A Shutdown releases the pollers waiting for a task at once.
@@ -492,4 +565,10 @@ func TestMockConfig(t *testing.T) {
 	l.fail(opStart, obj{kStateMachineArn: machine + "#other"}, "InvalidName",
 		"Invalid mock test case name 'other' for state machine 'chain'.Either the test case is not defined or "+
 			"the mock configuration file could not be loaded. See logs for details.")
+
+	// LocalStack's _STATE_MACHINE_ARN_REGEX allows one #<test case> at most, so
+	// an ARN with two never reaches _get_local_mock_test_case.
+	twice := machine + "#tc#tc"
+	l.fail(opStart, obj{kStateMachineArn: twice}, "InvalidArn", "Invalid arn: '"+twice+"'")
+	l.fail(opStartSync, obj{kStateMachineArn: twice}, "InvalidArn", "Invalid arn: '"+twice+"'")
 }
