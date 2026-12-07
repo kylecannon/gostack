@@ -147,6 +147,13 @@ This departs on purpose from the earlier Rust attempts, which use Smithy.
 LocalStack's snapshots were recorded against patched botocore, so those specs
 are what the oracle checks.
 
+The client model is the exception. Every generated service also gets
+`internal/api/<svc>/model.go`, read from stock botocore without LocalStack's
+patches, which `internal/protocol/client` builds requests and parses answers
+from. LocalStack's Step Functions calls services with boto3 over stock
+botocore, so its service integrations see the unpatched shapes: S3's
+GetObject answer has no StatusCode member there, for one.
+
 ### moto counts as spec
 
 About 20 services (iam, ec2, ssm, secretsmanager, route53, logs, sts, acm, ses,
