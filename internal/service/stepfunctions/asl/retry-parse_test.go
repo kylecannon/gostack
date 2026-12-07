@@ -3,6 +3,7 @@ package asl_test
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
@@ -124,6 +125,39 @@ func Test_Validate_retryParserFaultsNested(t *testing.T) {
 			require.Len(t, diags, 1, "%v", diags)
 			require.Equal(t, "ASLParserException "+parserFault(definition, "-1"), asl.InvalidDefinitionMessage(diags))
 		})
+	}
+}
+
+// Test_Validate_retryParserFaultsConcurrent validates from several goroutines
+// at once, each with a definition of its own, so that scans reused from one
+// call to the next never mix: each answer names its own token.
+func Test_Validate_retryParserFaultsConcurrent(t *testing.T) {
+	const callers = 8
+
+	var wg sync.WaitGroup
+
+	got := make([]string, callers)
+
+	for i := range callers {
+		wg.Go(func() {
+			token := "-" + strconv.Itoa(i+1)
+			definition := retrierAt(`{"ErrorEquals":["States.ALL"],"MaxAttempts":` + token + `}`)
+
+			for range 200 {
+				diags := asl.Validate(definition, asl.Options{})
+				if want := "ASLParserException " + parserFault(definition, token); asl.InvalidDefinitionMessage(diags) != want {
+					got[i] = asl.InvalidDefinitionMessage(diags)
+
+					return
+				}
+			}
+		})
+	}
+
+	wg.Wait()
+
+	for i, g := range got {
+		require.Empty(t, g, "caller %d", i)
 	}
 }
 

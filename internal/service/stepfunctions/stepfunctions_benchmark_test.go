@@ -190,12 +190,17 @@ func BenchmarkCreateStateMachine(b *testing.B) {
 		}
 	}
 
-	// A definition whose states retry: the validator then walks the text for
+	// Definitions whose states retry: the validator then walks the text for
 	// retriers, which the chains above never hold and so never walk. Near
 	// 64 KiB, one create took 1 ms on a 10-core Mac.
-	b.Run("definition=retries/publish=false/concurrency=1", func(b *testing.B) {
-		benchCreate(b, createCell{definition: retries(12 << 10), workers: 1})
-	})
+	for _, def := range []struct {
+		name string
+		size int
+	}{{"retries-small", 0}, {"retries-64KiB", 12 << 10}} {
+		b.Run("definition="+def.name+"/publish=false/concurrency=1", func(b *testing.B) {
+			benchCreate(b, createCell{definition: retries(def.size), workers: 1})
+		})
+	}
 }
 
 // retries is chain(size) with each Pass state a Task with a retrier whose

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -49,14 +50,27 @@ func retryParseFaults(definition string) []string {
 		return nil
 	}
 
-	s := retryScan{
-		dec:        jsontext.NewDecoder(strings.NewReader(definition), jsontext.AllowDuplicateNames(true)),
-		definition: definition,
-	}
+	s, _ := retryScans.Get().(*retryScan)
+	s.src.Reset(definition)
+	s.dec.Reset(&s.src, jsontext.AllowDuplicateNames(true))
+	s.definition = definition
+
 	s.machine()
 
-	return s.faults
+	faults := s.faults
+
+	// The pooled scan keeps its buffers, not the definition.
+	s.src.Reset("")
+	s.definition, s.faults = "", nil
+	retryScans.Put(s)
+
+	return faults
 }
+
+// retryScans keeps a retryScan's decoder, with the buffer it grew, from one
+// scan to the next: building one costs more allocations than a small
+// definition's whole walk.
+var retryScans = sync.Pool{New: func() any { return new(retryScan) }}
 
 // aslName is a member name retryScan tells apart.
 type aslName int
@@ -106,7 +120,8 @@ func nameOf(raw jsontext.Value) aslName {
 // retryScan walks a definition's text for retryParseFaults. A read that fails
 // leaves the decoder failing, which ends the walk with the faults so far.
 type retryScan struct {
-	dec        *jsontext.Decoder
+	src        strings.Reader
+	dec        jsontext.Decoder
 	definition string
 	faults     []string
 }
