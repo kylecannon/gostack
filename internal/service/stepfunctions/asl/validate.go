@@ -655,9 +655,9 @@ func (v *validator) mapState(state map[string]any, location string) {
 		v.fault = labelFault(label)
 	}
 
-	field := "ItemProcessor"
+	field := fieldItemProcessor
 	if _, ok := state[field]; !ok {
-		field = "Iterator"
+		field = fieldIterator
 	}
 
 	processor, ok := state[field]

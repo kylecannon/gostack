@@ -1,11 +1,12 @@
 package asl
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // retryFault is the ValueError LocalStack raises building the first retrier
@@ -33,81 +34,194 @@ func retryFault(state map[string]any) string {
 	return ""
 }
 
-// retryIntFields are the retrier fields LocalStack's grammar types as INT.
-var retryIntFields = []string{"IntervalSeconds", "MaxAttempts", "MaxDelaySeconds"}
-
-// textScope is an object or an array a definition is inside, for retryParseFaults.
-type textScope struct {
-	object    bool
-	key       string
-	expectKey bool
-}
-
 // retryParseFaults finds the INT fields of the retriers of definition whose
 // number the lexer reads as a NUMBER: one with a sign, a fraction or an
 // exponent. The parser refuses each, naming the token as written and where it
 // starts. They come in the order of the text, as LocalStack lists them.
+//
+// Only the grammar's structure is walked: a machine's States, each state's
+// Retry, Branches, ItemProcessor and Iterator, and each retrier's fields.
+// Everything else, payload templates among it, is skipped unread.
 func retryParseFaults(definition string) []string {
-	dec := jsontext.NewDecoder(strings.NewReader(definition), jsontext.AllowDuplicateNames(true))
+	// A retrier sits under a member named Retry, spelled as is or with an
+	// escape.
+	if !strings.Contains(definition, `"Retry"`) && !strings.Contains(definition, `\`) {
+		return nil
+	}
 
-	var (
-		stack  []*textScope
-		faults []string
-	)
+	s := retryScan{
+		dec:        jsontext.NewDecoder(strings.NewReader(definition), jsontext.AllowDuplicateNames(true)),
+		definition: definition,
+	}
+	s.machine()
+
+	return s.faults
+}
+
+// aslName is a member name retryScan tells apart.
+type aslName int
+
+const (
+	nameOther aslName = iota
+	nameStates
+	nameRetry
+	nameBranches
+	// nameProcessor is ItemProcessor or the older Iterator.
+	nameProcessor
+	// nameInt is a retrier field LocalStack's grammar types as INT:
+	// IntervalSeconds, MaxAttempts or MaxDelaySeconds.
+	nameInt
+)
+
+// nameOf is the aslName of raw, a member name as the text spells it, quotes
+// included. Only a name with an escape is decoded.
+func nameOf(raw jsontext.Value) aslName {
+	name := raw[1 : len(raw)-1]
+
+	if bytes.IndexByte(name, '\\') >= 0 {
+		unquoted, err := jsontext.AppendUnquote(nil, raw)
+		if err != nil {
+			return nameOther
+		}
+
+		name = unquoted
+	}
+
+	switch string(name) {
+	case "States":
+		return nameStates
+	case "Retry":
+		return nameRetry
+	case "Branches":
+		return nameBranches
+	case fieldItemProcessor, fieldIterator:
+		return nameProcessor
+	case "IntervalSeconds", "MaxAttempts", "MaxDelaySeconds":
+		return nameInt
+	default:
+		return nameOther
+	}
+}
+
+// retryScan walks a definition's text for retryParseFaults. A read that fails
+// leaves the decoder failing, which ends the walk with the faults so far.
+type retryScan struct {
+	dec        *jsontext.Decoder
+	definition string
+	faults     []string
+}
+
+// object reads the object that comes next, calling member with each name for
+// it to read or skip the value. Any other value is skipped.
+func (s *retryScan) object(member func(aslName)) {
+	if s.dec.PeekKind() != '{' {
+		_ = s.dec.SkipValue()
+
+		return
+	}
+
+	// The token was just peeked; a failure would show at the next peek.
+	_, _ = s.dec.ReadToken()
 
 	for {
-		tok, err := dec.ReadToken()
-		if err != nil {
-			return faults
-		}
+		switch s.dec.PeekKind() {
+		case '}':
+			_, _ = s.dec.ReadToken()
 
-		switch kind := tok.Kind(); {
-		case kind == '}' || kind == ']':
-			stack = stack[:len(stack)-1]
-			settle(stack)
-		case expectsKey(stack):
-			stack[len(stack)-1].key = tok.String()
-			stack[len(stack)-1].expectKey = false
-		case kind == '{' || kind == '[':
-			stack = append(stack, &textScope{object: kind == '{', expectKey: kind == '{'})
-		default:
-			if kind == '0' {
-				if fault := retryNumberFault(stack, tok.String(), definition, int(dec.InputOffset())); fault != "" {
-					faults = append(faults, fault)
-				}
+			return
+		case '"':
+			raw, err := s.dec.ReadValue()
+			if err != nil {
+				return
 			}
 
-			settle(stack)
+			member(nameOf(raw))
+		default:
+			return
 		}
 	}
 }
 
-// expectsKey reports whether the next token is a member name.
-func expectsKey(stack []*textScope) bool {
-	return len(stack) > 0 && stack[len(stack)-1].expectKey
-}
+// array reads the array that comes next, calling element to read each value.
+// Any other value is skipped.
+func (s *retryScan) array(element func()) {
+	if s.dec.PeekKind() != '[' {
+		_ = s.dec.SkipValue()
 
-// settle ends a value of the innermost textScope: an object then wants a name.
-func settle(stack []*textScope) {
-	if len(stack) > 0 && stack[len(stack)-1].object {
-		stack[len(stack)-1].expectKey = true
+		return
+	}
+
+	// The token was just peeked; a failure would show at the next peek.
+	_, _ = s.dec.ReadToken()
+
+	for {
+		switch s.dec.PeekKind() {
+		case ']':
+			_, _ = s.dec.ReadToken()
+
+			return
+		case 0:
+			return
+		default:
+			element()
+		}
 	}
 }
 
-// retryNumberFault is the parser's message for the number text that ends at
-// offset, when it is an INT field of a retrier that is not an INT, or "". A
-// retrier sits at States.<name>.Retry[n].
-func retryNumberFault(stack []*textScope, text, definition string, offset int) string {
-	n := len(stack)
-	if n < 5 || !stack[n-1].object || !slices.Contains(retryIntFields, stack[n-1].key) ||
-		stack[n-2].object || stack[n-3].key != "Retry" || stack[n-5].key != "States" ||
-		!strings.ContainsAny(text, "-.eE") {
-		return ""
-	}
+// machine reads a state machine body: the definition, a Parallel branch or a
+// Map's processor.
+func (s *retryScan) machine() {
+	s.object(func(name aslName) {
+		if name != nameStates {
+			_ = s.dec.SkipValue()
 
+			return
+		}
+
+		s.object(func(aslName) { s.state() })
+	})
+}
+
+// state reads a state for its retriers and the machines it holds.
+func (s *retryScan) state() {
+	s.object(func(name aslName) {
+		switch name {
+		case nameRetry:
+			s.array(s.retrier)
+		case nameBranches:
+			s.array(s.machine)
+		case nameProcessor:
+			s.machine()
+		default:
+			_ = s.dec.SkipValue()
+		}
+	})
+}
+
+// retrier reads a retrier, checking the number of each INT field.
+func (s *retryScan) retrier() {
+	s.object(func(name aslName) {
+		if name != nameInt || s.dec.PeekKind() != '0' {
+			_ = s.dec.SkipValue()
+
+			return
+		}
+
+		raw, err := s.dec.ReadValue()
+		if err != nil || !bytes.ContainsAny(raw, "-.eE") {
+			return
+		}
+
+		s.faults = append(s.faults, numberFault(s.definition, string(raw), int(s.dec.InputOffset())))
+	})
+}
+
+// numberFault is the parser's message for the number text that ends at offset
+// of definition where an INT is expected. The column counts characters.
+func numberFault(definition, text string, offset int) string {
 	before := definition[:offset-len(text)]
 	line := 1 + strings.Count(before, "\n")
-	column := len([]rune(before[strings.LastIndex(before, "\n")+1:]))
+	column := utf8.RuneCountInString(before[strings.LastIndex(before, "\n")+1:])
 
 	return "line " + strconv.Itoa(line) + ":" + strconv.Itoa(column) + ", at " + text +
 		", mismatched input '" + text + "' expecting INT"

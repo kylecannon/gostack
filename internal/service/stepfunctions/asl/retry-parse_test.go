@@ -82,3 +82,72 @@ func Test_Validate_retryInParameters(t *testing.T) {
 	definition := pass(`{"Type":"Pass","End":true,"Parameters":{"Retry":[{"MaxAttempts":-5}]}}`)
 	require.Empty(t, asl.Validate(definition, asl.Options{}))
 }
+
+// Test_Validate_retryShapedPayload: a payload is a JSON value to LocalStack's
+// grammar, so one shaped like a machine, with States holding a state whose
+// Retry has a negative MaxAttempts, is no retrier, whichever field holds it.
+func Test_Validate_retryShapedPayload(t *testing.T) {
+	const payload = `{"States":{"X":{"Retry":[{"MaxAttempts":-1}]}}}`
+
+	for name, giveState := range map[string]string{
+		"Result":     `{"Type":"Pass","End":true,"Result":` + payload + `}`,
+		"Parameters": `{"Type":"Pass","End":true,"Parameters":` + payload + `}`,
+		"ResultSelector": `{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true,` +
+			`"ResultSelector":` + payload + `}`,
+		"ItemSelector": `{"Type":"Map","End":true,"ItemSelector":` + payload + `,` +
+			`"ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}}}`,
+		"Arguments": `{"Type":"Task","QueryLanguage":"JSONata","Resource":"arn:aws:states:::lambda:invoke",` +
+			`"End":true,"Arguments":` + payload + `}`,
+		"Output": `{"Type":"Pass","QueryLanguage":"JSONata","End":true,"Output":` + payload + `}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Empty(t, asl.Validate(pass(giveState), asl.Options{}))
+		})
+	}
+}
+
+// Test_Validate_retryParserFaultsNested refuses the retriers of the states of
+// a Parallel branch and of a Map's processor, which are machines too.
+func Test_Validate_retryParserFaultsNested(t *testing.T) {
+	const inner = `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke",` +
+		`"End":true,"Retry":[{"ErrorEquals":["States.ALL"],"MaxAttempts":-1}]}}}`
+
+	for name, giveState := range map[string]string{
+		"parallel branch": `{"Type":"Parallel","End":true,"Branches":[` + inner + `]}`,
+		"item processor":  `{"Type":"Map","End":true,"ItemProcessor":` + inner + `}`,
+		"iterator":        `{"Type":"Map","End":true,"Iterator":` + inner + `}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			definition := pass(giveState)
+
+			diags := asl.Validate(definition, asl.Options{})
+			require.Len(t, diags, 1, "%v", diags)
+			require.Equal(t, "ASLParserException "+parserFault(definition, "-1"), asl.InvalidDefinitionMessage(diags))
+		})
+	}
+}
+
+// Test_Validate_retryParserFaultsEscapedName reads a member name spelled with
+// an escape as the name it decodes to, as the rest of the validator does.
+func Test_Validate_retryParserFaultsEscapedName(t *testing.T) {
+	definition := pass(`{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true,` +
+		`"Retry":[{"ErrorEquals":["States.ALL"],"MaxAttempts":-1}]}`)
+
+	diags := asl.Validate(definition, asl.Options{})
+	require.Len(t, diags, 1, "%v", diags)
+	require.Equal(t, "ASLParserException "+parserFault(definition, "-1"), asl.InvalidDefinitionMessage(diags))
+}
+
+// Test_Validate_retryParserFaultColumn counts the column in characters, as
+// LocalStack's parser does, so a character of several bytes before the token
+// counts once.
+func Test_Validate_retryParserFaultColumn(t *testing.T) {
+	definition := "{\"StartAt\":\"Sé\",\"States\":{\n" +
+		"\"Sé\":{\"Type\":\"Task\",\"Comment\":\"🚀\",\"Resource\":\"arn:aws:states:::lambda:invoke\",\"End\":true," +
+		"\"Retry\":[{\"MaxAttempts\":-1}]}}}"
+
+	diags := asl.Validate(definition, asl.Options{})
+	require.Len(t, diags, 1, "%v", diags)
+	require.Equal(t, "ASLParserException line 2:113, at -1, mismatched input '-1' expecting INT",
+		asl.InvalidDefinitionMessage(diags))
+}
