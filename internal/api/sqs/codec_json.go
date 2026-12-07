@@ -152,7 +152,8 @@ func decodeUntagQueueJSON(body []byte) (*UntagQueueInput, *awserr.Error) {
 	return awsjson.Decode[UntagQueueInput](body)
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *AddPermissionOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -163,7 +164,8 @@ func (v *AddPermissionOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *CancelMessageMoveTaskOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -174,7 +176,8 @@ func (v *CancelMessageMoveTaskOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *ChangeMessageVisibilityBatchOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -185,7 +188,8 @@ func (v *ChangeMessageVisibilityBatchOutput) AppendJSON(b []byte) ([]byte, error
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *ChangeMessageVisibilityOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -196,7 +200,8 @@ func (v *ChangeMessageVisibilityOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *CreateQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -207,7 +212,8 @@ func (v *CreateQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *DeleteMessageBatchOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -218,7 +224,8 @@ func (v *DeleteMessageBatchOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *DeleteMessageOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -229,7 +236,8 @@ func (v *DeleteMessageOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *DeleteQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -240,7 +248,8 @@ func (v *DeleteQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *GetQueueAttributesOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -251,7 +260,8 @@ func (v *GetQueueAttributesOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *GetQueueUrlOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -262,7 +272,8 @@ func (v *GetQueueUrlOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *ListDeadLetterSourceQueuesOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -273,7 +284,8 @@ func (v *ListDeadLetterSourceQueuesOutput) AppendJSON(b []byte) ([]byte, error) 
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *ListMessageMoveTasksOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -284,7 +296,8 @@ func (v *ListMessageMoveTasksOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *ListQueueTagsOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -295,7 +308,8 @@ func (v *ListQueueTagsOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *ListQueuesOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -306,7 +320,8 @@ func (v *ListQueuesOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *PurgeQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -317,7 +332,8 @@ func (v *PurgeQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *ReceiveMessageOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -328,7 +344,8 @@ func (v *ReceiveMessageOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *RemovePermissionOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -339,7 +356,8 @@ func (v *RemovePermissionOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *SendMessageBatchOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -350,7 +368,8 @@ func (v *SendMessageBatchOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *SendMessageOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -361,7 +380,8 @@ func (v *SendMessageOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *SetQueueAttributesOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -372,7 +392,8 @@ func (v *SetQueueAttributesOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *StartMessageMoveTaskOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -383,7 +404,8 @@ func (v *StartMessageMoveTaskOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *TagQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -394,7 +416,8 @@ func (v *TagQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *UntagQueueOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
