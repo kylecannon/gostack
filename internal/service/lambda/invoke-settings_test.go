@@ -33,7 +33,7 @@ func TestInvokeDockerFlags(t *testing.T) {
 		s.MaxPayloadSize = 7*1024*1024 + 100
 	})
 
-	c.create("fn", zipOf(t, "x"), obj{"Environment": obj{"Variables": obj{"FOO": "fn", "BAR": "fn"}}})
+	c.create("fn", zipOf(t, "x"), obj{fieldEnvironment: obj{fieldVariables: obj{"FOO": "fn", "BAR": "fn"}}})
 	c.active("fn")
 
 	got := c.invoke("fn", `{}`)

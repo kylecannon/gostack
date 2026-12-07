@@ -87,8 +87,10 @@ const (
 // memory limit (debug.SetMemoryLimit, which cmd/gostack sets from a
 // container's or a machine's memory), no more than the memory cap, less the
 // in-flight bound, which what every other request's body and decoding holds
-// stays below, and HeapSlack. Objects not yet collected count as live; when
-// the heap stands in the way, it runs one collection and weighs again, unless
+// stays below, and HeapSlack. A body RaiseBody raised past MaxBody is charged
+// to the raised bound instead and counted here as a reservation
+// (reserveRaised). Objects not yet collected count as live; when the heap
+// stands in the way, it runs one collection and weighs again, unless
 // what is reserved and estimate pass the room with nothing live.
 //
 // When estimate does not fit it reserves nothing and fails as heapVerdict
