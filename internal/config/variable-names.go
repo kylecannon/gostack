@@ -17,6 +17,7 @@ const (
 	varSQSDisableMaxMessageLimit       = "SQS_DISABLE_MAX_NUMBER_OF_MESSAGE_LIMIT"
 	varSNSCertURLHost                  = "SNS_CERT_URL_HOST"
 	varSNSSESSenderAddress             = "SNS_SES_SENDER_ADDRESS"
+	varSFNMockConfig                   = "SFN_MOCK_CONFIG"
 	varLegacySNSGCMPublishing          = "LEGACY_SNS_GCM_PUBLISHING"
 	varFailFast                        = "FAIL_FAST"
 	varIncludeStackTraces              = "INCLUDE_STACK_TRACES_IN_HTTP_RESPONSE"

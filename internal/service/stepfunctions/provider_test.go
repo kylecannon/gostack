@@ -12,7 +12,7 @@ import (
 // TestLifecycle creates, describes, updates, publishes, aliases and deletes a
 // state machine, the round trip an application makes.
 func TestLifecycle(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 
 	created := c.create("orders", obj{kTags: []obj{{kKey: "team", kValue: "a"}}})
 	arn := str(t, created[kStateMachineArn])
@@ -71,7 +71,7 @@ func TestLifecycle(t *testing.T) {
 // logging and tracing with the machine there is, and refuses one that changes
 // any of them.
 func TestCreateIdempotent(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 
 	first := c.create("m", nil)
 	again := c.create("m", obj{kRoleArn: "arn:aws:iam::000000000000:role/other"})
@@ -85,7 +85,7 @@ func TestCreateIdempotent(t *testing.T) {
 
 // TestCreateRefuses holds the errors of CreateStateMachine, with AWS's texts.
 func TestCreateRefuses(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 
 	c.fail(opCreate, obj{kName: "m", kDefinition: passResult, kRoleArn: role, kVersionDescription: "d"},
 		"ValidationException", "Version description can only be set when publish is true")
@@ -119,7 +119,7 @@ func logDestination(name string) obj {
 // TestLoggingChecksTheLogGroup creates the validation stream in the log group
 // a logging configuration names, so a group that exists passes, twice.
 func TestLoggingChecksTheLogGroup(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 	c.logs("CreateLogGroup", obj{kLogGroupName: logGroup})
 
 	logging := obj{kLevel: levelAll, kIncludeExecutionData: true, kDestinations: []any{logDestination(logGroup)}}
@@ -136,7 +136,7 @@ func TestLoggingChecksTheLogGroup(t *testing.T) {
 
 // TestARNChecks refuses an ARN that is not a state machine's or an alias's.
 func TestARNChecks(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 
 	c.fail(opDescribe, obj{kStateMachineArn: "not-an-arn"}, "InvalidArn", "Invalid Arn: 'Invalid ARN prefix: not-an-arn'")
 	c.fail(opDescribe, obj{kStateMachineArn: "arn:aws:states:us-east-1:0:stateMachine:m"}, "InvalidArn",
@@ -149,7 +149,7 @@ func TestARNChecks(t *testing.T) {
 // TestUpdate starts a revision only when something changes, and refuses an
 // update that names nothing.
 func TestUpdate(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 	arn := c.create("m", nil)[kStateMachineArn]
 
 	c.fail(opUpdate, obj{kStateMachineArn: arn}, "MissingRequiredParameter",
@@ -175,7 +175,7 @@ func TestUpdate(t *testing.T) {
 // the revision id INITIAL, and refuses INITIAL once an update has given it a
 // revision.
 func TestPublishInitialRevision(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 	arn := c.createARN("m", nil)
 
 	c.fail(opPublish, obj{kStateMachineArn: arn, kRevisionID: "other"}, "ConflictException",
@@ -193,7 +193,7 @@ func TestPublishInitialRevision(t *testing.T) {
 // TestAliasStaysOnItsMachine refuses to route an alias to another machine's
 // version, so deleting that machine leaves the alias as it was.
 func TestAliasStaysOnItsMachine(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 	m1 := c.createARN("m1", obj{kPublish: true})
 	m2 := c.createARN("m2", obj{kPublish: true})
 
@@ -215,7 +215,7 @@ func TestAliasStaysOnItsMachine(t *testing.T) {
 // TestVersions numbers versions without reusing a number, lists them newest
 // first and refuses to delete one an alias routes to.
 func TestVersions(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 	arn := c.createARN("m", obj{kPublish: true})
 
 	c.ok(opUpdate, obj{kStateMachineArn: arn, kRoleArn: role + "2", kPublish: true})
@@ -236,7 +236,7 @@ func TestVersions(t *testing.T) {
 
 // TestAliasChecks holds the validation of an alias's name and routing.
 func TestAliasChecks(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 	arn := c.createARN("m", obj{kPublish: true})
 	c.ok(opUpdate, obj{kStateMachineArn: arn, kRoleArn: role + "2", kPublish: true})
 
@@ -304,7 +304,7 @@ func TestAliasChecks(t *testing.T) {
 // TestPaging pages state machines in name order and aliases oldest first, and
 // refuses a page size over 1000 and an alias token that starts no page.
 func TestPaging(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 
 	for _, name := range []string{"c", "a", "e", "b", "d"} {
 		c.create(name, obj{kPublish: true})
@@ -343,7 +343,7 @@ func TestPaging(t *testing.T) {
 
 // TestTags keeps tags in the order first set and tags only a state machine.
 func TestTags(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 	arn := c.createARN("m", obj{kPublish: true})
 
 	c.ok(opTag, obj{kResourceArn: arn, kTags: []obj{{kKey: "a", kValue: "1"}, {kKey: "b", kValue: "2"}}})
@@ -368,7 +368,7 @@ func TestTags(t *testing.T) {
 // TestValidateDefinition answers ValidateStateMachineDefinition as AWS's
 // snapshots show.
 func TestValidateDefinition(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 
 	out := c.ok(opValidate, obj{kDefinition: passResult})
 	require.Equal(t, obj{"result": "OK", "diagnostics": []any{}, "truncated": false}, out)
@@ -397,7 +397,7 @@ func TestValidateDefinition(t *testing.T) {
 
 // TestJSONataStored stores a JSONata definition as written.
 func TestJSONataStored(t *testing.T) {
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 
 	definition := `{"QueryLanguage":"JSONata","StartAt":"P","States":{"P":{"Type":"Pass",` +
 		`"Output":"{% $states.input.x + 1 %}","Assign":{"v":"{% $states.input %}"},"End":true}}}`

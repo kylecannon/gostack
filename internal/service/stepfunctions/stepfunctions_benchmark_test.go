@@ -192,7 +192,7 @@ func BenchmarkCreateStateMachine(b *testing.B) {
 }
 
 func benchCreate(b *testing.B, cell createCell) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 
 	// The persisted rows go through a real engine whose save is an hour away,
 	// so they measure what a create adds by marking the state dirty, not the
@@ -295,7 +295,7 @@ const machineOwn = "own"
 // benchDescribe reads back a machine of definition, machine being machineOwn
 // for one each caller or nameShared for one they all read.
 func benchDescribe(b *testing.B, definition, machine string, workers int) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	h := handlerFor(b, p, nil)
 
 	bodies := make([][]byte, workers)
@@ -380,7 +380,7 @@ var snapshotSizes = []int{10, 300}
 func filled(b *testing.B, count int) *stepfunctions.Provider {
 	b.Helper()
 
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	h := handlerFor(b, p, nil)
 
 	for i := range count {
@@ -418,7 +418,7 @@ func BenchmarkRestore(b *testing.B) {
 			var saved bytes.Buffer
 			require.NoError(b, filled(b, count).Snapshot(&saved))
 
-			p := stepfunctions.New()
+			p := stepfunctions.New(nil)
 
 			b.SetBytes(int64(saved.Len()))
 			b.ReportAllocs()

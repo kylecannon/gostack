@@ -64,9 +64,15 @@ type State struct {
 	Label              string
 	tolerance          toleranceDecl
 
-	// Task.
-	Resource       string
-	TimeoutSeconds int64
+	// Task. TimeoutSeconds and HeartbeatSeconds are 0 when the state sets
+	// none; the paths are "" then.
+	Resource             string
+	TimeoutSeconds       int64
+	TimeoutSecondsPath   string
+	HeartbeatSeconds     int64
+	HeartbeatSecondsPath string
+	Credentials          *Object
+	task                 taskResource
 
 	Retry []*retrier
 	Catch []*catcher
@@ -281,8 +287,7 @@ func readState(name string, o *Object, language string) (*State, error) {
 	case typeMap:
 		err = st.readMap(o)
 	case typeTask:
-		st.Resource, _ = str(o, "Resource")
-		st.TimeoutSeconds, _ = integer(o, "TimeoutSeconds")
+		st.readTask(o)
 	default:
 	}
 
@@ -310,6 +315,19 @@ func readList[T any](o *Object, name string, read func(*Object) T) []T {
 	}
 
 	return out
+}
+
+func (st *State) readTask(o *Object) {
+	st.Resource, _ = str(o, "Resource")
+	st.task = parseResource(st.Resource)
+	st.TimeoutSeconds, _ = integer(o, "TimeoutSeconds")
+	st.TimeoutSecondsPath, _ = str(o, "TimeoutSecondsPath")
+	st.HeartbeatSeconds, _ = integer(o, "HeartbeatSeconds")
+	st.HeartbeatSecondsPath, _ = str(o, "HeartbeatSecondsPath")
+
+	if c, ok := o.Get("Credentials"); ok {
+		st.Credentials, _ = c.(*Object)
+	}
 }
 
 func (st *State) readWait(o *Object) {

@@ -4072,10 +4072,10 @@ delete of state machines, versions, aliases, tags and
 `ValidateStateMachineDefinition`, and the executions of a JSONPath machine:
 `StartExecution`, `StartSyncExecution`, `DescribeExecution`,
 `GetExecutionHistory`, `StopExecution` and `ListExecutions`, and the map runs
-of a distributed Map: `ListMapRuns` and `DescribeMapRun`. Activities,
-`UpdateMapRun` and `TestState` answer 501 through the generated
-`Unimplemented`. A JSONata machine is stored, and its executions fail at
-their start. `DescribeStateMachine` and `DescribeStateMachineForExecution`
+of a distributed Map: `ListMapRuns` and `DescribeMapRun`, activities, and the
+task token callbacks. `UpdateMapRun`, `RedriveExecution` and `TestState`
+answer 501 through the generated `Unimplemented`. A JSONata machine is
+stored, and its executions fail at their start. `DescribeStateMachine` and `DescribeStateMachineForExecution`
 answer `variableReferences`, the variables each state reads, sorted as
 LocalStack's test sorts them.
 
@@ -4101,8 +4101,7 @@ states are not checked.
 
 **Executions.** `asl.ParseProgram` compiles the definition and `asl.Start`
 runs it: Pass, Task, Choice, Wait, Succeed, Fail, Parallel and Map,
-with the path fields, intrinsics, variables, Retry and Catch. A Task state
-calls no integration and fails with `States.Runtime`. A distributed Map reads
+with the path fields, intrinsics, variables, Retry and Catch. A distributed Map reads
 its items with `Host.S3` (`getObject` as JSON or CSV, `listObjectsV2`) through
 the in-process client, runs each item with no history events of its own, as
 LocalStack does, keeps a map run record with LocalStack's item and execution
@@ -4125,6 +4124,32 @@ express execution is dropped from the `State` when it ends, and
 `DescribeExecution` and `GetExecutionHistory` refuse an express ARN, as
 LocalStack does. History is not paged and executions are not persisted.
 
+**Tasks.** `asl.parseResource` reads a Task state's `Resource` as LocalStack's
+`ResourceARN` does: an `arn:aws:states:::<service>:<action>[.<pattern>]`
+integration, a Lambda function ARN, or an activity ARN. An integration is one
+entry in `asl.serviceTasks` (its parameters, the members of its answer, its
+failure mapping, whether it takes `.waitForTaskToken`) and one in the
+provider's `serviceCalls` (its required parameters and the call through
+`internal/inproc`); built are `lambda:invoke` and `sqs:sendMessage`. Every
+other resource fails the state with `States.Runtime`. A call runs on a
+goroutine of its own and re-enters the execution through its turn; the
+execution holds no lock while it waits. The history is LocalStack's
+(`TaskScheduled`, `TaskStarted`, `TaskSubmitted`, `TaskSucceeded`,
+`TaskFailed`, `TaskTimedOut`, and the `LambdaFunction*` and `Activity*`
+events), with `TimeoutSeconds`, `HeartbeatSeconds` and their paths.
+A `.waitForTaskToken` task and an activity task register a task token in the
+`State` under `taskMu`, a leaf lock taken under the execution's own; the
+token stays registered for the execution's life, as LocalStack's
+`CallbackPoolManager` keeps it, so a late `SendTaskFailure` answers 200.
+`SendTaskSuccess` and `SendTaskHeartbeat` need the execution still running.
+An activity task waits in its activity's queue until `GetActivityTask` takes
+it; `GetActivityTask` waits up to 60 seconds on the activity's wake channel,
+and `Shutdown` releases it. `SFN_MOCK_CONFIG` is read again when its
+modification time changes; the test case a machine ARN names after `#` answers
+the states it lists from its `MockedResponses`, a range key answering as many
+calls as it spans, and a test case or file that is not there answers
+`InvalidName` with LocalStack's text.
+
 **Logging.** A logging configuration that names a log group is checked as AWS
 does it: `CreateLogStream` of
 `log_stream_created_by_aws_to_validate_log_delivery_subscriptions` in that
@@ -4136,8 +4161,10 @@ without execution data.
 
 **Persistence.** `PERSIST_STEPFUNCTIONS`, in the `{"v":1}` envelope. Restore
 checks each machine's ARN against its name, account and region, each version
-against its machine, and each alias route against a version of its machine,
-before it replaces anything.
+against its machine, each alias route against a version of its machine, and
+each activity's ARN against its name, before it replaces anything. Activities
+are kept, in the order they were created; the tasks waiting for a poller are
+not.
 
 ## Dependencies
 

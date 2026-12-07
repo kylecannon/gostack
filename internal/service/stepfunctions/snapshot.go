@@ -42,6 +42,9 @@ type stateData struct {
 	Machines []*machine `json:"machines"`
 	Versions []*version `json:"versions"`
 	Aliases  []*alias   `json:"aliases"`
+	// Activities are in the order they were created, which ListActivities
+	// keeps.
+	Activities []*activity `json:"activities,omitzero"`
 }
 
 // Snapshot writes the state of every account and region to w as json. It
@@ -51,7 +54,8 @@ func (p *Provider) Snapshot(w io.Writer) error {
 	file := snapshotFile{Version: snapshotVersion, Data: snapshotData{States: []stateData{}}}
 
 	p.states.Range(func(account, region string, s *State) bool {
-		if saved := s.save(account, region); len(saved.Machines)+len(saved.Versions)+len(saved.Aliases) > 0 {
+		saved := s.save(account, region)
+		if len(saved.Machines)+len(saved.Versions)+len(saved.Aliases)+len(saved.Activities) > 0 {
 			file.Data.States = append(file.Data.States, saved)
 		}
 
@@ -100,6 +104,14 @@ func (s *State) save(account, region string) stateData {
 		saved.Aliases = append(saved.Aliases, &a)
 	}
 
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
+
+	for _, arn := range s.activityOrder {
+		a := s.activities[arn]
+		saved.Activities = append(saved.Activities, &activity{ARN: a.ARN, Name: a.Name, Created: a.Created})
+	}
+
 	return saved
 }
 
@@ -140,6 +152,10 @@ func (p *Provider) Restore(r io.Reader) error {
 		s.mu.Lock()
 		s.machines, s.versions, s.aliases = b.state.machines, b.state.versions, b.state.aliases
 		s.mu.Unlock()
+
+		s.taskMu.Lock()
+		s.activities, s.activityOrder = b.state.activities, b.state.activityOrder
+		s.taskMu.Unlock()
 	}
 
 	return nil
@@ -232,6 +248,17 @@ func buildState(saved *stateData) (*State, error) {
 		if s.restorable(a) {
 			s.aliases[a.ARN] = a
 		}
+	}
+
+	for _, a := range saved.Activities {
+		if a == nil || !activityARNPattern.MatchString(a.ARN) || s.activities[a.ARN] != nil ||
+			!strings.HasSuffix(a.ARN, ":activity:"+a.Name) {
+			return nil, errors.New("an activity has an ARN not its name's, or appears twice")
+		}
+
+		a.wake = make(chan struct{})
+		s.activities[a.ARN] = a
+		s.activityOrder = append(s.activityOrder, a.ARN)
 	}
 
 	return s, nil

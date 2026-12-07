@@ -74,7 +74,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [17](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
-| [stepfunctions](#stepfunctions) | In progress | 26 of 37 | 36 | 26 of 36 | [19](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
+| [stepfunctions](#stepfunctions) | In progress | 34 of 37 | 36 | 34 of 36 | [39](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
 | [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [0](parity.md#sts) | [row](parity.md#sts) |  |
 | [support](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [swf](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -94,7 +94,7 @@ Operations LocalStack implements that gostack does not:
 - [sns](#sns) (0): none.
 - [sqs](#sqs) (0): none.
 - [ssm](#ssm) (24): `CreateDocument`, `CreatePatchBaseline`, `DeleteDocument`, `DeletePatchBaseline`, `DeregisterPatchBaselineForPatchGroup`, `DeregisterTargetFromMaintenanceWindow`, `DeregisterTaskFromMaintenanceWindow`, `DescribeDocument`, `DescribeDocumentPermission`, `DescribeMaintenanceWindowTargets`, `DescribeMaintenanceWindowTasks`, `DescribePatchBaselines`, `GetCommandInvocation`, `GetDocument`, `GetPatchBaselineForPatchGroup`, `ListCommands`, `ListDocuments`, `ModifyDocumentPermission`, `RegisterPatchBaselineForPatchGroup`, `RegisterTargetWithMaintenanceWindow`, `RegisterTaskWithMaintenanceWindow`, `SendCommand`, `UpdateDocument`, `UpdateDocumentDefaultVersion`.
-- [stepfunctions](#stepfunctions) (10): `CreateActivity`, `DeleteActivity`, `DescribeActivity`, `GetActivityTask`, `ListActivities`, `SendTaskFailure`, `SendTaskHeartbeat`, `SendTaskSuccess`, `TestState`, `UpdateMapRun`.
+- [stepfunctions](#stepfunctions) (2): `TestState`, `UpdateMapRun`.
 - [sts](#sts) (0): none.
 
 ## Services with code
@@ -112,7 +112,7 @@ Persistence: state saved when `PERSIST_DYNAMODB` is on.
 
 Headings of [compat.md](compat.md) that name dynamodb: [DynamoDB](compat.md#dynamodb), [DynamoDB operations](compat.md#dynamodb-operations), [DynamoDB and KMS](compat.md#dynamodb-and-kms), [DynamoDB expressions and reads](compat.md#dynamodb-expressions-and-reads), [DynamoDB batches and transactions](compat.md#dynamodb-batches-and-transactions).
 
-Other headings of compat.md with a table row under them that names dynamodb: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [DynamoDB Streams](compat.md#dynamodb-streams), [Lambda](compat.md#lambda).
+Other headings of compat.md with a table row under them that names dynamodb: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [DynamoDB Streams](compat.md#dynamodb-streams), [Lambda](compat.md#lambda), [Step Functions](compat.md#step-functions).
 
 **Implemented (36)**
 
@@ -294,7 +294,7 @@ Persistence: state saved when `PERSIST_LAMBDA` is on.
 
 Headings of [compat.md](compat.md) that name lambda_: [Lambda containers](compat.md#lambda-containers), [Lambda](compat.md#lambda).
 
-Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs).
+Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs), [Step Functions](compat.md#step-functions).
 
 **Implemented (34)**
 
@@ -383,7 +383,7 @@ Persistence: state saved when `PERSIST_S3` is on.
 
 Headings of [compat.md](compat.md) that name s3: [S3](compat.md#s3), [S3 versioning and Object Lock](compat.md#s3-versioning-and-object-lock), [S3 default encryption](compat.md#s3-default-encryption), [S3 where AWS is unverified](compat.md#s3-where-aws-is-unverified), [S3 limits](compat.md#s3-limits), [S3 wire details](compat.md#s3-wire-details).
 
-Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [IAM](compat.md#iam), [Lambda](compat.md#lambda), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [IAM](compat.md#iam), [Lambda](compat.md#lambda), [Step Functions](compat.md#step-functions), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (90)**
 
@@ -506,7 +506,7 @@ Persistence: state saved when `PERSIST_SNS` is on.
 
 Headings of [compat.md](compat.md) that name sns: [SNS](compat.md#sns), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS platform applications, endpoints and SMS](compat.md#sns-platform-applications-endpoints-and-sms), [SNS delivery](compat.md#sns-delivery).
 
-Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SES](compat.md#ses).
+Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SES](compat.md#ses), [Step Functions](compat.md#step-functions).
 
 **Implemented (36)**
 
@@ -547,7 +547,7 @@ Persistence: state saved when `PERSIST_SQS` is on.
 
 Headings of [compat.md](compat.md) that name sqs: [SQS](compat.md#sqs).
 
-Other headings of compat.md with a table row under them that names sqs: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names sqs: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [Step Functions](compat.md#step-functions), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (23)**
 
@@ -622,28 +622,29 @@ Other headings of compat.md with a table row under them that names ssm: [Gateway
 
 ### stepfunctions
 
-Status: In progress. Operations implemented: 26 of 37.
+Status: In progress. Operations implemented: 34 of 37.
 
-LocalStack implements 36 of the 37 operations; gostack implements 26 of those.
+LocalStack implements 36 of the 37 operations; gostack implements 34 of those.
 
-In progress because 379 of the 890 tests LocalStack passes do not pass on gostack.
+In progress because 308 of the 878 tests LocalStack passes do not pass on gostack.
 
 Parity: [stepfunctions in parity.md](parity.md#stepfunctions), which counts its excluded tests.
 
 Persistence: state saved when `PERSIST_STEPFUNCTIONS` is on.
 
-Headings of [compat.md](compat.md) that name stepfunctions: [Step Functions](compat.md#step-functions).
+Headings of [compat.md](compat.md) that name stepfunctions: [Step Functions variables](compat.md#step-functions-variables), [Step Functions](compat.md#step-functions).
 
 Other headings of compat.md with a table row under them that names stepfunctions: [CloudWatch Logs](compat.md#cloudwatch-logs).
 
-**Implemented (26)**
+**Implemented (34)**
 
-- Create (2): `CreateStateMachine`†, `CreateStateMachineAlias`†
-- Delete (3): `DeleteStateMachine`†, `DeleteStateMachineAlias`†, `DeleteStateMachineVersion`†
-- Describe (5): `DescribeExecution`†, `DescribeMapRun`†, `DescribeStateMachine`†, `DescribeStateMachineAlias`†, `DescribeStateMachineForExecution`†
-- Get (1): `GetExecutionHistory`†
-- List (6): `ListExecutions`†, `ListMapRuns`†, `ListStateMachineAliases`†, `ListStateMachineVersions`†, `ListStateMachines`†, `ListTagsForResource`†
+- Create (3): `CreateActivity`†, `CreateStateMachine`†, `CreateStateMachineAlias`†
+- Delete (4): `DeleteActivity`†, `DeleteStateMachine`†, `DeleteStateMachineAlias`†, `DeleteStateMachineVersion`†
+- Describe (6): `DescribeActivity`†, `DescribeExecution`†, `DescribeMapRun`†, `DescribeStateMachine`†, `DescribeStateMachineAlias`†, `DescribeStateMachineForExecution`†
+- Get (2): `GetActivityTask`†, `GetExecutionHistory`†
+- List (7): `ListActivities`†, `ListExecutions`†, `ListMapRuns`†, `ListStateMachineAliases`†, `ListStateMachineVersions`†, `ListStateMachines`†, `ListTagsForResource`†
 - Publish (1): `PublishStateMachineVersion`†
+- Send (3): `SendTaskFailure`†, `SendTaskHeartbeat`†, `SendTaskSuccess`†
 - Start (2): `StartExecution`†, `StartSyncExecution`†
 - Stop (1): `StopExecution`†
 - Tag (1): `TagResource`†
@@ -651,15 +652,9 @@ Other headings of compat.md with a table row under them that names stepfunctions
 - Update (2): `UpdateStateMachine`†, `UpdateStateMachineAlias`†
 - Validate (1): `ValidateStateMachineDefinition`†
 
-**Not implemented, answered 501 (11)**
+**Not implemented, answered 501 (3)**
 
-- Create (1): `CreateActivity`†
-- Delete (1): `DeleteActivity`†
-- Describe (1): `DescribeActivity`†
-- Get (1): `GetActivityTask`†
-- List (1): `ListActivities`†
 - Redrive (1): `RedriveExecution`
-- Send (3): `SendTaskFailure`†, `SendTaskHeartbeat`†, `SendTaskSuccess`†
 - Test (1): `TestState`†
 - Update (1): `UpdateMapRun`†
 

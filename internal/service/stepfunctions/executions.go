@@ -32,6 +32,8 @@ type execution struct {
 	// instanceARN is the ARN of what ran: the version's for a version.
 	instanceARN string
 	machineName string
+	// mock is the SFN_MOCK_CONFIG test case the run uses, nil for none.
+	mock        *asl.MockCase
 	created     time.Time
 	body        body
 	input       any
@@ -61,6 +63,8 @@ func (s *State) drop(e *execution) {
 	if s.executions[e.arn] == e {
 		delete(s.executions, e.arn)
 	}
+
+	s.forgetTokens(e.arn)
 }
 
 // executionARNPattern is LocalStack's _STATE_MACHINE_EXECUTION_ARN_REGEX.
@@ -254,7 +258,7 @@ func (p *Provider) StartExecution(
 		return nil, machineMissing(base)
 	}
 
-	e, prog, err := p.newExecution(t, in.Name, in.Input, in.TraceHeader)
+	e, prog, err := p.newExecution(t, arn, in.Name, in.Input, in.TraceHeader)
 	if err != nil {
 		return nil, err
 	}
@@ -278,8 +282,11 @@ func (p *Provider) StartExecution(
 }
 
 // newExecution is a run of t, named name or a fresh UUID, with its input and
-// program read.
-func (p *Provider) newExecution(t target, name, input, traceHeader *string) (*execution, *asl.Program, error) {
+// program read, and the SFN_MOCK_CONFIG test case that arn, the machine ARN
+// the call gave, names after a '#'.
+func (p *Provider) newExecution(t target, arn string, name, input, traceHeader *string) (
+	*execution, *asl.Program, error,
+) {
 	in, err := inputOf(input)
 	if err != nil {
 		return nil, nil, err
@@ -296,6 +303,13 @@ func (p *Provider) newExecution(t target, name, input, traceHeader *string) (*ex
 		input: in, traceHeader: traceHeader, start: p.now().UTC(),
 	}
 
+	if _, testCase, mocked := strings.Cut(arn, "#"); mocked {
+		e.mock, err = p.mockCase(t.name, testCase)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
 	prog, err := asl.ParseProgram(e.body.Definition)
 	if err != nil {
 		return nil, nil, awserr.Internal("parse the definition: " + err.Error())
@@ -308,7 +322,7 @@ func (p *Provider) newExecution(t target, name, input, traceHeader *string) (*ex
 func (p *Provider) config(s *State, e *execution, prog *asl.Program) asl.Config {
 	cfg := asl.Config{
 		Program: prog, Host: newHost(p, e.arn), ARN: e.arn, Name: e.name, RoleARN: e.body.RoleARN,
-		MachineARN: e.instanceARN, MachineName: e.machineName, Input: e.input, Start: e.start,
+		MachineARN: e.instanceARN, MachineName: e.machineName, Input: e.input, Start: e.start, Mock: e.mock,
 	}
 
 	if l, ok := p.executionLog(e); ok {
@@ -327,26 +341,19 @@ func (p *Provider) config(s *State, e *execution, prog *asl.Program) asl.Config 
 type host struct {
 	p               *Provider
 	account, region string
+	// execution is the execution's ARN, which its task tokens are kept by.
+	execution string
 }
 
 func newHost(p *Provider, executionARN string) host {
 	account, region := accountRegion(executionARN)
 
-	return host{p: p, account: account, region: region}
+	return host{p: p, account: account, region: region, execution: executionARN}
 }
 
 func (h host) Now() time.Time { return h.p.now().UTC() }
 
 func (h host) After(d time.Duration, fn func()) func() { return h.p.timers.After(d, fn) }
-
-// Task fails every Task state: no service integration is implemented.
-func (host) Task(call *asl.TaskCall) (any, *asl.Failure) {
-	return nil, &asl.Failure{
-		Event: "TaskFailed", Name: new("States.Runtime"), States: true,
-		Cause: new("The resource '" + call.Resource + "' of state '" + call.State +
-			"' is not supported by this emulator."),
-	}
-}
 
 // StartSyncExecution runs an express machine to its end and answers with its
 // outcome.
@@ -379,7 +386,7 @@ func (p *Provider) StartSyncExecution(
 		return nil, errNotSupported
 	}
 
-	e, prog, err := p.newExecution(t, in.Name, in.Input, in.TraceHeader)
+	e, prog, err := p.newExecution(t, arn, in.Name, in.Input, in.TraceHeader)
 	if err != nil {
 		return nil, err
 	}

@@ -1,12 +1,24 @@
 package asl
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+// TaskCall is the call of a Task state whose resource is
+// arn:aws:states:::test:call, which fakeHost runs with its task.
+type TaskCall = ServiceCall
+
+// TestMain adds the test integration, which takes any parameters.
+func TestMain(m *testing.M) {
+	serviceTasks["test"] = &serviceTask{actions: map[string]*serviceAction{"call": {}}, callbacks: true}
+
+	m.Run()
+}
 
 // fakeHost runs timers on the clock of the synctest bubble it is made in, and
 // Task states with task.
@@ -15,6 +27,19 @@ type fakeHost struct {
 	s3   func(action string, parameters any) (any, error)
 }
 
+func (h fakeHost) Call(_ context.Context, call *ServiceCall) (any, error) {
+	out, fl := h.task(call)
+	if fl != nil {
+		return nil, fl
+	}
+
+	return out, nil
+}
+
+func (fakeHost) Register(*Callback) func() { return func() {} }
+
+func (fakeHost) Schedule(*ActivityTask) (func(), bool) { return nil, false }
+
 func (fakeHost) Now() time.Time { return time.Now().UTC() }
 
 func (fakeHost) After(d time.Duration, fn func()) func() {
@@ -22,8 +47,6 @@ func (fakeHost) After(d time.Duration, fn func()) func() {
 
 	return func() { t.Stop() }
 }
-
-func (h fakeHost) Task(call *TaskCall) (any, *Failure) { return h.task(call) }
 
 func (h fakeHost) S3(action string, parameters any) (any, error) {
 	if h.s3 == nil {
@@ -79,7 +102,8 @@ func eventTypes(x *Execution) []string {
 	return types
 }
 
-const retryTask = `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::x","End":true,
+const retryTask = `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::test:call","End":true,
+	"Parameters":{"a.$":"$.a"},
 	"Retry":[{"ErrorEquals":["E"],"IntervalSeconds":2,"BackoffRate":3,"MaxAttempts":2}],
 	"Catch":[{"ErrorEquals":["States.ALL"],"ResultPath":"$.err","Next":"C"}]},
 	"C":{"Type":"Pass","End":true}}}`
@@ -172,7 +196,7 @@ func Test_timeout(t *testing.T) {
 func Test_panicFailsTheExecution(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const task = `{"StartAt":"W","States":{"W":{"Type":"Wait","Seconds":1,"Next":"T"},
-			"T":{"Type":"Task","Resource":"arn:aws:states:::x","End":true}}}`
+			"T":{"Type":"Task","Resource":"arn:aws:states:::test:call","End":true}}}`
 
 		x := run(t, task, `{}`, func(*TaskCall) (any, *Failure) { panic("boom") })
 		<-x.Done()

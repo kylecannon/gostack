@@ -127,13 +127,13 @@ func TestPersistedStateSurvivesARestart(t *testing.T) {
 // TestSnapshotIsStable restores a snapshot and writes it back to the same
 // bytes.
 func TestSnapshotIsStable(t *testing.T) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	fillEveryKind(newClient(t, p))
 
 	var saved bytes.Buffer
 	require.NoError(t, p.Snapshot(&saved))
 
-	restored := stepfunctions.New()
+	restored := stepfunctions.New(nil)
 	require.NoError(t, restored.Restore(bytes.NewReader(saved.Bytes())))
 
 	var again bytes.Buffer
@@ -143,10 +143,10 @@ func TestSnapshotIsStable(t *testing.T) {
 
 // TestEveryMutatingOperationMarksDirty checks the persistence rule covers the
 // operations that change state and nothing else the provider implements. The
-// operations on executions change nothing persisted: a run does not outlive
-// the process.
+// operations on executions and the task callbacks change nothing persisted: a
+// run does not outlive the process.
 func TestEveryMutatingOperationMarksDirty(t *testing.T) {
-	reg := stepfunctions.New().Registration()
+	reg := stepfunctions.New(nil).Registration()
 
 	implemented, ok := service.Implemented(reg.Handler, sfnapi.Operations, sfnapi.OperationMethod)
 	require.True(t, ok)
@@ -154,6 +154,7 @@ func TestEveryMutatingOperationMarksDirty(t *testing.T) {
 	for _, operation := range implemented {
 		read := strings.HasPrefix(operation, "Describe") || strings.HasPrefix(operation, "List") ||
 			strings.HasPrefix(operation, "Get") || strings.HasSuffix(operation, "Execution") ||
+			strings.HasPrefix(operation, "SendTask") ||
 			operation == "ValidateStateMachineDefinition"
 		require.Equal(t, !read, reg.Mutating(operation), operation)
 	}
@@ -177,7 +178,7 @@ func TestRestoreRefusesABrokenSnapshot(t *testing.T) {
 	snapshot := func(states ...string) string { return `{"v":1,"data":{"states":[` + strings.Join(states, ",") + `]}}` }
 
 	// The whole snapshot is good: each case below breaks one thing of it.
-	good := stepfunctions.New()
+	good := stepfunctions.New(nil)
 	require.NoError(t, good.Restore(strings.NewReader(snapshot(state(machine, version, "")))))
 
 	for name, raw := range map[string]string{
@@ -191,7 +192,7 @@ func TestRestoreRefusesABrokenSnapshot(t *testing.T) {
 		"not json":       `{`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := stepfunctions.New()
+			p := stepfunctions.New(nil)
 			c := newClient(t, p)
 			c.create("kept", nil)
 
@@ -230,7 +231,7 @@ var twoMachines = func() string {
 // routes to another machine's version, one with no ARN and a null: those are
 // left out and everything else is restored.
 func TestRestoreDropsABadAlias(t *testing.T) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	require.NoError(t, p.Restore(strings.NewReader(twoMachines)))
 
 	c := newClient(t, p)
@@ -245,7 +246,7 @@ func TestRestoreDropsABadAlias(t *testing.T) {
 
 	var saved bytes.Buffer
 	require.NoError(t, p.Snapshot(&saved))
-	require.NoError(t, stepfunctions.New().Restore(bytes.NewReader(saved.Bytes())))
+	require.NoError(t, stepfunctions.New(nil).Restore(bytes.NewReader(saved.Bytes())))
 }
 
 // FuzzRestore holds that no snapshot panics Restore, and that a snapshot it
@@ -263,7 +264,7 @@ func FuzzRestore(f *testing.F) {
 		`"type":"STANDARD","logging":{"level":"OFF","includeExecutionData":false}}],"aliases":[]}]}}`))
 
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		p := stepfunctions.New()
+		p := stepfunctions.New(nil)
 		if p.Restore(bytes.NewReader(raw)) != nil {
 			return
 		}
@@ -271,7 +272,7 @@ func FuzzRestore(f *testing.F) {
 		var first bytes.Buffer
 		require.NoError(t, p.Snapshot(&first))
 
-		again := stepfunctions.New()
+		again := stepfunctions.New(nil)
 		require.NoError(t, again.Restore(bytes.NewReader(first.Bytes())))
 
 		var second bytes.Buffer
