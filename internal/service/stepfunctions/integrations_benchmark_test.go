@@ -84,9 +84,12 @@ func tooSlowToGate(task string, size, callers int) bool {
 // BenchmarkIntegrationFailure runs a machine of one Task state whose call
 // fails, so one operation names the failure from the service's error answer
 // as botocore and LocalStack do: a json __type (DynamoDB), S3's Error
-// document, and the status of an answer to HEAD, which has no body.
+// document, and the status of an answer to HEAD, which has no body; and the
+// optimized sqs:sendMessage to a queue that does not exist, named by
+// serviceError alone.
 func BenchmarkIntegrationFailure(b *testing.B) {
 	tasks := []struct{ name, resource, params string }{
+		{"sqs-missing", "arn:aws:states:::sqs:sendMessage", `{"QueueUrl":"` + queueURL + `","MessageBody":"m"}`},
 		{nameSDKDynamo, "arn:aws:states:::aws-sdk:dynamodb:putItem", `{"TableName":"none","Item":{"id":{"S":"1"}}}`},
 		{nameSDKS3, "arn:aws:states:::aws-sdk:s3:getObject", `{"Bucket":"data","Key":"none"}`},
 		{"sdk-s3-head", "arn:aws:states:::aws-sdk:s3:headObject", `{"Bucket":"data","Key":"none"}`},
