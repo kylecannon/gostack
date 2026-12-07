@@ -1,6 +1,7 @@
 package stepfunctions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
 	"github.com/kylecannon/gostack/internal/inproc"
 	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
+	"github.com/kylecannon/gostack/internal/service/stepfunctions/sdk"
 )
 
 // Task states call other services through internal/inproc, and answer
@@ -33,16 +35,21 @@ var serviceCalls = map[string]serviceCall{
 	"sqs:sendmessage": {required: []string{"QueueUrl", "MessageBody"}, call: sqsSendMessage},
 }
 
-// Call makes a Task state's service call in the execution's account.
+// Call makes a Task state's service call in the execution's account, or in
+// the account of the role its Credentials name. An integration without an
+// entry in serviceCalls is called from its service's model.
 func (h host) Call(ctx context.Context, c *asl.ServiceCall) (any, error) {
+	in := h
+	in.account = roleAccount(c.Role, h.account)
+
+	sc, ok := serviceCalls[c.Service+":"+strings.ToLower(c.Action)]
+	if !ok {
+		return in.sdkCall(ctx, c)
+	}
+
 	params, _ := c.Parameters.(*asl.Object)
 	if params == nil {
 		params = asl.NewObject()
-	}
-
-	sc, ok := serviceCalls[c.Service+":"+c.Action]
-	if !ok {
-		return nil, errors.New("no call for " + c.Service + ":" + c.Action)
 	}
 
 	err := missingParameters(params, sc.required)
@@ -50,7 +57,81 @@ func (h host) Call(ctx context.Context, c *asl.ServiceCall) (any, error) {
 		return nil, err
 	}
 
-	return sc.call(ctx, h, c.Region, params)
+	return sc.call(ctx, in, c.Region, params)
+}
+
+// roleAccount is the account of the role ARN role, or account when role is
+// not an ARN with one.
+func roleAccount(role, account string) string {
+	parts := strings.Split(role, ":")
+	if len(parts) < 6 || parts[0] != "arn" || parts[4] == "" {
+		return account
+	}
+
+	return parts[4]
+}
+
+// sdkService is the model of the service a call's integration calls: the
+// <api> of aws-sdk:<api>, or the integration's own service.
+func sdkService(service string) (*sdk.Service, string) {
+	api := strings.TrimPrefix(service, "aws-sdk:")
+	name := sdk.BotoName(api)
+
+	return sdk.Lookup(name), name
+}
+
+// sdkCall makes c as boto3 makes it for LocalStack: the parameters
+// normalised to the operation's input, the request its protocol sends, and
+// the answer as botocore parses it.
+func (h host) sdkCall(ctx context.Context, c *asl.ServiceCall) (any, error) {
+	svc, name := sdkService(c.Service)
+	if svc == nil {
+		return nil, errors.New("Unknown service: '" + name + "'")
+	}
+
+	op := svc.Operation(c.Action)
+	if op == nil {
+		return nil, errors.New(
+			"No api action named '" + c.Action + "' available for service '" + name + "'.")
+	}
+
+	call, err := svc.Request(op, svc.Normalize(op, c.Parameters), h.account, c.Region)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the error is the task's cause as it is.
+	}
+
+	resp, err := h.p.logs.Do(ctx, call)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the error is the task's cause as it is.
+	}
+
+	if !resp.OK() {
+		// botocore keeps a json code, and a query-compatible service's query
+		// code only beside it, so the code finds the exception.
+		se := serviceError(resp)
+		se.Exception = svc.Exception(se.Code)
+		se.Service = strings.ReplaceAll(svc.Metadata.ServiceID, " ", "")
+
+		return nil, se
+	}
+
+	return svc.Response(op, resp) //nolint:wrapcheck // the error is the task's cause as it is.
+}
+
+// Normalize cases the members of the answer of c's action as Step Functions
+// does.
+func (host) Normalize(c *asl.ServiceCall, out any) any {
+	svc, _ := sdkService(c.Service)
+	if svc == nil {
+		return out
+	}
+
+	op := svc.Operation(c.Action)
+	if op == nil {
+		return out
+	}
+
+	return svc.Cased(op, out)
 }
 
 // missingParameters is the error boto3 raises before it sends a call that
@@ -178,7 +259,8 @@ func serviceError(resp inproc.Response) *asl.ServiceError {
 
 	return &asl.ServiceError{
 		Code: failure.Code, Message: failure.Message, Status: resp.Status,
-		RequestID: resp.Header.Get("X-Amzn-Requestid"),
+		RequestID: cmp.Or(resp.Header.Get("X-Amzn-Requestid"), resp.Header.Get("X-Amz-Request-Id")),
+		HostID:    resp.Header.Get("X-Amz-Id-2"),
 	}
 }
 

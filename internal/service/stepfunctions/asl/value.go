@@ -80,7 +80,9 @@ func obj(pairs ...any) *Object {
 	return o
 }
 
-// clone is a deep copy of v.
+// Copy is a deep copy of v.
+func Copy(v any) any { return clone(v) }
+
 func clone(v any) any {
 	switch t := v.(type) {
 	case *Object:

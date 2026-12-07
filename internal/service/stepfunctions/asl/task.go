@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
 )
@@ -27,10 +28,21 @@ const (
 	// waitForTaskToken is the integration pattern of a task that waits for
 	// SendTaskSuccess or SendTaskFailure.
 	waitForTaskToken = "waitForTaskToken"
+	// syncPattern and sync2Pattern are the patterns of a task that waits for
+	// the execution it started to end.
+	syncPattern  = "sync"
+	sync2Pattern = "sync:2"
+	// syncPoll is how often such a task looks at its execution: LocalStack's
+	// _DELAY_SECONDS_SYNC_CONDITION_CHECK.
+	syncPoll = 500 * time.Millisecond
 	// lambdaService and statesService are the services of the ARNs a Task
 	// state's Resource names.
-	lambdaService = "lambda"
-	statesService = "states"
+	lambdaService   = "lambda"
+	statesService   = "states"
+	dynamodbService = "dynamodb"
+	// sdkResourceParts is the number of ':' parts of an aws-sdk resource:
+	// arn:<partition>:states:::aws-sdk:<api>:<action>.
+	sdkResourceParts = 8
 	// arnRegion is the place of the region among an ARN's ':' parts.
 	arnRegion = 3
 )
@@ -52,9 +64,13 @@ type taskResource struct {
 	// region is the region the ARN names, "" for none.
 	region string
 	// service, action and condition are those of a service integration:
-	// arn:<partition>:states:::<service>:<action>[.<condition>].
+	// arn:<partition>:states:::<service>:<action>[.<condition>]. The service of
+	// arn:<partition>:states:::aws-sdk:<api>:<action> is "aws-sdk:<api>".
 	service, action, condition string
-	spec                       *serviceTask
+	// api is the service the integration calls: its service, or the <api> of
+	// an aws-sdk one.
+	api  string
+	spec *serviceTask
 }
 
 // parseResource reads a Task state's Resource. A service integration this
@@ -76,19 +92,26 @@ func parseResource(arn string) taskResource {
 	case parts[2] == statesService && parts[5] == "activity":
 		r.kind = resourceActivity
 	case parts[2] == statesService && parts[3] == "" && parts[4] == "":
-		r.service = parts[5]
-		r.action, r.condition, _ = strings.Cut(strings.Join(parts[6:], ":"), ".")
+		name, rest := parts[5], parts[6:]
+		r.service, r.api = name, name
 
-		spec := serviceTasks[r.service]
-		if spec == nil {
+		if name == awsSDK {
+			if len(parts) < sdkResourceParts {
+				return r
+			}
+
+			r.api, rest = parts[6], parts[7:]
+			r.service = awsSDK + ":" + r.api
+		}
+
+		r.action, r.condition, _ = strings.Cut(strings.Join(rest, ":"), ".")
+
+		spec := serviceTasks[name]
+		if spec == nil || spec.action(r.action) == nil {
 			return r
 		}
 
-		if _, ok := spec.actions[strings.ToLower(r.action)]; !ok {
-			return r
-		}
-
-		if r.condition != "" && (r.condition != waitForTaskToken || !spec.callbacks) {
+		if !spec.supports(r.condition) {
 			return r
 		}
 
@@ -202,11 +225,12 @@ type taskRun struct {
 	beat *timer
 }
 
-// enterTask gives a Task state that waits for a task token its token, in the
-// context object and with the host, for as long as the state runs, and
-// returns its continuation.
+// enterTask gives a Task state with a pattern its task token, in the context
+// object and with the host, for as long as the state runs, and returns its
+// continuation. As LocalStack's StateTaskServiceCallback does, any pattern of
+// an integration that supports waitForTaskToken gets one.
 func (x *Execution) enterTask(f *frame, st *State, k func(stateResult)) func(stateResult) {
-	if st.task.kind != resourceService || st.task.condition != waitForTaskToken {
+	if st.task.kind != resourceService || st.task.condition == "" || !st.task.spec.callbacks {
 		return k
 	}
 
@@ -331,9 +355,14 @@ func (x *Execution) unhold(h *timer) bool {
 
 // after runs fn once seconds have passed, unless the attempt has finished.
 func (t *taskRun) after(seconds int64, fn func()) *timer {
+	return t.afterDuration(secondsDuration(seconds), fn)
+}
+
+// afterDuration runs fn once d has passed, unless the attempt has finished.
+func (t *taskRun) afterDuration(d time.Duration, fn func()) *timer {
 	h := t.hold(nil)
 	x := t.x
-	h.cancel = x.host.After(secondsDuration(seconds), func() {
+	h.cancel = x.host.After(d, func() {
 		x.turn(func() {
 			if x.unhold(h) {
 				fn()
@@ -546,6 +575,11 @@ func (x *Execution) serviceTask(t *taskRun, input any, to taskTimeouts) {
 		return
 	}
 
+	call := &ServiceCall{
+		Service: r.service, Action: r.action, Region: region, Parameters: r.spec.normalize(r.action, raw),
+		Role: deref(role),
+	}
+
 	resp, mocked, err := x.mocked(st)
 
 	switch {
@@ -554,28 +588,29 @@ func (x *Execution) serviceTask(t *taskRun, input any, to taskTimeouts) {
 	case mocked && resp.Throw:
 		t.finish(nil, resp.failure())
 	case mocked:
-		x.serviceAnswered(t, resp.Return, nil, true, to)
+		x.serviceAnswered(t, call, resp.Return, nil, true, to)
 	default:
-		call := &ServiceCall{
-			Service: r.service, Action: strings.ToLower(r.action), Region: region,
-			Parameters: r.spec.normalize(r.action, raw),
-		}
-		t.call(call, func(out any, err error) { x.serviceAnswered(t, out, err, false, to) })
+		t.call(call, func(out any, err error) { x.serviceAnswered(t, call, out, err, false, to) })
 	}
+}
+
+// deref is *p, "" for a nil p.
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+
+	return *p
 }
 
 // serviceAnswered goes on with a service task once its call answered.
 //
 //nolint:revive // flag-parameter: a mocked answer is used as it is and never waits for its token.
-func (x *Execution) serviceAnswered(t *taskRun, out any, err error, mocked bool, to taskTimeouts) {
+func (x *Execution) serviceAnswered(t *taskRun, call *ServiceCall, out any, err error, mocked bool, to taskTimeouts) {
 	r := t.res
 
 	if result := r.spec.action(r.action).result; err == nil && !mocked && result != nil {
 		out, err = result(out)
-	}
-
-	if err == nil {
-		out = r.spec.response(r.action, out)
 	}
 
 	if err != nil {
@@ -584,7 +619,13 @@ func (x *Execution) serviceAnswered(t *taskRun, out any, err error, mocked bool,
 		return
 	}
 
-	if r.condition == waitForTaskToken {
+	if r.spec.generic {
+		out = x.host.Normalize(call, out)
+	} else {
+		out = r.spec.response(r.action, out)
+	}
+
+	if r.condition != "" {
 		x.addEvent(t.tf, "TaskSubmitted", func(ev *sfnapi.HistoryEvent) {
 			ev.TaskSubmittedEventDetails = &sfnapi.TaskSubmittedEventDetails{
 				ResourceType: new(r.service), Resource: new(r.name()), Output: new(Spaced(out)),
@@ -592,14 +633,105 @@ func (x *Execution) serviceAnswered(t *taskRun, out any, err error, mocked bool,
 			}
 		}, false)
 
-		if !mocked && t.f.task != nil {
-			t.await(t.f.task, to.heartbeat, func(o *callbackOutcome) { x.callbackAnswered(t, o) })
+		if !mocked {
+			x.awaitPattern(t, call, out, to)
 
 			return
 		}
 	}
 
 	x.serviceSucceeded(t, out)
+}
+
+// awaitPattern waits for the outcome of a task with a pattern: the outcome its
+// token gets, or, for .sync and .sync:2, the end of the execution its call
+// started, whichever comes first.
+func (x *Execution) awaitPattern(t *taskRun, call *ServiceCall, out any, to taskTimeouts) {
+	r := t.res
+
+	if t.f.task != nil {
+		t.await(t.f.task, to.heartbeat, func(o *callbackOutcome) { x.callbackAnswered(t, o) })
+	}
+
+	if r.condition != syncPattern && r.condition != sync2Pattern {
+		if t.f.task == nil {
+			x.serviceSucceeded(t, out)
+		}
+
+		return
+	}
+
+	o, _ := out.(*Object)
+
+	arn := o.getOrNone("ExecutionArn")
+	describe := &ServiceCall{
+		Service: r.service, Action: "describeExecution", Region: call.Region, Role: call.Role,
+		Parameters: obj("executionArn", arn),
+	}
+
+	x.syncPoll(t, describe)
+}
+
+// syncPoll describes the execution a .sync or .sync:2 task started, again
+// every syncPoll while it runs, and ends the task with its outcome:
+// LocalStack's sync resolvers.
+func (x *Execution) syncPoll(t *taskRun, describe *ServiceCall) {
+	t.call(describe, func(out any, err error) {
+		if err != nil {
+			t.finish(nil, t.failure(err))
+
+			return
+		}
+
+		if t.res.condition == sync2Pattern {
+			jsonMembers(out, "input", "output")
+		}
+
+		out = x.host.Normalize(describe, out)
+		o, _ := out.(*Object)
+		status := o.getOrNone("Status")
+
+		switch status {
+		case StatusRunning:
+			t.afterDuration(syncPoll, func() { x.syncPoll(t, describe) })
+		case StatusSucceeded:
+			x.serviceSucceeded(t, out)
+		default:
+			fl := taskFailure(t.res, statesTaskFailed, Spaced(out))
+			fl.States = true
+			t.finish(nil, fl)
+		}
+	})
+}
+
+// jsonMembers replaces each of the members of out that is a string with the
+// JSON it holds.
+func jsonMembers(out any, members ...string) {
+	o, ok := out.(*Object)
+	if !ok {
+		return
+	}
+
+	for _, m := range members {
+		v, _ := o.Get(m)
+		if text, ok := v.(string); ok {
+			parsed, err := ParseJSON(text)
+			if err == nil {
+				o.Set(m, parsed)
+			}
+		}
+	}
+}
+
+// getOrNone is o's member k, nil when o is nil or has none.
+func (o *Object) getOrNone(k string) any {
+	if o == nil {
+		return nil
+	}
+
+	v, _ := o.Get(k)
+
+	return v
 }
 
 // callbackAnswered ends a service task that waited for its token with the

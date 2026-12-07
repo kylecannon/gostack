@@ -64,11 +64,11 @@ func withTasks(t *testing.T, p *stepfunctions.Provider, functions map[string]fak
 func tasksHandler(tb testing.TB, p *stepfunctions.Provider, functions map[string]fakeFunction) http.Handler {
 	tb.Helper()
 
-	queues := sqs.New(func() sqs.Settings { return sqs.Settings{Host: "localhost.localstack.cloud:4566"} },
+	queues := sqs.New(func() sqs.Settings { return sqs.Settings{Host: localHost} },
 		func(string) {})
 	tb.Cleanup(queues.Close)
 
-	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }
+	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{gatewayListen}} }
 	reg := p.Registration()
 	g, err := gateway.New(settings, []service.Registration{reg, logs.New().Registration(), queues.Registration()},
 		nil, nil)

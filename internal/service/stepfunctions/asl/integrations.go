@@ -1,6 +1,7 @@
 package asl
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strconv"
@@ -45,6 +46,86 @@ var serviceTasks = map[string]*serviceTask{
 		callbacks: true,
 		failure:   sqsFailure,
 	},
+	dynamodbService: {
+		actions: map[string]*serviceAction{
+			"getitem": {params: paramSet(
+				"Key", "TableName", "AttributesToGet", "ConsistentRead", "ExpressionAttributeNames",
+				"ProjectionExpression", "ReturnConsumedCapacity",
+			)},
+			"putitem": {params: paramSet(
+				"Item", "TableName", "ConditionalOperator", "ConditionExpression", "Expected",
+				"ExpressionAttributeNames", "ExpressionAttributeValues", "ReturnConsumedCapacity",
+				"ReturnItemCollectionMetrics", "ReturnValues",
+			)},
+			"deleteitem": {params: paramSet(
+				"Key", "TableName", "ConditionalOperator", "ConditionExpression", "Expected",
+				"ExpressionAttributeNames", "ExpressionAttributeValues", "ReturnConsumedCapacity",
+				"ReturnItemCollectionMetrics", "ReturnValues",
+			)},
+			"updateitem": {params: paramSet(
+				"Key", "TableName", "AttributeUpdates", "ConditionalOperator", "ConditionExpression", "Expected",
+				"ExpressionAttributeNames", "ExpressionAttributeValues", "ReturnConsumedCapacity",
+				"ReturnItemCollectionMetrics", "ReturnValues", "UpdateExpression",
+			)},
+		},
+		generic: true,
+		failure: dynamodbFailure,
+	},
+	"sns": {
+		actions: map[string]*serviceAction{
+			"publish": {params: paramSet(
+				"Message", "MessageAttributes", "MessageStructure", "MessageDeduplicationId", "MessageGroupId",
+				"PhoneNumber", "Subject", "TargetArn", "TopicArn",
+			)},
+		},
+		callbacks: true,
+		generic:   true,
+		failure:   snsFailure,
+	},
+	statesService: {
+		actions: map[string]*serviceAction{
+			"startexecution": {params: paramSet("Input", "Name", "StateMachineArn"), prepare: executionInput},
+		},
+		callbacks: true,
+		sync:      true,
+		generic:   true,
+		failure:   statesFailure,
+	},
+	awsSDK: {callbacks: true, generic: true, failure: awsSDKFailure},
+}
+
+// awsSDK is the service of the aws-sdk integrations:
+// arn:aws:states:::aws-sdk:<service>:<action>.
+const awsSDK = "aws-sdk"
+
+// anyAction is the action of an integration that runs every action of its
+// service and takes every parameter.
+var anyAction = &serviceAction{}
+
+// paramSet is the parameters names, each read as the host reads it.
+func paramSet(names ...string) map[string]paramKind {
+	out := make(map[string]paramKind, len(names))
+	for _, n := range names {
+		out[n] = paramOther
+	}
+
+	return out
+}
+
+// executionInput is the Input of a states:startExecution call as LocalStack
+// sends it: anything but a string as its compact JSON, and {} when there is
+// none.
+func executionInput(params *Object) {
+	v, _ := params.Get("Input")
+	if _, ok := v.(string); ok {
+		return
+	}
+
+	if v == nil {
+		v = NewObject()
+	}
+
+	params.Set("Input", Compact(v))
 }
 
 // lambdaInvokeMembers are the members of Lambda's InvocationResponse.
@@ -53,10 +134,17 @@ var lambdaInvokeMembers = []string{"StatusCode", "FunctionError", "LogResult", "
 // serviceTask is an optimized service integration: LocalStack's
 // StateTaskService subclass for the service.
 type serviceTask struct {
-	// actions are the actions it runs, by their name in lower case.
+	// actions are the actions it runs, by their name in lower case; nil runs
+	// every action, with every parameter.
 	actions map[string]*serviceAction
 	// callbacks is whether it supports .waitForTaskToken.
 	callbacks bool
+	// sync is whether it supports .sync and .sync:2.
+	sync bool
+	// generic is whether the host reads its parameters and answers from the
+	// service's model: its calls send the parameters as they are, and
+	// Host.Normalize cases its answers.
+	generic bool
 	// failure is the failure an error of a call fails the task with, nil for
 	// the default TaskFailed States.Runtime.
 	failure func(r taskResource, err error) *Failure
@@ -75,6 +163,9 @@ type serviceAction struct {
 	// result reads the answer of a call the integration made, nil to take it
 	// as it is. A mocked answer skips it.
 	result func(out any) (any, error)
+	// prepare changes the parameters of a call before they are sent, nil for
+	// none.
+	prepare func(params *Object)
 }
 
 // paramKind is how a call reads a parameter: what LocalStack's request
@@ -92,7 +183,26 @@ const (
 	paramAttributes
 )
 
+// supports reports whether the integration runs with the pattern condition
+// names, "" for none.
+func (s *serviceTask) supports(condition string) bool {
+	switch condition {
+	case "":
+		return true
+	case waitForTaskToken:
+		return s.callbacks
+	case syncPattern, sync2Pattern:
+		return s.sync
+	default:
+		return false
+	}
+}
+
 func (s *serviceTask) action(name string) *serviceAction {
+	if s.actions == nil {
+		return anyAction
+	}
+
 	return s.actions[strings.ToLower(name)]
 }
 
@@ -125,6 +235,10 @@ func (s *serviceTask) normalize(action string, raw any) any {
 	}
 
 	a := s.action(action)
+
+	if a.prepare != nil {
+		a.prepare(o)
+	}
 
 	for _, k := range o.Keys() {
 		v, _ := o.Get(k)
@@ -194,7 +308,7 @@ func (s *serviceTask) response(action string, out any) any {
 
 		v, _ := o.Get(k)
 		o.Delete(k)
-		o.Set(sfnCased(k), v)
+		o.Set(SFNCased(k), v)
 	}
 
 	for _, from := range []string{"Md5OfMessageBody", "Md5OfMessageAttributes"} {
@@ -212,9 +326,23 @@ func (s *serviceTask) response(action string, out any) any {
 	return o
 }
 
-// sfnCased is LocalStack's _to_sfn_cased: name to snake case, then to camel
-// case, so MD5OfMessageBody becomes Md5OfMessageBody.
-func sfnCased(name string) string {
+// SFNCased is LocalStack's _to_sfn_cased, the name Step Functions gives a
+// member of a service's answer: name to snake case, then to camel case, so
+// MD5OfMessageBody becomes Md5OfMessageBody.
+func SFNCased(name string) string {
+	var out strings.Builder
+
+	for part := range strings.SplitSeq(SnakeCase(name), "_") {
+		out.WriteString(pyTitle(part))
+	}
+
+	return out.String()
+}
+
+// SnakeCase is LocalStack's camel_to_snake_case: an underscore before each
+// upper case letter that follows a lower case letter or a digit, or that
+// starts a word, then lower case, so ListObjectsV2 becomes list_objects_v2.
+func SnakeCase(name string) string {
 	r := []rune(name)
 
 	var b strings.Builder
@@ -230,15 +358,7 @@ func sfnCased(name string) string {
 		b.WriteRune(c)
 	}
 
-	snake := strings.ToLower(strings.ReplaceAll(b.String(), "__", "_"))
-
-	var out strings.Builder
-
-	for part := range strings.SplitSeq(snake, "_") {
-		out.WriteString(pyTitle(part))
-	}
-
-	return out.String()
+	return strings.ToLower(strings.ReplaceAll(b.String(), "__", "_"))
 }
 
 // pyTitle is Python's str.title: each run of letters starts upper case and
@@ -380,4 +500,95 @@ func sqsFailure(r taskResource, err error) *Failure {
 		Event: evTaskFailed, Name: new("SQS.SdkClientException"), Cause: new(se.Message),
 		Resource: new(r.name()), ResourceType: new(r.service),
 	}
+}
+
+// taskFailure is the TaskFailed of r's call with errName and cause.
+func taskFailure(r taskResource, errName, cause string) *Failure {
+	return &Failure{
+		Event: evTaskFailed, Name: new(errName), Cause: new(cause), Resource: new(r.name()),
+		ResourceType: new(r.service),
+	}
+}
+
+// javaCause is the cause the Java SDK gives a service's error, which the
+// optimized integrations copy: the message, then the details of the answer.
+func javaCause(se *ServiceError, service string) string {
+	details := []string{
+		"Service: " + service, "Status Code: " + strconv.Itoa(se.Status), "Error Code: " + se.Code,
+		"Request ID: " + se.RequestID, "Proxy: null",
+	}
+	if se.HostID != "" && service == "AWSStepFunctions" {
+		details = append(details, "Extended Request ID: "+se.HostID)
+	}
+
+	return se.Message + " (" + strings.Join(details, "; ") + ")"
+}
+
+// withException is name with "Exception" after it, unless it ends so.
+func withException(name string) string {
+	if strings.HasSuffix(name, "Exception") {
+		return name
+	}
+
+	return name + "Exception"
+}
+
+// dynamodbFailure is the failure of a dynamodb task's call: any error that is
+// not the service's is DynamoDB.AmazonDynamoDBException.
+func dynamodbFailure(r taskResource, err error) *Failure {
+	se, ok := errors.AsType[*ServiceError](err)
+	if !ok {
+		return taskFailure(r, "DynamoDB.AmazonDynamoDBException", err.Error())
+	}
+
+	return taskFailure(r, "DynamoDB."+se.Code, javaCause(se, "AmazonDynamoDBv2"))
+}
+
+// snsFailure is the failure of an sns task's call.
+func snsFailure(r taskResource, err error) *Failure {
+	se, ok := errors.AsType[*ServiceError](err)
+	if !ok {
+		return nil
+	}
+
+	return taskFailure(r, "SNS."+withException(se.Code), javaCause(se, "AmazonSNS"))
+}
+
+// statesFailure is the failure of a states task's call.
+func statesFailure(r taskResource, err error) *Failure {
+	se, ok := errors.AsType[*ServiceError](err)
+	if !ok {
+		return nil
+	}
+
+	return taskFailure(r, "StepFunctions."+se.Code+"Exception", javaCause(se, "AWSStepFunctions"))
+}
+
+// awsSDKServiceNames are the names aws-sdk errors give services whose
+// serviceId they do not use, by the service's name in lower case.
+var awsSDKServiceNames = map[string]string{dynamodbService: "DynamoDb", "sfn": "Sfn"}
+
+// awsSDKFailure is the failure of an aws-sdk task's call: the service's name
+// and the exception botocore raised, with the answer's details.
+func awsSDKFailure(r taskResource, err error) *Failure {
+	se, ok := errors.AsType[*ServiceError](err)
+	if !ok {
+		return nil
+	}
+
+	service := awsSDKServiceNames[strings.ToLower(r.api)]
+	if service == "" {
+		service = cmp.Or(se.Service, r.api)
+	}
+
+	errName := withException(service + "." + cmp.Or(se.Exception, service))
+
+	details := []string{
+		"Service: " + service, "Status Code: " + strconv.Itoa(se.Status), "Request ID: " + se.RequestID,
+	}
+	if se.HostID != "" {
+		details = append(details, "Extended Request ID: "+se.HostID)
+	}
+
+	return taskFailure(r, errName, se.Message+" ("+strings.Join(details, ", ")+")")
 }

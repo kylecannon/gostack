@@ -5,10 +5,10 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: 66e34bf7c91fca6789c73dbbc6559243feeb57a1
+verified-at: 555e73a3411534f3440b27ab1764687d211e54f2
 ---
 # Wire layer and codegen
-AWS wire codecs, and a generator writing each service's types, dispatcher and codecs from vendored botocore specs.
+AWS wire codecs, and a generator writing each service's code from vendored botocore specs.
 - Entry points: `codegen/cmd/gostack-codegen/main.go` `config.go` and `model.go`; `codegen/spec/load.go` and `patch.go`; `internal/protocol/doc.go`.
 - How it works:
   - Codecs live under `internal/protocol/`:
@@ -18,8 +18,8 @@ AWS wire codecs, and a generator writing each service's types, dispatcher and co
     - `awschunked`.
   - Top-level files (`charge.go`, `in-flight.go`, `max-body.go`, `raise-body.go`, `reserve-heap.go`, `dense-queue.go`) account body size and decode memory; `RaiseBody` lifts the cap for Lambda zips. No cbor, ec2, event-stream.
   - `RawMembers` keeps an input member as json (`awsjson/raw.go`): `PutItemInput.ItemJSON`.
-  - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` and applies the RFC 6902 patches in `specs/localstack/spec-patches.json`. SQS query uses `specs/localstack/sqs-query`.
-  - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go` (the interface and an `Unimplemented` answering NotImplemented), `errors.go`, validation and REST routes.
+  - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` patched by `specs/localstack/spec-patches.json` (RFC 6902). SQS query uses `specs/localstack/sqs-query`.
+  - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go` (the interface and an `Unimplemented` answering 501), `errors.go`, `model.go` (the client model `internal/protocol/model` parses), validation and REST routes.
   - `make gen` generates `GEN_SERVICES` (every registered service) and conformance tests from `testdata/botocore`. `make gen-check` fails on a diff or untracked file in the generated dirs.
 - Touches:
   - Providers in `internal/service/<svc>` implement the generated interfaces (`<svc>.Serve`).

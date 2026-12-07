@@ -36,6 +36,8 @@ func (h fakeHost) Call(_ context.Context, call *ServiceCall) (any, error) {
 	return out, nil
 }
 
+func (fakeHost) Normalize(_ *ServiceCall, out any) any { return out }
+
 func (fakeHost) Register(*Callback) func() { return func() {} }
 
 func (fakeHost) Schedule(*ActivityTask) (func(), bool) { return nil, false }
