@@ -27,6 +27,15 @@ const (
 // errNotObject is the error of a structure given a value that is not one.
 var errNotObject = errors.New("'NoneType' object has no attribute 'items'")
 
+// errNotBytes is the error of a blob given null, base64's TypeError.
+var errNotBytes = errors.New("a bytes-like object is required, not 'NoneType'")
+
+// errNullTimestamp is the error of a timestamp given null, as botocore's
+// parse_timestamp raises it.
+//
+//nolint:staticcheck // botocore's text.
+var errNullTimestamp = errors.New(`Invalid timestamp "None": Parser must be a string or character stream, not NoneType`)
+
 // errNotList is the error of a list given null.
 var errNotList = errors.New("'NoneType' object is not iterable")
 
@@ -127,6 +136,10 @@ func (s *Service) jsonValue(v any, sh *model.Shape, tsFormat string) (any, error
 
 		return out, nil
 	case model.TypeBlob:
+		if v == nil {
+			return nil, errNotBytes
+		}
+
 		return base64.StdEncoding.EncodeToString(blobBytes(v)), nil
 	case model.TypeTimestamp:
 		t, err := timestampOf(v)
@@ -199,9 +212,9 @@ func (s *Service) jsonStructure(o *pyjson.Object, sh *model.Shape, tsFormat stri
 		}
 
 		// botocore sends a null scalar as null, which a service reads as
-		// absent, and fails on a null structure, map or list.
+		// absent, and fails on a null it walks, encodes or parses.
 		x, _ := o.Get(k)
-		if x == nil && !container(s.Shape(m)) {
+		if x == nil && !failsOnNull(s.Shape(m)) {
 			continue
 		}
 
@@ -216,14 +229,20 @@ func (s *Service) jsonStructure(o *pyjson.Object, sh *model.Shape, tsFormat stri
 	return out, nil
 }
 
-// container reports whether sh holds other values: a structure, list or map
-// botocore walks, which it cannot do with a null.
-func container(sh *model.Shape) bool {
+// failsOnNull reports whether botocore's JSON serializer fails on a null of
+// shape sh: a structure, list or map it walks, a blob it encodes in base64, a
+// timestamp it parses.
+func failsOnNull(sh *model.Shape) bool {
 	if sh == nil || sh.Document || sh.JSONValue {
 		return false
 	}
 
-	return sh.Type == model.TypeStructure || sh.Type == model.TypeList || sh.Type == model.TypeMap
+	switch sh.Type {
+	case model.TypeStructure, model.TypeList, model.TypeMap, model.TypeBlob, model.TypeTimestamp:
+		return true
+	default:
+		return false
+	}
 }
 
 // memberFormat is the timestamp format of a member: its own, its shape's, or
@@ -265,6 +284,8 @@ func blobBytes(v any) []byte {
 // parse_to_aware_datetime does: epoch seconds, or an ISO 8601 text.
 func timestampOf(v any) (time.Time, error) {
 	switch t := v.(type) {
+	case nil:
+		return time.Time{}, errNullTimestamp
 	case int64:
 		return time.Unix(t, 0).UTC(), nil
 	case float64:
@@ -347,14 +368,15 @@ func (s *Service) queryValue(form url.Values, prefix string, v any, sh *model.Sh
 		}
 
 		for _, k := range o.Keys() {
-			x, _ := o.Get(k)
-			if x == nil {
-				continue
-			}
-
+			// botocore finds the member before it reads the value.
 			m := sh.Lookup(k)
 			if m == nil {
 				return keyError(k)
+			}
+
+			x, _ := o.Get(k)
+			if x == nil {
+				continue
 			}
 
 			err := s.queryValue(form, joinPrefix(prefix, serializedName(m)), x, s.Shape(m))

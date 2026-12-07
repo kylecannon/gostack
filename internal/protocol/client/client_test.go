@@ -82,6 +82,24 @@ func TestRequestNulls(t *testing.T) {
 		account, region)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"TableName":"t","Item":{"k":{"S":"v"}}}`, string(call.Body), "a null scalar is left out")
+
+	kms := client.Lookup("kms")
+
+	_, err = kms.Request(kms.Operations["Encrypt"], params(t, `{"KeyId":"k","Plaintext":null}`), account, region)
+	require.EqualError(t, err, "a bytes-like object is required, not 'NoneType'", "base64 of a null blob")
+
+	_, err = ddb.Request(ddb.Operations["ListBackups"], params(t, `{"TimeRangeLowerBound":null}`), account, region)
+	require.EqualError(t, err, `Invalid timestamp "None": Parser must be a string or character stream, not NoneType`)
+
+	sns := client.Lookup("sns")
+	publish := sns.Operations["Publish"]
+
+	_, err = sns.Request(publish, params(t, `{"Message":"m","Nope":null}`), account, region)
+	require.EqualError(t, err, "'Nope'", "the query serializer finds the member first too")
+
+	call, err = sns.Request(publish, params(t, `{"Message":"m","Subject":null}`), account, region)
+	require.NoError(t, err)
+	require.NotContains(t, string(call.Body), "Subject", "a null scalar is left out")
 }
 
 func TestRequestChecksum(t *testing.T) {
@@ -100,6 +118,18 @@ func TestRequestChecksum(t *testing.T) {
 		account, region)
 	require.NoError(t, err)
 	require.Empty(t, call.Header.Get("X-Amz-Checksum-Crc32"), "a checksum the parameters give is the one sent")
+
+	// botocore 1.42.59 sends the named algorithm's sum, as given in case.
+	call, err = s3.Request(put, params(t, `{"Bucket":"b","Key":"k","Body":"text data","ChecksumAlgorithm":"sha256"}`),
+		account, region)
+	require.NoError(t, err)
+	require.Equal(t, "qjPZ8c8f+JrnFxeNHWhW2zKLjuFAcJt6uxx2P+52DD0=", call.Header.Get("X-Amz-Checksum-Sha256"))
+	require.Equal(t, "sha256", call.Header.Get("X-Amz-Sdk-Checksum-Algorithm"))
+	require.Empty(t, call.Header.Get("X-Amz-Checksum-Crc32"))
+
+	_, err = s3.Request(put, params(t, `{"Bucket":"b","Key":"k","Body":"x","ChecksumAlgorithm":"MD5"}`),
+		account, region)
+	require.EqualError(t, err, "Unsupported checksum algorithm: md5")
 
 	get := s3.Operations["GetObject"]
 

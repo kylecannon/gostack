@@ -378,6 +378,7 @@ internal/
   protocol/                  runtime codec support: query, json, restjson, restxml, ec2, cbor, aws-chunked, event-stream
   protocol/client/           botocore as a client: a request of any protocol from a service's client model, the answer back
   pyjson/                    JSON values as Python's json module reads and writes them (ordered objects, int apart from float)
+  checksum/                  the flexible checksums (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) S3 and the client compute
   sigv4/                     credential scope, presigned URLs (SigV2/V4), optional verification
   account/                   credential parser (FromRequest), access key to account id (accounts.py rules), region rewrite
   inproc/                    a service's calls to another service of the same process, through the gateway's handler

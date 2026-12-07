@@ -2,14 +2,14 @@ package client
 
 import (
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/xml"
-	"hash/crc32"
+	"errors"
 	"maps"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/kylecannon/gostack/internal/checksum"
 	"github.com/kylecannon/gostack/internal/inproc"
 	"github.com/kylecannon/gostack/internal/protocol/model"
 	"github.com/kylecannon/gostack/internal/pyjson"
@@ -70,37 +70,52 @@ func (s *Service) restRequest(call *inproc.Call, op *model.Operation, in *pyjson
 		return err
 	}
 
-	requestChecksum(call, op, sh, in)
-
-	return nil
+	return requestChecksum(call, op, sh, in)
 }
 
-// requestChecksum adds the CRC32 checksum botocore sends by default with an
-// operation that takes one, unless in names an algorithm or a checksum header
-// is set.
-func requestChecksum(call *inproc.Call, op *model.Operation, sh *model.Shape, in *pyjson.Object) {
+// requestChecksum adds the checksum botocore sends with an operation that
+// takes one: of the algorithm in names, else CRC32 with the algorithm member
+// set to it; none when a checksum header is set already.
+func requestChecksum(call *inproc.Call, op *model.Operation, sh *model.Shape, in *pyjson.Object) error {
 	if op.ChecksumMember == "" && !op.ChecksumRequired {
-		return
-	}
-
-	if _, ok := in.Get(op.ChecksumMember); ok {
-		return
+		return nil
 	}
 
 	for k := range call.Header {
 		if strings.HasPrefix(strings.ToLower(k), checksumHeader) {
-			return
+			return nil
 		}
 	}
 
-	var sum [crc32.Size]byte
+	algorithm, named := checksum.CRC32, false
 
-	binary.BigEndian.PutUint32(sum[:], crc32.ChecksumIEEE(call.Body))
-	call.Header.Set(checksumHeader+"crc32", base64.StdEncoding.EncodeToString(sum[:]))
-
-	if m := sh.Lookup(op.ChecksumMember); m != nil && m.Location == model.LocationHeader {
-		call.Header.Set(m.LocationName, "CRC32")
+	if v, ok := in.Get(op.ChecksumMember); ok && v != nil {
+		algorithm, named = scalarString(v), true
 	}
+
+	h := checksum.New(algorithm)
+	if h == nil {
+		return errors.New("Unsupported checksum algorithm: " + strings.ToLower(algorithm))
+	}
+
+	_, _ = h.Write(call.Body)
+	call.Header.Set(checksumHeader+strings.ToLower(algorithm), checksum.Encode(h))
+
+	if m := sh.Lookup(op.ChecksumMember); !named && m != nil && m.Location == model.LocationHeader {
+		call.Header.Set(m.LocationName, checksum.CRC32)
+	}
+
+	return nil
+}
+
+// scalarString is v as Python's str gives it for a string: as it is, anything
+// else as its JSON.
+func scalarString(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+
+	return pyjson.Compact(v)
 }
 
 // checksumHeader prefixes the header of each request checksum algorithm.

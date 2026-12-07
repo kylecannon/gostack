@@ -109,6 +109,23 @@ func TestIntegrationAnswers(t *testing.T) {
 	}
 }
 
+// TestSDKPutObjectChecksum puts an object with a named checksum algorithm:
+// boto3 sends that algorithm's sum, and S3 answers it back.
+func TestSDKPutObjectChecksum(t *testing.T) {
+	l := withServices(t, stepfunctions.New(nil))
+	l.s3(http.MethodPut, "/data", "")
+
+	out := l.run("put", oneTask("arn:aws:states:::aws-sdk:s3:putObject",
+		`{"Bucket":"data","Key":"k","Body":"text data","ChecksumAlgorithm":"SHA256"}`), `{}`)
+	require.Equal(t, statusDone, out[kStatus], "%v", out)
+
+	// The SHA256, in base64, of the body LocalStack sends: a string given for
+	// a blob goes as its JSON, "\"text data\"". Step Functions cases the
+	// member ChecksumSha256.
+	require.Equal(t, "4PP1esBviSs/+ZhXrPpamhhjUo/PG8o1OeYugte9zeE=",
+		decode(t, str(t, out[kOutput]))["ChecksumSha256"], str(t, out[kOutput]))
+}
+
 // TestSNSPublishAnswer checks the publish answer: its message id and the
 // SdkHttpMetadata LocalStack copies from the Java SDK are left out.
 func TestSNSPublishAnswer(t *testing.T) {
