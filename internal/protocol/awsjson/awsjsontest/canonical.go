@@ -13,7 +13,9 @@ import (
 // same byte for byte once the members of each object that is a Go map are
 // sorted: v2 writes a map in Go's map order, which changes from run to run.
 // Every struct's members must come in the same order, and every name, string,
-// number and literal must match as written, escapes included.
+// number and literal must match as written, escapes included, but for a float
+// member's whole number: the generated encoder writes it with ".0", as AWS
+// does, and v2 without.
 func Equal(a, b []byte, typ reflect.Type) bool {
 	if bytes.Equal(a, b) {
 		return true
@@ -64,6 +66,10 @@ func canonicalValue(out []byte, dec *jsontext.Decoder, typ reflect.Type) ([]byte
 	case typ.Kind() == reflect.Struct, typ.Kind() == reflect.Map,
 		typ.Kind() == reflect.Slice && typ.Elem().Kind() != reflect.Uint8:
 		return nil, errShape
+	case kind == '0' && (typ.Kind() == reflect.Float64 || typ.Kind() == reflect.Float32):
+		v, err := dec.ReadValue()
+
+		return append(out, bytes.TrimSuffix(v, []byte(".0"))...), err
 	default:
 		return readRaw(out, dec)
 	}

@@ -20,6 +20,6 @@ The pinned LocalStack commit is `8b9a79f05846835cf4dff63ab7eefdde9df83783`. Of t
 | <a id="sns"></a>sns | 208 | 17 | 0 | 191 | 0 | 184 | 96.3% |
 | <a id="sqs"></a>sqs | 451 | 46 | 0 | 403 | 2 | 405 | 100.0% |
 | <a id="ssm"></a>ssm | 14 | 3 | 0 | 11 | 0 | 11 | 100.0% |
-| <a id="stepfunctions"></a>stepfunctions | 1069 | 19 | 61 | 890 | 99 | 512 | 57.4% |
+| <a id="stepfunctions"></a>stepfunctions | 1069 | 19 | 61 | 890 | 99 | 513 | 57.5% |
 | <a id="sts"></a>sts | 14 | 0 | 0 | 14 | 0 | 14 | 100.0% |
-| **total** | 3582 | 187 | 107 | 3112 | 176 | 2424 | 77.7% |
+| **total** | 3582 | 187 | 107 | 3112 | 176 | 2425 | 77.7% |
