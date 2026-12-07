@@ -15,8 +15,18 @@
 // DescribeMapRun read the map runs of a distributed Map, whose ItemReader and
 // ResultWriter reach S3 through internal/inproc. DescribeStateMachine and
 // DescribeStateMachineForExecution answer the variables each state reads.
-// Activities, UpdateMapRun and TestState answer 501 through the generated
-// Unimplemented.
+// UpdateMapRun, RedriveExecution and TestState answer 501 through the
+// generated Unimplemented.
+//
+// A Task state calls Lambda's Invoke (arn:aws:states:::lambda:invoke or a
+// bare function ARN) or SQS's SendMessage through internal/inproc; each
+// integration is one entry in asl's serviceTasks and one in serviceCalls
+// here. A .waitForTaskToken task, and a task of an activity, waits for
+// SendTaskSuccess or SendTaskFailure on its task token, and times out without
+// SendTaskHeartbeat within its HeartbeatSeconds. GetActivityTask waits up to
+// 60 seconds for a task of its activity. SFN_MOCK_CONFIG names a file of
+// LocalStack's mocked responses, which a machine ARN ending in #<test case>
+// runs with in place of the calls.
 //
 // A logging configuration that names a CloudWatch Logs group is checked by
 // creating the validation log stream in that group through internal/inproc,

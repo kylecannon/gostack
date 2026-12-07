@@ -147,7 +147,7 @@ func startEngine(t *testing.T, dir string, format persist.Format) (*persist.Engi
 		MountDetector: func(string) bool { return false },
 	})
 
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	eng.Register(sfnName, p.Registration().Persist)
 	require.NoError(t, eng.Load(t.Context()))
 

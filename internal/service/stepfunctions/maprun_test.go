@@ -47,7 +47,7 @@ func withS3(t *testing.T) *local {
 		blob.NewEphemeral(t.TempDir()))
 	t.Cleanup(func() { store.Close(context.WithoutCancel(t.Context())) })
 
-	return &local{t: t, h: handlerFor(t, stepfunctions.New(), nil, store.Registration())}
+	return &local{t: t, h: handlerFor(t, stepfunctions.New(nil), nil, store.Registration())}
 }
 
 // s3 sends an S3 request that must succeed and returns its body.

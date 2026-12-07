@@ -47,7 +47,7 @@ func Test_historyLimit(t *testing.T) {
 		{
 			// FULL jitter can draw a delay of 0: every retry runs at once.
 			name: "a retry that never waits", giveJitter: true,
-			giveDef: `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::x","End":true,
+			giveDef: `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::test:call","End":true,
 				"Retry":[{"ErrorEquals":["States.ALL"],"MaxAttempts":99999999,"JitterStrategy":"FULL"}]}}}`,
 		},
 		{
@@ -122,7 +122,7 @@ func Test_cancelledMapRunsNoMore(t *testing.T) {
 // attempt.
 func Test_retryAfterStop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const definition = `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::x","End":true,
+		const definition = `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::test:call","End":true,
 			"Retry":[{"ErrorEquals":["States.ALL"],"IntervalSeconds":3600,"MaxAttempts":3}]}}}`
 
 		calls := 0

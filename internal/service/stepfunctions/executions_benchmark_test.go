@@ -110,7 +110,7 @@ func BenchmarkStartSyncExecution(b *testing.B) {
 }
 
 func benchSync(b *testing.B, definition, input string, workers int) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	h := handlerFor(b, p, nil)
 
 	require.NoError(b, send(h, newSink(), opCreate,

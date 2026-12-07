@@ -68,6 +68,9 @@ type Settings struct {
 	// SNSSESSenderAddress is SNS_SES_SENDER_ADDRESS, trimmed: the sender of the
 	// email SNS delivers. Empty means the default sender.
 	SNSSESSenderAddress string
+	// SFNMockConfig is SFN_MOCK_CONFIG, trimmed: the path of Step Functions'
+	// mock configuration file. Empty means none.
+	SFNMockConfig string
 	// LegacySNSGCMPublishing is LEGACY_SNS_GCM_PUBLISHING: SNS publishes to GCM
 	// with the legacy server key instead of FCM's HTTP v1 API.
 	LegacySNSGCMPublishing bool
@@ -209,6 +212,7 @@ func (s *Settings) values() map[string]any {
 		varSQSDisableMaxMessageLimit:       s.SQSDisableMaxNumberOfMessageLimit,
 		varSNSCertURLHost:                  s.SNSCertURLHost,
 		varSNSSESSenderAddress:             s.SNSSESSenderAddress,
+		varSFNMockConfig:                   s.SFNMockConfig,
 		varLegacySNSGCMPublishing:          s.LegacySNSGCMPublishing,
 		varFailFast:                        s.FailFast,
 		varIncludeStackTraces:              s.IncludeStackTracesInHTTPResponse,
@@ -288,6 +292,7 @@ func buildSettings(get lookup, base baseline) (*Settings, error) {
 		SQSDisableMaxNumberOfMessageLimit: isTrue(get(varSQSDisableMaxMessageLimit)),
 		SNSCertURLHost:                    strings.TrimSpace(get(varSNSCertURLHost)),
 		SNSSESSenderAddress:               strings.TrimSpace(get(varSNSSESSenderAddress)),
+		SFNMockConfig:                     strings.TrimSpace(get(varSFNMockConfig)),
 		LegacySNSGCMPublishing:            isTrue(get(varLegacySNSGCMPublishing)),
 		FailFast:                          isTrue(get(varFailFast)),
 		IncludeStackTracesInHTTPResponse:  isTrue(get(varIncludeStackTraces)),

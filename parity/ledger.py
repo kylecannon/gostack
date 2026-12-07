@@ -308,8 +308,9 @@ DEPENDS_ON = {
     "sns": ("ses", "sqs"),
     "ssm": ("secretsmanager",),
     # stepfunctions checks a logging configuration's log group with logs, and
-    # its tests make roles with iam and functions with lambda.
-    "stepfunctions": ("iam", "lambda", "logs"),
+    # its tests make roles with iam and functions with lambda. Task states call
+    # lambda and sqs, and a distributed Map reads and writes s3.
+    "stepfunctions": ("iam", "lambda", "logs", "s3", "sqs"),
     # sts reads a role's RoleId from iam through inproc (AssumeRole).
     "sts": ("iam",),
     EVERY_SERVICE: ("sts",),

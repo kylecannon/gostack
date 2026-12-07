@@ -53,7 +53,7 @@ type local struct {
 func newLocal(t *testing.T) *local {
 	t.Helper()
 
-	return &local{t: t, h: handlerFor(t, stepfunctions.New(), nil)}
+	return &local{t: t, h: handlerFor(t, stepfunctions.New(nil), nil)}
 }
 
 func (l *local) call(target, op string, body any) (int, map[string]any) {
@@ -280,8 +280,9 @@ func TestExecutionOutcomes(t *testing.T) {
 			name: "task caught",
 			definition: `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke",
 				"Catch":[{"ErrorEquals":["States.ALL"],"ResultPath":"$.e","Next":"S"}],"End":true},
-				"S":{"Type":"Succeed","OutputPath":"$.e.Error"}}}`,
-			input: `{}`, status: statusDone, output: `"States.Runtime"`,
+				"S":{"Type":"Succeed","OutputPath":"$.e"}}}`,
+			input: `{}`, status: statusDone, output: `{"Error":"States.Runtime",` +
+				`"Cause":"Parameter validation failed:\nMissing required parameter in input: \"FunctionName\""}`,
 		},
 		{
 			name: "no choice",
@@ -382,7 +383,7 @@ func TestVariableReferencesFollowTheDefinition(t *testing.T) {
 		return `{"StartAt":"P","States":{"P":{"Type":"Pass","Parameters":{"x.$":"$` + v + `"},"End":true}}}`
 	}
 
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	l := &local{t: t, h: handlerFor(t, p, nil)}
 	machine := l.machine("refs", reads("a"), nil)
 	first := str(t, l.ok(opPublish, obj{kStateMachineArn: machine})[kStateMachineVersionArn])
@@ -399,7 +400,7 @@ func TestVariableReferencesFollowTheDefinition(t *testing.T) {
 	var saved bytes.Buffer
 	require.NoError(t, p.Snapshot(&saved))
 
-	restored := stepfunctions.New()
+	restored := stepfunctions.New(nil)
 	require.NoError(t, restored.Restore(&saved))
 
 	r := &local{t: t, h: handlerFor(t, restored, nil)}

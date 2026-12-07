@@ -212,20 +212,14 @@ func retries(size int) string {
 }
 
 func benchCreate(b *testing.B, cell createCell) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 
 	// The persisted rows go through a real engine whose save is an hour away,
 	// so they measure what a create adds by marking the state dirty, not the
 	// save.
 	var eng gateway.Dirtier
 	if cell.persisted {
-		engine := persist.New(persist.Config{
-			PersistVarSet: true, BaseDir: b.TempDir(), Frequency: time.Hour,
-			MountDetector: func(string) bool { return false },
-		})
-		engine.Register(sfnName, p.Registration().Persist)
-		b.Cleanup(func() { require.NoError(b, engine.Close(context.Background())) })
-		eng = engine
+		eng = benchEngine(b, p)
 	}
 
 	h := handlerFor(b, p, eng)
@@ -274,6 +268,21 @@ func benchCreate(b *testing.B, cell createCell) {
 	}
 }
 
+// benchEngine is a persistence engine for p whose save is an hour away, so a
+// persisted cell measures what marking the state dirty adds, not the save.
+func benchEngine(b *testing.B, p *stepfunctions.Provider) *persist.Engine {
+	b.Helper()
+
+	engine := persist.New(persist.Config{
+		PersistVarSet: true, BaseDir: b.TempDir(), Frequency: time.Hour,
+		MountDetector: func(string) bool { return false },
+	})
+	engine.Register(sfnName, p.Registration().Persist)
+	b.Cleanup(func() { require.NoError(b, engine.Close(context.Background())) })
+
+	return engine
+}
+
 // BenchmarkDescribeStateMachine reads one machine back, each caller its own
 // or all of them the same one, across the definition axis.
 func BenchmarkDescribeStateMachine(b *testing.B) {
@@ -315,7 +324,7 @@ const machineOwn = "own"
 // benchDescribe reads back a machine of definition, machine being machineOwn
 // for one each caller or nameShared for one they all read.
 func benchDescribe(b *testing.B, definition, machine string, workers int) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	h := handlerFor(b, p, nil)
 
 	bodies := make([][]byte, workers)
@@ -400,7 +409,7 @@ var snapshotSizes = []int{10, 300}
 func filled(b *testing.B, count int) *stepfunctions.Provider {
 	b.Helper()
 
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	h := handlerFor(b, p, nil)
 
 	for i := range count {
@@ -415,10 +424,55 @@ func filled(b *testing.B, count int) *stepfunctions.Provider {
 	return p
 }
 
-func BenchmarkSnapshot(b *testing.B) {
+// activitySizes are the activities a snapshot and a restore run at, a region
+// holding nothing else.
+var activitySizes = []int{10, 1000}
+
+// withActivities is a provider holding count activities.
+func withActivities(b *testing.B, count int) *stepfunctions.Provider {
+	b.Helper()
+
+	p := stepfunctions.New(nil)
+	h := handlerFor(b, p, nil)
+
+	for i := range count {
+		require.NoError(b, send(h, newSink(), "CreateActivity", marshal(b, obj{kName: "a-" + strconv.Itoa(i)})))
+	}
+
+	return p
+}
+
+// snapshotCell is a provider a snapshot and a restore run on, by name.
+type snapshotCell struct {
+	name   string
+	filled func(*testing.B) *stepfunctions.Provider
+}
+
+// snapshotCells are the machine counts, then the activity counts.
+func snapshotCells() []snapshotCell {
+	cells := make([]snapshotCell, 0, len(snapshotSizes)+len(activitySizes))
+
 	for _, count := range snapshotSizes {
-		b.Run(fmt.Sprintf("machines=%d", count), func(b *testing.B) {
-			p := filled(b, count)
+		cells = append(cells, snapshotCell{
+			fmt.Sprintf("machines=%d", count),
+			func(b *testing.B) *stepfunctions.Provider { return filled(b, count) },
+		})
+	}
+
+	for _, count := range activitySizes {
+		cells = append(cells, snapshotCell{
+			fmt.Sprintf("activities=%d", count),
+			func(b *testing.B) *stepfunctions.Provider { return withActivities(b, count) },
+		})
+	}
+
+	return cells
+}
+
+func BenchmarkSnapshot(b *testing.B) {
+	for _, cell := range snapshotCells() {
+		b.Run(cell.name, func(b *testing.B) {
+			p := cell.filled(b)
 
 			var size bytes.Buffer
 			require.NoError(b, p.Snapshot(&size))
@@ -433,12 +487,12 @@ func BenchmarkSnapshot(b *testing.B) {
 }
 
 func BenchmarkRestore(b *testing.B) {
-	for _, count := range snapshotSizes {
-		b.Run(fmt.Sprintf("machines=%d", count), func(b *testing.B) {
+	for _, cell := range snapshotCells() {
+		b.Run(cell.name, func(b *testing.B) {
 			var saved bytes.Buffer
-			require.NoError(b, filled(b, count).Snapshot(&saved))
+			require.NoError(b, cell.filled(b).Snapshot(&saved))
 
-			p := stepfunctions.New()
+			p := stepfunctions.New(nil)
 
 			b.SetBytes(int64(saved.Len()))
 			b.ReportAllocs()

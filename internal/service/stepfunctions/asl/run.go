@@ -1,11 +1,13 @@
 package asl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,20 +30,46 @@ type Host interface {
 	// After calls fn once d has passed, on a goroutine of its own, unless the
 	// returned function is called first.
 	After(d time.Duration, fn func()) (cancel func())
-	// Task runs the resource of a Task state and returns its output or its
-	// failure.
-	Task(call *TaskCall) (any, *Failure)
+	// Call makes the API call of a Task state's service integration and
+	// returns the answer. It runs on a goroutine of its own, outside the
+	// execution's lock; ctx ends when the execution no longer waits for it.
+	// An error the service answered with is a *ServiceError.
+	Call(ctx context.Context, call *ServiceCall) (any, error)
+	// Register makes c's task token answer SendTaskSuccess, SendTaskFailure
+	// and SendTaskHeartbeat until the returned function is called. It is
+	// called under the execution's lock, so it must not call back into the
+	// execution.
+	Register(c *Callback) (unregister func())
+	// Schedule hands t to the pollers of the activity t.ARN names, until the
+	// returned function is called. ok is false when there is no such
+	// activity. It is called under the execution's lock, as Register is.
+	Schedule(t *ActivityTask) (cancel func(), ok bool)
 	// S3 calls the S3 API action of a Map state's ItemReader or ResultWriter,
 	// getObject, listObjectsV2 or putObject, with its parameters. It returns
 	// the object's body as a string, the Contents of the listing, or nil.
 	S3(action string, parameters any) (any, error)
 }
 
-// TaskCall is a Task state's resource and the parameters it is called with.
-type TaskCall struct {
-	Resource   string
+// ServiceCall is an API call a Task state makes: the action of a service, in
+// a region, with the parameters as the service integration reads them.
+type ServiceCall struct {
+	Service    string
+	Action     string
+	Region     string
 	Parameters any
-	State      string
+}
+
+// ServiceError is an error a service answered a call with, botocore's
+// ClientError.
+type ServiceError struct {
+	Code      string
+	Message   string
+	Status    int
+	RequestID string
+}
+
+func (e *ServiceError) Error() string {
+	return "An error occurred (" + e.Code + "): " + e.Message
 }
 
 // Config describes an execution to start.
@@ -55,6 +83,10 @@ type Config struct {
 	MachineName string
 	Input       any
 	Start       time.Time
+	// Mock is the SFN_MOCK_CONFIG test case the execution runs with, nil for
+	// none: the Task states it names answer with its responses instead of
+	// calling their resource.
+	Mock *MockCase
 	// OnEvents receives the events the execution records, in order, outside
 	// the execution's lock.
 	OnEvents func([]*sfnapi.HistoryEvent)
@@ -105,6 +137,11 @@ type Execution struct {
 	timers   map[*timer]struct{}
 	timeout  func()
 	mapRuns  []*MapRun
+	// mockCalls counts the calls of each state Mock answered.
+	mockCalls map[string]int
+	// region is the execution's region, which a Task resource that names
+	// none calls in.
+	region string
 	// opened counts the Map items whose frames were opened.
 	opened int
 
@@ -150,13 +187,20 @@ func StartSync(cfg Config) *Execution {
 }
 
 func newExecution(cfg Config) *Execution {
-	return &Execution{
-		cfg:    cfg,
-		host:   cfg.Host,
-		status: StatusRunning,
-		timers: map[*timer]struct{}{},
-		done:   make(chan struct{}),
+	x := &Execution{
+		cfg:       cfg,
+		host:      cfg.Host,
+		status:    StatusRunning,
+		timers:    map[*timer]struct{}{},
+		mockCalls: map[string]int{},
+		done:      make(chan struct{}),
 	}
+
+	if parts := strings.Split(cfg.ARN, ":"); len(parts) > arnRegion {
+		x.region = parts[arnRegion]
+	}
+
+	return x
 }
 
 // Done is closed when the execution has stopped running.
@@ -519,6 +563,10 @@ type frame struct {
 	// onCancel runs when f is cancelled, for the distributed Map state f is
 	// in, whose run ends with it.
 	onCancel func()
+
+	// task is the task token of the Task state the frame is in, nil when the
+	// state waits for none.
+	task *Callback
 
 	// retries counts the attempts and keeps the backoff of each retrier of
 	// the state the frame is in.

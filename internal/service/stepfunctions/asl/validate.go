@@ -570,7 +570,7 @@ const resourceFields = 7
 // not recognize, and what an EXPRESS machine may not run.
 func (v *validator) resource(resource, location string) {
 	parts := strings.SplitN(resource, ":", resourceFields)
-	if len(parts) < 6 || parts[0] != "arn" || parts[2] != "states" {
+	if len(parts) < 6 || parts[0] != "arn" || parts[2] != statesService {
 		return
 	}
 

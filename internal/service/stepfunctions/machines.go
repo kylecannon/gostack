@@ -18,7 +18,7 @@ import (
 // statusActive is the status of every state machine: one is deleted at once.
 const statusActive = "ACTIVE"
 
-// maxNameLength is the longest name of a state machine or alias.
+// maxNameLength is the longest name of a state machine, alias or activity.
 const maxNameLength = 80
 
 // nameForbidden are the characters AWS refuses in a state machine name, besides

@@ -1,7 +1,18 @@
 # stepfunctions tests the parity runner does not run. Format and reasons: README.md here.
 
-# --- unbounded-wait -------------------------------------------------------
-# Retries its check 1,000,000 times 10 s apart, so any answer other than the
-# Lambda task's result holds the runner until the job's time limit. LocalStack
-# fails it in setup.
-"tests/aws/services/stepfunctions/v2/test_stepfunctions_v2.py::TestStateMachine::test_try_catch_state_machine": unbounded-wait until Step Functions runs a Lambda task with Retry and Catch
+# --- depends-on:eventbridge: stepfunctions ---------------------------------
+# A Task state of arn:aws:states:::events:putEvents, or a rule that targets
+# the state machine.
+"tests/aws/services/stepfunctions/v2/base/test_base.py::TestSnfBase::test_event_bridge_events_base": depends-on:eventbridge
+"tests/aws/services/stepfunctions/v2/services/test_events_task_service.py::*": depends-on:eventbridge
+
+# --- depends-on:apigateway: stepfunctions ----------------------------------
+# A Task state of arn:aws:states:::apigateway:invoke against a REST API the
+# test creates.
+"tests/aws/services/stepfunctions/v2/services/test_apigetway_task_service.py::*": depends-on:apigateway
+
+# --- depends-on:cloudformation: stepfunctions ------------------------------
+# Deploys the state machine with a CloudFormation template (deploy_cfn_template).
+"tests/aws/services/stepfunctions/v2/test_sfn_api.py::TestSnfApi::test_cloudformation_definition_create_describe": depends-on:cloudformation
+"tests/aws/services/stepfunctions/v2/test_sfn_api.py::TestSnfApi::test_cloudformation_definition_string_create_describe": depends-on:cloudformation
+"tests/aws/services/stepfunctions/v2/scenarios/test_sfn_scenarios.py::TestFundamental::test_path_based_on_data": depends-on:cloudformation

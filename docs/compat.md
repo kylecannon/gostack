@@ -87,6 +87,12 @@ start, as LocalStack's `config.py` does. DynamoDB Local's own JVM settings
 `DYNAMODB_DELAY_TRANSIENT_STATUSES`, `DYNAMODB_OPTIMIZE_DB_BEFORE_STARTUP`,
 `DYNAMODB_CORS`) are ignored: gostack runs no DynamoDB Local.
 
+## Step Functions variables
+
+| Variable | Effect |
+|---|---|
+| `SFN_MOCK_CONFIG` | The path of a mock configuration file in LocalStack's format (`StateMachines` and `MockedResponses`). A `StartExecution` or `StartSyncExecution` whose state machine ARN ends in `#<test case>` answers the Task states that test case lists with its responses instead of calling them. A test case the file does not define, or a file that cannot be read, answers `400 InvalidName`. The file is read again when it changes. |
+
 ## Lambda containers
 
 `Invoke` needs the Docker socket mounted at `/var/run/docker.sock`
@@ -1072,16 +1078,19 @@ event pattern rules.
 gostack builds state machine definitions: create, describe, list, update,
 delete, versions, aliases, tags and `ValidateStateMachineDefinition`, and
 runs JSONPath executions, distributed Map included, with `ListMapRuns` and
-`DescribeMapRun`. Activities, `UpdateMapRun` and `TestState` answer `501
-InternalFailure`; `docs/features.md` lists both sets.
+`DescribeMapRun`, Task states that call Lambda and SQS, task tokens,
+activities and `SFN_MOCK_CONFIG`. `UpdateMapRun`, `RedriveExecution` and
+`TestState` answer `501 InternalFailure`; `docs/features.md` lists both sets.
 
 | Behavior | LocalStack | gostack | Why |
 |---|---|---|---|
 | A definition with a field the language does not have, or a state no transition reaches | Not checked against LocalStack's parser | Accepted and stored. AWS refuses both with `SCHEMA_VALIDATION_FAILED`. | The validator checks structure, transitions, types, templates and resources (`architecture.md`, "Step Functions"); these two checks are not built yet. |
 | The text of a structural fault (a field of the wrong JSON type, both or neither of `Next` and `End`) with no AWS snapshot in LocalStack's tests | Not checked against LocalStack's parser | AWS's code and location with gostack's own text | No recorded AWS text to match. |
+| A mocked response in the `SFN_MOCK_CONFIG` file whose `Return` or `Throw` is `null` | The file passes its check, and the test case's start fails on `throw_definition.Error` of `None`: a `500` with an `AttributeError` | The file passes its check, and the start of a test case that uses the response answers `400 InvalidName`, as a test case the file does not define does. `Test_mockCase_null` pins both | gostack does not answer a crash with a 500; the start fails at the same point, with the error the mock lookup gives everywhere else. |
 | A Map `Label` holding a backslash escape such as `\n` written as two characters | Decodes the escape first, then refuses the character it makes | Refuses the backslash | The decoded form is a quirk of LocalStack's Python codec; every other label check gives LocalStack's `Error=ValueError` text. |
 | A JSONata definition | Stored and run | Stored as written and checked for shape only; an execution of it fails at its start | The interpreter runs JSONPath only. |
-| A Task state | Calls the integration its resource names | Calls none: the state fails with `States.Runtime`, which its Retry and Catch see | Integrations are not built yet. |
+| A Task state of an integration other than `lambda:invoke`, a bare Lambda function ARN, `sqs:sendMessage` or an activity | Calls the integration its resource names | Calls none: the state fails with `States.Runtime`, which its Retry and Catch see | The other integrations (SNS, DynamoDB, S3, `aws-sdk`, `states:startExecution`) are not built yet. |
+| An activity task waiting when the container stops | Not checked against LocalStack | Gone after a restart, with its execution: activities are written to `PERSIST_STEPFUNCTIONS`, the tasks waiting for a poller are not | As for executions below. |
 | `executionCounts.running` of a map run after an item fails | Stays counted as running | Decremented, as for an item that succeeds | The item counts decrement it; LocalStack's execution counts leave it, which reads as an execution still going. |
 | `GetExecutionHistory` with `maxResults` | Not checked against LocalStack | The whole history in one answer, with no `nextToken` | Paging is not built yet. |
 | An execution running when the container stops | Not checked against LocalStack | Gone after a restart: executions, their histories and map runs are not written to `PERSIST_STEPFUNCTIONS`, only machines, versions, aliases and tags are. On shutdown every running execution is aborted, and a `StartSyncExecution` still waiting answers `500 InternalError`. | Persisting a run means persisting its continuation; nothing a test or an application reads after a restart needs it. |

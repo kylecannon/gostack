@@ -526,6 +526,10 @@ func (x *Execution) execution(f *frame, st *State, input any, k func(stateResult
 	retryCount := int64(0)
 	f.retries = map[*retrier]*retryState{}
 
+	if st.Type == typeTask {
+		k = x.enterTask(f, st, k)
+	}
+
 	setRetryCount := func() {
 		if s, ok := f.ctx.Get("State"); ok {
 			if so, ok := s.(*Object); ok {
@@ -604,6 +608,12 @@ func (f *frame) afterExecution(st *State, result any) (any, error) {
 func (x *Execution) handleFailure(f *frame, st *State, err error, retryCount *int64, setRetryCount func(),
 	attempt func(), k func(stateResult),
 ) {
+	if u, ok := errors.AsType[*uncaughtError](err); ok {
+		k(stateResult{err: u.fl})
+
+		return
+	}
+
 	fl, isEvent := f.retryFailure(&f.hist, err)
 
 	if st.Type == typeParallel && !isEvent {
@@ -756,31 +766,6 @@ func (x *Execution) attempt(f *frame, st *State, tf *histCtx, input any, done fu
 		x.mapState(f, st, tf, input, done)
 	default:
 	}
-}
-
-func (x *Execution) task(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
-	params := input
-
-	if st.Parameters != nil {
-		p, err := f.scope(input).template(st.Parameters)
-		if err != nil {
-			done(nil, err)
-
-			return
-		}
-
-		params = p
-	}
-
-	out, fl := x.host.Task(&TaskCall{Resource: st.Resource, Parameters: params, State: st.Name})
-	if fl != nil {
-		fl.state, fl.source = st.Name, tf.source
-		done(nil, fl)
-
-		return
-	}
-
-	done(out, nil)
 }
 
 func (x *Execution) parallel(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
