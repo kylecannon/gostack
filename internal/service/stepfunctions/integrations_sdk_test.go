@@ -151,6 +151,14 @@ func TestIntegrationErrors(t *testing.T) {
 				`, Extended Request ID: .+\)`,
 		},
 		{
+			// A HEAD answer has no body: botocore names the error by its status
+			// and reason phrase, which no exception shape has.
+			name: "sdk-s3-head", err: "S3.S3Exception",
+			definition: oneTask("arn:aws:states:::aws-sdk:s3:headObject", `{"Bucket":"data","Key":"none"}`),
+			cause: `Not Found \(Service: S3, Status Code: 404, Request ID: ` + reqID +
+				`, Extended Request ID: .+\)`,
+		},
+		{
 			name: "sdk-sfn", err: "Sfn.InvalidTokenException",
 			definition: oneTask("arn:aws:states:::aws-sdk:sfn:sendTaskSuccess",
 				`{"TaskToken":"bogus","Output":"{}"}`),

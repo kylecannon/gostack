@@ -12,6 +12,7 @@ import (
 
 	"github.com/kylecannon/gostack/internal/account"
 	s3api "github.com/kylecannon/gostack/internal/api/s3"
+	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/inproc"
 )
 
@@ -212,8 +213,8 @@ func (p *Provider) checkKMSKey(ctx context.Context, key string, b *Bucket) error
 	case !resp.OK():
 		failure := resp.Failure()
 		code, message := failure.Code, failure.Message
-		if code == "" || resp.Status >= http.StatusInternalServerError {
-			return kmsInternal("DescribeKey answered status " + strconv.Itoa(resp.Status) + " with " + kmsFailureText(code))
+		if failure.Untyped() || resp.Status >= http.StatusInternalServerError {
+			return kmsInternal("DescribeKey answered status " + strconv.Itoa(resp.Status) + " with " + kmsFailureText(failure))
 		}
 
 		// A typed 4xx KMS error is KMS.<type> with 400, as AWS S3 prefixes KMS
@@ -311,10 +312,10 @@ func keyMetadataOf(body []byte) (keyMetadata, error) {
 }
 
 // kmsFailureText names the error type of a KMS answer for kmsInternal's detail.
-func kmsFailureText(code string) string {
-	if code == "" {
+func kmsFailureText(failure *awserr.Error) string {
+	if failure.Untyped() {
 		return "no error type"
 	}
 
-	return "error type " + code
+	return "error type " + failure.Code
 }

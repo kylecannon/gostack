@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -15,18 +16,21 @@ import (
 // "code", else an XML body's Error/Code, whether the Error element is the
 // root (S3) or sits under ErrorResponse (query). A namespace before '#' and a
 // detail after ':' are dropped. The message is a json body's "message" or
-// "Message", or the XML Error/Message. A body that is neither leaves both to
-// the header, or empty.
+// "Message", or the XML Error/Message. When nothing names a code, the code is
+// the status as a number, as botocore fills it; when the body is empty or
+// not a document either, the message is the status's reason phrase, as
+// botocore's rest-xml parser gives it for S3's body-less HEAD answers.
 func Read(status int, header http.Header, body []byte) *Error {
 	e := &Error{StatusCode: status}
 
 	trimmed := bytes.TrimSpace(body)
+	document := false
 
 	switch {
 	case len(trimmed) > 0 && trimmed[0] == '<':
-		e.Code, e.Message = readXML(trimmed)
+		e.Code, e.Message, document = readXML(trimmed)
 	case len(trimmed) > 0:
-		e.Code, e.Message = readJSON(trimmed)
+		e.Code, e.Message, document = readJSON(trimmed)
 	default:
 	}
 
@@ -35,6 +39,14 @@ func Read(status int, header http.Header, body []byte) *Error {
 	}
 
 	e.Code = bareCode(e.Code)
+
+	if e.Code == "" {
+		e.Code = strconv.Itoa(status)
+
+		if !document && e.Message == "" {
+			e.Message = http.StatusText(status)
+		}
+	}
 
 	if q := header.Get("X-Amzn-Query-Error"); q != "" {
 		e.QueryCode, _, _ = strings.Cut(q, ";")
@@ -54,7 +66,7 @@ func bareCode(code string) string {
 	return code
 }
 
-func readJSON(body []byte) (code, message string) {
+func readJSON(body []byte) (code, message string, document bool) {
 	var failure struct {
 		Type     string `json:"__type"`
 		Code     string `json:"code"`
@@ -63,7 +75,7 @@ func readJSON(body []byte) (code, message string) {
 	}
 
 	// A body that is not an object leaves the fields empty.
-	_ = json.Unmarshal(body, &failure)
+	document = json.Unmarshal(body, &failure) == nil
 
 	code = failure.Type
 	if code == "" {
@@ -75,7 +87,7 @@ func readJSON(body []byte) (code, message string) {
 		message = failure.MessageU
 	}
 
-	return code, message
+	return code, message, document
 }
 
 // xmlError is the error document of the XML protocols: <Error> at the root,
@@ -92,15 +104,21 @@ type xmlInner struct {
 	Message string `xml:"Message"`
 }
 
-func readXML(body []byte) (code, message string) {
+func readXML(body []byte) (code, message string, document bool) {
 	var doc xmlError
 
 	// A body that is not an error document leaves the fields empty.
-	_ = xml.Unmarshal(body, &doc)
+	document = xml.Unmarshal(body, &doc) == nil
 
 	if doc.Error != nil {
-		return doc.Error.Code, doc.Error.Message
+		return doc.Error.Code, doc.Error.Message, document
 	}
 
-	return doc.Code, doc.Message
+	return doc.Code, doc.Message, document
+}
+
+// Untyped reports whether the answer named no code, so that Code is only its
+// status.
+func (e *Error) Untyped() bool {
+	return e.Code == strconv.Itoa(e.StatusCode)
 }

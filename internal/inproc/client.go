@@ -210,7 +210,14 @@ func (c *Client) Do(ctx context.Context, call Call) (Response, error) {
 
 	w.finish()
 
-	return Response{Status: w.status, Header: w.sent, Body: body.Bytes()}, nil
+	resp := Response{Status: w.status, Header: w.sent, Body: body.Bytes()}
+	if req.Method == http.MethodHead {
+		// An answer to HEAD carries no body over HTTP, so a client reads an
+		// error from its status alone.
+		resp.Body = nil
+	}
+
+	return resp, nil
 }
 
 // serve runs the handler and turns a panic into ErrAborted, so that a handler

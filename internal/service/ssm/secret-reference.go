@@ -254,7 +254,7 @@ func secretFailure(resp inproc.Response) error {
 	}
 
 	kind := resp.Failure().Code
-	if kind == "" {
+	if resp.Failure().Untyped() {
 		kind = "no error type"
 	}
 

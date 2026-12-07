@@ -50,8 +50,18 @@ func Test_Read(t *testing.T) {
 				`<BucketName>b</BucketName></Error>`,
 			want: awserr.Error{Code: "NoSuchBucket", Message: "The specified bucket does not exist", StatusCode: 400},
 		},
-		{name: "empty body", want: awserr.Error{StatusCode: 400}},
-		{name: "not a document", giveBody: "oops", want: awserr.Error{StatusCode: 400}},
+		{name: "empty body", want: awserr.Error{Code: "400", Message: "Bad Request", StatusCode: 400}},
+		{name: "not a document", giveBody: "oops", want: awserr.Error{Code: "400", Message: "Bad Request", StatusCode: 400}},
+		{
+			name:     "json without a type",
+			giveBody: `{"message":"no type"}`,
+			want:     awserr.Error{Code: "400", Message: "no type", StatusCode: 400},
+		},
+		{
+			name:       "header names the code of an empty body",
+			giveHeader: http.Header{"X-Amzn-Errortype": {"ThrottlingException"}},
+			want:       awserr.Error{Code: "ThrottlingException", StatusCode: 400},
+		},
 	}
 
 	for _, tt := range tests {
@@ -65,4 +75,9 @@ func Test_Read(t *testing.T) {
 			assert.Equal(t, tt.want, *got)
 		})
 	}
+}
+
+func TestUntyped(t *testing.T) {
+	assert.True(t, awserr.Read(http.StatusNotFound, http.Header{}, nil).Untyped())
+	assert.False(t, awserr.Read(http.StatusNotFound, http.Header{}, []byte(`{"__type":"NotFound"}`)).Untyped())
 }
