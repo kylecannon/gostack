@@ -181,11 +181,14 @@ func TestPersistedFunctionsSurviveARestart(t *testing.T) {
 	c.ok(http.StatusNoContent, http.MethodDelete, functionsPath+"/gone", nil)
 
 	before := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/fn", nil)
+	fnURL := c.ok(http.StatusCreated, http.MethodPost, "/2021-10-31/functions/fn/url?Qualifier=live",
+		obj{fieldAuthType: authNone})
 
 	require.NoError(t, eng.Flush(t.Context()))
 	assert.Equal(t, 2, assetFiles(t, dir), "the two packages versions name, and not the deleted function's")
 	require.NoError(t, eng.Close(t.Context()))
 
+	oldHost := c.host
 	_, c = engineAt(t, dir)
 
 	after := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/fn", nil)
@@ -198,6 +201,12 @@ func TestPersistedFunctionsSurviveARestart(t *testing.T) {
 	byAlias := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/fn?Qualifier=live", nil)
 	_, body = c.download(location(t, byAlias))
 	assert.Equal(t, first, body)
+
+	gotURL := c.ok(http.StatusOK, http.MethodGet, "/2021-10-31/functions/fn/url?Qualifier=live", nil)
+	madeURL, _ := fnURL["FunctionUrl"].(string)
+	assert.Equal(t, strings.Replace(madeURL, oldHost, c.host, 1), gotURL["FunctionUrl"],
+		"the URL is answered under the host the restarted gateway serves")
+	assert.Equal(t, fnURL["CreationTime"], gotURL["CreationTime"])
 }
 
 // TestResetRemovesPackages: a reset of every account empties Lambda and

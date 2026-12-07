@@ -1,6 +1,7 @@
 package lambda_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,6 +45,23 @@ type fakeEngine struct {
 	// finished counts the invocations whose result was reported, and
 	// records the event records they carried, for the delivery benchmarks.
 	finished, records atomic.Int64
+	// recordCopies, when set, keeps in copies every file a Copy puts in a
+	// container, under mu.
+	recordCopies bool
+	copies       []fakeCopy
+	// answerInit, when set, makes every invocation answer its container's
+	// AWS_LAMBDA_INITIALIZATION_TYPE, as LocalStack's invocation-type test
+	// function does.
+	answerInit bool
+	// answerFunction, when set, makes every invocation answer its
+	// container's AWS_LAMBDA_FUNCTION_NAME.
+	answerFunction bool
+	// failProvisioned, when set, fails the start of every container of
+	// provisioned concurrency.
+	failProvisioned bool
+	// blocked, when set, holds the result of every invocation whose payload
+	// holds "block" until it is closed.
+	blocked chan struct{}
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -108,10 +127,43 @@ func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, err
 	return spec.Name, nil
 }
 
-func (*fakeEngine) Copy(_ context.Context, _, _ string, content io.Reader) error {
-	_, err := io.Copy(io.Discard, content)
+func (f *fakeEngine) Copy(_ context.Context, _, dir string, content io.Reader) error {
+	f.mu.Lock()
+	record := f.recordCopies
+	f.mu.Unlock()
 
-	return err //nolint:wrapcheck // a test double
+	if !record {
+		_, err := io.Copy(io.Discard, content)
+
+		return err //nolint:wrapcheck // a test double
+	}
+
+	tr := tar.NewReader(content)
+
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return err //nolint:wrapcheck // a test double
+		}
+
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			return err //nolint:wrapcheck // a test double
+		}
+
+		f.mu.Lock()
+		f.copies = append(f.copies, fakeCopy{path: strings.TrimSuffix(dir, "/") + "/" + h.Name, body: string(body)})
+		f.mu.Unlock()
+	}
+}
+
+// fakeCopy is a file a Copy put in a container.
+type fakeCopy struct {
+	path, body string
 }
 
 func (f *fakeEngine) Start(ctx context.Context, id string) error {
@@ -126,6 +178,11 @@ func (f *fakeEngine) Start(ctx context.Context, id string) error {
 
 	f.mu.Lock()
 	hold := f.hold
+	status, body := "ready", []byte(nil)
+
+	if f.failProvisioned && c.env["AWS_LAMBDA_INITIALIZATION_TYPE"] == "provisioned-concurrency" {
+		status, body = "error", []byte(`{"errorMessage": "init failed", "errorType": "Exception"}`)
+	}
 	f.mu.Unlock()
 
 	c.posting.Go(func() {
@@ -137,7 +194,7 @@ func (f *fakeEngine) Start(ctx context.Context, id string) error {
 			}
 		}
 
-		c.post(detached, "/status/"+c.env["LOCALSTACK_RUNTIME_ID"]+"/ready", nil)
+		c.post(detached, "/status/"+c.env["LOCALSTACK_RUNTIME_ID"]+"/"+status, body)
 	})
 
 	// A benchmark starts more containers than the buffer holds and reads
@@ -285,10 +342,23 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 	c.engine.mu.Lock()
 	c.traces = append(c.traces, in.TraceID)
 	response := c.engine.response
+	blocked := c.engine.blocked
+
+	if c.engine.answerInit {
+		response = []byte(strconv.Quote(c.env["AWS_LAMBDA_INITIALIZATION_TYPE"]))
+	}
+
+	if c.engine.answerFunction {
+		response = []byte(strconv.Quote(c.env["AWS_LAMBDA_FUNCTION_NAME"]))
+	}
 	c.engine.mu.Unlock()
 
 	if response == nil {
 		response = []byte(in.Payload)
+	}
+
+	if blocked == nil || !strings.Contains(in.Payload, "block") {
+		blocked = nil
 	}
 
 	_, _ = w.Write([]byte("OK"))
@@ -296,6 +366,14 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
 
 	c.posting.Go(func() {
+		if blocked != nil {
+			select {
+			case <-blocked:
+			case <-c.stop:
+				return
+			}
+		}
+
 		logs, _ := json.Marshal(map[string]string{
 			"logs": "START RequestId: " + in.InvokeID + "\nprint " + in.Payload + "\nEND RequestId: " + in.InvokeID + "\n",
 		})
@@ -326,4 +404,12 @@ func (c *fakeContainer) post(ctx context.Context, path string, body []byte) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 	}
+}
+
+// copied is every file a Copy put in a container, in order.
+func (f *fakeEngine) copied() []fakeCopy {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.copies)
 }

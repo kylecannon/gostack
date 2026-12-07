@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -273,34 +272,6 @@ func bodyEnvOrder(body []byte, env map[string]string) []string {
 	}
 
 	return order
-}
-
-// layerVersionARN is LocalStack's LAYER_VERSION_ARN_PATTERN.
-var layerVersionARN = regexp.MustCompile(`^arn:aws[a-zA-Z-]*:lambda:[^:]+:\d{12}:layer:[^:]+(?::(\d+))?$`)
-
-// checkLayers refuses layers: gostack keeps none, so every one LocalStack
-// would look up does not exist.
-func checkLayers(layers []string) error {
-	if len(layers) > layerLimit {
-		return invalidParameter("Cannot reference more than 5 layers.")
-	}
-
-	if len(layers) == 0 {
-		return nil
-	}
-
-	// No layer exists, so the first one is reported.
-	arn := layers[0]
-
-	if m := layerVersionARN.FindStringSubmatch(arn); m == nil || m[1] == "" {
-		return validation("1 validation error detected: Value '[" + arn + "]' at 'layers' failed to satisfy " +
-			"constraint: Member must satisfy constraint: [Member must have length less than or equal to 2048, " +
-			"Member must have length greater than or equal to 1, Member must satisfy regular expression pattern: " +
-			`(arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:layer:` +
-			`[a-zA-Z0-9-_]+:[0-9]+)|(arn:[a-zA-Z0-9-]+:lambda:::awslayer:[a-zA-Z0-9-_]+), Member must not be null]`)
-	}
-
-	return invalidParameter("Layer version " + arn + " does not exist.")
 }
 
 // layerLimit is how many layers a function may name.

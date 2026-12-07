@@ -2,6 +2,9 @@ package lambda
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -30,6 +33,34 @@ func SetRequestLimit(p *Provider, limit int64) {
 // SetConnect makes p reach its container engine through connect.
 func SetConnect(p *Provider, connect func(context.Context) (Engine, error)) {
 	p.connect = connect
+}
+
+// LoseEngine makes p forget the container engine it connected to and fail
+// every later connect, as if Docker went away after an Invoke found it.
+func LoseEngine(p *Provider) {
+	p.engineMu.Lock()
+	defer p.engineMu.Unlock()
+
+	p.engine = nil
+	p.connect = func(context.Context) (Engine, error) { return nil, errors.New("the engine went away") }
+}
+
+// HoldTries makes every try of an Event invocation wait until the returned
+// function is called.
+func HoldTries(p *Provider) func() {
+	gate := make(chan struct{})
+	p.beforeTry = func() { <-gate }
+
+	return sync.OnceFunc(func() { close(gate) })
+}
+
+// ReadTransfer takes p's transfer lock for reading, as an ordinary write
+// does, and returns the function that hands it back. A call that takes the
+// lock for writing waits until then.
+func ReadTransfer(p *Provider) func() {
+	p.transfer.RLock()
+
+	return sync.OnceFunc(p.transfer.RUnlock)
 }
 
 // FireRetries runs, now, every retry of an Event invocation still waiting on
@@ -67,4 +98,83 @@ func LivePollers(p *Provider) int {
 func RemoveIdle(p *Provider) {
 	p.retire(context.Background(), "")
 	p.envs.work.Wait()
+}
+
+// Leases is how many invocations of p hold a concurrency lease.
+func Leases(p *Provider) int {
+	return p.leases.running()
+}
+
+// PendingRetries is how many retries of Event invocations wait on a timer.
+func PendingRetries(p *Provider) int {
+	p.later.mu.Lock()
+	defer p.later.mu.Unlock()
+
+	return len(p.later.armed)
+}
+
+// RetryDelays is the delay of every retry of an Event invocation waiting on
+// its timer.
+func RetryDelays(p *Provider) []time.Duration {
+	return p.later.pending()
+}
+
+// Allocated is the allocation the State of account and region keeps, and
+// what a walk of its functions sums.
+func Allocated(p *Provider, account, region string) (int, int) {
+	s := p.stateAt(account, region)
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	walked := 0
+	for _, fn := range s.functions {
+		walked += fn.allocation()
+	}
+
+	return s.allocated, walked
+}
+
+// Lease takes a lease for an invocation of the version qualifier of the
+// function name in account and region, as an invocation does, and answers
+// the function that hands it back.
+func Lease(p *Provider, account, region, name, qualifier string) (func(), error) {
+	_, done, err := p.lease(&runSpec{account: account, region: region, name: name, qualifier: qualifier})
+
+	return done, err
+}
+
+// URLIndex is what p's URL index holds and what a walk of every State's
+// functions finds, each as the sorted "<region>/<id> <account> <ARN>" lines.
+func URLIndex(p *Provider) ([]string, []string) {
+	var walked []string
+
+	p.states.Range(func(a, r string, s *State) bool {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+
+		for _, fn := range s.functions {
+			for _, u := range fn.URLs {
+				walked = append(walked, urlKey(r, u.ID)+" "+a+" "+u.FunctionARN)
+			}
+		}
+
+		return true
+	})
+
+	p.urls.mu.RLock()
+	defer p.urls.mu.RUnlock()
+
+	var indexed []string
+
+	for key, claims := range p.urls.byID {
+		for _, c := range claims {
+			indexed = append(indexed, key+" "+c.account+" "+c.arn)
+		}
+	}
+
+	slices.Sort(walked)
+	slices.Sort(indexed)
+
+	return indexed, walked
 }
