@@ -263,10 +263,11 @@ func (c *mockConfig) responses(name string) ([]asl.MockResponse, error) {
 		switch {
 		case step.parsed != nil:
 			r.response.Throw, r.response.Error, r.response.Cause = true, *step.parsed.Error, *step.parsed.Cause
-		case len(step.Throw) > 0:
-			// A null Throw passes the file's check but builds no response:
-			// LocalStack fails the test case's start on it.
-			return nil, fmt.Errorf("%w: response %q %q throws null", errMockConfig, name, key)
+		case len(step.Throw) > 0 || string(step.Return) == "null":
+			// A null Throw or Return passes the file's check but builds no
+			// response: LocalStack reads a null Return as no Return, then fails
+			// on the missing Throw, so the test case's start fails on either.
+			return nil, fmt.Errorf("%w: response %q %q is null", errMockConfig, name, key)
 		default:
 			v, err := asl.ParseJSON(string(step.Return))
 			if err != nil {

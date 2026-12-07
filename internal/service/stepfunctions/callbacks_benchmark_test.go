@@ -267,7 +267,7 @@ func BenchmarkGetActivityTask(b *testing.B) {
 			})
 		})
 
-		b.Run(fmt.Sprintf("task=none/concurrency=%d", callers), func(b *testing.B) {
+		b.Run(fmt.Sprintf("task=none-shutdown/concurrency=%d", callers), func(b *testing.B) {
 			p := stepfunctions.New(nil)
 			h := handlerFor(b, p, nil)
 			require.NoError(b, send(h, newSink(), opCreateActivity, marshal(b, obj{kName: activityWork})))

@@ -482,8 +482,17 @@ func TestRestoreReleasesActivityPollers(t *testing.T) {
 		require.Empty(t, <-goneDone)
 		require.Zero(t, time.Since(start))
 
+		// The kept poller wakes with the others: it returns empty when it looks
+		// before the snapshot's activities are back, else it waits for the task.
+		// Either way the task reaches a poller at once.
 		l.start(l.machine("act", activityTask(kept), nil), `{"in":5}`, nil)
-		require.Equal(t, `{"v": 5}`, (<-keptDone)[kInput])
+
+		got := <-keptDone
+		if len(got) == 0 {
+			got = l.ok(opGetTask, obj{kActivityArn: kept})
+		}
+
+		require.Equal(t, `{"v": 5}`, got[kInput])
 		require.Zero(t, time.Since(start))
 	})
 }
