@@ -714,7 +714,7 @@
 "tests/aws/services/stepfunctions/v2/test_sfn_api_logs.py::TestSnfApiLogs::test_logging_configuration[OFF-True]": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/stepfunctions/v2/test_sfn_api_logs.py::TestSnfApiLogs::test_multiple_destinations": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/stepfunctions/v2/test_sfn_api_logs.py::TestSnfApiLogs::test_update_logging_configuration": {"gostack": "pass", "localstack": "pass", "reason": ""},
-"tests/aws/services/stepfunctions/v2/test_sfn_api_map_run.py::TestSnfApiMapRun::test_list_map_runs_and_describe_map_run": {"gostack": "fail", "localstack": "pass", "reason": ""},
+"tests/aws/services/stepfunctions/v2/test_sfn_api_map_run.py::TestSnfApiMapRun::test_list_map_runs_and_describe_map_run": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/stepfunctions/v2/test_sfn_api_map_run.py::TestSnfApiMapRun::test_map_state_label_empty_fail": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/stepfunctions/v2/test_sfn_api_map_run.py::TestSnfApiMapRun::test_map_state_label_invalid_char_fail[ ]": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/stepfunctions/v2/test_sfn_api_map_run.py::TestSnfApiMapRun::test_map_state_label_invalid_char_fail[\"]": {"gostack": "pass", "localstack": "pass", "reason": ""},

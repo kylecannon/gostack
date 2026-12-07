@@ -145,7 +145,8 @@ func FuzzAppendQuote(f *testing.F) {
 
 // TestFloat64MatchesV2 checks the float cases v2 formats apart: zero, negative
 // zero, the exponent bounds, the one-digit negative exponent, the extremes,
-// and NaN and the infinities, which the lenient pass writes as strings.
+// and NaN and the infinities, which the lenient pass writes as strings. A
+// whole number written without an exponent gets ".0" after v2's digits.
 func TestFloat64MatchesV2(t *testing.T) {
 	t.Parallel()
 
@@ -160,12 +161,52 @@ func TestFloat64MatchesV2(t *testing.T) {
 			t.Fatalf("v2 refused %v: %v", f, err)
 		}
 
+		if !bytes.ContainsAny(want, `.e"`) {
+			want = append(want, ".0"...)
+		}
+
 		w := NewWriter(nil)
 		w.Float64(f)
 
 		got, _ := w.Result()
 		if !bytes.Equal(got, want) {
 			t.Errorf("Float64(%v) = %s, want %s", f, got, want)
+		}
+	}
+}
+
+// TestFloat64WholeNumber checks that a whole float is written with a
+// fraction, as AWS and LocalStack write a float or double member, and that a
+// fraction or an exponent is written as it is.
+func TestFloat64WholeNumber(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		give float64
+		want string
+	}{
+		{0, "0.0"},
+		{math.Copysign(0, -1), "-0.0"},
+		{1, "1.0"},
+		{25, "25.0"},
+		{-3, "-3.0"},
+		{100, "100.0"},
+		{1 << 53, "9007199254740992.0"},
+		{1e20, "100000000000000000000.0"},
+		{1e21, "1e+21"},
+		{-1e100, "-1e+100"},
+		{2.5, "2.5"},
+		{0.1, "0.1"},
+		{1e-7, "1e-7"},
+	}
+
+	for _, tt := range tests {
+		w := NewWriter(nil)
+		w.Float64(tt.give)
+
+		got, _ := w.Result()
+		if string(got) != tt.want {
+			t.Errorf("Float64(%v) = %s, want %s", tt.give, got, tt.want)
 		}
 	}
 }
