@@ -3,7 +3,9 @@ package lambda
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -120,9 +122,16 @@ type Provider struct {
 	// later holds the timers of asynchronous invocations waiting to be
 	// retried. It is apart from timers, which tests fire to settle versions.
 	later transitions
+	// beforeTry, when set, runs as each try of an asynchronous invocation
+	// starts. Tests hold the tries with it; it is nil otherwise.
+	beforeTry func()
 
 	// envs are the containers functions run in.
 	envs *environments
+	// leases count the invocations running, against the concurrency free.
+	leases *leases
+	// urls finds a function URL by its id.
+	urls *urlIndex
 	// connect reaches the container engine, Docker unless a test replaces it.
 	connect func(context.Context) (Engine, error)
 	// engine and host are set by the first invocation that reaches the
@@ -150,6 +159,8 @@ func New(settings func() Settings, changed func(name string)) *Provider {
 		pollers:      newPollers(),
 		later:        transitions{armed: map[*time.Timer]func(){}},
 		envs:         newEnvironments(),
+		leases:       newLeases(),
+		urls:         newURLIndex(),
 		connect:      connectDocker,
 		requestLimit: requestBodyLimit,
 	}
@@ -168,6 +179,7 @@ func (p *Provider) Registration() service.Registration {
 	return service.Registration{
 		Metadata:       lambdaapi.Metadata,
 		Serve:          p.serve,
+		ClaimHost:      claimHost,
 		Mount:          p.mount,
 		DeveloperMount: p.mountDeveloper,
 		Mutating:       mutating,
@@ -184,26 +196,42 @@ func (p *Provider) Registration() service.Registration {
 // mutatingOperations are the operations that change state. Every other one,
 // the reads and the 501s, leaves it as it was.
 var mutatingOperations = map[string]bool{
-	opCreateFunction:                  true,
-	opUpdateFunctionCode:              true,
-	opUpdateFunctionConfiguration:     true,
-	opDeleteFunction:                  true,
-	"PublishVersion":                  true,
-	"CreateAlias":                     true,
-	"UpdateAlias":                     true,
-	"DeleteAlias":                     true,
-	"TagResource":                     true,
-	"UntagResource":                   true,
-	"CreateEventSourceMapping":        true,
-	"UpdateEventSourceMapping":        true,
-	"DeleteEventSourceMapping":        true,
-	"PutFunctionEventInvokeConfig":    true,
-	"UpdateFunctionEventInvokeConfig": true,
-	"DeleteFunctionEventInvokeConfig": true,
-	"PutFunctionConcurrency":          true,
-	"DeleteFunctionConcurrency":       true,
-	"AddPermission":                   true,
-	"RemovePermission":                true,
+	opCreateFunction:                     true,
+	opUpdateFunctionCode:                 true,
+	opUpdateFunctionConfiguration:        true,
+	opDeleteFunction:                     true,
+	"PublishVersion":                     true,
+	"CreateAlias":                        true,
+	"UpdateAlias":                        true,
+	"DeleteAlias":                        true,
+	"TagResource":                        true,
+	"UntagResource":                      true,
+	"CreateEventSourceMapping":           true,
+	"UpdateEventSourceMapping":           true,
+	"DeleteEventSourceMapping":           true,
+	"PutFunctionEventInvokeConfig":       true,
+	"UpdateFunctionEventInvokeConfig":    true,
+	"DeleteFunctionEventInvokeConfig":    true,
+	"PutFunctionConcurrency":             true,
+	"DeleteFunctionConcurrency":          true,
+	"AddPermission":                      true,
+	"RemovePermission":                   true,
+	"CreateFunctionUrlConfig":            true,
+	"UpdateFunctionUrlConfig":            true,
+	"DeleteFunctionUrlConfig":            true,
+	"CreateCodeSigningConfig":            true,
+	"UpdateCodeSigningConfig":            true,
+	"DeleteCodeSigningConfig":            true,
+	"PutFunctionCodeSigningConfig":       true,
+	"DeleteFunctionCodeSigningConfig":    true,
+	"PutFunctionRecursionConfig":         true,
+	"PutRuntimeManagementConfig":         true,
+	"PublishLayerVersion":                true,
+	"DeleteLayerVersion":                 true,
+	"AddLayerVersionPermission":          true,
+	"RemoveLayerVersionPermission":       true,
+	"PutProvisionedConcurrencyConfig":    true,
+	"DeleteProvisionedConcurrencyConfig": true,
 }
 
 // mutating is the persistence rule of Lambda: only the operations it
@@ -219,24 +247,36 @@ func (p *Provider) Reset(accountID, region string) {
 	p.transfer.Lock()
 	defer p.transfer.Unlock()
 
+	// dropped are the packages of the layers taken and of the layers the
+	// functions taken name, which may be another State's.
+	var dropped []string
+
 	p.states.Range(func(a, r string, s *State) bool {
 		if (accountID != "" && a != accountID) || (region != "" && r != region) {
 			return true
 		}
 
-		functions, mappings := s.take()
+		gone := s.take()
 
-		for _, m := range mappings {
+		for _, m := range gone.mappings {
 			p.disarm(m)
 		}
 
-		for name, fn := range functions {
+		for name, fn := range gone.functions {
+			p.urls.removeFunction(a, r, fn)
 			p.dropCode(fn)
 			p.retire(context.Background(), functionKey(a, r, name))
+
+			dropped = append(dropped, layerBlobs(slices.Collect(maps.Values(fn.Versions))...)...)
 		}
+
+		dropped = slices.AppendSeq(dropped, blobsOf(nil, gone.layers))
 
 		return true
 	})
+
+	// A layer's package stays while a State not reset names it.
+	p.removeUnnamed(dropped)
 }
 
 // Close stops the pollers, the transitions and retries still armed, removes
@@ -292,6 +332,12 @@ func (p *Provider) serve(w http.ResponseWriter, rc *request.Context) {
 	r := rc.Request
 	if r == nil {
 		lambdaapi.Serve(p, w, rc)
+
+		return
+	}
+
+	if claimHost(r.Host) {
+		p.serveURL(w, rc)
 
 		return
 	}

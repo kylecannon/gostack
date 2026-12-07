@@ -58,7 +58,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [kinesis](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
-| [lambda_](#lambda_) | In progress | 34 of 85 | 64 | 34 of 64 | [52](parity.md#lambda) | [row](parity.md#lambda) |  |
+| [lambda_](#lambda_) | In progress | 66 of 85 | 64 | 64 of 64 | [54](parity.md#lambda) | [row](parity.md#lambda) |  |
 | [logs](#logs) | In progress | 18 of 107 | 52 | 18 of 52 | [0](parity.md#logs) | [row](parity.md#logs) |  |
 | [opensearch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
 | [redshift](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -86,7 +86,7 @@ Operations LocalStack implements that gostack does not:
 - [dynamodbstreams](#dynamodbstreams) (0): none.
 - [iam](#iam) (97): `AddRoleToInstanceProfile`, `AddUserToGroup`, `AttachGroupPolicy`, `AttachUserPolicy`, `CreateAccountAlias`, `CreateGroup`, `CreateInstanceProfile`, `CreateLoginProfile`, `CreateOpenIDConnectProvider`, `CreateSAMLProvider`, `CreateServiceLinkedRole`, `CreateServiceSpecificCredential`, `CreateVirtualMFADevice`, `DeactivateMFADevice`, `DeleteAccountAlias`, `DeleteAccountPasswordPolicy`, `DeleteGroup`, `DeleteGroupPolicy`, `DeleteInstanceProfile`, `DeleteLoginProfile`, `DeleteOpenIDConnectProvider`, `DeleteRolePermissionsBoundary`, `DeleteSAMLProvider`, `DeleteSSHPublicKey`, `DeleteServerCertificate`, `DeleteServiceLinkedRole`, `DeleteServiceSpecificCredential`, `DeleteSigningCertificate`, `DeleteUserPermissionsBoundary`, `DeleteUserPolicy`, `DeleteVirtualMFADevice`, `DetachGroupPolicy`, `DetachUserPolicy`, `EnableMFADevice`, `GetAccessKeyLastUsed`, `GetAccountAuthorizationDetails`, `GetAccountPasswordPolicy`, `GetAccountSummary`, `GetCredentialReport`, `GetGroup`, `GetGroupPolicy`, `GetInstanceProfile`, `GetLoginProfile`, `GetOpenIDConnectProvider`, `GetSAMLProvider`, `GetSSHPublicKey`, `GetServerCertificate`, `GetServiceLinkedRoleDeletionStatus`, `GetUser`, `GetUserPolicy`, `ListAccountAliases`, `ListAttachedGroupPolicies`, `ListAttachedUserPolicies`, `ListGroupPolicies`, `ListGroups`, `ListInstanceProfileTags`, `ListMFADevices`, `ListOpenIDConnectProviderTags`, `ListOpenIDConnectProviders`, `ListSAMLProviders`, `ListServerCertificates`, `ListServiceSpecificCredentials`, `ListSigningCertificates`, `ListUserPolicies`, `ListUserTags`, `ListUsers`, `ListVirtualMFADevices`, `PutGroupPolicy`, `PutRolePermissionsBoundary`, `PutUserPermissionsBoundary`, `PutUserPolicy`, `RemoveRoleFromInstanceProfile`, `RemoveUserFromGroup`, `ResetServiceSpecificCredential`, `SimulatePrincipalPolicy`, `TagInstanceProfile`, `TagOpenIDConnectProvider`, `TagUser`, `UntagInstanceProfile`, `UntagOpenIDConnectProvider`, `UntagUser`, `UpdateAccessKey`, `UpdateAccountPasswordPolicy`, `UpdateAssumeRolePolicy`, `UpdateGroup`, `UpdateLoginProfile`, `UpdateOpenIDConnectProviderThumbprint`, `UpdateRole`, `UpdateRoleDescription`, `UpdateSAMLProvider`, `UpdateSSHPublicKey`, `UpdateServiceSpecificCredential`, `UpdateSigningCertificate`, `UpdateUser`, `UploadSSHPublicKey`, `UploadServerCertificate`, `UploadSigningCertificate`.
 - [kms](#kms) (0): none.
-- [lambda_](#lambda_) (30): `AddLayerVersionPermission`, `CreateCodeSigningConfig`, `CreateFunctionUrlConfig`, `DeleteCodeSigningConfig`, `DeleteFunctionCodeSigningConfig`, `DeleteFunctionUrlConfig`, `DeleteLayerVersion`, `DeleteProvisionedConcurrencyConfig`, `GetAccountSettings`, `GetCodeSigningConfig`, `GetFunctionCodeSigningConfig`, `GetFunctionRecursionConfig`, `GetFunctionUrlConfig`, `GetLayerVersion`, `GetLayerVersionByArn`, `GetLayerVersionPolicy`, `GetProvisionedConcurrencyConfig`, `ListCodeSigningConfigs`, `ListFunctionUrlConfigs`, `ListFunctionsByCodeSigningConfig`, `ListLayerVersions`, `ListLayers`, `ListProvisionedConcurrencyConfigs`, `PublishLayerVersion`, `PutFunctionCodeSigningConfig`, `PutFunctionRecursionConfig`, `PutProvisionedConcurrencyConfig`, `RemoveLayerVersionPermission`, `UpdateCodeSigningConfig`, `UpdateFunctionUrlConfig`.
+- [lambda_](#lambda_) (0): none.
 - [logs](#logs) (34): `CancelExportTask`, `CreateDelivery`, `CreateExportTask`, `DeleteDelivery`, `DeleteDeliveryDestination`, `DeleteDeliveryDestinationPolicy`, `DeleteDeliverySource`, `DeleteDestination`, `DeleteMetricFilter`, `DeleteResourcePolicy`, `DeleteSubscriptionFilter`, `DescribeDeliveries`, `DescribeDeliveryDestinations`, `DescribeDeliverySources`, `DescribeDestinations`, `DescribeExportTasks`, `DescribeMetricFilters`, `DescribeQueries`, `DescribeResourcePolicies`, `DescribeSubscriptionFilters`, `GetDelivery`, `GetDeliveryDestination`, `GetDeliveryDestinationPolicy`, `GetDeliverySource`, `GetQueryResults`, `PutDeliveryDestination`, `PutDeliveryDestinationPolicy`, `PutDeliverySource`, `PutDestination`, `PutDestinationPolicy`, `PutMetricFilter`, `PutResourcePolicy`, `PutSubscriptionFilter`, `StartQuery`.
 - [s3](#s3) (0): none.
 - [secretsmanager](#secretsmanager) (0): none.
@@ -282,11 +282,11 @@ Other headings of compat.md with a table row under them that names kms: [Gateway
 
 ### lambda_
 
-Status: In progress. Operations implemented: 34 of 85.
+Status: In progress. Operations implemented: 66 of 85.
 
-LocalStack implements 64 of the 85 operations; gostack implements 34 of those.
+LocalStack implements 64 of the 85 operations; gostack implements 64 of those.
 
-In progress because 71 of the 463 tests LocalStack passes do not pass on gostack.
+In progress because 4 of the 461 tests LocalStack passes do not pass on gostack.
 
 Parity: [lambda in parity.md](parity.md#lambda), which counts its excluded tests.
 
@@ -296,36 +296,33 @@ Headings of [compat.md](compat.md) that name lambda_: [Lambda containers](compat
 
 Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs), [Step Functions](compat.md#step-functions).
 
-**Implemented (34)**
+**Implemented (66)**
 
-- Add (1): `AddPermission`†
-- Create (3): `CreateAlias`†, `CreateEventSourceMapping`†, `CreateFunction`†
-- Delete (5): `DeleteAlias`†, `DeleteEventSourceMapping`†, `DeleteFunction`†, `DeleteFunctionConcurrency`†, `DeleteFunctionEventInvokeConfig`†
-- Get (7): `GetAlias`†, `GetEventSourceMapping`†, `GetFunction`†, `GetFunctionConcurrency`†, `GetFunctionConfiguration`†, `GetFunctionEventInvokeConfig`†, `GetPolicy`†
+- Add (2): `AddLayerVersionPermission`†, `AddPermission`†
+- Create (5): `CreateAlias`†, `CreateCodeSigningConfig`†, `CreateEventSourceMapping`†, `CreateFunction`†, `CreateFunctionUrlConfig`†
+- Delete (10): `DeleteAlias`†, `DeleteCodeSigningConfig`†, `DeleteEventSourceMapping`†, `DeleteFunction`†, `DeleteFunctionCodeSigningConfig`†, `DeleteFunctionConcurrency`†, `DeleteFunctionEventInvokeConfig`†, `DeleteFunctionUrlConfig`†, `DeleteLayerVersion`†, `DeleteProvisionedConcurrencyConfig`†
+- Get (17): `GetAccountSettings`†, `GetAlias`†, `GetCodeSigningConfig`†, `GetEventSourceMapping`†, `GetFunction`†, `GetFunctionCodeSigningConfig`†, `GetFunctionConcurrency`†, `GetFunctionConfiguration`†, `GetFunctionEventInvokeConfig`†, `GetFunctionRecursionConfig`†, `GetFunctionUrlConfig`†, `GetLayerVersion`†, `GetLayerVersionByArn`†, `GetLayerVersionPolicy`†, `GetPolicy`†, `GetProvisionedConcurrencyConfig`†, `GetRuntimeManagementConfig`
 - Invoke (1): `Invoke`†
-- List (6): `ListAliases`†, `ListEventSourceMappings`†, `ListFunctionEventInvokeConfigs`†, `ListFunctions`†, `ListTags`†, `ListVersionsByFunction`†
-- Publish (1): `PublishVersion`†
-- Put (2): `PutFunctionConcurrency`†, `PutFunctionEventInvokeConfig`†
-- Remove (1): `RemovePermission`†
+- List (12): `ListAliases`†, `ListCodeSigningConfigs`†, `ListEventSourceMappings`†, `ListFunctionEventInvokeConfigs`†, `ListFunctionUrlConfigs`†, `ListFunctions`†, `ListFunctionsByCodeSigningConfig`†, `ListLayerVersions`†, `ListLayers`†, `ListProvisionedConcurrencyConfigs`†, `ListTags`†, `ListVersionsByFunction`†
+- Publish (2): `PublishLayerVersion`†, `PublishVersion`†
+- Put (6): `PutFunctionCodeSigningConfig`†, `PutFunctionConcurrency`†, `PutFunctionEventInvokeConfig`†, `PutFunctionRecursionConfig`†, `PutProvisionedConcurrencyConfig`†, `PutRuntimeManagementConfig`
+- Remove (2): `RemoveLayerVersionPermission`†, `RemovePermission`†
 - Tag (1): `TagResource`†
 - Untag (1): `UntagResource`†
-- Update (5): `UpdateAlias`†, `UpdateEventSourceMapping`†, `UpdateFunctionCode`†, `UpdateFunctionConfiguration`†, `UpdateFunctionEventInvokeConfig`†
+- Update (7): `UpdateAlias`†, `UpdateCodeSigningConfig`†, `UpdateEventSourceMapping`†, `UpdateFunctionCode`†, `UpdateFunctionConfiguration`†, `UpdateFunctionEventInvokeConfig`†, `UpdateFunctionUrlConfig`†
 
-**Not implemented, answered 501 (51)**
+**Not implemented, answered 501 (19)**
 
-- Add (1): `AddLayerVersionPermission`†
 - Checkpoint (1): `CheckpointDurableExecution`
-- Create (3): `CreateCapacityProvider`, `CreateCodeSigningConfig`†, `CreateFunctionUrlConfig`†
-- Delete (6): `DeleteCapacityProvider`, `DeleteCodeSigningConfig`†, `DeleteFunctionCodeSigningConfig`†, `DeleteFunctionUrlConfig`†, `DeleteLayerVersion`†, `DeleteProvisionedConcurrencyConfig`†
-- Get (15): `GetAccountSettings`†, `GetCapacityProvider`, `GetCodeSigningConfig`†, `GetDurableExecution`, `GetDurableExecutionHistory`, `GetDurableExecutionState`, `GetFunctionCodeSigningConfig`†, `GetFunctionRecursionConfig`†, `GetFunctionScalingConfig`, `GetFunctionUrlConfig`†, `GetLayerVersion`†, `GetLayerVersionByArn`†, `GetLayerVersionPolicy`†, `GetProvisionedConcurrencyConfig`†, `GetRuntimeManagementConfig`
+- Create (1): `CreateCapacityProvider`
+- Delete (1): `DeleteCapacityProvider`
+- Get (5): `GetCapacityProvider`, `GetDurableExecution`, `GetDurableExecutionHistory`, `GetDurableExecutionState`, `GetFunctionScalingConfig`
 - Invoke (2): `InvokeAsync`, `InvokeWithResponseStream`
-- List (9): `ListCapacityProviders`, `ListCodeSigningConfigs`†, `ListDurableExecutionsByFunction`, `ListFunctionUrlConfigs`†, `ListFunctionVersionsByCapacityProvider`, `ListFunctionsByCodeSigningConfig`†, `ListLayerVersions`†, `ListLayers`†, `ListProvisionedConcurrencyConfigs`†
-- Publish (1): `PublishLayerVersion`†
-- Put (5): `PutFunctionCodeSigningConfig`†, `PutFunctionRecursionConfig`†, `PutFunctionScalingConfig`, `PutProvisionedConcurrencyConfig`†, `PutRuntimeManagementConfig`
-- Remove (1): `RemoveLayerVersionPermission`†
+- List (3): `ListCapacityProviders`, `ListDurableExecutionsByFunction`, `ListFunctionVersionsByCapacityProvider`
+- Put (1): `PutFunctionScalingConfig`
 - Send (3): `SendDurableExecutionCallbackFailure`, `SendDurableExecutionCallbackHeartbeat`, `SendDurableExecutionCallbackSuccess`
 - Stop (1): `StopDurableExecution`
-- Update (3): `UpdateCapacityProvider`, `UpdateCodeSigningConfig`†, `UpdateFunctionUrlConfig`†
+- Update (1): `UpdateCapacityProvider`
 
 ### logs
 
@@ -498,7 +495,7 @@ Status: In progress. Operations implemented: 36 of 42.
 
 LocalStack implements 36 of the 42 operations; gostack implements 36 of those.
 
-In progress because 7 of the 191 tests LocalStack passes do not pass on gostack.
+In progress because 6 of the 191 tests LocalStack passes do not pass on gostack.
 
 Parity: [sns in parity.md](parity.md#sns), which counts its excluded tests.
 

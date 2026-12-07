@@ -42,9 +42,18 @@ project's own conventions and the repository's `.golangci.yml`.
   - Locks are per shard and per resource. There is no global lock. The one
     exception: a service may hold a single reader-writer lock across its state,
     taken for writing by snapshot, restore and reset and for reading by every
-    write (S3's `transfer`), which makes a save wait for writes in flight and
-    makes writes wait while the save copies the state; that cost is known and
-    recorded in the persistence PR.
+    write (S3's and Lambda's `transfer`), which makes a save wait for writes in
+    flight and makes writes wait while the save copies the state; that cost is
+    known and recorded in the persistence PR. Lambda's is also taken for
+    writing by the three operations that may release a layer package, since a
+    package goes only when no function or layer version of any account names
+    it: `DeleteLayerVersion`, `DeleteFunction` when a version it deletes names
+    layers, and `UpdateFunctionConfiguration` that sets `Layers` on a function
+    whose `$LATEST` named some. Each looks through every State for another
+    name of the package while it holds it; with 1,000 functions in the region
+    and persistence off, one caller's delete took 89 to 92 µs with a layer and
+    24 µs without on an M1 Max, and 16 callers' deletes 0.76 to 0.83 ms against
+    0.13 ms (`BenchmarkDeleteFunction`, `functions=1000`).
   - State types must serialize for persistence.
 - **Cross-service calls** (SNS to SQS, Events to Lambda, CloudFormation to
   everything) go through an in-process client that dispatches through the same
@@ -172,7 +181,7 @@ Pre-commit and CI both run on the toolchain pinned in `go.mod`.
   - A change under the directories of a service whose Registration sets
     `Mount`, `ClaimHost`, `Claim`, `Fallback` or `Preprocess` selects every
     service: those hooks see requests meant for any service. Today that is
-    `s3` and `sqs`.
+    `lambda`, `s3` and `sqs`.
   - A change to `cmd/gostack/services.go` selects the services its changed
     lines name when every changed line of code is a whole element of the list
     `registrations()` returns or an import of a service's package. Any other

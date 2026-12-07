@@ -224,6 +224,7 @@ GO_TEST_SUFFIX = "_test.go"
 # of them can break another service's suite, so it selects every service.
 # Test_parityTables in cmd/gostack walks registrations() and fails when this
 # differs from the hooks the services set.
+# - lambda claims the hosts of function URLs, <id>.lambda-url.<region>.<host>.
 # - s3 claims its hosts, falls back to unsigned path-style calls and
 #   preprocesses every request.
 # - sqs mounts its queue-URL paths, /<account>/<queue>, which a path-style
@@ -235,7 +236,7 @@ GO_TEST_SUFFIX = "_test.go"
 # the service's own /_gostack/services/<svc> and /_aws/<svc> prefixes, which no
 # other service's request reaches. sqs's developer endpoint is one, and sqs is in
 # the list for its queue-URL Mount alone.
-ROUTING_REACH = ("s3", "sqs")
+ROUTING_REACH = ("lambda", "s3", "sqs")
 # The path prefixes the gateway keeps for its own endpoints: /_gostack, and the
 # /_localstack and /_aws names it also answers, and /_localstack_lambda, where
 # lambda-runtime-init reports to Lambda (LocalStack's executor_endpoint.py).
