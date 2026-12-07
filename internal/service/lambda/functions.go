@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/kylecannon/gostack/internal/account"
@@ -70,7 +71,12 @@ func (p *Provider) CreateFunction(
 		Architectures: []string{"x86_64"}, TracingMode: tracingPass, Ephemeral: defaultEphemeral,
 	}
 
-	err = v.takeCreate(ctx, in)
+	var layerErr error
+	if len(in.Layers) > 0 {
+		_, layerErr = p.findLayers(in.Layers, c.account, c.region)
+	}
+
+	err = v.takeCreate(ctx, in, layerErr)
 	if err != nil {
 		return nil, err
 	}
@@ -134,8 +140,9 @@ func (p *Provider) createPackage(
 }
 
 // takeCreate sets what a CreateFunction request sets of v that LocalStack
-// checks before it reads the function's name.
-func (v *version) takeCreate(ctx context.Context, in *lambdaapi.CreateFunctionInput) error {
+// checks before it reads the function's name. layerErr is what checking its
+// layers found.
+func (v *version) takeCreate(ctx context.Context, in *lambdaapi.CreateFunctionInput, layerErr error) error {
 	err := checkArchitectures(in.Architectures)
 	if err != nil {
 		return err
@@ -154,11 +161,8 @@ func (v *version) takeCreate(ctx context.Context, in *lambdaapi.CreateFunctionIn
 		v.Environment = maps.Clone(in.Environment.Variables)
 	}
 
-	if len(in.Layers) > 0 {
-		err = checkLayers(in.Layers)
-		if err != nil {
-			return err
-		}
+	if layerErr != nil {
+		return layerErr
 	}
 
 	err = checkRole(in.Role)
@@ -300,6 +304,21 @@ func (p *Provider) insertFunction(
 ) (*lambdaapi.FunctionConfiguration, error) {
 	p.transfer.RLock()
 	defer p.transfer.RUnlock()
+
+	// The layers are found again under the transfer lock, which keeps their
+	// packages from being removed until the function names them.
+	if len(in.Layers) > 0 {
+		refs, err := p.findLayers(in.Layers, t.account, t.region)
+		if err != nil {
+			if v.Code != nil {
+				_ = p.blobs.Remove(v.Code.Blob)
+			}
+
+			return nil, err
+		}
+
+		v.Layers = refs
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -563,10 +582,24 @@ func (p *Provider) ListFunctions(
 }
 
 // DeleteFunction deletes a function with its versions, aliases, tags and code,
-// or, with a qualifier, one published version.
+// or, with a qualifier, one published version. The packages of the layers
+// the deleted versions named are removed once nothing names them.
 func (p *Provider) DeleteFunction(
 	ctx context.Context, in *lambdaapi.DeleteFunctionInput,
 ) (*lambdaapi.DeleteFunctionOutput, error) {
+	dropped, err := p.removeFunction(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+
+	p.dropLayerCode(dropped)
+
+	return &lambdaapi.DeleteFunctionOutput{StatusCode: new(int32(http.StatusNoContent))}, nil
+}
+
+// removeFunction is DeleteFunction, which answers the packages of the layers
+// the deleted versions named.
+func (p *Provider) removeFunction(ctx context.Context, in *lambdaapi.DeleteFunctionInput) ([]string, error) {
 	c, err := callOf(ctx)
 	if err != nil {
 		return nil, err
@@ -599,18 +632,23 @@ func (p *Provider) DeleteFunction(
 	}
 
 	if t.qualifier == "" {
-		delete(s.functions, t.name)
+		s.dropFunction(fn)
+		p.urls.removeFunction(t.account, t.region, fn)
 		p.dropCode(fn)
 		p.retire(ctx, functionKey(t.account, t.region, t.name))
 
-		return &lambdaapi.DeleteFunctionOutput{StatusCode: new(int32(http.StatusNoContent))}, nil
+		return layerBlobs(slices.Collect(maps.Values(fn.Versions))...), nil
 	}
 
-	if v := fn.Versions[t.qualifier]; v != nil {
-		delete(fn.Versions, t.qualifier)
-		p.removeUnused(fn, v.Code)
-		p.retire(ctx, functionKey(t.account, t.region, t.name)+t.qualifier+"/")
+	v := fn.Versions[t.qualifier]
+	if v == nil {
+		return nil, nil
 	}
 
-	return &lambdaapi.DeleteFunctionOutput{StatusCode: new(int32(http.StatusNoContent))}, nil
+	delete(fn.Versions, t.qualifier)
+	s.realloc(fn, func() { delete(fn.Provisioned, t.qualifier) })
+	p.removeUnused(fn, v.Code)
+	p.retire(ctx, functionKey(t.account, t.region, t.name)+t.qualifier+"/")
+
+	return layerBlobs(v), nil
 }

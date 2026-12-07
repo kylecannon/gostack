@@ -199,6 +199,7 @@ func (p *Provider) UpdateAlias(
 	}
 
 	fn.Aliases[name] = &a
+	p.moveProvisioned(ctx, s, t, fn, name, old.FunctionVersion)
 
 	return a.out(t.name, t.account, t.region), nil
 }
@@ -259,7 +260,19 @@ func (p *Provider) DeleteAlias(
 		return nil, err
 	}
 
+	if _, ok := fn.Provisioned[str(in.Name)]; ok {
+		p.retireProvisioned(ctx, target{name: t.name, qualifier: str(in.Name), account: t.account, region: t.region}, fn)
+	}
+
 	delete(fn.Aliases, str(in.Name))
+	// The alias's URL and provisioned concurrency go with it, as LocalStack's
+	// delete_alias removes them.
+	if u := fn.URLs[str(in.Name)]; u != nil {
+		p.urls.remove(t.account, t.region, u)
+		delete(fn.URLs, str(in.Name))
+	}
+
+	s.realloc(fn, func() { delete(fn.Provisioned, str(in.Name)) })
 
 	return &lambdaapi.DeleteAliasOutput{}, nil
 }

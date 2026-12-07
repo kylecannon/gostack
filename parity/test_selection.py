@@ -21,10 +21,11 @@ from test_ledger import git_in, without_git_env
 
 KNOWN = {"ssm", "sqs", "sts"}
 # The services with a directory under internal/service/ in the tests that do
-# not build a tree: KNOWN, s3 (a dependent of sqs, with no ledger rows here) and
-# lambda (a service selected by its own path, with none either). Only a served
+# not build a tree: KNOWN, s3 (a dependent of sqs, with no ledger rows here),
+# lambda (a dependent of s3, with none either) and kms (a service selected by
+# its own path and with no routing hook, with none either). Only a served
 # service is ever selected.
-SERVED = KNOWN | {"s3", "lambda"}
+SERVED = KNOWN | {"s3", "lambda", "kms"}
 REGISTRATION = ledger.REGISTRATION_FILE
 
 
@@ -114,24 +115,25 @@ class TestDirTest(unittest.TestCase):
 
 class AffectedServicesTest(ServedTestCase):
     def test_change_under_a_service_directory_selects_that_service(self) -> None:
-        got = ledger.affected_services(["internal/service/lambda/function.go"], KNOWN)
-        self.assertEqual(got, {"lambda", "s3"})
+        # s3 encrypts with kms, so s3 follows it, and lambda follows s3.
+        got = ledger.affected_services(["internal/service/kms/keys.go"], KNOWN)
+        self.assertEqual(got, {"kms", "lambda", "s3"})
         self.assertEqual(ledger.test_dir("lambda"), "tests/aws/services/lambda_")
 
     def test_two_service_directories_select_both(self) -> None:
-        paths = ["internal/service/ssm/keys.go", "internal/service/lambda/a.go"]
-        self.assertEqual(ledger.affected_services(paths, KNOWN), {"ssm", "lambda", "s3"})
+        paths = ["internal/service/ssm/keys.go", "internal/service/kms/a.go"]
+        self.assertEqual(ledger.affected_services(paths, KNOWN), {"ssm", "kms", "lambda", "s3"})
 
     def test_a_change_to_a_dependency_also_selects_the_services_that_depend_on_it(self) -> None:
         # s3 calls sqs in this process. Both reach other services' requests
         # too, so a fake table shows the dependents rule on its own.
         self.assertEqual(ledger.DEPENDS_ON["s3"], ("kms", "lambda", "sns", "sqs"))
         with (
-            mock.patch.object(ledger, "DEPENDS_ON", {"lambda": ("ssm",), "events": ("lambda",)}),
-            mock.patch.object(ledger, "service_dirs", return_value={"ssm", "lambda", "events"}),
+            mock.patch.object(ledger, "DEPENDS_ON", {"kms": ("ssm",), "events": ("kms",)}),
+            mock.patch.object(ledger, "service_dirs", return_value={"ssm", "kms", "events"}),
         ):
-            self.assertEqual(ledger.affected_services(["internal/service/ssm/keys.go"], KNOWN), {"ssm", "lambda", "events"})
-            self.assertEqual(ledger.affected_services(["internal/service/lambda/a.go"], KNOWN), {"lambda", "events"})
+            self.assertEqual(ledger.affected_services(["internal/service/ssm/keys.go"], KNOWN), {"ssm", "kms", "events"})
+            self.assertEqual(ledger.affected_services(["internal/service/kms/a.go"], KNOWN), {"kms", "events"})
 
     def test_a_dependent_that_is_not_built_is_not_selected(self) -> None:
         # A seeded DEPENDS_ON entry names a service nobody has built: the image
@@ -193,11 +195,12 @@ class AffectedServicesTest(ServedTestCase):
 
     def test_a_change_to_a_service_with_routing_hooks_selects_every_service(self) -> None:
         # SQ-199 item2: s3's Fallback, Preprocess and ClaimHost and sqs's
-        # queue-URL mount see requests meant for any service. dynamodb's two
-        # DELETE routes are under GATEWAY_NAMESPACES, so it is not here.
-        self.assertEqual(set(ledger.ROUTING_REACH), {"s3", "sqs"})
+        # queue-URL mount see requests meant for any service, and so does
+        # lambda's ClaimHost for function URL hosts. dynamodb's two DELETE
+        # routes are under GATEWAY_NAMESPACES, so it is not here.
+        self.assertEqual(set(ledger.ROUTING_REACH), {"lambda", "s3", "sqs"})
         self.assertEqual(ledger.GATEWAY_NAMESPACES, ("/_aws/", "/_gostack/", "/_localstack/", "/_localstack_lambda/"))
-        for path in ("internal/service/s3/object.go", "internal/service/sqs/routes.go", "internal/api/s3/types.go", "internal/api/sqs/types.go"):
+        for path in ("internal/service/s3/object.go", "internal/service/sqs/routes.go", "internal/api/s3/types.go", "internal/api/sqs/types.go", "internal/service/lambda/urls.go"):
             with self.subTest(path=path):
                 self.assertEqual(ledger.affected_services([path], KNOWN), KNOWN | {"s3", "lambda"})
         # lambda's tests read packages from s3, so lambda follows s3.
@@ -239,9 +242,9 @@ class AffectedServicesTest(ServedTestCase):
         self.assertEqual(ledger.affected_services(["parity/ledger/sts.json", "parity/exclusions/sts.yaml"], KNOWN), {"sts"})
 
     def test_a_services_generated_api_package_is_its_own_path(self) -> None:
-        with mock.patch.object(ledger, "service_dirs", return_value={"ssm", "lambda", "sqs"}):
+        with mock.patch.object(ledger, "service_dirs", return_value={"ssm", "kms", "sqs"}):
             self.assertEqual(ledger.affected_services(["internal/api/ssm/operations.go"], KNOWN), {"ssm"})
-            self.assertEqual(ledger.affected_services(["internal/api/lambda/types.go"], KNOWN), {"lambda"})
+            self.assertEqual(ledger.affected_services(["internal/api/kms/types.go"], KNOWN), {"kms"})
 
     def test_a_generated_api_package_with_no_service_directory_is_shared(self) -> None:
         # SQ-182 generates packages for services not registered yet; the image
@@ -316,21 +319,21 @@ class AffectedServicesTest(ServedTestCase):
                 self.assertEqual(ledger.affected_services([path], KNOWN), KNOWN)
 
     def test_registration_file_is_shared_unless_its_lines_are_attributed(self) -> None:
-        paths = ["internal/service/lambda/lambda.go", REGISTRATION]
-        self.assertEqual(ledger.affected_services(paths, KNOWN), KNOWN | {"lambda", "s3"})
-        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"lambda"}), {"lambda", "s3"})
+        paths = ["internal/service/kms/kms.go", REGISTRATION]
+        self.assertEqual(ledger.affected_services(paths, KNOWN), KNOWN | {"kms", "lambda", "s3"})
+        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"kms"}), {"kms", "lambda", "s3"})
 
     def test_registration_lines_naming_another_service_select_it_too(self) -> None:
-        paths = ["internal/service/lambda/lambda.go", REGISTRATION]
-        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"ssm"}), {"lambda", "s3", "ssm"})
+        paths = ["internal/service/kms/kms.go", REGISTRATION]
+        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"ssm"}), {"kms", "lambda", "s3", "ssm"})
         # sts selects every known service, and sqs among them selects s3.
-        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"sts"}), KNOWN | {"lambda", "s3"})
+        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"sts"}), KNOWN | {"kms", "lambda", "s3"})
         # sqs's mount reaches every service's requests.
-        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"sqs"}), KNOWN | {"lambda", "s3"})
+        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"sqs"}), KNOWN | {"kms", "lambda", "s3"})
 
     def test_attributed_registration_does_not_excuse_another_shared_path(self) -> None:
-        paths = ["internal/service/lambda/lambda.go", REGISTRATION, "internal/gateway/gateway.go"]
-        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"lambda"}), KNOWN | {"lambda", "s3"})
+        paths = ["internal/service/kms/kms.go", REGISTRATION, "internal/gateway/gateway.go"]
+        self.assertEqual(ledger.affected_services(paths, KNOWN, registration={"kms"}), KNOWN | {"kms", "lambda", "s3"})
 
 
 class RegistrationServicesTest(unittest.TestCase):
@@ -464,7 +467,7 @@ class ServicesCommandTest(unittest.TestCase):
             contextlib.redirect_stdout(out),
             mock.patch("sys.stdin", io.StringIO("".join(p + "\0" for p in paths))),
             mock.patch.object(ledger, "registration_diff", return_value=diff),
-            mock.patch.object(ledger, "service_dirs", return_value={"foo", "ssm", "sqs", "sts", "s3", "lambda"}),
+            mock.patch.object(ledger, "service_dirs", return_value={"foo", "ssm", "sqs", "sts", "s3", "lambda", "kms"}),
         ):
             ledger.services(args)
         return out.getvalue().strip()
@@ -481,9 +484,9 @@ class ServicesCommandTest(unittest.TestCase):
             self.assertEqual(self.run_services(paths, ADD_FOO), "foo")
 
     def test_registration_line_for_another_service_beside_one_services_change_selects_both(self) -> None:
-        # S2: before, the lambda change excused any added line.
+        # S2: before, the kms change excused any added line.
         diff = whole_diff(SERVICES_GO, edited(("\t\tsts.Registration(),\n", "\t\tsts.Registration(),\n\t\tssm.New().Registration(),\n")))
-        self.assertEqual(self.run_services(["internal/service/lambda/a.go", REGISTRATION], diff), "lambda,s3,ssm")
+        self.assertEqual(self.run_services(["internal/service/kms/a.go", REGISTRATION], diff), "kms,lambda,s3,ssm")
 
     def test_registration_edit_naming_no_service_selects_everything(self) -> None:
         paths = ["internal/service/foo/foo.go", REGISTRATION]
@@ -497,8 +500,10 @@ class ServicesCommandTest(unittest.TestCase):
     def test_registration_edit_when_git_cannot_diff_selects_everything(self) -> None:
         self.assertEqual(self.run_services([REGISTRATION], None), "sqs,ssm,sts")
 
-    def test_a_change_under_lambda_selects_lambda_without_a_ledger_row(self) -> None:
-        self.assertEqual(self.run_services(["internal/service/lambda/a.go"], None), "lambda,s3")
+    def test_a_change_under_a_service_selects_it_without_a_ledger_row(self) -> None:
+        self.assertEqual(self.run_services(["internal/service/kms/a.go"], None), "kms,lambda,s3")
+        # lambda claims function URL hosts, so it selects every service too.
+        self.assertEqual(self.run_services(["internal/service/lambda/a.go"], None), "lambda,s3,sqs,ssm,sts")
 
     def test_newline_separated_input_is_refused(self) -> None:
         args = argparse.Namespace(ledger=self.ledger, changed=True, range=None)
@@ -507,7 +512,7 @@ class ServicesCommandTest(unittest.TestCase):
         self.assertIn("NUL-separated", str(raised.exception))
 
     def test_a_name_with_a_newline_is_one_path(self) -> None:
-        self.assertEqual(self.run_services(["internal/service/lambda/a\nb.go"], None), "lambda,s3")
+        self.assertEqual(self.run_services(["internal/service/kms/a\nb.go"], None), "kms,lambda,s3")
 
 
 class ParityFileSelectionTest(ServedTestCase):
