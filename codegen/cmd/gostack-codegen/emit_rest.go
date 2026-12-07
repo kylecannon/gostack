@@ -347,16 +347,19 @@ func (g *generator) emitRestWrite(p *printer, op *operation) error {
 
 	p.f("func write%s(w http.ResponseWriter, rc *request.Context, out *%s) {", op.name, out.goName)
 
-	if g.hasProtocol(protoRestJSON) {
-		err := emitJSONWrite(p, op)
-		if err != nil {
-			return err
-		}
-	} else {
-		err := g.emitXMLWrite(p, op)
-		if err != nil {
-			return err
-		}
+	var err error
+
+	switch f := out.payload; {
+	case f != nil && f.pair.p.shape.EventStream && g.hasProtocol(protoRestJSON):
+		err = g.emitEventStreamWrite(p, op)
+	case g.hasProtocol(protoRestJSON):
+		err = emitJSONWrite(p, op)
+	default:
+		err = g.emitXMLWrite(p, op)
+	}
+
+	if err != nil {
+		return err
 	}
 
 	p.f("}")
@@ -493,6 +496,104 @@ func emitJSONWrite(p *printer, op *operation) error {
 	p.f("\t_ = awsjson.WriteRestResponse(w, rc.RequestID, %s, %q, body)", status(op), contentType)
 
 	return nil
+}
+
+// emitEventStreamWrite writes the body of a rest-json output whose payload is
+// an event stream: each member of the event union that is set, in the order
+// the model lists them, as one event message (eventstream.AppendEvent). So a
+// handler that sets several members sends that many events, one of each. An
+// event whose member carries the eventpayload trait sends that member as the
+// whole payload, raw for a blob and json for a structure; any other event
+// sends its members as json. Event headers and exception events are refused:
+// no generated service sends one yet.
+func (g *generator) emitEventStreamWrite(p *printer, op *operation) error {
+	out := op.output
+	f := out.payload
+
+	union, ok := g.structs[g.goTypeName(f.pair.p.name)]
+	if !ok {
+		return fmt.Errorf("event stream %s has no generated struct", f.pair.p.name)
+	}
+
+	p.f("\tvar data []byte")
+	p.f("\tif s := out.%s; s != nil {", f.goName)
+
+	for _, ev := range union.fields {
+		if ev.pair.p.shape.Exception {
+			return fmt.Errorf("event stream %s: exception event %s is not supported", f.pair.p.name, ev.member)
+		}
+
+		err := g.emitEvent(p, f.pair.p.name, ev)
+		if err != nil {
+			return err
+		}
+	}
+
+	p.f("\t}")
+
+	// The bindings go on once every event has encoded, so an error answer
+	// carries none of them.
+	if hasBinding(out, spec.LocationHeader, spec.LocationHeaders) {
+		p.f("\tout.encodeBindings(w.Header())")
+	}
+
+	p.f("\tvar body io.Reader")
+	p.f("\tif data != nil {")
+	p.f("\t\tbody = bytes.NewReader(data)")
+	p.f("\t}")
+	p.f("\t_ = awsjson.WriteRestResponse(w, rc.RequestID, %s, eventstream.ContentType, body)", status(op))
+
+	return nil
+}
+
+// emitEvent writes the append of one event of an event stream when it is set.
+func (g *generator) emitEvent(p *printer, stream string, ev *field) error {
+	st, ok := g.structs[g.goTypeName(ev.pair.p.name)]
+	if !ok {
+		return fmt.Errorf("event %s of %s has no generated struct", ev.member, stream)
+	}
+
+	var payload *field
+
+	for _, m := range st.fields {
+		if m.pair.p.eventHeader {
+			return fmt.Errorf("event %s of %s: event header %s is not supported", ev.member, stream, m.member)
+		}
+
+		if m.pair.p.eventPayload {
+			payload = m
+		}
+	}
+
+	p.f("\t\tif e := s.%s; e != nil {", ev.goName)
+
+	switch {
+	case payload == nil:
+		p.f("\t\t\tpayload, err := awsjson.Marshal(e)")
+		emitEventMarshalCheck(p)
+		p.f("\t\t\tdata = eventstream.AppendEvent(data, %q, \"application/json\", payload)", ev.member)
+	case payload.typ == typeBytes:
+		p.f("\t\t\tdata = eventstream.AppendEvent(data, %q, \"application/octet-stream\", e.%s)", ev.member, payload.goName)
+	case payload.pair.p.shape.Type == spec.TypeStructure:
+		p.f("\t\t\tpayload, err := awsjson.Marshal(e.%s)", payload.goName)
+		emitEventMarshalCheck(p)
+		p.f("\t\t\tdata = eventstream.AppendEvent(data, %q, \"application/json\", payload)", ev.member)
+	default:
+		return fmt.Errorf("event %s of %s: payload %s of type %s is not supported",
+			ev.member, stream, payload.member, payload.typ)
+	}
+
+	p.f("\t\t}")
+
+	return nil
+}
+
+// emitEventMarshalCheck writes the answer to an event that does not encode.
+func emitEventMarshalCheck(p *printer) {
+	p.f("\t\t\tif err != nil {")
+	p.f("\t\t\t\twriteError(w, rc, awserr.Internal(err.Error()))")
+	p.f("\t\t\t\treturn")
+	p.f("\t\t\t}")
 }
 
 // openElement writes the start tag of an element and the namespace it

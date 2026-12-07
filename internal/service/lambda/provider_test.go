@@ -18,8 +18,8 @@ import (
 
 const arnPrefix = "arn:aws:lambda:us-east-1:000000000000:function:"
 
-// Test_implemented holds the operations Lambda answers: functions, versions,
-// aliases and tags, and Invoke. The rest answer 501.
+// Test_implemented holds the operations Lambda answers. The rest answer 501:
+// durable executions, capacity providers and function scaling configs.
 func Test_implemented(t *testing.T) {
 	reg := lambda.New(func() lambda.Settings { return lambda.Settings{} }, func(string) {}).Registration()
 
@@ -29,7 +29,8 @@ func Test_implemented(t *testing.T) {
 		"CreateFunction", "GetFunction", "GetFunctionConfiguration", "ListFunctions", "UpdateFunctionCode",
 		"UpdateFunctionConfiguration", "DeleteFunction", "PublishVersion", "ListVersionsByFunction",
 		"CreateAlias", "GetAlias", "UpdateAlias", "DeleteAlias", "ListAliases", "TagResource", "UntagResource",
-		"ListTags", "Invoke", "CreateEventSourceMapping", "GetEventSourceMapping", "UpdateEventSourceMapping",
+		"ListTags", "Invoke", "InvokeWithResponseStream", "InvokeAsync", "CreateEventSourceMapping",
+		"GetEventSourceMapping", "UpdateEventSourceMapping",
 		"DeleteEventSourceMapping", "ListEventSourceMappings", "PutFunctionEventInvokeConfig",
 		"GetFunctionEventInvokeConfig", "UpdateFunctionEventInvokeConfig", "DeleteFunctionEventInvokeConfig",
 		"ListFunctionEventInvokeConfigs", "PutFunctionConcurrency", "GetFunctionConcurrency",
@@ -45,6 +46,24 @@ func Test_implemented(t *testing.T) {
 		"PutProvisionedConcurrencyConfig", "GetProvisionedConcurrencyConfig", "ListProvisionedConcurrencyConfigs",
 		"DeleteProvisionedConcurrencyConfig",
 	}, implemented)
+}
+
+// TestLongTailAnswers501: the operations beyond what applications call answer
+// 501 on the wire: capacity providers, function scaling configs and durable
+// executions.
+func TestLongTailAnswers501(t *testing.T) {
+	_, c := newProvider(t, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+
+	for _, path := range []string{
+		"/2025-11-30/capacity-providers",
+		"/2025-11-30/functions/fn/function-scaling-config?Qualifier=$LATEST",
+		"/2025-12-01/functions/fn/durable-executions",
+	} {
+		status, _ := c.call(http.MethodGet, path, nil)
+		assert.Equal(t, http.StatusNotImplemented, status, path)
+	}
 }
 
 // TestFunctionLifecycle creates a function, waits out its transition,
@@ -154,7 +173,8 @@ func TestValidation(t *testing.T) {
 		"Could not unzip uploaded file. Please check your file, then try to upload again.")
 	c.fail(http.StatusInternalServerError, http.MethodPost, functionsPath, base(obj{fieldCode: obj{}}),
 		"ServiceException", "A ZIP file or S3 bucket is required")
-	c.fail(http.StatusBadRequest, http.MethodPost, functionsPath, base(obj{"Architectures": []string{"x86_64", "arm64"}}),
+	c.fail(http.StatusBadRequest, http.MethodPost, functionsPath,
+		base(obj{fieldArchitectures: []string{"x86_64", "arm64"}}),
 		"ValidationException", "1 validation error detected: Value '[x86_64, arm64]' at 'architectures' failed to "+
 			"satisfy constraint: Member must have length less than or equal to 1")
 

@@ -10,6 +10,7 @@ import (
 	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
+	"github.com/kylecannon/gostack/internal/protocol/eventstream"
 	"github.com/kylecannon/gostack/internal/protocol/rest"
 	"github.com/kylecannon/gostack/internal/request"
 	"github.com/kylecannon/gostack/internal/service"
@@ -2609,20 +2610,25 @@ func readInvokeWithResponseStream(rc *request.Context) (*InvokeWithResponseStrea
 
 func writeInvokeWithResponseStream(w http.ResponseWriter, rc *request.Context, out *InvokeWithResponseStreamOutput) {
 	var data []byte
-	var err error
-	if out.EventStream != nil {
-		data, err = awsjson.Marshal(out.EventStream)
-	}
-	if err != nil {
-		writeError(w, rc, awserr.Internal(err.Error()))
-		return
+	if s := out.EventStream; s != nil {
+		if e := s.PayloadChunk; e != nil {
+			data = eventstream.AppendEvent(data, "PayloadChunk", "application/octet-stream", e.Payload)
+		}
+		if e := s.InvokeComplete; e != nil {
+			payload, err := awsjson.Marshal(e)
+			if err != nil {
+				writeError(w, rc, awserr.Internal(err.Error()))
+				return
+			}
+			data = eventstream.AppendEvent(data, "InvokeComplete", "application/json", payload)
+		}
 	}
 	out.encodeBindings(w.Header())
 	var body io.Reader
 	if data != nil {
 		body = bytes.NewReader(data)
 	}
-	_ = awsjson.WriteRestResponse(w, rc.RequestID, rest.Status(out.StatusCode, 200), "application/json", body)
+	_ = awsjson.WriteRestResponse(w, rc.RequestID, rest.Status(out.StatusCode, 200), eventstream.ContentType, body)
 }
 
 func serveListAliases(h Handler, w http.ResponseWriter, rc *request.Context) {

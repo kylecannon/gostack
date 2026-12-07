@@ -1,0 +1,183 @@
+package lambda_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kylecannon/gostack/internal/protocol/eventstream"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// streamed is an InvokeWithResponseStream's answer, its events decoded.
+type streamed struct {
+	status int
+	header http.Header
+	body   []byte
+	events []eventstream.Message
+}
+
+// post calls path with body and the headers given as name, value pairs.
+func (c *client) post(path string, body []byte, headers ...string) (int, http.Header, []byte) {
+	c.t.Helper()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.url+path, bytes.NewReader(body))
+	require.NoError(c.t, err)
+
+	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=test/20240101/us-east-1/lambda/aws4_request, "+
+		"SignedHeaders=host, Signature=x")
+
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(c.t, err)
+
+	defer func() { _ = resp.Body.Close() }()
+
+	got, err := io.ReadAll(resp.Body)
+	require.NoError(c.t, err)
+
+	return resp.StatusCode, resp.Header, got
+}
+
+// invokeStream calls InvokeWithResponseStream on name with payload.
+func (c *client) invokeStream(name, payload string, headers ...string) streamed {
+	c.t.Helper()
+
+	status, header, body := c.post("/2021-11-15/functions/"+name+"/response-streaming-invocations",
+		[]byte(payload), headers...)
+
+	out := streamed{status: status, header: header, body: body}
+
+	if header.Get("Content-Type") == eventstream.ContentType {
+		events, err := eventstream.Decode(bytes.NewReader(body))
+		require.NoError(c.t, err)
+
+		out.events = events
+	}
+
+	return out
+}
+
+// TestInvokeWithResponseStream: the payload comes back as a PayloadChunk
+// event, then an InvokeComplete, under the event stream Content-Type, with
+// the executed version and the log tail when LogType is Tail.
+func TestInvokeWithResponseStream(t *testing.T) {
+	fake := newFakeEngine()
+	_, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	got := c.invokeStream("fn", `{"hello":"world"}`, "X-Amz-Log-Type", "Tail")
+	require.Equal(t, http.StatusOK, got.status, string(got.body))
+	assert.Equal(t, "$LATEST", got.header.Get("X-Amz-Executed-Version"))
+	require.Len(t, got.events, 2)
+
+	assert.Equal(t, "PayloadChunk", got.events[0].Header(":event-type"))
+	assert.Equal(t, "event", got.events[0].Header(":message-type"))
+	assert.JSONEq(t, `{"hello":"world"}`, string(got.events[0].Payload))
+
+	assert.Equal(t, "InvokeComplete", got.events[1].Header(":event-type"))
+	assert.Equal(t, "application/json", got.events[1].Header(":content-type"))
+
+	var complete struct {
+		ErrorCode string `json:"ErrorCode"`
+		LogResult string `json:"LogResult"`
+	}
+	require.NoError(t, json.Unmarshal(got.events[1].Payload, &complete))
+	assert.Empty(t, complete.ErrorCode)
+
+	tail, err := base64.StdEncoding.DecodeString(complete.LogResult)
+	require.NoError(t, err)
+	assert.Contains(t, string(tail), `print {"hello":"world"}`)
+}
+
+// TestInvokeWithResponseStreamError: a handler error sends no chunk; the
+// InvokeComplete carries ErrorCode Unhandled and the error payload.
+func TestInvokeWithResponseStreamError(t *testing.T) {
+	fake := newFakeEngine()
+	_, c := newInvoker(t, fake, time.Hour)
+
+	c.create("bad", zipOf(t, "x"), nil)
+	c.active("bad")
+
+	got := c.invokeStream("bad", `{"fail":true}`)
+	require.Equal(t, http.StatusOK, got.status, string(got.body))
+	require.Len(t, got.events, 1)
+	assert.Equal(t, "InvokeComplete", got.events[0].Header(":event-type"))
+
+	var complete struct {
+		ErrorCode    string  `json:"ErrorCode"`
+		ErrorDetails string  `json:"ErrorDetails"`
+		LogResult    *string `json:"LogResult"`
+	}
+	require.NoError(t, json.Unmarshal(got.events[0].Payload, &complete))
+	assert.Equal(t, "Unhandled", complete.ErrorCode)
+	assert.JSONEq(t, `{"errorMessage": "boom", "errorType": "ValueError"}`, complete.ErrorDetails)
+	assert.Nil(t, complete.LogResult, "no tail without LogType Tail")
+}
+
+// TestInvokeWithResponseStreamRefusals: DryRun answers 204 without running,
+// Event is not a streaming invocation type, and an unknown function answers
+// a plain json error, not a stream.
+func TestInvokeWithResponseStreamRefusals(t *testing.T) {
+	fake := newFakeEngine()
+	_, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	dry := c.invokeStream("fn", `{}`, "X-Amz-Invocation-Type", "DryRun")
+	assert.Equal(t, http.StatusNoContent, dry.status, string(dry.body))
+	assert.Empty(t, dry.events)
+	assert.Zero(t, fake.createdCount(), "DryRun runs nothing")
+
+	event := c.invokeStream("fn", `{}`, "X-Amz-Invocation-Type", "Event")
+	assert.Equal(t, http.StatusBadRequest, event.status)
+	assert.Contains(t, string(event.body), "ValidationException")
+	assert.Contains(t, string(event.body), "[RequestResponse, DryRun]")
+
+	missing := c.invokeStream("nope", `{}`)
+	assert.Equal(t, http.StatusNotFound, missing.status)
+	assert.Contains(t, string(missing.body), "ResourceNotFoundException")
+	assert.Empty(t, missing.events)
+	assert.Empty(t, missing.header.Get("X-Amz-Executed-Version"))
+}
+
+// TestInvokeAsync: the deprecated InvokeAsync answers 202 and runs the
+// function in the background with the request body as its event; an
+// unknown function answers ResourceNotFoundException.
+func TestInvokeAsync(t *testing.T) {
+	fake := newFakeEngine()
+	_, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	status, _, body := c.post("/2014-11-13/functions/fn/invoke-async/", []byte(`{"async":"yes"}`))
+	require.Equal(t, http.StatusAccepted, status, string(body))
+
+	require.Eventually(t, func() bool {
+		for _, line := range c.logLines("fn") {
+			if strings.Contains(line, `print {"async":"yes"}`) {
+				return true
+			}
+		}
+
+		return false
+	}, 10*time.Second, 10*time.Millisecond, "the event runs in the background")
+
+	status, _, body = c.post("/2014-11-13/functions/nope/invoke-async/", []byte(`{}`))
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Contains(t, string(body), "ResourceNotFoundException")
+}

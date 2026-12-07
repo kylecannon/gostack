@@ -62,6 +62,12 @@ type fakeEngine struct {
 	// blocked, when set, holds the result of every invocation whose payload
 	// holds "block" until it is closed.
 	blocked chan struct{}
+	// images are the configurations of the images the daemon has, for
+	// Image functions, under mu.
+	images map[string]container.ImageConfig
+	// ensured are the images and platforms EnsureImage was asked for, in
+	// order, under mu.
+	ensured []string
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -87,12 +93,27 @@ func newFakeEngine() *fakeEngine {
 	return &fakeEngine{containers: map[string]*fakeContainer{}, started: make(chan string, 64)}
 }
 
-func (f *fakeEngine) EnsureImage(context.Context, string, container.Platform) error {
+func (f *fakeEngine) EnsureImage(_ context.Context, image string, platform container.Platform) error {
 	f.mu.Lock()
 	f.pulls++
+	f.ensured = append(f.ensured, image+"|"+platform.String())
 	f.mu.Unlock()
 
 	return nil
+}
+
+// ImageConfig answers what images holds for image, an image the daemon
+// lacks when it holds none.
+func (f *fakeEngine) ImageConfig(_ context.Context, image string) (container.ImageConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	ic, ok := f.images[image]
+	if !ok {
+		return container.ImageConfig{}, errors.New("no such image: " + image)
+	}
+
+	return ic, nil
 }
 
 func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, error) {

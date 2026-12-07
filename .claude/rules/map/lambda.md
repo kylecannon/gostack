@@ -2,17 +2,17 @@
 paths:
   - "internal/service/lambda/**"
   - "internal/container/**"
-verified-at: e57b774bba15a0849ddd229b30009a11576ce92a
+verified-at: 3c9561a09d73086d2987b8111b32201e8638787a
 ---
 # Lambda
 Functions, versions, aliases, tags, Docker Invoke, mappings (SQS, DynamoDB Streams), async invocation, URLs, layers, concurrency, policies, code signing.
-- Entry points: `lambda/provider.go` (`Registration`, mutating set, Reset, Close order), `functions.go`, `update.go`, `versions.go`, `aliases.go`, `code.go`, `transition.go`, `state.go`, `snapshot.go`; Invoke: `invoke.go`, `runtime.go`, `start.go`, `callbacks.go`, `docker-flags.go`; async: `async.go`, `invoke-config.go`, `destinations.go`; mappings: `mappings.go`, `pollers.go`, `source-queue.go`, `source-stream.go`; URLs: `urls.go`, `url-index.go`, `url-invoke.go`; `layers.go`, `code-signing.go`, `function-settings.go`, `concurrency.go`, `provisioned.go`, `permissions.go`, `internal/container/docker.go`.
+- Entry points: `lambda/provider.go` (`Registration`, mutating set, Reset, Close order), `functions.go`, `update.go`, `versions.go`, `aliases.go`, `code.go`, `transition.go`, `state.go`, `snapshot.go`; Invoke: `invoke.go`, `invoke-stream.go`, `runtime.go`, `start.go`, `callbacks.go`, `docker-flags.go`; async: `async.go`, `invoke-config.go`, `destinations.go`; mappings: `mappings.go`, `pollers.go`, `source-queue.go`, `source-stream.go`; URLs: `urls.go`, `url-index.go`, `url-invoke.go`; `layers.go`, `code-signing.go`, `function-settings.go`, `concurrency.go`, `provisioned.go`, `permissions.go`, `internal/container/docker.go`.
 - How it works:
-  - 66 operations (`Test_implemented`); the rest answer 501. The gateway claims URL hosts (`ROUTING_REACH`).
-  - Invoke runs `public.ecr.aws/lambda/<runtime>` with lambda-runtime-init, layers to /opt and code copied in; idle on-demand containers wait on a timer. A changed RevisionID retires warm containers.
+  - 68 operations (`Test_implemented`); the rest answer 501. The gateway claims URL hosts (`ROUTING_REACH`).
+  - Invoke runs `public.ecr.aws/lambda/<runtime>` or an image function's under lambda-runtime-init; idle on-demand containers wait on a timer. A changed RevisionID retires warm containers.
   - An Event invoke is an `asyncEvent` on `envs.goTracked`; retries wait on `later`. A finished one sends its record to a destination and, failed, the DLQ.
-  - A mapping's poller runs only while it is enabled and after `bound`; SQS deletes what the batch did not fail, Streams read through inproc GetRecords.
-  - State per account and region: functions (versions, aliases, configs, policies, URLs, provisioned), mappings, layers, code signing configs.
+  - A mapping's poller runs only while enabled and after `bound`; SQS deletes what the batch did not fail, Streams read through inproc GetRecords.
+  - State per account/region: functions (versions, aliases, configs, policies, URLs, provisioned), mappings, layers, code signing configs.
   - The snapshot (`{"v":1}`; `snapshot-v1.json` frozen, `snapshot-v1-extras.json` holds every later key) names blobs by id; a layer blob goes when no State names it (`removeUnnamed`).
 - Touches: wire, state (`UseBlobs`), s3 (GetObject, notifications), messaging (SQS, SNS), dynamodb (streams), parity.
 - Watch out:

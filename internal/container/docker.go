@@ -180,6 +180,30 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 	return res.ID, nil
 }
 
+// ImageConfig is what an image runs when a container of it overrides nothing.
+type ImageConfig struct {
+	Entrypoint []string
+	Cmd        []string
+	WorkingDir string
+}
+
+// ImageConfig reads the entrypoint, command and working directory of an
+// image the daemon has.
+func (d *Docker) ImageConfig(ctx context.Context, image string) (ImageConfig, error) {
+	res, err := d.cli.ImageInspect(ctx, image)
+	if err != nil {
+		return ImageConfig{}, fmt.Errorf("inspect %s: %w", image, err)
+	}
+
+	if res.Config == nil {
+		return ImageConfig{}, nil
+	}
+
+	return ImageConfig{
+		Entrypoint: res.Config.Entrypoint, Cmd: res.Config.Cmd, WorkingDir: res.Config.WorkingDir,
+	}, nil
+}
+
 // Copy extracts the tar stream content into the container at dir.
 func (d *Docker) Copy(ctx context.Context, id, dir string, content io.Reader) error {
 	_, err := d.cli.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: dir, Content: content})

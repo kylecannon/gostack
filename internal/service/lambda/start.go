@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	lambdaapi "github.com/kylecannon/gostack/internal/api/lambda"
 	"github.com/kylecannon/gostack/internal/container"
 )
 
@@ -66,7 +67,7 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 		timeout = defaultStartupTimeout
 	}
 
-	image, err := runtimeImage(spec.runtime)
+	image, err := imageOf(spec)
 	if err != nil {
 		return err
 	}
@@ -81,7 +82,10 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 	switch {
 	case flags.platform != nil:
 		platform = *flags.platform
-	case set.IgnoreArchitecture:
+	case set.IgnoreArchitecture, spec.image != "":
+		// An Image function runs on the platform its image was built for, so
+		// an image built on the Docker host runs whatever architecture the
+		// function names, and one the daemon lacks is pulled for the host's.
 		platform = container.Platform{}
 	default:
 	}
@@ -169,10 +173,20 @@ func (p *Provider) containerSpec(
 }
 
 // createAndStart creates e's container with lambda-runtime-init and the code
-// copied in, starts it and finds its address.
+// copied in, starts it and finds its address. An Image function's container
+// runs its image's command, which the image's configuration holds.
 func (p *Provider) createAndStart(
 	ctx context.Context, eng Engine, spec *runSpec, e *environment, cs container.Spec,
 ) error {
+	if spec.image != "" {
+		ic, err := eng.ImageConfig(ctx, cs.Image)
+		if err != nil {
+			return fmt.Errorf("inspect the image: %w", err)
+		}
+
+		cs.Cmd, cs.WorkingDir = imageCommand(ic, spec.imageConfig)
+	}
+
 	id, err := eng.Create(ctx, cs)
 	if err != nil {
 		return fmt.Errorf("create the container: %w", err)
@@ -291,6 +305,32 @@ func (p *Provider) copyZip(ctx context.Context, eng Engine, id, dir string, code
 	return nil
 }
 
+// imageCommand is what lambda-runtime-init runs in an Image function's
+// container, and where: the image's ENTRYPOINT then its CMD, each replaced by
+// the function's ImageConfig EntryPoint or Command when set, in its WORKDIR or
+// the ImageConfig WorkingDirectory. lambda-runtime-init is the container's
+// entrypoint: it runs its arguments as the runtime's bootstrap and takes the
+// last one as the handler when there are two or more, which is what AWS's
+// base images' /lambda-entrypoint.sh <handler> needs.
+func imageCommand(ic container.ImageConfig, override lambdaapi.ImageConfig) ([]string, string) {
+	entry := ic.Entrypoint
+	if len(override.EntryPoint) > 0 {
+		entry = override.EntryPoint
+	}
+
+	cmd := ic.Cmd
+	if len(override.Command) > 0 {
+		cmd = override.Command
+	}
+
+	dir := ic.WorkingDir
+	if wd := str(override.WorkingDirectory); wd != "" {
+		dir = wd
+	}
+
+	return append(slices.Clone(entry), cmd...), dir
+}
+
 // platformOf is the Docker platform of a Lambda architecture.
 func platformOf(arch string) container.Platform {
 	if arch == archARM {
@@ -298,6 +338,16 @@ func platformOf(arch string) container.Platform {
 	}
 
 	return container.Platform{OS: "linux", Arch: "amd64"}
+}
+
+// imageOf is the image spec's function runs in: an Image function's own, or
+// its runtime's.
+func imageOf(spec *runSpec) (string, error) {
+	if spec.image != "" {
+		return spec.image, nil
+	}
+
+	return runtimeImage(spec.runtime)
 }
 
 // runtimeImage is the image a runtime's functions run in, as LocalStack's

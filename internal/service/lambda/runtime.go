@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	lambdaapi "github.com/kylecannon/gostack/internal/api/lambda"
 	"github.com/kylecannon/gostack/internal/container"
 )
 
@@ -37,6 +38,7 @@ var (
 // *container.Docker implements it.
 type Engine interface {
 	EnsureImage(ctx context.Context, image string, platform container.Platform) error
+	ImageConfig(ctx context.Context, image string) (container.ImageConfig, error)
 	Create(ctx context.Context, spec container.Spec) (string, error)
 	Copy(ctx context.Context, id, dir string, content io.Reader) error
 	Start(ctx context.Context, id string) error
@@ -61,6 +63,10 @@ type runSpec struct {
 	timeout, memory              int32
 	env                          map[string]string
 	code                         *codeRef
+	// image is the URI of an Image function's own image, which it runs in
+	// place of a runtime's; imageConfig overrides what that image runs.
+	image       string
+	imageConfig lambdaapi.ImageConfig
 	// layers are the packages of the version's layers, unpacked into /opt in
 	// order.
 	layers                 []*codeRef

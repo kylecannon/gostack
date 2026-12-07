@@ -133,11 +133,6 @@ func (p *Provider) prepare(ctx context.Context, in *lambdaapi.InvokeInput) (*inv
 
 	id := requestID(ctx)
 
-	if spec.code == nil {
-		return nil, t, serviceError("[" + id + "] Internal error while executing lambda " + t.name + ":" +
-			orLatest(t.qualifier) + ". Caused by NotImplementedError: Container images are a Pro feature.")
-	}
-
 	eng, h, err := p.engineAndHost(ctx)
 	if err != nil {
 		return nil, t, conflict("The operation cannot be performed at this time. " +
@@ -456,6 +451,17 @@ func specFrom(t target, fn *function, v *version) *runSpec {
 
 	if len(v.Architectures) > 0 {
 		spec.arch = v.Architectures[0]
+	}
+
+	if v.Image != nil {
+		spec.image = v.Image.URI
+
+		if ic := v.ImageConfig; ic != nil {
+			spec.imageConfig = lambdaapi.ImageConfig{
+				EntryPoint: slices.Clone(ic.EntryPoint), Command: slices.Clone(ic.Command),
+				WorkingDirectory: ic.WorkingDirectory,
+			}
+		}
 	}
 
 	for _, ref := range v.Layers {

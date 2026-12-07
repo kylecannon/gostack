@@ -296,7 +296,7 @@ func benchCreate(b *testing.B, persisted bool, size, workers, layers int) {
 	arns := publishBenchLayers(b, l, layers)
 	// Each worker sends the same body but for its name, which the loop sets.
 	create := obj{
-		"Runtime": runtimePython, fieldRole: role, fieldHandler: "index.handler", fieldCode: obj{fieldZipFile: code},
+		fieldRuntime: runtimePython, fieldRole: role, fieldHandler: handlerIndex, fieldCode: obj{fieldZipFile: code},
 	}
 	if layers > 0 {
 		create[fieldLayers] = arns

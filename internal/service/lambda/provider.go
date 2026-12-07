@@ -80,10 +80,9 @@ type Settings struct {
 	MaxPayloadSize int64
 }
 
-// Provider implements Lambda's control plane, functions, their code,
-// versions, aliases and tags, and Invoke, which runs a function in a
-// container. Every other operation answers 501, because it embeds
-// lambdaapi.Unimplemented.
+// Provider implements Lambda's control plane and its invocations, which run
+// a function in a container. The operations it leaves out answer 501,
+// because it embeds lambdaapi.Unimplemented.
 type Provider struct {
 	lambdaapi.Unimplemented
 

@@ -58,7 +58,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [kinesis](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
-| [lambda_](#lambda_) | In progress | 66 of 85 | 64 | 64 of 64 | [54](parity.md#lambda) | [row](parity.md#lambda) |  |
+| [lambda_](#lambda_) | In progress | 68 of 85 | 64 | 64 of 64 | [54](parity.md#lambda) | [row](parity.md#lambda) |  |
 | [logs](#logs) | In progress | 18 of 107 | 52 | 18 of 52 | [0](parity.md#logs) | [row](parity.md#logs) |  |
 | [opensearch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
 | [redshift](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -282,7 +282,7 @@ Other headings of compat.md with a table row under them that names kms: [Gateway
 
 ### lambda_
 
-Status: In progress. Operations implemented: 66 of 85.
+Status: In progress. Operations implemented: 68 of 85.
 
 LocalStack implements 64 of the 85 operations; gostack implements 64 of those.
 
@@ -296,13 +296,13 @@ Headings of [compat.md](compat.md) that name lambda_: [Lambda containers](compat
 
 Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs).
 
-**Implemented (66)**
+**Implemented (68)**
 
 - Add (2): `AddLayerVersionPermission`†, `AddPermission`†
 - Create (5): `CreateAlias`†, `CreateCodeSigningConfig`†, `CreateEventSourceMapping`†, `CreateFunction`†, `CreateFunctionUrlConfig`†
 - Delete (10): `DeleteAlias`†, `DeleteCodeSigningConfig`†, `DeleteEventSourceMapping`†, `DeleteFunction`†, `DeleteFunctionCodeSigningConfig`†, `DeleteFunctionConcurrency`†, `DeleteFunctionEventInvokeConfig`†, `DeleteFunctionUrlConfig`†, `DeleteLayerVersion`†, `DeleteProvisionedConcurrencyConfig`†
 - Get (17): `GetAccountSettings`†, `GetAlias`†, `GetCodeSigningConfig`†, `GetEventSourceMapping`†, `GetFunction`†, `GetFunctionCodeSigningConfig`†, `GetFunctionConcurrency`†, `GetFunctionConfiguration`†, `GetFunctionEventInvokeConfig`†, `GetFunctionRecursionConfig`†, `GetFunctionUrlConfig`†, `GetLayerVersion`†, `GetLayerVersionByArn`†, `GetLayerVersionPolicy`†, `GetPolicy`†, `GetProvisionedConcurrencyConfig`†, `GetRuntimeManagementConfig`
-- Invoke (1): `Invoke`†
+- Invoke (3): `Invoke`†, `InvokeAsync`, `InvokeWithResponseStream`
 - List (12): `ListAliases`†, `ListCodeSigningConfigs`†, `ListEventSourceMappings`†, `ListFunctionEventInvokeConfigs`†, `ListFunctionUrlConfigs`†, `ListFunctions`†, `ListFunctionsByCodeSigningConfig`†, `ListLayerVersions`†, `ListLayers`†, `ListProvisionedConcurrencyConfigs`†, `ListTags`†, `ListVersionsByFunction`†
 - Publish (2): `PublishLayerVersion`†, `PublishVersion`†
 - Put (6): `PutFunctionCodeSigningConfig`†, `PutFunctionConcurrency`†, `PutFunctionEventInvokeConfig`†, `PutFunctionRecursionConfig`†, `PutProvisionedConcurrencyConfig`†, `PutRuntimeManagementConfig`
@@ -311,13 +311,12 @@ Other headings of compat.md with a table row under them that names lambda_: [Gat
 - Untag (1): `UntagResource`†
 - Update (7): `UpdateAlias`†, `UpdateCodeSigningConfig`†, `UpdateEventSourceMapping`†, `UpdateFunctionCode`†, `UpdateFunctionConfiguration`†, `UpdateFunctionEventInvokeConfig`†, `UpdateFunctionUrlConfig`†
 
-**Not implemented, answered 501 (19)**
+**Not implemented, answered 501 (17)**
 
 - Checkpoint (1): `CheckpointDurableExecution`
 - Create (1): `CreateCapacityProvider`
 - Delete (1): `DeleteCapacityProvider`
 - Get (5): `GetCapacityProvider`, `GetDurableExecution`, `GetDurableExecutionHistory`, `GetDurableExecutionState`, `GetFunctionScalingConfig`
-- Invoke (2): `InvokeAsync`, `InvokeWithResponseStream`
 - List (3): `ListCapacityProviders`, `ListDurableExecutionsByFunction`, `ListFunctionVersionsByCapacityProvider`
 - Put (1): `PutFunctionScalingConfig`
 - Send (3): `SendDurableExecutionCallbackFailure`, `SendDurableExecutionCallbackHeartbeat`, `SendDurableExecutionCallbackSuccess`

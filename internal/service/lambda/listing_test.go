@@ -176,3 +176,64 @@ func TestAliasTakesAWeightOfOne(t *testing.T) {
 			"constraint: [Member must have value less than or equal to 1.0, Member must have value greater than "+
 			"or equal to 0.0, Member must not be null]")
 }
+
+// TestListFunctionsMasterRegion: MasterRegion lists the Lambda@Edge replicas
+// of functions mastered in that region, of which gostack keeps none, so the
+// list is empty however many functions there are; one outside the model's
+// pattern is refused.
+func TestListFunctionsMasterRegion(t *testing.T) {
+	_, c := newProvider(t, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+
+	for _, region := range []string{"us-east-1", "ALL", "us-gov-west-1"} {
+		got := c.ok(http.StatusOK, http.MethodGet, functionsPath+"?FunctionVersion=ALL&MasterRegion="+region, nil)
+		assert.Equal(t, []any{}, got["Functions"], region)
+		assert.NotContains(t, got, "NextMarker", region)
+	}
+
+	all := c.ok(http.StatusOK, http.MethodGet, functionsPath+"?FunctionVersion=ALL", nil)
+	assert.Len(t, all["Functions"], 1, "without MasterRegion the function is listed")
+
+	c.fail(http.StatusBadRequest, http.MethodGet, functionsPath+"?FunctionVersion=ALL&MasterRegion=moon", nil,
+		"ValidationException", "1 validation error detected: Value 'moon' at 'masterRegion' failed to satisfy "+
+			`constraint: Member must satisfy regular expression pattern: ALL|[a-z]{2}(-gov)?-[a-z]+-\d{1}`)
+}
+
+// TestEphemeralStorageBounds: CreateFunction and UpdateFunctionConfiguration
+// take an ephemeral storage size from 512 to 10240 MiB and refuse one
+// outside, as AWS words a member constraint.
+func TestEphemeralStorageBounds(t *testing.T) {
+	_, c := newProvider(t, time.Hour)
+
+	created := c.create("fn", zipOf(t, "x"), obj{fieldEphemeral: obj{fieldSize: 10240}})
+	assert.Equal(t, obj{fieldSize: 10240.0}, member(t, created, fieldEphemeral))
+	c.active("fn")
+
+	tests := []struct {
+		name string
+		give int
+		want string
+	}{
+		{name: "below", give: 511, want: "Member must have value greater than or equal to 512"},
+		{name: "above", give: 10241, want: "Member must have value less than or equal to 10240"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msg := "1 validation error detected: Value '" + strconv.Itoa(tt.give) + "' at 'ephemeralStorage.size' " +
+				"failed to satisfy constraint: " + tt.want
+
+			body := zipBody("other", zipOf(t, "x"))
+			body[fieldEphemeral] = obj{fieldSize: tt.give}
+			c.fail(http.StatusBadRequest, http.MethodPost, functionsPath, body, "ValidationException", msg)
+
+			c.fail(http.StatusBadRequest, http.MethodPut, functionsPath+"/fn/configuration",
+				obj{fieldEphemeral: obj{fieldSize: tt.give}}, "ValidationException", msg)
+		})
+	}
+
+	updated := c.ok(http.StatusOK, http.MethodPut, functionsPath+"/fn/configuration",
+		obj{fieldEphemeral: obj{fieldSize: 512}})
+	assert.Equal(t, obj{fieldSize: 512.0}, member(t, updated, fieldEphemeral))
+}

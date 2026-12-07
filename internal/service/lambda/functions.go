@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 
@@ -192,6 +193,11 @@ func (v *version) takeCreateChecked(in *lambdaapi.CreateFunctionInput, t target)
 	}
 
 	err := checkPublishTo(in.PublishTo)
+	if err != nil {
+		return err
+	}
+
+	err = checkEphemeral(in.EphemeralStorage)
 	if err != nil {
 		return err
 	}
@@ -529,6 +535,12 @@ func (fn *function) qualified(t target) (*version, outOptions, error) {
 	return v, o, nil
 }
 
+// masterRegionPattern is the model's MasterRegion pattern.
+const masterRegionPattern = `ALL|[a-z]{2}(-gov)?-[a-z]+-\d{1}`
+
+// masterRegion matches a MasterRegion whole.
+var masterRegion = regexp.MustCompile(`^(?:` + masterRegionPattern + `)$`)
+
 // ListFunctions answers the functions of the call's account and region: their
 // $LATEST, or with FunctionVersion ALL every version.
 func (p *Provider) ListFunctions(
@@ -546,12 +558,23 @@ func (p *Provider) ListFunctions(
 			"constraint: Member must satisfy enum value set: [ALL]")
 	}
 
+	if in.MasterRegion != nil && !masterRegion.MatchString(*in.MasterRegion) {
+		failed = append(failed, "Value '"+*in.MasterRegion+"' at 'masterRegion' failed to satisfy constraint: "+
+			"Member must satisfy regular expression pattern: "+masterRegionPattern)
+	}
+
 	if f := maxItemsFailure(in.MaxItems); f != "" {
 		failed = append(failed, f)
 	}
 
 	if len(failed) > 0 {
 		return nil, validation(validationMessage(failed))
+	}
+
+	// MasterRegion lists the Lambda@Edge replicas of functions whose master
+	// is in that region, and gostack replicates none.
+	if in.MasterRegion != nil {
+		return &lambdaapi.ListFunctionsOutput{Functions: []lambdaapi.FunctionConfiguration{}}, nil
 	}
 
 	all := in.FunctionVersion != nil

@@ -5,7 +5,7 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: 66e34bf7c91fca6789c73dbbc6559243feeb57a1
+verified-at: 3c9561a09d73086d2987b8111b32201e8638787a
 ---
 # Wire layer and codegen
 AWS wire codecs, and a generator writing each service's types, dispatcher and codecs from vendored botocore specs.
@@ -15,8 +15,8 @@ AWS wire codecs, and a generator writing each service's types, dispatcher and co
     - `query`: SQS, SNS, STS, IAM, SES forms;
     - `awsjson`: every json 1.0 and 1.1 service (SQS too);
     - `rest`, with `awsjson` for Lambda's rest-json and `restxml` for S3 (`restjson/` is fixtures only);
-    - `awschunked`.
-  - Top-level files (`charge.go`, `in-flight.go`, `max-body.go`, `raise-body.go`, `reserve-heap.go`, `dense-queue.go`) account body size and decode memory; `RaiseBody` lifts the cap for Lambda zips. No cbor, ec2, event-stream.
+    - `awschunked`; `eventstream`, for Lambda's streamed invoke.
+  - Top-level files (`charge.go`, `in-flight.go`, `max-body.go`, `raise-body.go`, `reserve-heap.go`, `dense-queue.go`) account body size and decode memory; `RaiseBody` lifts the cap for Lambda zips. No cbor or ec2.
   - `RawMembers` keeps an input member as json (`awsjson/raw.go`): `PutItemInput.ItemJSON`.
   - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` and applies the RFC 6902 patches in `specs/localstack/spec-patches.json`. SQS query uses `specs/localstack/sqs-query`.
   - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go` (the interface and an `Unimplemented` answering NotImplemented), `errors.go`, validation and REST routes.

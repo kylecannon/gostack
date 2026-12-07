@@ -435,7 +435,7 @@ func (p *Provider) sendRecord(ctx context.Context, accountID, destination string
 			return err
 		}
 
-		return p.invokeAsync(ctx, accountID, arnPart(destination, arnRegionPart), destination, body)
+		return p.invokeEventOf(ctx, accountID, arnPart(destination, arnRegionPart), destination, body)
 	default:
 		return errors.New("Lambda sends no invocation record to " + destination)
 	}
