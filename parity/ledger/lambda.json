@@ -111,7 +111,7 @@
 "tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_ignore_architecture": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_lambda_cache_local[nodejs]": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_lambda_cache_local[python]": {"gostack": "pass", "localstack": "pass", "reason": ""},
-"tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_lambda_host_prefix_api_operation": {"gostack": "fail", "localstack": "pass", "reason": ""},
+"tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_lambda_host_prefix_api_operation": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_lambda_init_environment": {"gostack": "excluded", "localstack": "excluded", "reason": "requires_in_process"},
 "tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_lambda_invoke_no_timeout": {"gostack": "pass", "localstack": "pass", "reason": ""},
 "tests/aws/services/lambda_/test_lambda.py::TestLambdaBehavior::test_lambda_invoke_timed_out_environment_reuse": {"gostack": "skip", "localstack": "skip", "reason": "Currently flaky in CI"},
