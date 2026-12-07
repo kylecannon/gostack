@@ -250,7 +250,7 @@ func (s *serviceTask) normalize(action string, raw any) any {
 			o.Set(k, payloadOf(v))
 		case paramAttributes:
 			attrs, _ := v.(*Object)
-			for _, name := range attrs.keysOrNone() {
+			for _, name := range keysOrNone(attrs) {
 				av, _ := attrs.Get(name)
 				if ao, ok := av.(*Object); ok {
 					for _, f := range []string{"StringValue", "DataType"} {
@@ -268,7 +268,7 @@ func (s *serviceTask) normalize(action string, raw any) any {
 }
 
 // keysOrNone is o's keys, none for a nil o.
-func (o *Object) keysOrNone() []string {
+func keysOrNone(o *Object) []string {
 	if o == nil {
 		return nil
 	}

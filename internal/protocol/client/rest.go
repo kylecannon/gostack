@@ -1,4 +1,4 @@
-package sdk
+package client
 
 import (
 	"encoding/base64"
@@ -12,14 +12,14 @@ import (
 
 	"github.com/kylecannon/gostack/internal/inproc"
 	"github.com/kylecannon/gostack/internal/protocol/model"
-	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
+	"github.com/kylecannon/gostack/internal/pyjson"
 )
 
 // restRequest fills call with op's request as botocore's rest serializers
 // bind params: URI labels into the path, query members into the query,
 // header members into headers, and the payload member, or the other members,
 // into the body.
-func (s *Service) restRequest(call *inproc.Call, op *model.Operation, in *asl.Object) error {
+func (s *Service) restRequest(call *inproc.Call, op *model.Operation, in *pyjson.Object) error {
 	call.Method = op.Method
 	call.Header = http.Header{}
 	call.Query = url.Values{}
@@ -33,7 +33,7 @@ func (s *Service) restRequest(call *inproc.Call, op *model.Operation, in *asl.Ob
 	}
 
 	sh := s.Shape(op.Input)
-	body := asl.NewObject()
+	body := pyjson.NewObject()
 	labels := map[string]string{}
 
 	for _, k := range in.Keys() {
@@ -78,7 +78,7 @@ func (s *Service) restRequest(call *inproc.Call, op *model.Operation, in *asl.Ob
 // requestChecksum adds the CRC32 checksum botocore sends by default with an
 // operation that takes one, unless in names an algorithm or a checksum header
 // is set.
-func requestChecksum(call *inproc.Call, op *model.Operation, sh *model.Shape, in *asl.Object) {
+func requestChecksum(call *inproc.Call, op *model.Operation, sh *model.Shape, in *pyjson.Object) {
 	if op.ChecksumMember == "" && !op.ChecksumRequired {
 		return
 	}
@@ -122,10 +122,10 @@ func (s *Service) bindMember(call *inproc.Call, labels map[string]string, m *mod
 	case model.LocationHeader:
 		err = restHeader(call.Header, name, v, m, msh)
 	case model.LocationHeaders:
-		if o, ok := v.(*asl.Object); ok {
+		if o, ok := v.(*pyjson.Object); ok {
 			for _, hk := range o.Keys() {
 				hv, _ := o.Get(hk)
-				call.Header.Set(name+hk, asl.Compact(hv))
+				call.Header.Set(name+hk, pyjson.Compact(hv))
 
 				if text, ok := hv.(string); ok {
 					call.Header.Set(name+hk, text)
@@ -177,12 +177,12 @@ func (s *Service) restQuery(q url.Values, name string, v any, sh *model.Shape) e
 			q.Add(name, text)
 		}
 	case model.TypeMap:
-		o, _ := v.(*asl.Object)
+		o, _ := v.(*pyjson.Object)
 		for _, k := range o.Keys() {
 			x, _ := o.Get(k)
 			if l, ok := x.([]any); ok {
 				for _, e := range l {
-					q.Add(k, asl.Compact(e))
+					q.Add(k, pyjson.Compact(e))
 				}
 
 				continue
@@ -205,7 +205,7 @@ func (s *Service) restQuery(q url.Values, name string, v any, sh *model.Shape) e
 
 func restHeader(h http.Header, name string, v any, r *model.Ref, sh *model.Shape) error {
 	if r.JSONValue || sh.JSONValue {
-		h.Set(name, base64.StdEncoding.EncodeToString([]byte(asl.Compact(v))))
+		h.Set(name, base64.StdEncoding.EncodeToString([]byte(pyjson.Compact(v))))
 
 		return nil
 	}
@@ -215,7 +215,7 @@ func restHeader(h http.Header, name string, v any, r *model.Ref, sh *model.Shape
 		parts := make([]string, 0, len(l))
 
 		for _, e := range l {
-			parts = append(parts, asl.Compact(e))
+			parts = append(parts, pyjson.Compact(e))
 			if text, ok := e.(string); ok {
 				parts[len(parts)-1] = text
 			}
@@ -238,7 +238,7 @@ func restHeader(h http.Header, name string, v any, r *model.Ref, sh *model.Shape
 
 // restBody writes the body: the payload member as it is when it is a blob or
 // a string, the payload structure, or the members left over.
-func (s *Service) restBody(call *inproc.Call, sh *model.Shape, body *asl.Object) error {
+func (s *Service) restBody(call *inproc.Call, sh *model.Shape, body *pyjson.Object) error {
 	if sh == nil {
 		return nil
 	}
@@ -282,7 +282,7 @@ func (s *Service) restStructure(call *inproc.Call, sh *model.Shape, root, ns str
 		}
 
 		call.ContentType = "application/json"
-		call.Body = []byte(asl.Compact(jv))
+		call.Body = []byte(pyjson.Compact(jv))
 
 		return nil
 	}
@@ -334,7 +334,7 @@ func (s *Service) xmlValue(b *strings.Builder, name string, v any, sh *model.Sha
 
 		return s.xmlList(b, name, l, sh, sh.Flattened || r.Flattened)
 	case model.TypeMap:
-		o, _ := v.(*asl.Object)
+		o, _ := v.(*pyjson.Object)
 
 		return s.xmlMap(b, name, o, sh)
 	default:
@@ -379,11 +379,11 @@ func (s *Service) xmlList(b *strings.Builder, name string, l []any, sh *model.Sh
 }
 
 // xmlMap writes a map under name, each entry an <entry> of its key and value.
-func (s *Service) xmlMap(b *strings.Builder, name string, o *asl.Object, sh *model.Shape) error {
+func (s *Service) xmlMap(b *strings.Builder, name string, o *pyjson.Object, sh *model.Shape) error {
 	b.WriteString("<" + name + ">")
 
 	if o == nil {
-		o = asl.NewObject()
+		o = pyjson.NewObject()
 	}
 
 	for _, k := range o.Keys() {
@@ -406,7 +406,7 @@ func (s *Service) xmlMap(b *strings.Builder, name string, o *asl.Object, sh *mod
 }
 
 func (s *Service) xmlMembers(b *strings.Builder, v any, sh *model.Shape) error {
-	o, ok := v.(*asl.Object)
+	o, ok := v.(*pyjson.Object)
 	if !ok {
 		return errNotObject
 	}

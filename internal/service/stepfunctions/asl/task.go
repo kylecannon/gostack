@@ -663,7 +663,7 @@ func (x *Execution) awaitPattern(t *taskRun, call *ServiceCall, out any, to task
 
 	o, _ := out.(*Object)
 
-	arn := o.getOrNone("ExecutionArn")
+	arn := getOrNone(o, "ExecutionArn")
 	describe := &ServiceCall{
 		Service: r.service, Action: "describeExecution", Region: call.Region, Role: call.Role,
 		Parameters: obj("executionArn", arn),
@@ -689,7 +689,7 @@ func (x *Execution) syncPoll(t *taskRun, describe *ServiceCall) {
 
 		out = x.host.Normalize(describe, out)
 		o, _ := out.(*Object)
-		status := o.getOrNone("Status")
+		status := getOrNone(o, "Status")
 
 		switch status {
 		case StatusRunning:
@@ -724,7 +724,7 @@ func jsonMembers(out any, members ...string) {
 }
 
 // getOrNone is o's member k, nil when o is nil or has none.
-func (o *Object) getOrNone(k string) any {
+func getOrNone(o *Object, k string) any {
 	if o == nil {
 		return nil
 	}

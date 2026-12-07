@@ -628,7 +628,7 @@ func (f *frame) child(prog *Program, h *histCtx, input any) *frame {
 		c.next = prog.StartAt
 	}
 
-	c.ctx = obj("Execution", f.ctx.vals["Execution"], "StateMachine", f.ctx.vals["StateMachine"])
+	c.ctx = obj("Execution", f.ctx.Value("Execution"), "StateMachine", f.ctx.Value("StateMachine"))
 	if t, ok := f.ctx.Get("Task"); ok {
 		c.ctx.Set("Task", t)
 	}
@@ -743,8 +743,8 @@ func newVarStore(parent *varStore) *varStore {
 	if parent != nil {
 		maps.Copy(v.outer, parent.outer)
 
-		for _, k := range parent.inner.keys {
-			v.outer[k] = parent.inner.vals[k]
+		for _, k := range parent.inner.Keys() {
+			v.outer[k] = parent.inner.Value(k)
 		}
 	}
 

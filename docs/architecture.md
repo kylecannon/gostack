@@ -376,6 +376,8 @@ internal/
   gateway/                   listener mux (TLS / HTTP1 / h2c), chi root router, middleware stack, CORS, content decoding, panic recovery
   route/                     service detection: signing name, X-Amz-Target, path rules, host, form Action; explicit ambiguity error
   protocol/                  runtime codec support: query, json, restjson, restxml, ec2, cbor, aws-chunked, event-stream
+  protocol/client/           botocore as a client: a request of any protocol from a service's client model, the answer back
+  pyjson/                    JSON values as Python's json module reads and writes them (ordered objects, int apart from float)
   sigv4/                     credential scope, presigned URLs (SigV2/V4), optional verification
   account/                   credential parser (FromRequest), access key to account id (accounts.py rules), region rewrite
   inproc/                    a service's calls to another service of the same process, through the gateway's handler
