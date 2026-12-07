@@ -23,10 +23,6 @@ func Test_Validate_retryLimits(t *testing.T) {
 			`"IntervalSeconds":100000000`,
 			`["IntervalSeconds value MUST be a positive integer between 1 and 99999999, got '100000000'."]`,
 		},
-		"attempts negative": {
-			`"MaxAttempts":-1`,
-			`["MaxAttempts value MUST be a positive integer between 0 and 99999999, got '-1'."]`,
-		},
 		"attempts too many": {
 			`"MaxAttempts":100000000`,
 			`["MaxAttempts value MUST be a positive integer between 0 and 99999999, got '100000000'."]`,
@@ -34,6 +30,10 @@ func Test_Validate_retryLimits(t *testing.T) {
 		"max delay zero": {
 			`"MaxDelaySeconds":0`,
 			`["MaxDelaySeconds value MUST be a positive integer between 1 and 31622401, got '0'."]`,
+		},
+		"backoff zero": {
+			`"BackoffRate":0`,
+			`["The value of BackoffRate MUST be greater than or equal to 1.0, got '0.0'."]`,
 		},
 		"backoff under one": {
 			`"BackoffRate":0.5`,

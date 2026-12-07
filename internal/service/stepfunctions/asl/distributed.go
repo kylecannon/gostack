@@ -65,6 +65,7 @@ const (
 	MapRunRunning   = "RUNNING"
 	MapRunSucceeded = "SUCCEEDED"
 	MapRunFailed    = "FAILED"
+	MapRunAborted   = "ABORTED"
 )
 
 // statesItemReaderFailed is the error an ItemReader fails with.
@@ -89,6 +90,16 @@ type MapRun struct {
 // MapRunCounts counts the items or the child executions of a map run.
 type MapRunCounts struct {
 	Aborted, Failed, Pending, ResultsWritten, Running, Succeeded, TimedOut, Total int64
+}
+
+// stopped ends r as cut short with status: its items still running count as
+// aborted.
+func (r *MapRun) stopped(status string, now time.Time) {
+	r.Items.Aborted += r.Items.Running
+	r.Items.Running = 0
+	r.Executions.Aborted += r.Executions.Running
+	r.Executions.Running = 0
+	r.Status, r.Stop = status, now
 }
 
 // MapRuns returns the runs of the distributed Map states x has entered, in
@@ -284,6 +295,7 @@ func (x *Execution) newMapRun(label string, maxConcurrency, count int64, percent
 func (m *mapRun) distribute(maxConcurrency, count int64, percentage float64) {
 	x := m.x
 	m.rec = x.newMapRun(m.st.Label, maxConcurrency, count, percentage)
+	m.f.onCancel = m.cancelled
 
 	x.addEvent(m.tf, "MapRunStarted", func(ev *sfnapi.HistoryEvent) {
 		ev.MapRunStartedEventDetails = &sfnapi.MapRunStartedEventDetails{MapRunArn: new(m.rec.ARN)}
@@ -303,6 +315,18 @@ func (m *mapRun) distribute(maxConcurrency, count int64, percentage float64) {
 	m.start(maxConcurrency)
 }
 
+// cancelled ends m's map run when the frame of its Map state is cancelled,
+// by a failed sibling branch: nothing else would end it. Nothing in the run
+// failed, so it reads ABORTED.
+func (m *mapRun) cancelled() {
+	if m.over {
+		return
+	}
+
+	m.over = true
+	m.rec.stopped(MapRunAborted, m.x.host.Now())
+}
+
 // runEnded records the end of m's map run: err is why it failed, nil when it
 // succeeded.
 func (m *mapRun) runEnded(err error) {
@@ -317,6 +341,10 @@ func (m *mapRun) runEnded(err error) {
 	}
 
 	m.rec.Status = MapRunFailed
+	if x.halt == haltStopped {
+		m.rec.Status = MapRunAborted
+	}
+
 	if x.halt != haltNone {
 		return
 	}

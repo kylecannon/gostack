@@ -1,11 +1,11 @@
 ---
 paths:
   - "internal/service/stepfunctions/**"
-verified-at: 224dae46ea5602d9e38afc96332388aaa3aa76fd
+verified-at: 3716dec84d0b97e84c8819b28733c3449a4caab7
 ---
 # Step Functions
 State machine definitions (create, validate, update, versions, aliases, tags) and JSONPath executions.
-- Entry points: `doc.go`, `provider.go`, `state.go`, `machines.go`, `versions.go`, `aliases.go`, `tags.go`, `logging.go`, `snapshot.go`, `executions.go`, `maprun.go`, `execution-log.go`, `timers.go`, `shutdown.go`; `asl/validate.go`, `asl/program.go`, `asl/run.go`, `asl/states.go`, `asl/map.go`, `asl/distributed.go`, `asl/references.go`, `asl/history.go`, `asl/expr.go`, `asl/jsonpath.go`, `asl/choice.go`, `asl/value.go`.
+- Entry points: `doc.go`, `provider.go`, `state.go`, `machines.go`, `versions.go`, `aliases.go`, `tags.go`, `logging.go`, `snapshot.go`, `executions.go`, `maprun.go`, `execution-log.go`, `timers.go`, `shutdown.go`; `asl/validate.go`, `asl/retry-parse.go`, `asl/program.go`, `asl/run.go`, `asl/states.go`, `asl/map.go`, `asl/distributed.go`, `asl/references.go`, `asl/history.go`, `asl/expr.go`, `asl/jsonpath.go`, `asl/choice.go`, `asl/value.go`.
 - How it works:
   - A State per account and region holds machines, versions, aliases and executions by ARN under one lock. Activities, UpdateMapRun and TestState answer 501.
   - A machine and each version embed `body`; UpdateStateMachine starts a new revision when definition, role, logging or tracing changes. Version numbers are never reused.
