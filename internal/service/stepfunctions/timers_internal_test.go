@@ -36,6 +36,27 @@ func Test_timersClose(t *testing.T) {
 	})
 }
 
+// Test_ProviderCloseClosesTimers: once the provider closes, a timer pending
+// from before and one armed afterwards never fire. Ending the executions
+// cancels only their own timers; the heap has to close as well.
+func Test_ProviderCloseClosesTimers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var fired atomic.Int32
+
+		p := New()
+		p.timers.After(time.Minute, func() { fired.Add(1) })
+
+		p.Close(t.Context())
+
+		p.timers.After(time.Minute, func() { fired.Add(1) })
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+
+		require.Zero(t, fired.Load())
+	})
+}
+
 // Test_timersFireBeforeClose is the control: an open heap does call back.
 func Test_timersFireBeforeClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
