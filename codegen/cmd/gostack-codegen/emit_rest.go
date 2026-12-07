@@ -591,7 +591,7 @@ func (g *generator) emitErrorHelpers(p *printer) {
 }
 
 func (g *generator) emitReadBody(p *printer) {
-	p.f("// readBody reads a request body that is not streamed, up to protocol.MaxBody bytes.")
+	p.f("// readBody reads a request body that is not streamed, up to its cap (protocol.RequestBodyLimit).")
 	p.f("func readBody(rc *request.Context) ([]byte, *awserr.Error) {")
 	p.f("\tbody, err := protocol.ReadRequest(rc.Request)")
 	p.f("\tif errors.Is(err, protocol.ErrBusy) {")
@@ -603,18 +603,18 @@ func (g *generator) emitReadBody(p *printer) {
 		p.f("\tif errors.Is(err, protocol.ErrBodyIdle) {")
 		p.f("\t\treturn nil, protocol.RequestTimeout()")
 		p.f("\t}")
-		p.f("\tif protocol.OverBody(len(body)) {")
+		p.f("\tif protocol.OverRequest(rc.Request, len(body)) {")
 		p.f("\t\treturn nil, errBodyTooLarge()")
 		p.f("\t}")
 		p.f("\tif err != nil {")
 	case g.hasProtocol(protoRestJSON):
 		// A rest-json body over the cap is answered as a json service's is.
-		p.f("\tif protocol.OverBody(len(body)) {")
+		p.f("\tif protocol.OverRequest(rc.Request, len(body)) {")
 		p.f("\t\treturn nil, protocol.BodyTooLarge()")
 		p.f("\t}")
 		p.f("\tif err != nil {")
 	default:
-		p.f("\tif err != nil || protocol.OverBody(len(body)) {")
+		p.f("\tif err != nil || protocol.OverRequest(rc.Request, len(body)) {")
 	}
 
 	p.f("\t\treturn nil, errMalformedBody()")

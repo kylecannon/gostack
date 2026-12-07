@@ -51,6 +51,10 @@ const (
 	opCreateFunction = "CreateFunction"
 	opDeleteFunction = "DeleteFunction"
 	opGetFunction    = "GetFunction"
+	// opUpdateFunctionCode carries an inline zip, as CreateFunction does.
+	opUpdateFunctionCode = "UpdateFunctionCode"
+	// opUpdateFunctionConfiguration takes Environment, as CreateFunction does.
+	opUpdateFunctionConfiguration = "UpdateFunctionConfiguration"
 )
 
 // latest is the qualifier of the unpublished version.
@@ -193,7 +197,7 @@ var resourceBasedOperations = map[string]bool{
 	"ListProvisionedConcurrencyConfigs": true, "ListTags": true, "ListVersionsByFunction": true,
 	"PublishVersion": true, "PutFunctionConcurrency": true, "PutFunctionEventInvokeConfig": true,
 	"PutProvisionedConcurrencyConfig": true, "TagResource": true, "UntagResource": true, "UpdateAlias": true,
-	"UpdateFunctionCode": true, "UpdateFunctionEventInvokeConfig": true,
+	opUpdateFunctionCode: true, "UpdateFunctionEventInvokeConfig": true,
 }
 
 // target is the function a call names, resolved against the call's account

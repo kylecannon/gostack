@@ -121,10 +121,12 @@ type Settings struct {
 	// default. A runtime update does not change it.
 	MaxRequestBody int64
 	// MaxInFlightBodies is GOSTACK_MAX_IN_FLIGHT_BODIES: the most bytes the request
-	// bodies being buffered at once may hold in all, 64 MiB by default, never less
-	// than one byte more than MaxRequestBody. Zero means no bound. A body waits
-	// for room in order and is answered with its protocol's throttling error when
-	// none comes in time. It is read at start-up, as MaxRequestBody is.
+	// bodies being buffered at once may hold in all, 64 MiB by default; start-up
+	// raises a value below twice one byte more than MaxRequestBody to that. A
+	// body Lambda reads past MaxRequestBody is charged to a bound of its own,
+	// which this does not size, and zero turns both off. A body waits for room
+	// in order and is answered with its protocol's throttling error when none
+	// comes in time. It is read at start-up, as MaxRequestBody is.
 	MaxInFlightBodies int64
 	// RequestBodyIdleTimeout is GOSTACK_REQUEST_BODY_IDLE_TIMEOUT: how long a
 	// buffered request body longer than 64 KiB may send nothing before its request

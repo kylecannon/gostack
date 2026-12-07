@@ -14,16 +14,16 @@ paths:
   - "internal/tlscert/**"
   - "internal/service/*.go"
   - "api/openapi/**"
-verified-at: c66d6aac5eee1770b677bcdf08aa7a9de3547ab4
+verified-at: fe04d7760eed99c6dcf1de893dfc11b25c700b21
 ---
 # Server
 The gostack binary, startup to shutdown: the HTTP gateway, service detection, the request context, credential and account parsing, AWS errors, the in-process cross-service client, and the `/_gostack` internal API.
-- Entry points: `cmd/gostack/main.go`, `start.go` (`start`, `loadState`, `serve`), `services.go` (`registrations()`: 12 services; `wire()` hands STS and S3 the key lookups); `internal/gateway/gateway.go` and `dispatch.go`; `internal/route/route.go` (`Table.Detect`); `internal/service/service.go` (`Registration`).
+- Entry points: `cmd/gostack/main.go`, `start.go` (`start`, `loadState`, `serve`), `services.go` (`registrations()`: 14 services; `wire()` hands STS and S3 the key lookups); `internal/gateway/gateway.go` and `dispatch.go`; `internal/route/route.go` (`Table.Detect`); `internal/service/service.go` (`Registration`).
 - How it works:
   - Startup (`start.go`):
-    1. request limits;
-    2. providers;
-    3. `persist.New`, `Register`, then `Lock`;
+    1. providers;
+    2. `persist.New`, `Register`, then `Lock`;
+    3. request limits;
     4. `loadState`;
     5. the inproc hub and `bind`;
     6. `gw.Listen`;

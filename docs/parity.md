@@ -12,7 +12,7 @@ The pinned LocalStack commit is `8b9a79f05846835cf4dff63ab7eefdde9df83783`. Of t
 | <a id="dynamodbstreams"></a>dynamodbstreams | 4 | 3 | 0 | 1 | 0 | 1 | 100.0% |
 | <a id="iam"></a>iam | 205 | 23 | 2 | 180 | 0 | 10 | 5.6% |
 | <a id="kms"></a>kms | 151 | 0 | 0 | 151 | 0 | 151 | 100.0% |
-| <a id="lambda"></a>lambda | 612 | 52 | 27 | 463 | 70 | 387 | 83.4% |
+| <a id="lambda"></a>lambda | 612 | 52 | 27 | 463 | 70 | 393 | 84.7% |
 | <a id="logs"></a>logs | 117 | 0 | 17 | 99 | 1 | 35 | 35.4% |
 | <a id="s3"></a>s3 | 573 | 13 | 0 | 557 | 3 | 558 | 100.0% |
 | <a id="secretsmanager"></a>secretsmanager | 66 | 4 | 0 | 62 | 0 | 59 | 95.2% |
@@ -22,4 +22,4 @@ The pinned LocalStack commit is `8b9a79f05846835cf4dff63ab7eefdde9df83783`. Of t
 | <a id="ssm"></a>ssm | 14 | 3 | 0 | 11 | 0 | 11 | 100.0% |
 | <a id="stepfunctions"></a>stepfunctions | 1069 | 39 | 60 | 878 | 92 | 631 | 64.9% |
 | <a id="sts"></a>sts | 14 | 0 | 0 | 14 | 0 | 14 | 100.0% |
-| **total** | 3582 | 207 | 106 | 3100 | 169 | 2537 | 79.7% |
+| **total** | 3582 | 207 | 106 | 3100 | 169 | 2543 | 79.9% |
