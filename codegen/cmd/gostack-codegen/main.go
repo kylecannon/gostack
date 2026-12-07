@@ -106,6 +106,17 @@ func generate(name string, loader *spec.Loader, outRoot *os.Root) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 
+	// Only a service gets its model: the fixture services are for the codecs.
+	body, err := g.modelFile()
+	if err != nil {
+		return fmt.Errorf("%s: model.go: %w", name, err)
+	}
+
+	files["model.go"], err = g.render(body)
+	if err != nil {
+		return fmt.Errorf("%s: model.go: %w", name, err)
+	}
+
 	err = outRoot.MkdirAll(name, dirPerm)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", name, err)
