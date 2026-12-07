@@ -5,7 +5,7 @@ verified-at: 4078b249d499355105d3b9e378c99140dd22261f
 ---
 # Step Functions
 State machine definitions (create, validate, update, versions, aliases, tags), JSONPath executions, Task integrations, task tokens, activities.
-- Entry points: `doc.go`, `provider.go`, `state.go`, `machines.go`, `versions.go`, `aliases.go`, `executions.go`, `tasks.go`, `activities.go`, `mock.go`, `maprun.go`, `snapshot.go`, `timers.go`, `shutdown.go`; `asl/validate.go`, `asl/program.go`, `asl/run.go`, `asl/states.go`, `asl/task.go`, `asl/integrations.go`, `asl/map.go`, `asl/distributed.go`, `asl/history.go`, `asl/expr.go`.
+- Entry points: `doc.go`, `provider.go`, `state.go`, `machines.go`, `versions.go`, `aliases.go`, `tags.go`, `logging.go`, `snapshot.go`, `executions.go`, `tasks.go`, `activities.go`, `mock.go`, `maprun.go`, `execution-log.go`, `timers.go`, `shutdown.go`; `asl/validate.go`, `asl/retry-parse.go`, `asl/program.go`, `asl/run.go`, `asl/states.go`, `asl/task.go`, `asl/integrations.go`, `asl/map.go`, `asl/distributed.go`, `asl/references.go`, `asl/history.go`, `asl/expr.go`, `asl/jsonpath.go`, `asl/choice.go`, `asl/value.go`.
 - How it works:
   - A State per account and region holds machines, versions, aliases and executions under `mu`; task tokens and activities under `taskMu`. UpdateMapRun, RedriveExecution and TestState answer 501.
   - `asl.Validate` returns AWS's diagnostics (`InvalidDefinition`).

@@ -90,7 +90,7 @@ func statesReferences(o *Object, refs map[string][]string) {
 func valueReferences(name, key string, v any, refs map[string][]string) {
 	switch t := v.(type) {
 	case *Object:
-		if key == "ItemProcessor" || key == "Iterator" {
+		if key == fieldItemProcessor || key == fieldIterator {
 			statesReferences(t, refs)
 
 			return

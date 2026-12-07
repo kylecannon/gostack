@@ -142,6 +142,8 @@ type Execution struct {
 	// region is the execution's region, which a Task resource that names
 	// none calls in.
 	region string
+	// opened counts the Map items whose frames were opened.
+	opened int
 
 	status   string
 	output   any
@@ -504,7 +506,25 @@ func (x *Execution) end() {
 		delete(x.timers, t)
 	}
 
+	x.endMapRuns(now)
 	x.finished = true
+}
+
+// endMapRuns ends the map runs still running as the execution ends: a run
+// whose Map state was cancelled never ends itself.
+func (x *Execution) endMapRuns(now time.Time) {
+	for _, r := range x.mapRuns {
+		if r.Status != MapRunRunning {
+			continue
+		}
+
+		status := MapRunFailed
+		if x.halt == haltStopped {
+			status = MapRunAborted
+		}
+
+		r.stopped(status, now)
+	}
 }
 
 // frameStatus is where a frame's program is.
@@ -540,6 +560,9 @@ type frame struct {
 	onDone    func()
 	cancelled bool
 	children  []*frame
+	// onCancel runs when f is cancelled, for the distributed Map state f is
+	// in, whose run ends with it.
+	onCancel func()
 
 	// task is the task token of the Task state the frame is in, nil when the
 	// state waits for none.
@@ -605,6 +628,10 @@ func (f *frame) child(prog *Program, h *histCtx, input any) *frame {
 func (f *frame) cancel() {
 	f.cancelled = true
 	f.onDone = nil
+
+	if f.onCancel != nil {
+		f.onCancel()
+	}
 
 	for t := range f.x.timers {
 		if t.owner == f {

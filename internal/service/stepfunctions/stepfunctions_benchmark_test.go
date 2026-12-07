@@ -189,6 +189,26 @@ func BenchmarkCreateStateMachine(b *testing.B) {
 			}
 		}
 	}
+
+	// Definitions whose states retry: the validator then walks the text for
+	// retriers, which the chains above never hold and so never walk. Near
+	// 64 KiB, one create took 1 ms on a 10-core Mac.
+	for _, def := range []struct {
+		name string
+		size int
+	}{{"retries-small", 0}, {"retries-64KiB", 12 << 10}} {
+		b.Run("definition="+def.name+"/publish=false/concurrency=1", func(b *testing.B) {
+			benchCreate(b, createCell{definition: retries(def.size), workers: 1})
+		})
+	}
+}
+
+// retries is chain(size) with each Pass state a Task with a retrier whose
+// fields are all set, about five times as large: chain(12 KiB) is near 64 KiB.
+func retries(size int) string {
+	return strings.ReplaceAll(chain(size), `"Type":"Pass",`,
+		`"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Retry":[{"ErrorEquals":["States.ALL"],`+
+			`"IntervalSeconds":1,"MaxAttempts":3,"MaxDelaySeconds":5,"BackoffRate":2}],`)
 }
 
 func benchCreate(b *testing.B, cell createCell) {
