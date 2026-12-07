@@ -92,18 +92,14 @@ type MapRunCounts struct {
 	Aborted, Failed, Pending, ResultsWritten, Running, Succeeded, TimedOut, Total int64
 }
 
-// stopped ends r as cut short: its items still running count as aborted, and
-// it reads FAILED, or ABORTED when the execution was stopped.
-func (r *MapRun) stopped(x *Execution, now time.Time) {
+// stopped ends r as cut short with status: its items still running count as
+// aborted.
+func (r *MapRun) stopped(status string, now time.Time) {
 	r.Items.Aborted += r.Items.Running
 	r.Items.Running = 0
 	r.Executions.Aborted += r.Executions.Running
 	r.Executions.Running = 0
-	r.Status, r.Stop = MapRunFailed, now
-
-	if x.halt == haltStopped {
-		r.Status = MapRunAborted
-	}
+	r.Status, r.Stop = status, now
 }
 
 // MapRuns returns the runs of the distributed Map states x has entered, in
@@ -320,14 +316,15 @@ func (m *mapRun) distribute(maxConcurrency, count int64, percentage float64) {
 }
 
 // cancelled ends m's map run when the frame of its Map state is cancelled,
-// by a failed sibling branch: nothing else would end it.
+// by a failed sibling branch: nothing else would end it. Nothing in the run
+// failed, so it reads ABORTED.
 func (m *mapRun) cancelled() {
 	if m.over {
 		return
 	}
 
 	m.over = true
-	m.rec.stopped(m.x, m.x.host.Now())
+	m.rec.stopped(MapRunAborted, m.x.host.Now())
 }
 
 // runEnded records the end of m's map run: err is why it failed, nil when it

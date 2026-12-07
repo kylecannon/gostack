@@ -11,8 +11,8 @@ import (
 )
 
 // Test_mapRunEndsWithItsExecution reads a distributed Map state's run as
-// FAILED once a sibling branch's Fail cancelled the state and ended the
-// execution.
+// ABORTED once a sibling branch's Fail cancelled the state and ended the
+// execution: nothing in the run failed.
 func Test_mapRunEndsWithItsExecution(t *testing.T) {
 	const definition = `{"StartAt":"Par","States":{"Par":{"Type":"Parallel","End":true,"Branches":[
 		{"StartAt":"M","States":{"M":{"Type":"Map","End":true,"ItemProcessor":{"ProcessorConfig":
@@ -26,7 +26,7 @@ func Test_mapRunEndsWithItsExecution(t *testing.T) {
 
 	runs := x.MapRuns()
 	require.Len(t, runs, 1)
-	require.Equal(t, MapRunFailed, runs[0].Status)
+	require.Equal(t, MapRunAborted, runs[0].Status)
 	require.False(t, runs[0].Stop.IsZero())
 }
 
@@ -191,7 +191,8 @@ func Test_endStopsParkedTimers(t *testing.T) {
 
 // Test_mapRunEndsWhenItsStateIsCancelled ends the run of a distributed Map
 // state the moment a sibling branch's failure cancels the state, though a
-// Catch lets the execution go on, and counts its items as aborted.
+// Catch lets the execution go on, and counts its items as aborted. Nothing in
+// the run failed, so it reads ABORTED.
 func Test_mapRunEndsWhenItsStateIsCancelled(t *testing.T) {
 	const definition = `{"StartAt":"Par","States":{"Par":{"Type":"Parallel","Next":"After",
 		"Catch":[{"ErrorEquals":["States.ALL"],"Next":"After"}],"Branches":[
@@ -212,7 +213,7 @@ func Test_mapRunEndsWhenItsStateIsCancelled(t *testing.T) {
 		}
 
 		r := x.MapRuns()[0]
-		require.Equal(t, MapRunFailed, r.Status)
+		require.Equal(t, MapRunAborted, r.Status)
 		require.False(t, r.Stop.IsZero())
 		require.Equal(t, MapRunCounts{Aborted: 2, Total: 2}, r.Items)
 		require.Equal(t, MapRunCounts{Aborted: 2, Total: 2}, r.Executions)

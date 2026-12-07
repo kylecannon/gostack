@@ -474,7 +474,12 @@ func (x *Execution) endMapRuns(now time.Time) {
 			continue
 		}
 
-		r.stopped(x, now)
+		status := MapRunFailed
+		if x.halt == haltStopped {
+			status = MapRunAborted
+		}
+
+		r.stopped(status, now)
 	}
 }
 
