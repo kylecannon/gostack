@@ -117,6 +117,12 @@ func (r Response) NotEnabled() bool {
 		bytes.Contains(r.Body, []byte(awserr.ServiceNotImplementedPhrase))
 }
 
+// Failure is the AWS error the answer carries, read with awserr.Read: its
+// code, message and status, whatever protocol the service speaks.
+func (r Response) Failure() *awserr.Error {
+	return awserr.Read(r.Status, r.Header, r.Body)
+}
+
 func ok(status int) bool {
 	return status >= http.StatusOK && status < http.StatusMultipleChoices
 }

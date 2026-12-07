@@ -2,7 +2,6 @@ package stepfunctions
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/url"
@@ -173,40 +172,13 @@ func sqsSendMessage(ctx context.Context, h host, region string, params *asl.Obje
 }
 
 // serviceError is the botocore ClientError of a failed call: the code its
-// answer names, without the namespace before '#', and its message.
+// answer names and its message.
 func serviceError(resp inproc.Response) *asl.ServiceError {
-	var body struct {
-		Type     string `json:"__type"`
-		Code     string `json:"code"`
-		Message  string `json:"message"`
-		MessageU string `json:"Message"`
-	}
-
-	// A body that is not JSON leaves the code to the header.
-	_ = json.Unmarshal(resp.Body, &body)
-
-	code := body.Type
-	if v := resp.Header.Get("X-Amzn-Errortype"); v != "" {
-		code = v
-	}
-
-	if code == "" {
-		code = body.Code
-	}
-
-	if _, after, ok := strings.Cut(code, "#"); ok {
-		code = after
-	}
-
-	code, _, _ = strings.Cut(code, ":")
-
-	msg := body.Message
-	if msg == "" {
-		msg = body.MessageU
-	}
+	failure := resp.Failure()
 
 	return &asl.ServiceError{
-		Code: code, Message: msg, Status: resp.Status, RequestID: resp.Header.Get("X-Amzn-Requestid"),
+		Code: failure.Code, Message: failure.Message, Status: resp.Status,
+		RequestID: resp.Header.Get("X-Amzn-Requestid"),
 	}
 }
 

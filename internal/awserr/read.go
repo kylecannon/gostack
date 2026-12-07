@@ -1,0 +1,106 @@
+package awserr
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"net/http"
+	"strings"
+)
+
+// Read is the error an AWS error answer carries, as a client reads it back:
+// the code, the message, the status and the awsQueryCompatible code.
+//
+// The code is the X-Amzn-Errortype header, else a json body's "__type" or
+// "code", else an XML body's Error/Code, whether the Error element is the
+// root (S3) or sits under ErrorResponse (query). A namespace before '#' and a
+// detail after ':' are dropped. The message is a json body's "message" or
+// "Message", or the XML Error/Message. A body that is neither leaves both to
+// the header, or empty.
+func Read(status int, header http.Header, body []byte) *Error {
+	e := &Error{StatusCode: status}
+
+	trimmed := bytes.TrimSpace(body)
+
+	switch {
+	case len(trimmed) > 0 && trimmed[0] == '<':
+		e.Code, e.Message = readXML(trimmed)
+	case len(trimmed) > 0:
+		e.Code, e.Message = readJSON(trimmed)
+	default:
+	}
+
+	if v := header.Get("X-Amzn-Errortype"); v != "" {
+		e.Code = v
+	}
+
+	e.Code = bareCode(e.Code)
+
+	if q := header.Get("X-Amzn-Query-Error"); q != "" {
+		e.QueryCode, _, _ = strings.Cut(q, ";")
+	}
+
+	return e
+}
+
+// bareCode is code without a namespace before '#' and a detail after ':'.
+func bareCode(code string) string {
+	if i := strings.LastIndexByte(code, '#'); i >= 0 {
+		code = code[i+1:]
+	}
+
+	code, _, _ = strings.Cut(code, ":")
+
+	return code
+}
+
+func readJSON(body []byte) (code, message string) {
+	var failure struct {
+		Type     string `json:"__type"`
+		Code     string `json:"code"`
+		Message  string `json:"message"`
+		MessageU string `json:"Message"`
+	}
+
+	// A body that is not an object leaves the fields empty.
+	_ = json.Unmarshal(body, &failure)
+
+	code = failure.Type
+	if code == "" {
+		code = failure.Code
+	}
+
+	message = failure.Message
+	if message == "" {
+		message = failure.MessageU
+	}
+
+	return code, message
+}
+
+// xmlError is the error document of the XML protocols: <Error> at the root,
+// or <ErrorResponse><Error>.
+type xmlError struct {
+	Code    string    `xml:"Code"`
+	Message string    `xml:"Message"`
+	Error   *xmlInner `xml:"Error"`
+}
+
+// xmlInner is the Error element under ErrorResponse.
+type xmlInner struct {
+	Code    string `xml:"Code"`
+	Message string `xml:"Message"`
+}
+
+func readXML(body []byte) (code, message string) {
+	var doc xmlError
+
+	// A body that is not an error document leaves the fields empty.
+	_ = xml.Unmarshal(body, &doc)
+
+	if doc.Error != nil {
+		return doc.Error.Code, doc.Error.Message
+	}
+
+	return doc.Code, doc.Message
+}

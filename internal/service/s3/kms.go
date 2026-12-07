@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/kylecannon/gostack/internal/account"
 	s3api "github.com/kylecannon/gostack/internal/api/s3"
@@ -167,7 +166,8 @@ func (p *Provider) managedKMSKey(ctx context.Context, b *Bucket) (string, error)
 	case err != nil:
 		return "", kmsInternal(err.Error())
 	case !resp.OK():
-		code, message := kmsFailure(resp.Body)
+		failure := resp.Failure()
+		code, message := failure.Code, failure.Message
 
 		return "", kmsInternal("CreateKey: " + code + ": " + message)
 	}
@@ -210,7 +210,8 @@ func (p *Provider) checkKMSKey(ctx context.Context, key string, b *Bucket) error
 	case err != nil:
 		return kmsInternal(err.Error())
 	case !resp.OK():
-		code, message := kmsFailure(resp.Body)
+		failure := resp.Failure()
+		code, message := failure.Code, failure.Message
 		if code == "" || resp.Status >= http.StatusInternalServerError {
 			return kmsInternal("DescribeKey answered status " + strconv.Itoa(resp.Status) + " with " + kmsFailureText(code))
 		}
@@ -316,21 +317,4 @@ func kmsFailureText(code string) string {
 	}
 
 	return "error type " + code
-}
-
-// kmsFailure is the code and message of a KMS error answer: its __type, with
-// any namespace before a # dropped, and its message.
-func kmsFailure(body []byte) (code, message string) {
-	var failure struct {
-		Type    string `json:"__type"`
-		Message string `json:"message"`
-	}
-
-	_ = json.Unmarshal(body, &failure)
-
-	if i := strings.LastIndexByte(failure.Type, '#'); i >= 0 {
-		failure.Type = failure.Type[i+1:]
-	}
-
-	return failure.Type, failure.Message
 }
