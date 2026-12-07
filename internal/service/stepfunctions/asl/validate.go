@@ -102,6 +102,12 @@ func Validate(definition string, opts Options) []Diagnostic {
 		return []Diagnostic{{Code: CodeSchema, Message: "Definition must be a valid JSON object"}}
 	}
 
+	// LocalStack's parser runs before anything is built, so what it refuses is
+	// all it reports.
+	if faults := retryParseFaults(definition); len(faults) > 0 {
+		return []Diagnostic{{Code: CodeSchema, Message: parserErrorMessage(faults), whole: true}}
+	}
+
 	v := &validator{opts: opts}
 
 	language := JSONPath
@@ -368,30 +374,6 @@ var retryLimits = []struct {
 	{"IntervalSeconds", 1, 99999999, "IntervalSeconds value MUST be a positive integer between 1 and 99999999, got '%s'."},
 	{"MaxAttempts", 0, 99999999, "MaxAttempts value MUST be a positive integer between 0 and 99999999, got '%s'."},
 	{"MaxDelaySeconds", 1, 31622401, "MaxDelaySeconds value MUST be a positive integer between 1 and 31622401, got '%s'."},
-}
-
-// retryFault is the ValueError LocalStack raises building the first retrier
-// of state with a field out of its bounds, or "". Unbounded retry fields
-// would let a retry loop run without ever waiting.
-func retryFault(state map[string]any) string {
-	retry, _ := state["Retry"].([]any)
-
-	for _, r := range retry {
-		retrier, _ := r.(map[string]any)
-
-		for _, l := range retryLimits {
-			n, ok := retrier[l.field].(float64)
-			if ok && (n < l.min || n > l.max) {
-				return fmt.Sprintf(l.message, pyNumber(n))
-			}
-		}
-
-		if rate, ok := retrier["BackoffRate"].(float64); ok && rate < 1 {
-			return "The value of BackoffRate MUST be greater than or equal to 1.0, got '" + pyNumber(rate) + "'."
-		}
-	}
-
-	return ""
 }
 
 // pyNumber is a JSON number as Python prints it once parsed: a whole number
@@ -673,9 +655,9 @@ func (v *validator) mapState(state map[string]any, location string) {
 		v.fault = labelFault(label)
 	}
 
-	field := "ItemProcessor"
+	field := fieldItemProcessor
 	if _, ok := state[field]; !ok {
-		field = "Iterator"
+		field = fieldIterator
 	}
 
 	processor, ok := state[field]

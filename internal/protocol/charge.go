@@ -20,6 +20,8 @@ type Charge struct {
 	// stop is the channel whose close ends the request's waits on the pool
 	// while it holds nothing of it (StopWaitsWith), or nil.
 	stop <-chan struct{}
+	// maxBody is the cap RaiseBody raised the request's body to, or zero.
+	maxBody int64
 }
 
 type chargeKey struct{}
@@ -163,7 +165,14 @@ func ArmBody(ctx context.Context) {
 // of an ordinary body (TextDecode, FormDecode). A body already admitted keeps
 // the plan it was admitted with.
 func armBodyFor(ctx context.Context, plan int64) {
-	if c := ChargeOf(ctx); c != nil && c.decode.body != nil {
+	if c := ChargeOf(ctx); c != nil {
+		c.arm(plan)
+	}
+}
+
+// arm is armBodyFor for the request c is the charge of.
+func (c *Charge) arm(plan int64) {
+	if c.decode.body != nil {
 		c.decode.body.armed = true
 		if c.decode.body.held == 0 {
 			c.decode.body.plan = plan

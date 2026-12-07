@@ -94,21 +94,29 @@ func (m *mapRun) start(maxConcurrency int64) {
 		return
 	}
 
-	// A loop more than there are items would find none to run.
-	workers := len(m.items)
-	if maxConcurrency > 0 && maxConcurrency < int64(workers) {
-		workers = int(maxConcurrency)
-	}
-
-	for range workers {
+	for range workerCount(len(m.items), maxConcurrency) {
 		if m.over {
 			break
 		}
 
 		w := &mapWorker{hist: m.tf.child()}
-		w.hist.mute = m.rec != nil
+		// An inline Map inside a distributed item keeps the mute it inherits.
+		if m.rec != nil {
+			w.hist.mute = true
+		}
 		m.work(w)
 	}
+}
+
+// workerCount is how many workers hand out items: MaxConcurrency of them, 0
+// meaning no limit, and never more than there are items, which a larger count
+// (MaxConcurrency can be any int64) would loop over for nothing.
+func workerCount(items int, maxConcurrency int64) int {
+	if maxConcurrency > 0 && maxConcurrency < int64(items) {
+		return int(maxConcurrency)
+	}
+
+	return items
 }
 
 // mapItems is the array a Map state iterates: its input, or what ItemsPath
@@ -261,6 +269,7 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	item := clone(m.items[idx])
 	job := m.f.child(m.st.Processor, &w.hist, item)
 	m.jobs[job] = struct{}{}
+	m.x.opened++
 
 	if m.rec != nil {
 		job.hist.budget = &eventBudget{}
@@ -314,7 +323,7 @@ func (m *mapRun) end(w *mapWorker, job *frame, idx int, err error) bool {
 	switch {
 	case failure == nil:
 		m.results[idx] = job.input
-	case x.halt == haltStopped:
+	case x.halt != haltNone:
 		typ = evMapIterationAborted
 	default:
 		typ = evMapIterationFailed
@@ -354,7 +363,7 @@ func (m *mapRun) failureOf(job *frame, err error) error {
 		return err
 	case job.status == frameFailed:
 		return customFailure(evMapIterationFailed, job, m.st.Name, job.hist.source)
-	case m.x.halt == haltStopped:
+	case m.x.halt != haltNone:
 		return &Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name}
 	default:
 		return nil
@@ -371,6 +380,16 @@ func (m *mapRun) finish(err error) {
 
 	for job := range m.jobs {
 		job.cancel()
+	}
+
+	m.f.onCancel = nil
+
+	if r := m.rec; r != nil {
+		// The jobs just cancelled never end: their items count as aborted.
+		r.Items.Aborted += r.Items.Running
+		r.Items.Running = 0
+		r.Executions.Aborted += r.Executions.Running
+		r.Executions.Running = 0
 	}
 
 	out := any(m.results)
