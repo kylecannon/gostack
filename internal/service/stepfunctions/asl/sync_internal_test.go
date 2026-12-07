@@ -40,6 +40,13 @@ func Test_parseResource(t *testing.T) {
 		{arn: "arn:aws:states:::aws-sdk:sfn:startExecution.sync", service: "aws-sdk:sfn", api: "sfn"},
 		{arn: "arn:aws:states:::dynamodb:scan", service: dynamodbService, api: dynamodbService},
 		{arn: "arn:aws:states:::aws-sdk:s3", service: awsSDK, api: awsSDK},
+		// The integrations gostack has no service for stay unsupported: their
+		// tasks fail with States.Runtime naming the resource.
+		{arn: "arn:aws:states:::events:putEvents", service: "events", api: "events"},
+		{arn: "arn:aws:states:::apigateway:invoke", service: "apigateway", api: "apigateway"},
+		{arn: "arn:aws:states:::ecs:runTask.sync", service: "ecs", api: "ecs"},
+		{arn: "arn:aws:states:::batch:submitJob.sync", service: "batch", api: "batch"},
+		{arn: "arn:aws:states:::glue:startJobRun.sync", service: "glue", api: "glue"},
 	}
 
 	for _, c := range cases {
