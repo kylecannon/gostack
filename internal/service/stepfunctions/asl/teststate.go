@@ -1,0 +1,493 @@
+package asl
+
+import (
+	"errors"
+	"math"
+	"strings"
+	"time"
+)
+
+// TestState runs one state of a definition against an input, as the
+// TestState API does: the interpreter runs a program of that state alone,
+// records what each stage of the state produced, and stops where the state
+// hands over, at its next state, at a Catch that took an error or at a Retry
+// that would run it again.
+
+// TestState statuses.
+const (
+	TestSucceeded   = "SUCCEEDED"
+	TestFailed      = "FAILED"
+	TestCaughtError = "CAUGHT_ERROR"
+	TestRetriable   = "RETRIABLE"
+)
+
+// testStateName is the name a state tested without its machine has.
+const testStateName = "StateName"
+
+// TestMock is the answer a tested state is mocked with: Return, or the error
+// and cause of Throw.
+type TestMock struct {
+	Return any
+	Throw  bool
+	Error  string
+	Cause  string
+}
+
+// TestStateConfig describes one TestState run.
+type TestStateConfig struct {
+	// Program holds the state to test, State names it.
+	Program *Program
+	State   string
+	// Single is set when the definition was the state alone.
+	Single bool
+	Host   Host
+	Input  any
+	// Variables are the variables the state starts with, nil for none.
+	Variables *Object
+	// Mock answers the state in place of its work, nil for none.
+	Mock *TestMock
+	// RetrierRetryCount is how many times the state has been retried.
+	RetrierRetryCount int64
+	// MapIterationFailureCount is how many iterations of a mocked Map failed.
+	MapIterationFailureCount int64
+	// Context replaces the members of the context object it names.
+	Context *Object
+
+	ARN, Name, RoleARN, MachineARN, MachineName string
+	Start                                       time.Time
+}
+
+// TestStateResult is what a TestState run came to.
+type TestStateResult struct {
+	Status string
+	// HasOutput is set when Output is part of the answer.
+	HasOutput bool
+	Output    any
+	Error     *string
+	Cause     *string
+	Next      string
+	// Data is the inspection data: each member's value as JSON text.
+	Data *Object
+}
+
+// tsState is the TestState run an execution carries.
+type tsState struct {
+	cfg  *TestStateConfig
+	data *Object
+	// effectiveInput is the input of the state after its InputPath.
+	effectiveInput any
+
+	status    string
+	output    any
+	hasOutput bool
+	errName   *string
+	cause     *string
+	next      string
+	finished  bool
+
+	catchIndex, retryIndex int64
+	hasCatch, hasRetry     bool
+	backoff                int64
+	hasBackoff             bool
+}
+
+// jsonataState reports whether the state is written in JSONata.
+func jsonataState(st *State) bool { return st.Language == JSONata }
+
+// ErrTestStateJSONata is the error of a state written in JSONata.
+var ErrTestStateJSONata = errors.New("JSONata states are not supported by this emulator")
+
+// ParseState reads a state written alone, as TestState takes it without a
+// state machine around it.
+func ParseState(definition string) (*Program, error) {
+	v, err := ParseJSON(definition)
+	if err != nil {
+		return nil, err
+	}
+
+	o, ok := v.(*Object)
+	if !ok {
+		return nil, errDefinition
+	}
+
+	st, err := readState(testStateName, o, JSONPath)
+	if err != nil {
+		return nil, err
+	}
+
+	p := &Program{StartAt: testStateName, States: map[string]*State{testStateName: st}, UsesJSONata: jsonataState(st)}
+
+	return p, nil
+}
+
+// StateOf is the state of the program the name gives, nil for none.
+func (p *Program) StateOf(name string) *State { return p.States[name] }
+
+// IsType reports whether st is of the type, one of Task, Pass, Wait, Choice,
+// Succeed, Fail, Map or Parallel.
+func (st *State) IsType(typ string) bool { return st.Type == typ }
+
+// Names of the state types a TestState request cares for.
+const (
+	StateTypeTask     = typeTask
+	StateTypeMap      = typeMap
+	StateTypeParallel = typeParallel
+	StateTypePass     = typePass
+	StateTypeFail     = typeFail
+	StateTypeSucceed  = typeSucceed
+	StateTypeWait     = typeWait
+)
+
+// BranchCount is the number of branches of a Parallel state.
+func (st *State) BranchCount() int { return len(st.Branches) }
+
+// HasResultWriter reports whether a Map state writes its results to S3.
+func (st *State) HasResultWriter() bool { return st.ResultWriter != nil }
+
+// RunTestState runs the state and returns what came of it.
+func RunTestState(cfg *TestStateConfig) *TestStateResult {
+	st := cfg.Program.States[cfg.State]
+
+	ts := &tsState{cfg: cfg, data: NewObject()}
+
+	prog := &Program{StartAt: st.Name, States: map[string]*State{st.Name: st}, UsesJSONata: jsonataState(st)}
+
+	ec := Config{
+		Program: prog, Host: cfg.Host, ARN: cfg.ARN, Name: cfg.Name, RoleARN: cfg.RoleARN,
+		MachineARN: cfg.MachineARN, MachineName: cfg.MachineName, Input: cfg.Input, Start: cfg.Start,
+	}
+
+	if m := cfg.Mock; m != nil && st.Type == typeTask {
+		ec.Mock = NewMockCase(map[string][]MockResponse{
+			st.Name: {{Return: m.Return, Throw: m.Throw, Error: m.Error, Cause: m.Cause}},
+		})
+	}
+
+	x := newExecution(ec)
+	x.ts = ts
+
+	x.turn(x.begin)
+
+	select {
+	case <-x.Done():
+	case <-time.After(testStateTimeout):
+		x.Stop(nil, nil, cfg.Host.Now())
+		<-x.Done()
+	}
+
+	return ts.result(x)
+}
+
+// testStateTimeout is how long a tested state may run, LocalStack's five
+// minutes.
+const testStateTimeout = 5 * time.Minute
+
+func (t *tsState) result(x *Execution) *TestStateResult {
+	r := x.Result()
+
+	out := &TestStateResult{Data: t.data}
+
+	switch {
+	case t.finished && t.status != "":
+		out.Status, out.Output, out.HasOutput = t.status, t.output, t.hasOutput
+		out.Error, out.Cause, out.Next = t.errName, t.cause, t.next
+	case r.Status == StatusSucceeded:
+		out.Status, out.Output, out.HasOutput = TestSucceeded, r.Output, true
+	default:
+		out.Status, out.Error, out.Cause = TestFailed, r.Error, r.Cause
+	}
+
+	if out.Status == TestFailed && r.Status == StatusTimedOut {
+		out.Error, out.Cause = new("States.Timeout"), nil
+	}
+
+	t.finishData()
+
+	return out
+}
+
+// finishData completes the inspection data the way the tested state's kind
+// does.
+func (t *tsState) finishData() {
+	st := t.cfg.Program.States[t.cfg.State]
+
+	if t.cfg.Variables != nil && t.cfg.Variables.Len() > 0 {
+		t.data.Set("variables", Spaced(t.cfg.Variables))
+	}
+
+	if t.hasCatch || t.hasRetry {
+		d := NewObject()
+		if t.hasCatch {
+			d.Set("catchIndex", t.catchIndex)
+		}
+
+		if t.hasRetry {
+			d.Set("retryIndex", t.retryIndex)
+		}
+
+		if t.hasBackoff {
+			d.Set("retryBackoffIntervalSeconds", t.backoff)
+		}
+
+		t.data.Set("errorDetails", d)
+	}
+
+	if jsonataState(st) {
+		return
+	}
+
+	switch st.Type {
+	case typePass:
+		t.fillPass(st)
+	case typeFail, typeSucceed, typeChoice:
+		if t.cfg.Single && !t.has("afterInputPath") {
+			t.set("afterInputPath", t.effectiveInput)
+		}
+	case typeParallel:
+		t.data.Delete("afterInputPath")
+	case typeTask:
+		if !t.has("afterParameters") {
+			t.set("afterParameters", t.effectiveInput)
+		}
+	default:
+	}
+}
+
+// fillPass adds the stages a Pass state that ends the machine does not
+// record itself, as AWS's snapshots show them.
+func (t *tsState) fillPass(st *State) {
+	if st.Next != "" || !st.End {
+		return
+	}
+
+	copyOf := func(from, to string) {
+		if !t.has(to) {
+			if v, ok := t.data.Get(from); ok {
+				t.data.Set(to, v)
+			}
+		}
+	}
+
+	if st.HasResult {
+		t.data.Delete("afterInputPath")
+		t.data.Delete("afterParameters")
+
+		if !t.has("afterResultSelector") {
+			t.set("afterResultSelector", st.Result)
+		}
+
+		copyOf("afterResultSelector", "afterResultPath")
+
+		return
+	}
+
+	if !t.has("afterInputPath") {
+		t.set("afterInputPath", t.effectiveInput)
+	}
+
+	copyOf("afterInputPath", "afterParameters")
+	copyOf("afterParameters", "afterResultSelector")
+	copyOf("afterResultSelector", "afterResultPath")
+}
+
+// The methods below are the hooks of the interpreter. Each does nothing on a
+// nil tsState, which is every execution that is not a TestState run.
+
+// set records the stage of the state under key, as JSON text.
+func (t *tsState) set(key string, v any) {
+	if t == nil {
+		return
+	}
+
+	t.data.Set(key, Spaced(v))
+}
+
+func (t *tsState) has(key string) bool {
+	_, ok := t.data.Get(key)
+
+	return ok
+}
+
+// prepare gives the root frame the variables of the request.
+func (t *tsState) prepare(f *frame) {
+	if t == nil || t.cfg.Variables == nil {
+		return
+	}
+
+	for _, k := range t.cfg.Variables.Keys() {
+		v, _ := t.cfg.Variables.Get(k)
+		f.vars.inner.Set(k, clone(v))
+	}
+}
+
+func isExecution(st *State) bool {
+	return st.Type == typeTask || st.Type == typeMap || st.Type == typeParallel
+}
+
+// entered records the input of the state and what InputPath made of it.
+func (t *tsState) entered(f *frame, st *State, input any) {
+	if t == nil {
+		return
+	}
+
+	t.effectiveInput = input
+	t.set("input", f.input)
+
+	if st.InputPath.set || isExecution(st) {
+		t.set("afterInputPath", input)
+	}
+
+	if t.cfg.Context == nil {
+		return
+	}
+
+	for _, k := range t.cfg.Context.Keys() {
+		v, _ := t.cfg.Context.Get(k)
+
+		cur, _ := f.ctx.Get(k)
+		curObj, _ := cur.(*Object)
+		given, _ := v.(*Object)
+
+		if curObj == nil || given == nil {
+			f.ctx.Set(k, clone(v))
+
+			continue
+		}
+
+		merged := clone(curObj).(*Object) //nolint:forcetypeassert // clone keeps the type.
+		for _, gk := range given.Keys() {
+			gv, _ := given.Get(gk)
+			merged.Set(gk, clone(gv))
+		}
+
+		f.ctx.Set(k, merged)
+	}
+}
+
+// caught records the Catch that took the failure.
+func (t *tsState) caught(index int64, errOut *Object) {
+	if t == nil {
+		return
+	}
+
+	t.hasCatch, t.catchIndex = true, index
+
+	e, _ := errOut.Get("Error")
+	c, _ := errOut.Get("Cause")
+
+	t.errName, t.cause = textPtr(e), textPtr(c)
+}
+
+func textPtr(v any) *string {
+	s, ok := v.(string)
+	if !ok {
+		return nil
+	}
+
+	return &s
+}
+
+// beforeRetry sets the retrier that takes the failure to the attempt the
+// request says the state is at.
+func (t *tsState) beforeRetry(f *frame, st *State, fl *Failure) {
+	if t == nil || t.cfg.RetrierRetryCount <= 0 {
+		return
+	}
+
+	for _, r := range st.Retry {
+		if fl.matches(r.errors) {
+			f.retries[r] = &retryState{attempt: t.cfg.RetrierRetryCount - 1, multiplier: 1}
+
+			return
+		}
+	}
+}
+
+// retriable ends the run at a retry the state would make, and reports whether
+// it did.
+func (t *tsState) retriable(st *State, fl *Failure) bool {
+	if t == nil {
+		return false
+	}
+
+	for i, r := range st.Retry {
+		if fl.matches(r.errors) {
+			t.hasRetry, t.retryIndex = true, int64(i)
+			t.backoff = int64(float64(r.interval) * math.Pow(r.backoff, float64(t.cfg.RetrierRetryCount)))
+			t.hasBackoff = true
+
+			break
+		}
+	}
+
+	out := fl.errorOutput()
+	e, _ := out.Get("Error")
+	c, _ := out.Get("Cause")
+
+	t.finished, t.status = true, TestRetriable
+	t.errName, t.cause = textPtr(e), textPtr(c)
+
+	return true
+}
+
+// capture ends the run when the tested state has handed over.
+func (t *tsState) capture(f *frame, st *State, r stateResult) {
+	if t == nil {
+		return
+	}
+
+	if t.finished {
+		f.status = frameEnded
+
+		return
+	}
+
+	if isExecution(st) && !r.caught {
+		t.set("afterResultPath", r.out)
+	}
+
+	t.finished, t.status, t.output, t.hasOutput = true, TestSucceeded, f.input, true
+
+	switch {
+	case r.caught:
+		t.status, t.next = TestCaughtError, r.next
+	case st.Type == typeSucceed || st.End:
+	default:
+		t.next = f.next
+	}
+
+	f.status = frameEnded
+}
+
+// mocks reports whether the request answers the Map or Parallel state st.
+func (t *tsState) mocks(st *State) bool {
+	return t != nil && t.cfg.Mock != nil && (st.Type == typeMap || st.Type == typeParallel)
+}
+
+// answer is the mocked answer of a Map or Parallel state.
+func (t *tsState) answer() (any, error) {
+	m := t.cfg.Mock
+	if m.Throw {
+		return nil, &Failure{
+			Event: evTaskFailed, Name: new(m.Error), Cause: new(m.Cause), States: strings.HasPrefix(m.Error, "States."),
+		}
+	}
+
+	return clone(m.Return), nil
+}
+
+// WrapState is a state machine of the one state of definition, to check it
+// with Validate.
+func WrapState(definition string) string {
+	return `{"StartAt":"` + testStateName + `","States":{"` + testStateName + `":` + definition + `}}`
+}
+
+// StateName is the name of the state a request tests: the one it names, or
+// the state it gives alone.
+func StateName(named *string) string {
+	if named == nil {
+		return testStateName
+	}
+
+	return *named
+}

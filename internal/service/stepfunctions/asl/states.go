@@ -47,6 +47,8 @@ func (x *Execution) evalState(f *frame) bool {
 		return false
 	}
 
+	x.ts.entered(f, st, input)
+
 	var (
 		res    stateResult
 		called bool
@@ -200,6 +202,8 @@ func (x *Execution) endState(f *frame, st *State, r stateResult) {
 	if _, exited := stateEvents(st.Type); exited != "" {
 		x.addEvent(&f.hist, exited, exitedDetails(st.Name, text, f.vars.assigned()), false)
 	}
+
+	x.ts.capture(f, st, r)
 }
 
 // newFailure is a failure raised in the state f is at, following the event h
@@ -321,10 +325,15 @@ func (f *frame) pass(st *State, input any) (any, error) {
 		}
 
 		v = p
+
+		if st.Parameters != nil {
+			f.x.ts.set("afterParameters", p)
+		}
 	}
 
 	if st.HasResult {
 		v = clone(st.Result)
+		f.x.ts.set("result", v)
 	}
 
 	err := f.assign(st.Assign, v)
@@ -332,7 +341,12 @@ func (f *frame) pass(st *State, input any) (any, error) {
 		return nil, err
 	}
 
-	return f.resultPath(st, v), nil
+	out := f.resultPath(st, v)
+	if st.ResultPath.set {
+		f.x.ts.set("afterResultPath", out)
+	}
+
+	return out, nil
 }
 
 func (f *frame) failState(st *State, input any) error {
@@ -434,7 +448,7 @@ func (x *Execution) wait(f *frame, st *State, input any, k func(stateResult)) {
 		k(stateResult{out: input, err: err})
 	}
 
-	if seconds <= 0 {
+	if seconds <= 0 || x.ts != nil {
 		after()
 
 		return
@@ -587,6 +601,10 @@ func (x *Execution) execution(f *frame, st *State, input any, k func(stateResult
 // afterExecution applies Assign, ResultSelector and ResultPath to the result
 // of an attempt.
 func (f *frame) afterExecution(st *State, result any) (any, error) {
+	if st.Type == typeTask {
+		f.x.ts.set("result", result)
+	}
+
 	err := f.assign(st.Assign, result)
 	if err != nil {
 		return nil, err
@@ -600,6 +618,8 @@ func (f *frame) afterExecution(st *State, result any) (any, error) {
 
 		result = v
 	}
+
+	f.x.ts.set("afterResultSelector", result)
 
 	return f.resultPath(st, result), nil
 }
@@ -626,7 +646,15 @@ func (x *Execution) handleFailure(f *frame, st *State, err error, retryCount *in
 		x.addEvent(&f.hist, fl.Event, fl.setEvent, false)
 	}
 
+	x.ts.beforeRetry(f, st, fl)
+
 	if delay, ok := f.retry(st, fl); ok {
+		if x.ts.retriable(st, fl) {
+			k(stateResult{out: f.input})
+
+			return
+		}
+
 		*retryCount++
 		setRetryCount()
 
@@ -684,12 +712,13 @@ func (x *Execution) stateFailed(f *frame, st *State, fl *Failure, isEvent bool) 
 // catch is the result of the first catcher of st that takes fl, or fl when
 // none does.
 func (f *frame) catch(st *State, fl *Failure) stateResult {
-	for _, c := range st.Catch {
+	for i, c := range st.Catch {
 		if !fl.matches(c.errors) {
 			continue
 		}
 
 		errOut := fl.errorOutput()
+		f.x.ts.caught(int64(i), errOut)
 
 		err := f.assign(c.assign, errOut)
 		if err != nil {
@@ -757,6 +786,12 @@ func (f *frame) retry(st *State, fl *Failure) (time.Duration, bool) {
 // attempt runs one attempt of an execution state in the frame history tf,
 // and calls done with its result.
 func (x *Execution) attempt(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
+	if x.ts.mocks(st) {
+		done(x.ts.answer())
+
+		return
+	}
+
 	switch st.Type {
 	case typeTask:
 		x.task(f, st, tf, input, done)

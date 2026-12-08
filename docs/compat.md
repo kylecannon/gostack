@@ -1079,8 +1079,9 @@ gostack builds state machine definitions: create, describe, list, update,
 delete, versions, aliases, tags and `ValidateStateMachineDefinition`, and
 runs JSONPath executions, distributed Map included, with `ListMapRuns` and
 `DescribeMapRun`, Task states that call Lambda and SQS, task tokens,
-activities and `SFN_MOCK_CONFIG`. `UpdateMapRun`, `RedriveExecution` and
-`TestState` answer `501 InternalFailure`; `docs/features.md` lists both sets.
+activities, `SFN_MOCK_CONFIG` and `TestState` (JSONPath states; a JSONata state fails
+with `States.Runtime`). `UpdateMapRun` and `RedriveExecution` answer `501
+InternalFailure`; `docs/features.md` lists both sets.
 
 | Behavior | LocalStack | gostack | Why |
 |---|---|---|---|

@@ -485,10 +485,17 @@ func (f *frame) role(st *State, input any) (*string, error) {
 // the state has none.
 func (f *frame) parameters(st *State, input, orElse any) (any, error) {
 	if st.Parameters == nil {
+		f.x.ts.set("afterParameters", input)
+
 		return orElse, nil
 	}
 
-	return f.scope(input).template(st.Parameters)
+	v, err := f.scope(input).template(st.Parameters)
+	if err == nil {
+		f.x.ts.set("afterParameters", v)
+	}
+
+	return v, err
 }
 
 // serviceTask runs an attempt of an optimized service integration:

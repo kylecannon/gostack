@@ -144,6 +144,8 @@ type Execution struct {
 	region string
 	// opened counts the Map items whose frames were opened.
 	opened int
+	// ts is the TestState run the execution is, nil for any other.
+	ts *tsState
 
 	status   string
 	output   any
@@ -409,6 +411,7 @@ func (x *Execution) begin() {
 	)
 	x.root = f
 	f.onDone = x.end
+	x.ts.prepare(f)
 
 	x.addEvent(&f.hist, "ExecutionStarted", func(ev *sfnapi.HistoryEvent) {
 		ev.ExecutionStartedEventDetails = &sfnapi.ExecutionStartedEventDetails{
