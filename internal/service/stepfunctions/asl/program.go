@@ -11,6 +11,8 @@ import (
 type Program struct {
 	StartAt string
 	States  map[string]*State
+	// Order is the names of States in the order the definition wrote them.
+	Order []string
 	// Timeout is TimeoutSeconds, 0 when the definition sets none.
 	Timeout int64
 	// UsesJSONata is set when a state of the program, or of one nested in it,
@@ -76,6 +78,9 @@ type State struct {
 
 	Retry []*retrier
 	Catch []*catcher
+
+	// raw is the state as the definition wrote it.
+	raw *Object
 }
 
 // pathField is an InputPath, OutputPath, ResultPath or ItemsPath: unset, set
@@ -171,6 +176,7 @@ func readProgram(o *Object, language string) (*Program, error) {
 		}
 
 		p.States[name] = st
+		p.Order = append(p.Order, name)
 
 		if st.Language == JSONata {
 			p.UsesJSONata = true
@@ -255,10 +261,11 @@ const (
 const (
 	fieldItemProcessor = "ItemProcessor"
 	fieldIterator      = "Iterator"
+	fieldBranches      = "Branches"
 )
 
 func readState(name string, o *Object, language string) (*State, error) {
-	st := &State{Name: name, Language: language}
+	st := &State{Name: name, Language: language, raw: o}
 	st.Type, _ = str(o, "Type")
 
 	if l, ok := str(o, "QueryLanguage"); ok {

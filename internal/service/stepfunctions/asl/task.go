@@ -80,7 +80,7 @@ func parseResource(arn string) taskResource {
 	r := taskResource{arn: arn}
 
 	parts := strings.Split(arn, ":")
-	if len(parts) < 7 || parts[0] != "arn" {
+	if len(parts) < 7 || parts[0] != arnWord {
 		return r
 	}
 
@@ -234,10 +234,17 @@ func (x *Execution) enterTask(f *frame, st *State, k func(stateResult)) func(sta
 		return k
 	}
 
-	token := NewUUID()
+	token := x.ts.contextToken()
+	if token == "" {
+		token = NewUUID()
+	}
 	f.ctx.Set("Task", obj("Token", token))
 	f.task = x.newCallback(token)
-	f.task.unregister = x.host.Register(f.task)
+	// A TestState run keeps its token to itself: its execution is in no
+	// registry, and a token it names may be another execution's.
+	if x.ts == nil {
+		f.task.unregister = x.host.Register(f.task)
+	}
 
 	return func(r stateResult) {
 		f.ctx.Delete("Task")
@@ -249,6 +256,21 @@ func (x *Execution) enterTask(f *frame, st *State, k func(stateResult)) func(sta
 // task runs one attempt of a Task state in the frame history tf.
 func (x *Execution) task(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
 	t := &taskRun{x: x, f: f, st: st, tf: tf, res: st.task, done: done}
+
+	if t.res.kind == resourceUnsupported && x.ts.hasMock() {
+		// As LocalStack's StateTaskService, the Parameters come first.
+		_, err := f.parameters(st, input, NewObject())
+		if err != nil {
+			t.finish(nil, err)
+
+			return
+		}
+
+		out, err := x.ts.answer()
+		t.finish(out, err)
+
+		return
+	}
 
 	if t.res.kind == resourceUnsupported {
 		t.finish(nil, &Failure{
@@ -513,11 +535,32 @@ func (f *frame) role(st *State, input any) (*string, error) {
 // parameters is the Parameters of st evaluated against input, or orElse when
 // the state has none.
 func (f *frame) parameters(st *State, input, orElse any) (any, error) {
+	if st.Language == JSONata && st.raw != nil && f.x.ts != nil {
+		// Arguments are taken as written: a JSONata state with an
+		// expression in them does not run (RunTestState).
+		args, ok := st.raw.Get("Arguments")
+		if !ok {
+			return orElse, nil
+		}
+
+		args = clone(args)
+		f.x.ts.set("afterArguments", args)
+
+		return args, nil
+	}
+
 	if st.Parameters == nil {
+		f.x.ts.set("afterParameters", input)
+
 		return orElse, nil
 	}
 
-	return f.scope(input).template(st.Parameters)
+	v, err := f.scope(input).template(st.Parameters)
+	if err == nil {
+		f.x.ts.set("afterParameters", v)
+	}
+
+	return v, err
 }
 
 // serviceTask runs an attempt of an optimized service integration:

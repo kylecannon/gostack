@@ -155,7 +155,7 @@ func TestEveryMutatingOperationMarksDirty(t *testing.T) {
 		read := strings.HasPrefix(operation, "Describe") || strings.HasPrefix(operation, "List") ||
 			strings.HasPrefix(operation, "Get") || strings.HasSuffix(operation, "Execution") ||
 			strings.HasPrefix(operation, "SendTask") ||
-			operation == "ValidateStateMachineDefinition"
+			operation == "ValidateStateMachineDefinition" || operation == "TestState"
 		require.Equal(t, !read, reg.Mutating(operation), operation)
 	}
 
