@@ -158,6 +158,26 @@ class AffectedServicesTest(ServedTestCase):
         self.assertEqual(ledger.DEPENDS_ON["dynamodbstreams"], ("dynamodb", "kms"))
         # dynamodb calls kms for the managed key of a table with SSE and no key.
         self.assertEqual(ledger.DEPENDS_ON["dynamodb"], ("dynamodbstreams", "kms"))
+        # stepfunctions' Task states call lambda and sqs; a distributed Map
+        # reads and writes s3; aws-sdk tasks call any generated service.
+        self.assertEqual(
+            ledger.DEPENDS_ON["stepfunctions"],
+            (
+                "dynamodb",
+                "dynamodbstreams",
+                "iam",
+                "kms",
+                "lambda",
+                "logs",
+                "s3",
+                "secretsmanager",
+                "ses",
+                "sns",
+                "sqs",
+                "ssm",
+                "sts",
+            ),
+        )
         for service, dependencies in ledger.DEPENDS_ON.items():
             for name in (service, *dependencies):
                 if name != ledger.EVERY_SERVICE:

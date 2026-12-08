@@ -1,11 +1,13 @@
 package asl
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,20 +30,65 @@ type Host interface {
 	// After calls fn once d has passed, on a goroutine of its own, unless the
 	// returned function is called first.
 	After(d time.Duration, fn func()) (cancel func())
-	// Task runs the resource of a Task state and returns its output or its
-	// failure.
-	Task(call *TaskCall) (any, *Failure)
+	// Call makes the API call of a Task state's service integration and
+	// returns the answer. It runs on a goroutine of its own, outside the
+	// execution's lock; ctx ends when the execution no longer waits for it.
+	// An error the service answered with is a *ServiceError.
+	Call(ctx context.Context, call *ServiceCall) (any, error)
+	// Normalize is out, the answer of call or a mock of it, as LocalStack's
+	// _normalise_response leaves it: the members of the action's output
+	// renamed to Step Functions' casing. It serves the integrations whose
+	// answers Call leaves as botocore parses them, and is called under the
+	// execution's lock, so it must not call back into the execution.
+	Normalize(call *ServiceCall, out any) any
+	// Register makes c's task token answer SendTaskSuccess, SendTaskFailure
+	// and SendTaskHeartbeat until the returned function is called. It is
+	// called under the execution's lock, so it must not call back into the
+	// execution.
+	Register(c *Callback) (unregister func())
+	// Schedule hands t to the pollers of the activity t.ARN names, until the
+	// returned function is called. ok is false when there is no such
+	// activity. It is called under the execution's lock, as Register is.
+	Schedule(t *ActivityTask) (cancel func(), ok bool)
 	// S3 calls the S3 API action of a Map state's ItemReader or ResultWriter,
 	// getObject, listObjectsV2 or putObject, with its parameters. It returns
 	// the object's body as a string, the Contents of the listing, or nil.
 	S3(action string, parameters any) (any, error)
 }
 
-// TaskCall is a Task state's resource and the parameters it is called with.
-type TaskCall struct {
-	Resource   string
+// ServiceCall is an API call a Task state makes: the action of a service, in
+// a region, with the parameters as the service integration reads them.
+// Service is the integration's service, "aws-sdk:<service>" for an aws-sdk
+// one, and Action the action as the resource spells it.
+type ServiceCall struct {
+	Service    string
+	Action     string
+	Region     string
 	Parameters any
-	State      string
+	// Role is the role ARN of the state's Credentials, "" for none: the call
+	// is made in its account.
+	Role string
+}
+
+// ServiceError is an error a service answered a call with, botocore's
+// ClientError.
+type ServiceError struct {
+	Code      string
+	Message   string
+	Status    int
+	RequestID string
+	// HostID is the answer's x-amz-id-2, botocore's HostId; "" for none.
+	HostID string
+	// Exception is the class botocore raises for the code, the name of the
+	// service's exception shape that has it; "" for a plain ClientError.
+	Exception string
+	// Service is the service's serviceId without its spaces, "" when the
+	// call's integration does not name it.
+	Service string
+}
+
+func (e *ServiceError) Error() string {
+	return "An error occurred (" + e.Code + "): " + e.Message
 }
 
 // Config describes an execution to start.
@@ -55,6 +102,10 @@ type Config struct {
 	MachineName string
 	Input       any
 	Start       time.Time
+	// Mock is the SFN_MOCK_CONFIG test case the execution runs with, nil for
+	// none: the Task states it names answer with its responses instead of
+	// calling their resource.
+	Mock *MockCase
 	// OnEvents receives the events the execution records, in order, outside
 	// the execution's lock.
 	OnEvents func([]*sfnapi.HistoryEvent)
@@ -105,6 +156,11 @@ type Execution struct {
 	timers   map[*timer]struct{}
 	timeout  func()
 	mapRuns  []*MapRun
+	// mockCalls counts the calls of each state Mock answered.
+	mockCalls map[string]int
+	// region is the execution's region, which a Task resource that names
+	// none calls in.
+	region string
 	// opened counts the Map items whose frames were opened.
 	opened int
 
@@ -150,13 +206,20 @@ func StartSync(cfg Config) *Execution {
 }
 
 func newExecution(cfg Config) *Execution {
-	return &Execution{
-		cfg:    cfg,
-		host:   cfg.Host,
-		status: StatusRunning,
-		timers: map[*timer]struct{}{},
-		done:   make(chan struct{}),
+	x := &Execution{
+		cfg:       cfg,
+		host:      cfg.Host,
+		status:    StatusRunning,
+		timers:    map[*timer]struct{}{},
+		mockCalls: map[string]int{},
+		done:      make(chan struct{}),
 	}
+
+	if parts := strings.Split(cfg.ARN, ":"); len(parts) > arnRegion {
+		x.region = parts[arnRegion]
+	}
+
+	return x
 }
 
 // Done is closed when the execution has stopped running.
@@ -520,6 +583,10 @@ type frame struct {
 	// in, whose run ends with it.
 	onCancel func()
 
+	// task is the task token of the Task state the frame is in, nil when the
+	// state waits for none.
+	task *Callback
+
 	// retries counts the attempts and keeps the backoff of each retrier of
 	// the state the frame is in.
 	retries map[*retrier]*retryState
@@ -561,7 +628,7 @@ func (f *frame) child(prog *Program, h *histCtx, input any) *frame {
 		c.next = prog.StartAt
 	}
 
-	c.ctx = obj("Execution", f.ctx.vals["Execution"], "StateMachine", f.ctx.vals["StateMachine"])
+	c.ctx = obj("Execution", f.ctx.Value("Execution"), "StateMachine", f.ctx.Value("StateMachine"))
 	if t, ok := f.ctx.Get("Task"); ok {
 		c.ctx.Set("Task", t)
 	}
@@ -676,8 +743,8 @@ func newVarStore(parent *varStore) *varStore {
 	if parent != nil {
 		maps.Copy(v.outer, parent.outer)
 
-		for _, k := range parent.inner.keys {
-			v.outer[k] = parent.inner.vals[k]
+		for _, k := range parent.inner.Keys() {
+			v.outer[k] = parent.inner.Value(k)
 		}
 	}
 

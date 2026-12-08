@@ -125,7 +125,7 @@ func handlerFor(tb testing.TB, p *stepfunctions.Provider, eng gateway.Dirtier,
 ) http.Handler {
 	tb.Helper()
 
-	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }
+	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{gatewayListen}} }
 
 	reg := p.Registration()
 	regs := append([]service.Registration{reg, logs.New().Registration()}, others...)
@@ -147,7 +147,7 @@ func startEngine(t *testing.T, dir string, format persist.Format) (*persist.Engi
 		MountDetector: func(string) bool { return false },
 	})
 
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	eng.Register(sfnName, p.Registration().Persist)
 	require.NoError(t, eng.Load(t.Context()))
 

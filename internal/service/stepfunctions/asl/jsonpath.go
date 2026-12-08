@@ -531,8 +531,8 @@ func members(v any, names []string, out []pathMatch) []pathMatch {
 func wildcard(v any, out []pathMatch) []pathMatch {
 	switch t := v.(type) {
 	case *Object:
-		for _, k := range t.keys {
-			out = append(out, pathMatch{value: t.vals[k]})
+		for _, k := range t.Keys() {
+			out = append(out, pathMatch{value: t.Value(k)})
 		}
 	case []any:
 		for _, x := range t {
@@ -614,8 +614,8 @@ func descend(name string, v any, out []pathMatch) []pathMatch {
 			out = append(out, pathMatch{value: x})
 		}
 
-		for _, k := range t.keys {
-			out = descend(name, t.vals[k], out)
+		for _, k := range t.Keys() {
+			out = descend(name, t.Value(k), out)
 		}
 	case []any:
 		for _, x := range t {

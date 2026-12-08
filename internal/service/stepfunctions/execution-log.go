@@ -143,7 +143,7 @@ func (l *executionLog) call(target string, body logsRequest) string {
 		return ""
 	}
 
-	return errorType(resp.Body)
+	return resp.Failure().Code
 }
 
 // dataFields are the details an execution's log leaves out when its machine

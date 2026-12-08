@@ -61,6 +61,7 @@ var variables = []variable{
 	{name: varSQSDisableMaxMessageLimit},
 	{name: varSNSCertURLHost},
 	{name: varSNSSESSenderAddress},
+	{name: varSFNMockConfig},
 	{name: varLegacySNSGCMPublishing},
 	{name: varFailFast},
 	{name: varIncludeStackTraces},

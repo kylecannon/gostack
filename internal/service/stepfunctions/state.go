@@ -168,6 +168,18 @@ type State struct {
 	// the process.
 	executions map[string]*execution
 	order      []*execution
+
+	// taskMu guards the task tokens and the activities. An execution takes
+	// it under its own lock, so nothing holding it calls into an execution.
+	taskMu sync.Mutex
+	// tokens are the task tokens of the executions here, and execTokens the
+	// tokens of each execution by its ARN, which forgetTokens drops.
+	tokens     map[string]*asl.Callback
+	execTokens map[string][]string
+	// activities are the activities by ARN, and activityOrder their ARNs in
+	// the order they were created.
+	activities    map[string]*activity
+	activityOrder []string
 }
 
 func newState(string, string) *State {
@@ -184,6 +196,18 @@ func (s *State) clear() {
 	s.aliases = map[string]*alias{}
 	s.executions = map[string]*execution{}
 	s.order = nil
+
+	s.taskMu.Lock()
+	// A poller waiting on an activity that goes finds it gone.
+	for _, a := range s.activities {
+		a.signal()
+	}
+
+	s.tokens = map[string]*asl.Callback{}
+	s.execTokens = map[string][]string{}
+	s.activities = map[string]*activity{}
+	s.activityOrder = nil
+	s.taskMu.Unlock()
 }
 
 // reset empties the State in place.

@@ -149,7 +149,12 @@ func DetailsOf(ev *sfnapi.HistoryEvent) any {
 		ev.StateExitedEventDetails, ev.TaskFailedEventDetails, ev.EvaluationFailedEventDetails,
 		ev.MapStateStartedEventDetails, ev.MapIterationStartedEventDetails, ev.MapIterationSucceededEventDetails,
 		ev.MapIterationFailedEventDetails, ev.MapIterationAbortedEventDetails, ev.MapRunStartedEventDetails,
-		ev.MapRunFailedEventDetails,
+		ev.MapRunFailedEventDetails, ev.TaskScheduledEventDetails, ev.TaskStartedEventDetails,
+		ev.TaskSubmittedEventDetails, ev.TaskSucceededEventDetails, ev.TaskTimedOutEventDetails,
+		ev.LambdaFunctionScheduledEventDetails, ev.LambdaFunctionSucceededEventDetails,
+		ev.LambdaFunctionFailedEventDetails, ev.LambdaFunctionTimedOutEventDetails, ev.ActivityScheduledEventDetails,
+		ev.ActivityStartedEventDetails, ev.ActivitySucceededEventDetails, ev.ActivityFailedEventDetails,
+		ev.ActivityTimedOutEventDetails,
 	} {
 		if !isNilPointer(d) {
 			return d
@@ -187,6 +192,42 @@ func isNilPointer(d any) bool {
 		return t == nil
 	case *sfnapi.MapRunFailedEventDetails:
 		return t == nil
+	default:
+		return isNilTaskPointer(d)
+	}
+}
+
+// isNilTaskPointer is isNilPointer for the details of a Task state's events.
+func isNilTaskPointer(d any) bool {
+	switch t := d.(type) {
+	case *sfnapi.TaskScheduledEventDetails:
+		return t == nil
+	case *sfnapi.TaskStartedEventDetails:
+		return t == nil
+	case *sfnapi.TaskSubmittedEventDetails:
+		return t == nil
+	case *sfnapi.TaskSucceededEventDetails:
+		return t == nil
+	case *sfnapi.TaskTimedOutEventDetails:
+		return t == nil
+	case *sfnapi.LambdaFunctionScheduledEventDetails:
+		return t == nil
+	case *sfnapi.LambdaFunctionSucceededEventDetails:
+		return t == nil
+	case *sfnapi.LambdaFunctionFailedEventDetails:
+		return t == nil
+	case *sfnapi.LambdaFunctionTimedOutEventDetails:
+		return t == nil
+	case *sfnapi.ActivityScheduledEventDetails:
+		return t == nil
+	case *sfnapi.ActivityStartedEventDetails:
+		return t == nil
+	case *sfnapi.ActivitySucceededEventDetails:
+		return t == nil
+	case *sfnapi.ActivityFailedEventDetails:
+		return t == nil
+	case *sfnapi.ActivityTimedOutEventDetails:
+		return t == nil
 	}
 
 	return true
@@ -196,8 +237,15 @@ func isNilPointer(d any) bool {
 const (
 	evExecutionFailed     = "ExecutionFailed"
 	evTaskFailed          = "TaskFailed"
+	evTaskScheduled       = "TaskScheduled"
+	evTaskStarted         = "TaskStarted"
 	evMapIterationFailed  = "MapIterationFailed"
 	evMapIterationAborted = "MapIterationAborted"
+	evTaskTimedOut        = "TaskTimedOut"
+	evLambdaFailed        = "LambdaFunctionFailed"
+	evLambdaTimedOut      = "LambdaFunctionTimedOut"
+	evActivityFailed      = "ActivityFailed"
+	evActivityTimedOut    = "ActivityTimedOut"
 )
 
 // Failure is an error a state raised: LocalStack's FailureEvent. Event is the
@@ -221,6 +269,10 @@ type Failure struct { //nolint:errname // LocalStack's FailureEvent, by the name
 	// runtime marks a Python exception that the program loop ends the
 	// execution with: error States.Runtime and Cause as written.
 	runtime bool
+	// nullable marks a failure whose event names its error and cause even
+	// when they are null, as a SendTaskFailure without them does: a Catch
+	// hands them on as null rather than "".
+	nullable bool
 }
 
 // Error names of the States family.
@@ -230,6 +282,7 @@ const (
 	statesAll            = "States.ALL"
 	statesQueryEvalError = "States.QueryEvaluationError"
 	statesDataLimit      = "States.DataLimitExceeded"
+	statesTimeout        = "States.Timeout"
 )
 
 // Error is the failure as text, so that it travels as an error.
@@ -276,15 +329,33 @@ func (fl *Failure) setEvent(ev *sfnapi.HistoryEvent) {
 		ev.EvaluationFailedEventDetails = &sfnapi.EvaluationFailedEventDetails{
 			Error: fl.Name, Cause: fl.Cause, Location: fl.Location,
 		}
+	case evTaskTimedOut:
+		ev.TaskTimedOutEventDetails = &sfnapi.TaskTimedOutEventDetails{
+			Error: fl.Name, Cause: fl.Cause, Resource: fl.Resource, ResourceType: fl.ResourceType,
+		}
+	case evLambdaFailed:
+		ev.LambdaFunctionFailedEventDetails = &sfnapi.LambdaFunctionFailedEventDetails{Error: fl.Name, Cause: fl.Cause}
+	case evLambdaTimedOut:
+		ev.LambdaFunctionTimedOutEventDetails = &sfnapi.LambdaFunctionTimedOutEventDetails{
+			Error: fl.Name, Cause: fl.Cause,
+		}
+	case evActivityFailed:
+		ev.ActivityFailedEventDetails = &sfnapi.ActivityFailedEventDetails{Error: fl.Name, Cause: fl.Cause}
+	case evActivityTimedOut:
+		ev.ActivityTimedOutEventDetails = &sfnapi.ActivityTimedOutEventDetails{Error: fl.Name, Cause: fl.Cause}
 	default:
 		ev.ExecutionFailedEventDetails = &sfnapi.ExecutionFailedEventDetails{Error: fl.Name, Cause: fl.Cause}
 	}
 }
 
 // errorOutput is the value a Catch hands on: the error and the cause, "" for
-// either the failure does not name.
+// either the failure does not name, or null when it is nullable.
 func (fl *Failure) errorOutput() *Object {
-	e, c := "", ""
+	var e, c any = "", ""
+	if fl.nullable {
+		e, c = nil, nil
+	}
+
 	if fl.Name != nil {
 		e = *fl.Name
 	}

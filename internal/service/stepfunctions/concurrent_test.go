@@ -29,7 +29,7 @@ func TestConcurrentChanges(t *testing.T) {
 		rounds  = 10
 	)
 
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	c := newClient(t, p)
 
 	var wg sync.WaitGroup
@@ -133,7 +133,7 @@ func TestConcurrentExecutions(t *testing.T) {
 	)
 
 	synctest.Test(t, func(t *testing.T) {
-		p := stepfunctions.New()
+		p := stepfunctions.New(nil)
 		l := &local{t: t, h: handlerFor(t, p, nil)}
 		standard := l.machine("std", allStates, nil)
 		fast := l.machine("fast", passResult, obj{kType: express})
@@ -218,7 +218,7 @@ func TestConcurrentUpdateAndRecreate(t *testing.T) {
 			`"Resource":"arn:aws:states:::states:startExecution.sync:2","End":true}}}`
 	)
 
-	c := newClient(t, stepfunctions.New())
+	c := newClient(t, stepfunctions.New(nil))
 	arn := c.createARN(name, nil)
 
 	var wg sync.WaitGroup

@@ -15,7 +15,7 @@ import (
 // proves no goroutine of the bubble outlives Close.
 func TestCloseStopsExecutions(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p := stepfunctions.New()
+		p := stepfunctions.New(nil)
 		l := &local{t: t, h: handlerFor(t, p, nil)}
 		exec := l.start(l.machine("w", waitHour, nil), `{}`, nil)
 		synctest.Wait()
@@ -51,7 +51,7 @@ func TestStartSyncExecutionStops(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				p := stepfunctions.New()
+				p := stepfunctions.New(nil)
 				l := &local{t: t, h: handlerFor(t, p, nil)}
 				l.logs("CreateLogGroup", obj{kLogGroupName: logGroup})
 

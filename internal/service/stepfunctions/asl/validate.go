@@ -570,7 +570,7 @@ const resourceFields = 7
 // not recognize, and what an EXPRESS machine may not run.
 func (v *validator) resource(resource, location string) {
 	parts := strings.SplitN(resource, ":", resourceFields)
-	if len(parts) < 6 || parts[0] != "arn" || parts[2] != "states" {
+	if len(parts) < 6 || parts[0] != "arn" || parts[2] != statesService {
 		return
 	}
 
@@ -614,7 +614,7 @@ func (v *validator) resource(resource, location string) {
 // integrations lists, per service of an optimized integration, the actions AWS
 // recognizes. A service missing here is not checked.
 var integrations = map[string][]string{
-	"dynamodb": {"getItem", "putItem", "updateItem", "deleteItem"},
+	dynamodbService: {"getItem", "putItem", "updateItem", "deleteItem"},
 }
 
 // parallel checks a Parallel state's branches, each a state machine body whose

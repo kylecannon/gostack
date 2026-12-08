@@ -43,7 +43,7 @@ func Test_ProviderCloseClosesTimers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var fired atomic.Int32
 
-		p := New()
+		p := New(nil)
 		p.timers.After(time.Minute, func() { fired.Add(1) })
 
 		p.Close(t.Context())

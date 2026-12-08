@@ -64,9 +64,15 @@ type State struct {
 	Label              string
 	tolerance          toleranceDecl
 
-	// Task.
-	Resource       string
-	TimeoutSeconds int64
+	// Task. TimeoutSeconds and HeartbeatSeconds are 0 when the state sets
+	// none; the paths are "" then.
+	Resource             string
+	TimeoutSeconds       int64
+	TimeoutSecondsPath   string
+	HeartbeatSeconds     int64
+	HeartbeatSecondsPath string
+	Credentials          *Object
+	task                 taskResource
 
 	Retry []*retrier
 	Catch []*catcher
@@ -153,8 +159,8 @@ func readProgram(o *Object, language string) (*Program, error) {
 		return nil, errDefinition
 	}
 
-	for _, name := range states.keys {
-		so, ok := states.vals[name].(*Object)
+	for _, name := range states.Keys() {
+		so, ok := states.Value(name).(*Object)
 		if !ok {
 			return nil, errDefinition
 		}
@@ -288,8 +294,7 @@ func readState(name string, o *Object, language string) (*State, error) {
 	case typeMap:
 		err = st.readMap(o)
 	case typeTask:
-		st.Resource, _ = str(o, "Resource")
-		st.TimeoutSeconds, _ = integer(o, "TimeoutSeconds")
+		st.readTask(o)
 	default:
 	}
 
@@ -317,6 +322,19 @@ func readList[T any](o *Object, name string, read func(*Object) T) []T {
 	}
 
 	return out
+}
+
+func (st *State) readTask(o *Object) {
+	st.Resource, _ = str(o, "Resource")
+	st.task = parseResource(st.Resource)
+	st.TimeoutSeconds, _ = integer(o, "TimeoutSeconds")
+	st.TimeoutSecondsPath, _ = str(o, "TimeoutSecondsPath")
+	st.HeartbeatSeconds, _ = integer(o, "HeartbeatSeconds")
+	st.HeartbeatSecondsPath, _ = str(o, "HeartbeatSecondsPath")
+
+	if c, ok := o.Get("Credentials"); ok {
+		st.Credentials, _ = c.(*Object)
+	}
 }
 
 func (st *State) readWait(o *Object) {
@@ -510,12 +528,12 @@ func readRule(o *Object) *choiceRule {
 		r.assign, _ = a.(*Object)
 	}
 
-	for _, k := range o.keys {
+	for _, k := range o.Keys() {
 		switch {
 		case k == "And" || k == "Or":
 			r.op = k
 
-			list, _ := o.vals[k].([]any)
+			list, _ := o.Value(k).([]any)
 			for _, x := range list {
 				if xo, ok := x.(*Object); ok {
 					r.rules = append(r.rules, readRule(xo))
@@ -524,12 +542,12 @@ func readRule(o *Object) *choiceRule {
 		case k == "Not":
 			r.op = k
 
-			if xo, ok := o.vals[k].(*Object); ok {
+			if xo, ok := o.Value(k).(*Object); ok {
 				r.rules = []*choiceRule{readRule(xo)}
 			}
 		case choiceOperators[k]:
 			r.op = k
-			r.value = o.vals[k]
+			r.value = o.Value(k)
 		case strings.HasPrefix(k, "Condition"):
 			r.op = k
 		default:

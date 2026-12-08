@@ -43,11 +43,11 @@ const writer = `{"StartAt":"M","States":{"M":{"Type":"Map",
 func withS3(t *testing.T) *local {
 	t.Helper()
 
-	store := s3.New(func() s3.Settings { return s3.Settings{LocalstackHost: "localhost.localstack.cloud:4566"} },
+	store := s3.New(func() s3.Settings { return s3.Settings{LocalstackHost: localHost} },
 		blob.NewEphemeral(t.TempDir()))
 	t.Cleanup(func() { store.Close(context.WithoutCancel(t.Context())) })
 
-	return &local{t: t, h: handlerFor(t, stepfunctions.New(), nil, store.Registration())}
+	return &local{t: t, h: handlerFor(t, stepfunctions.New(nil), nil, store.Registration())}
 }
 
 // s3 sends an S3 request that must succeed and returns its body.
