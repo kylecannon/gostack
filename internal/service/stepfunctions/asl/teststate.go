@@ -78,6 +78,8 @@ type tsState struct {
 	data *Object
 	// effectiveInput is the input of the state after its InputPath.
 	effectiveInput any
+	// jsonata is set when the state under test is written in JSONata.
+	jsonata bool
 
 	status    string
 	output    any
@@ -353,6 +355,12 @@ func (t *tsState) set(key string, v any) {
 		return
 	}
 
+	// A JSONata state has no InputPath, Parameters, ResultSelector or
+	// ResultPath to record.
+	if t.jsonata && !slices.Contains([]string{"input", "afterArguments", "result"}, key) {
+		return
+	}
+
 	t.data.Set(key, Spaced(v))
 }
 
@@ -385,6 +393,7 @@ func (t *tsState) entered(f *frame, st *State, input any) {
 	}
 
 	t.effectiveInput = input
+	t.jsonata = jsonataState(st)
 	t.set("input", f.input)
 
 	if st.InputPath.set || isExecution(st) {
@@ -397,25 +406,28 @@ func (t *tsState) entered(f *frame, st *State, input any) {
 
 	for _, k := range t.cfg.Context.Keys() {
 		v, _ := t.cfg.Context.Get(k)
-
-		cur, _ := f.ctx.Get(k)
-		curObj, _ := cur.(*Object)
-		given, _ := v.(*Object)
-
-		if curObj == nil || given == nil {
-			f.ctx.Set(k, clone(v))
-
-			continue
-		}
-
-		merged := clone(curObj).(*Object) //nolint:forcetypeassert // clone keeps the type.
-		for _, gk := range given.Keys() {
-			gv, _ := given.Get(gk)
-			merged.Set(gk, clone(gv))
-		}
-
-		f.ctx.Set(k, merged)
+		f.ctx.Set(k, clone(v))
 	}
+}
+
+// contextToken is the task token the request's context object gives, "" for
+// none.
+func (t *tsState) contextToken() string {
+	if t == nil || t.cfg.Context == nil {
+		return ""
+	}
+
+	task, _ := t.cfg.Context.Get("Task")
+	o, _ := task.(*Object)
+
+	if o == nil {
+		return ""
+	}
+
+	tok, _ := o.Get("Token")
+	s, _ := tok.(string)
+
+	return s
 }
 
 // caught records the Catch that took the failure.
@@ -444,16 +456,22 @@ func textPtr(v any) *string {
 // beforeRetry sets the retrier that takes the failure to the attempt the
 // request says the state is at.
 func (t *tsState) beforeRetry(f *frame, st *State, fl *Failure) {
-	if t == nil || t.cfg.RetrierRetryCount <= 0 {
+	if t == nil {
 		return
 	}
 
-	for _, r := range st.Retry {
-		if fl.matches(r.errors) {
-			f.retries[r] = &retryState{attempt: t.cfg.RetrierRetryCount - 1, multiplier: 1}
-
-			return
+	for i, r := range st.Retry {
+		if !fl.matches(r.errors) {
+			continue
 		}
+
+		t.hasRetry, t.retryIndex = true, int64(i)
+
+		if t.cfg.RetrierRetryCount > 0 {
+			f.retries[r] = &retryState{attempt: t.cfg.RetrierRetryCount - 1, multiplier: 1}
+		}
+
+		return
 	}
 }
 
@@ -548,3 +566,29 @@ func StateName(named *string) string {
 
 // hasMock reports whether the request carries a mock.
 func (t *tsState) hasMock() bool { return t != nil && t.cfg.Mock != nil }
+
+// givesState reports whether the request's context object gives the State
+// member, which the run leaves as it is.
+func (t *tsState) givesState() bool {
+	if t == nil || t.cfg.Context == nil {
+		return false
+	}
+
+	_, ok := t.cfg.Context.Get("State")
+
+	return ok
+}
+
+// literalOutput is r with the Output of a JSONata state as the state's output:
+// a literal here, as RunTestState refuses one that holds an expression.
+func (t *tsState) literalOutput(st *State, r stateResult) stateResult {
+	if t == nil || r.caught || st.Language != JSONata {
+		return r
+	}
+
+	if out, ok := st.raw.Get("Output"); ok {
+		r.out = clone(out)
+	}
+
+	return r
+}

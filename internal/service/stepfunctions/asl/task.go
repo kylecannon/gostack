@@ -210,7 +210,10 @@ func (x *Execution) enterTask(f *frame, st *State, k func(stateResult)) func(sta
 		return k
 	}
 
-	token := NewUUID()
+	token := x.ts.contextToken()
+	if token == "" {
+		token = NewUUID()
+	}
 	f.ctx.Set("Task", obj("Token", token))
 	f.task = x.newCallback(token)
 	f.task.unregister = x.host.Register(f.task)
@@ -491,6 +494,20 @@ func (f *frame) role(st *State, input any) (*string, error) {
 // parameters is the Parameters of st evaluated against input, or orElse when
 // the state has none.
 func (f *frame) parameters(st *State, input, orElse any) (any, error) {
+	if st.Language == JSONata && st.raw != nil {
+		// Arguments are taken as written: a JSONata state with an
+		// expression in them does not run (RunTestState).
+		args, ok := st.raw.Get("Arguments")
+		if !ok {
+			return orElse, nil
+		}
+
+		args = clone(args)
+		f.x.ts.set("afterArguments", args)
+
+		return args, nil
+	}
+
 	if st.Parameters == nil {
 		f.x.ts.set("afterParameters", input)
 

@@ -300,27 +300,96 @@ func checkMockedResult(v any, st *asl.State) error {
 	return nil
 }
 
+// contextTypes are the members of the context object a request may give, and
+// the JSON type of each.
+var contextTypes = map[string]map[string]string{
+	"Execution":    {"Id": jsString, "Input": "object", jsName: jsString, "RoleArn": jsString, "StartTime": jsString},
+	"State":        {"EnteredTime": jsString, jsName: jsString, "RetryCount": jsInteger},
+	"StateMachine": {"Id": jsString, jsName: jsString},
+	"Task":         {"Token": jsString},
+}
+
+const (
+	jsName    = "Name"
+	jsString  = "string"
+	jsInteger = "integer"
+)
+
+const contextInvalid = "Invalid Context object provided: "
+
 // parseTestContext reads the context object of a request.
 func parseTestContext(text string) (*asl.Object, error) {
 	v, err := asl.ParseJSON(text)
 	o, ok := v.(*asl.Object)
 
 	if err != nil || !ok {
-		return nil, sfnapi.NewValidationException("Invalid Context object provided: " + text)
+		return nil, sfnapi.NewValidationException(contextInvalid + text)
 	}
 
 	for _, k := range o.Keys() {
-		switch k {
-		case "Execution", "State", "StateMachine", "Task":
-		case "Map":
+		if k == "Map" {
 			return nil, sfnapi.NewValidationException(
-				"Invalid Context object provided: 'Map' field is not supported when mocking a Context object")
-		default:
-			return nil, sfnapi.NewValidationException("Invalid Context object provided: Field '" + k + "' is not allowed")
+				contextInvalid + "'Map' field is not supported when mocking a Context object")
+		}
+
+		members, known := contextTypes[k]
+		if !known {
+			return nil, sfnapi.NewValidationException(contextInvalid + "Field '" + k + "' is not allowed")
+		}
+
+		fields, _ := o.Get(k)
+
+		err := checkContextMembers(k, members, fields)
+		if err != nil {
+			return nil, err
 		}
 	}
 
 	return o, nil
+}
+
+// checkContextMembers checks the members of one part of a context object.
+func checkContextMembers(part string, members map[string]string, v any) error {
+	fields, ok := v.(*asl.Object)
+	if !ok {
+		return sfnapi.NewValidationException(contextInvalid + part + " must be an object")
+	}
+
+	for _, name := range fields.Keys() {
+		want, known := members[name]
+		if !known {
+			return sfnapi.NewValidationException(contextInvalid + "Field '" + name + "' is not allowed")
+		}
+
+		got, _ := fields.Get(name)
+		if !contextTypeIs(got, want) {
+			article := "a " + want
+			if want == "object" || want == jsInteger {
+				article = "an " + want
+			}
+
+			return sfnapi.NewValidationException(contextInvalid + part + "." + name + " must be " + article)
+		}
+	}
+
+	return nil
+}
+
+func contextTypeIs(v any, typ string) bool {
+	switch typ {
+	case jsString:
+		_, ok := v.(string)
+
+		return ok
+	case jsInteger:
+		_, ok := v.(int64)
+
+		return ok
+	default:
+		_, ok := v.(*asl.Object)
+
+		return ok
+	}
 }
 
 // testStateOutput is the answer of a run.

@@ -156,6 +156,8 @@ func (x *Execution) endState(f *frame, st *State, r stateResult) {
 		return
 	}
 
+	r = x.ts.literalOutput(st, r)
+
 	output := r.out
 
 	if !r.caught {
@@ -545,7 +547,7 @@ func (x *Execution) execution(f *frame, st *State, input any, k func(stateResult
 	}
 
 	setRetryCount := func() {
-		if s, ok := f.ctx.Get("State"); ok {
+		if s, ok := f.ctx.Get("State"); ok && !x.ts.givesState() {
 			if so, ok := s.(*Object); ok {
 				so.Set("RetryCount", retryCount)
 			}
