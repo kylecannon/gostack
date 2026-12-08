@@ -46,6 +46,7 @@ type Metadata struct {
 	Protocol       string   `json:"protocol"`
 	Protocols      []string `json:"protocols"`
 	XMLNamespace   string   `json:"xmlNamespace"`
+	ServiceID      string   `json:"serviceId"`
 
 	// QueryCompatible is the awsQueryCompatible marker. It is an empty object in
 	// the spec, so its presence is what counts.

@@ -395,7 +395,7 @@ runner, among them DeriveSharedSecret on P384 at 8.1 ms; the cell at the lower
 count has to fit under 8 ms at the one-call time times its calls), a condition in the matrix loop (`publishCells` and `BenchmarkBurst` in
 `internal/service/sns`), a predicate the loop asks (`tooSlowToGate` in
 `internal/inproc`, `internal/api/sqs`, `internal/service/kms`,
-`internal/service/dynamodb`, `internal/service/s3` and `internal/service/sns`,
+`internal/service/dynamodb`, `internal/service/s3`, `internal/service/sns` and `internal/service/stepfunctions`,
 and `sendBench.tooSlow` in `internal/service/ses`) and a budget a predicate compares against (`writeBudget` and `readBudget` in
 `internal/service/s3`, `cellOpts.maxCallBytes` in `internal/service/sqs`, and in
 `internal/service/dynamodb`, one for each family of cells: `maxIterationBatchBytes`,

@@ -35,6 +35,12 @@ type Host interface {
 	// execution's lock; ctx ends when the execution no longer waits for it.
 	// An error the service answered with is a *ServiceError.
 	Call(ctx context.Context, call *ServiceCall) (any, error)
+	// Normalize is out, the answer of call or a mock of it, as LocalStack's
+	// _normalise_response leaves it: the members of the action's output
+	// renamed to Step Functions' casing. It serves the integrations whose
+	// answers Call leaves as botocore parses them, and is called under the
+	// execution's lock, so it must not call back into the execution.
+	Normalize(call *ServiceCall, out any) any
 	// Register makes c's task token answer SendTaskSuccess, SendTaskFailure
 	// and SendTaskHeartbeat until the returned function is called. It is
 	// called under the execution's lock, so it must not call back into the
@@ -52,11 +58,16 @@ type Host interface {
 
 // ServiceCall is an API call a Task state makes: the action of a service, in
 // a region, with the parameters as the service integration reads them.
+// Service is the integration's service, "aws-sdk:<service>" for an aws-sdk
+// one, and Action the action as the resource spells it.
 type ServiceCall struct {
 	Service    string
 	Action     string
 	Region     string
 	Parameters any
+	// Role is the role ARN of the state's Credentials, "" for none: the call
+	// is made in its account.
+	Role string
 }
 
 // ServiceError is an error a service answered a call with, botocore's
@@ -66,6 +77,14 @@ type ServiceError struct {
 	Message   string
 	Status    int
 	RequestID string
+	// HostID is the answer's x-amz-id-2, botocore's HostId; "" for none.
+	HostID string
+	// Exception is the class botocore raises for the code, the name of the
+	// service's exception shape that has it; "" for a plain ClientError.
+	Exception string
+	// Service is the service's serviceId without its spaces, "" when the
+	// call's integration does not name it.
+	Service string
 }
 
 func (e *ServiceError) Error() string {
@@ -612,7 +631,7 @@ func (f *frame) child(prog *Program, h *histCtx, input any) *frame {
 		c.next = prog.StartAt
 	}
 
-	c.ctx = obj("Execution", f.ctx.vals["Execution"], "StateMachine", f.ctx.vals["StateMachine"])
+	c.ctx = obj("Execution", f.ctx.Value("Execution"), "StateMachine", f.ctx.Value("StateMachine"))
 	if t, ok := f.ctx.Get("Task"); ok {
 		c.ctx.Set("Task", t)
 	}
@@ -727,8 +746,8 @@ func newVarStore(parent *varStore) *varStore {
 	if parent != nil {
 		maps.Copy(v.outer, parent.outer)
 
-		for _, k := range parent.inner.keys {
-			v.outer[k] = parent.inner.vals[k]
+		for _, k := range parent.inner.Keys() {
+			v.outer[k] = parent.inner.Value(k)
 		}
 	}
 

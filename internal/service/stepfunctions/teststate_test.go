@@ -26,6 +26,7 @@ const (
 	payloadX     = `{"Payload":"x"}`
 	passEnd      = `{"Type":"Pass","End":true}`
 	boom         = "Boom"
+	keyName      = "Name"
 	kErrorOutput = "errorOutput"
 	kStateConfig = "stateConfiguration"
 	kRetryCount  = "retrierRetryCount"
@@ -127,7 +128,7 @@ func TestTestState_TaskCallsLambda(t *testing.T) {
 	require.JSONEq(t, `{"hello":"Ada"}`, str(t, out[kOutput]))
 
 	got := inspected(t, out)
-	require.Equal(t, obj{"Name": "Ada"}, member(t, got, "afterParameters"))
+	require.Equal(t, obj{keyName: "Ada"}, member(t, got, "afterParameters"))
 	require.Contains(t, got, kResult)
 	require.Contains(t, got, "afterResultPath")
 

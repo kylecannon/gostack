@@ -127,8 +127,8 @@ func (s *scope) template(v any) (any, error) {
 	case *Object:
 		out := NewObject()
 
-		for _, k := range t.keys {
-			x := t.vals[k]
+		for _, k := range t.Keys() {
+			x := t.Value(k)
 
 			if expr, ok := x.(string); ok && strings.HasSuffix(k, ".$") {
 				val, err := s.sample(expr)
@@ -181,8 +181,8 @@ func (e *fieldError) Unwrap() error { return e.err }
 func (s *scope) assign(a *Object) ([]binding, error) {
 	out := make([]binding, 0, a.Len())
 
-	for _, k := range a.keys {
-		x := a.vals[k]
+	for _, k := range a.Keys() {
+		x := a.Value(k)
 		name := k
 
 		var (
@@ -776,8 +776,8 @@ func intrinsicJSONMerge(_ string, args []any) (any, error) {
 	}
 
 	merged, _ := clone(fst).(*Object)
-	for _, k := range snd.keys {
-		merged.Set(k, clone(snd.vals[k]))
+	for _, k := range snd.Keys() {
+		merged.Set(k, clone(snd.Value(k)))
 	}
 
 	return merged, nil
@@ -998,9 +998,9 @@ func formatRepr(v any) string {
 
 		return "[" + strings.Join(parts, ", ") + "]"
 	case *Object:
-		parts := make([]string, len(t.keys))
-		for i, k := range t.keys {
-			parts[i] = k + "=" + formatRepr(t.vals[k])
+		parts := make([]string, t.Len())
+		for i, k := range t.Keys() {
+			parts[i] = k + "=" + formatRepr(t.Value(k))
 		}
 
 		return "{" + strings.Join(parts, ", ") + "}"

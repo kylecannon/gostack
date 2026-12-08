@@ -8,7 +8,7 @@ paths:
   - "scripts/**"
   - "tools/**"
   - "/.golangci.yml"
-verified-at: 75255ca84f137f929398553ab00380d783ace883
+verified-at: 55b7a2c4e351f157e0e8cb67711b663e207e4b99
 ---
 # Build, images and CI
 The toolchain pin, both images, CI workflows, scripts and the golangci-lint module.

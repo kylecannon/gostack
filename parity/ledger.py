@@ -190,7 +190,9 @@ DEVELOPER_SUFFIX = ".go"
 SERVICE_PACKAGE = "github.com/kylecannon/gostack/internal/service/"
 
 # A change under internal/service/<svc>/ or internal/api/<svc>/ (generated from
-# that service's model, imported by internal/service/<svc>/ alone, and own only
+# that service's model, imported by internal/service/<svc>/ and by the client
+# model in internal/protocol/client, whose importers are DEPENDS_ON keys naming
+# <svc>, and own only
 # once that directory exists), where <svc> is in TEST_DIRS, is that service's
 # own. Every other path selects every
 # service, except these, which cannot change what the image does or how the
@@ -309,8 +311,23 @@ DEPENDS_ON = {
     "ssm": ("secretsmanager",),
     # stepfunctions checks a logging configuration's log group with logs, and
     # its tests make roles with iam and functions with lambda. Task states call
-    # lambda and sqs, and a distributed Map reads and writes s3.
-    "stepfunctions": ("iam", "lambda", "logs", "s3", "sqs"),
+    # lambda and sqs, and a distributed Map reads and writes s3. aws-sdk tasks
+    # call any generated service, built from its model (internal/protocol/client).
+    "stepfunctions": (
+        "dynamodb",
+        "dynamodbstreams",
+        "iam",
+        "kms",
+        "lambda",
+        "logs",
+        "s3",
+        "secretsmanager",
+        "ses",
+        "sns",
+        "sqs",
+        "ssm",
+        "sts",
+    ),
     # sts reads a role's RoleId from iam through inproc (AssumeRole).
     "sts": ("iam",),
     EVERY_SERVICE: ("sts",),

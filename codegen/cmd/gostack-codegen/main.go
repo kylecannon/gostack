@@ -113,6 +113,23 @@ func generate(name string, loader *spec.Loader, outRoot *os.Root) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 
+	// Only a service gets its model: the fixture services are for the codecs.
+	// A client reads botocore's model as it is, without LocalStack's patches.
+	client, err := loader.BotocoreClient(name)
+	if err != nil {
+		return fmt.Errorf("%s: model.go: %w", name, err)
+	}
+
+	body, err := g.modelFile(client)
+	if err != nil {
+		return fmt.Errorf("%s: model.go: %w", name, err)
+	}
+
+	files["model.go"], err = g.render(body)
+	if err != nil {
+		return fmt.Errorf("%s: model.go: %w", name, err)
+	}
+
 	err = outRoot.MkdirAll(name, dirPerm)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", name, err)

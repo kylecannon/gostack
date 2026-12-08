@@ -177,13 +177,13 @@ func (c *mockChecker) structure(v any, sh *mockshape.Shape) string {
 
 	byName := map[string]string{}
 	for name, ref := range sh.Members {
-		byName[sfnCased(name)] = ref
+		byName[SFNCased(name)] = ref
 	}
 
 	if c.strict {
 		for _, r := range sh.Required {
-			if _, present := o.Get(sfnCased(r)); !present {
-				return mockProblemPrefix + "Required field '" + sfnCased(r) + "' is missing"
+			if _, present := o.Get(SFNCased(r)); !present {
+				return mockProblemPrefix + "Required field '" + SFNCased(r) + "' is missing"
 			}
 		}
 	}

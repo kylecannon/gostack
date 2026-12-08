@@ -147,6 +147,16 @@ This departs on purpose from the earlier Rust attempts, which use Smithy.
 LocalStack's snapshots were recorded against patched botocore, so those specs
 are what the oracle checks.
 
+The client model is the exception. Every generated service also gets
+`internal/api/<svc>/model.go`, read from stock botocore without LocalStack's
+patches, which `internal/protocol/client` builds requests and parses answers
+from. LocalStack's Step Functions calls services with boto3 over stock
+botocore, so its service integrations see the unpatched shapes: S3's
+GetObject answer has no StatusCode member there, for one.
+`internal/protocol/client` is the one package outside a service's own that
+imports `internal/api/<svc>`; `cmd/gostack/parity-tables_internal_test.go`
+allows it and follows its imports when it checks the parity selection.
+
 ### moto counts as spec
 
 About 20 services (iam, ec2, ssm, secretsmanager, route53, logs, sts, acm, ses,
@@ -376,6 +386,9 @@ internal/
   gateway/                   listener mux (TLS / HTTP1 / h2c), chi root router, middleware stack, CORS, content decoding, panic recovery
   route/                     service detection: signing name, X-Amz-Target, path rules, host, form Action; explicit ambiguity error
   protocol/                  runtime codec support: query, json, restjson, restxml, ec2, cbor, aws-chunked, event-stream
+  protocol/client/           botocore as a client: a request of any protocol from a service's client model, the answer back
+  pyjson/                    JSON values as Python's json module reads and writes them (ordered objects, int apart from float)
+  checksum/                  the flexible checksums (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) S3 and the client compute
   sigv4/                     credential scope, presigned URLs (SigV2/V4), optional verification
   account/                   credential parser (FromRequest), access key to account id (accounts.py rules), region rewrite
   inproc/                    a service's calls to another service of the same process, through the gateway's handler
