@@ -64,7 +64,7 @@ func parseResource(arn string) taskResource {
 	r := taskResource{arn: arn}
 
 	parts := strings.Split(arn, ":")
-	if len(parts) < 7 || parts[0] != "arn" {
+	if len(parts) < 7 || parts[0] != arnWord {
 		return r
 	}
 
@@ -225,6 +225,13 @@ func (x *Execution) enterTask(f *frame, st *State, k func(stateResult)) func(sta
 // task runs one attempt of a Task state in the frame history tf.
 func (x *Execution) task(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
 	t := &taskRun{x: x, f: f, st: st, tf: tf, res: st.task, done: done}
+
+	if t.res.kind == resourceUnsupported && x.ts.hasMock() {
+		out, err := x.ts.answer()
+		t.finish(out, err)
+
+		return
+	}
 
 	if t.res.kind == resourceUnsupported {
 		t.finish(nil, &Failure{

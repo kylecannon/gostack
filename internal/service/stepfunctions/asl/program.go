@@ -76,6 +76,9 @@ type State struct {
 
 	Retry []*retrier
 	Catch []*catcher
+
+	// raw is the state as the definition wrote it.
+	raw *Object
 }
 
 // pathField is an InputPath, OutputPath, ResultPath or ItemsPath: unset, set
@@ -258,7 +261,7 @@ const (
 )
 
 func readState(name string, o *Object, language string) (*State, error) {
-	st := &State{Name: name, Language: language}
+	st := &State{Name: name, Language: language, raw: o}
 	st.Type, _ = str(o, "Type")
 
 	if l, ok := str(o, "QueryLanguage"); ok {

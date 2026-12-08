@@ -38,7 +38,21 @@ func (p *Provider) TestState(ctx context.Context, in *sfnapi.TestStateInput) (*s
 		return nil, err
 	}
 
-	res := asl.RunTestState(cfg)
+	// A caller that gives up, or a gateway shutting down, ends the run.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go func() {
+		select {
+		case <-p.stopping:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	res := asl.RunTestState(ctx, cfg)
+
+	c.state.forgetTokens(cfg.ARN)
 
 	return testStateOutput(res, deref(in.InspectionLevel)), nil
 }
@@ -228,6 +242,15 @@ func checkTestMock(in *sfnapi.TestStateInput, st *asl.State) (*asl.TestMock, err
 	err = checkMockedResult(v, st)
 	if err != nil {
 		return nil, err
+	}
+
+	mode := asl.MockStrict
+	if m.FieldValidationMode != nil {
+		mode = *m.FieldValidationMode
+	}
+
+	if problem := st.MockResultProblem(v, mode); problem != "" {
+		return nil, sfnapi.NewValidationException(problem)
 	}
 
 	return &asl.TestMock{Return: v}, nil

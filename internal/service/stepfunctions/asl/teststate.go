@@ -1,8 +1,10 @@
 package asl
 
 import (
+	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -94,6 +96,27 @@ type tsState struct {
 // jsonataState reports whether the state is written in JSONata.
 func jsonataState(st *State) bool { return st.Language == JSONata }
 
+// hasExpression reports whether a JSONata state holds an expression, a string
+// of the form {% ... %}.
+func hasExpression(v any) bool {
+	switch x := v.(type) {
+	case string:
+		return strings.HasPrefix(x, "{%") && strings.HasSuffix(strings.TrimSpace(x), "%}")
+	case []any:
+		return slices.ContainsFunc(x, hasExpression)
+	case *Object:
+		for _, k := range x.Keys() {
+			c, _ := x.Get(k)
+			if hasExpression(c) {
+				return true
+			}
+		}
+	default:
+	}
+
+	return false
+}
+
 // ErrTestStateJSONata is the error of a state written in JSONata.
 var ErrTestStateJSONata = errors.New("JSONata states are not supported by this emulator")
 
@@ -115,13 +138,34 @@ func ParseState(definition string) (*Program, error) {
 		return nil, err
 	}
 
-	p := &Program{StartAt: testStateName, States: map[string]*State{testStateName: st}, UsesJSONata: jsonataState(st)}
+	p := &Program{StartAt: testStateName, States: map[string]*State{testStateName: st}}
 
 	return p, nil
 }
 
-// StateOf is the state of the program the name gives, nil for none.
-func (p *Program) StateOf(name string) *State { return p.States[name] }
+// StateOf is the state of the program the name gives, nil for none. A state
+// inside a Map's processor or a Parallel's branch is found too.
+func (p *Program) StateOf(name string) *State {
+	if st := p.States[name]; st != nil {
+		return st
+	}
+
+	for _, st := range p.States {
+		for _, b := range st.Branches {
+			if found := b.StateOf(name); found != nil {
+				return found
+			}
+		}
+
+		if st.Processor != nil {
+			if found := st.Processor.StateOf(name); found != nil {
+				return found
+			}
+		}
+	}
+
+	return nil
+}
 
 // IsType reports whether st is of the type, one of Task, Pass, Wait, Choice,
 // Succeed, Fail, Map or Parallel.
@@ -145,12 +189,19 @@ func (st *State) BranchCount() int { return len(st.Branches) }
 func (st *State) HasResultWriter() bool { return st.ResultWriter != nil }
 
 // RunTestState runs the state and returns what came of it.
-func RunTestState(cfg *TestStateConfig) *TestStateResult {
-	st := cfg.Program.States[cfg.State]
+func RunTestState(ctx context.Context, cfg *TestStateConfig) *TestStateResult {
+	st := cfg.Program.StateOf(cfg.State)
 
 	ts := &tsState{cfg: cfg, data: NewObject()}
 
-	prog := &Program{StartAt: st.Name, States: map[string]*State{st.Name: st}, UsesJSONata: jsonataState(st)}
+	prog := &Program{StartAt: st.Name, States: map[string]*State{st.Name: st}}
+
+	if jsonataState(st) && hasExpression(st.raw) {
+		return &TestStateResult{
+			Status: TestFailed, Error: new(statesRuntime), Data: NewObject(),
+			Cause: new("JSONata expressions are not supported by this emulator."),
+		}
+	}
 
 	ec := Config{
 		Program: prog, Host: cfg.Host, ARN: cfg.ARN, Name: cfg.Name, RoleARN: cfg.RoleARN,
@@ -170,6 +221,9 @@ func RunTestState(cfg *TestStateConfig) *TestStateResult {
 
 	select {
 	case <-x.Done():
+	case <-ctx.Done():
+		x.Stop(nil, nil, cfg.Host.Now())
+		<-x.Done()
 	case <-time.After(testStateTimeout):
 		x.Stop(nil, nil, cfg.Host.Now())
 		<-x.Done()
@@ -209,7 +263,7 @@ func (t *tsState) result(x *Execution) *TestStateResult {
 // finishData completes the inspection data the way the tested state's kind
 // does.
 func (t *tsState) finishData() {
-	st := t.cfg.Program.States[t.cfg.State]
+	st := t.cfg.Program.StateOf(t.cfg.State)
 
 	if t.cfg.Variables != nil && t.cfg.Variables.Len() > 0 {
 		t.data.Set("variables", Spaced(t.cfg.Variables))
@@ -491,3 +545,6 @@ func StateName(named *string) string {
 
 	return *named
 }
+
+// hasMock reports whether the request carries a mock.
+func (t *tsState) hasMock() bool { return t != nil && t.cfg.Mock != nil }

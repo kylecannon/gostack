@@ -2,6 +2,7 @@ package stepfunctions_test
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/service/stepfunctions"
@@ -21,6 +22,7 @@ const (
 	levelTrace  = "TRACE"
 	levelInfo   = "INFO"
 	boom        = "Boom"
+	inputV1     = `{"v":1}`
 	resultValue = "result value"
 	kResultKey  = "resultKey"
 	kResult     = "result"
@@ -92,7 +94,7 @@ func TestTestState_NextStateOfAMachine(t *testing.T) {
 	l := newTestStateLocal(t)
 	def := `{"StartAt":"A","States":{"A":{"Type":"Pass","Next":"B"},"B":{"Type":"Fail","Error":"E","Cause":"C"}}}`
 
-	out := l.ok(opTestState, obj{kDefinitn: def, kStateName: "A", kInput: `{"v":1}`, kInspLevel: levelDebug})
+	out := l.ok(opTestState, obj{kDefinitn: def, kStateName: "A", kInput: inputV1, kInspLevel: levelDebug})
 	require.Equal(t, statusOK, out[kStatus])
 	require.Equal(t, "B", out[kNextState])
 	require.Equal(t, obj{kInput: obj{"v": 1.0}}, inspected(t, out))
@@ -175,7 +177,59 @@ func TestTestState_ChoiceAndFail(t *testing.T) {
 	l := newTestStateLocal(t)
 	def := `{"Type":"Choice","Choices":[{"Variable":"$.v","NumericEquals":1,"Next":"One"}],"Default":"Other"}`
 
-	out := l.ok(opTestState, obj{kDefinitn: def, kInput: `{"v":1}`, kInspLevel: levelTrace})
+	out := l.ok(opTestState, obj{kDefinitn: def, kInput: inputV1, kInspLevel: levelTrace})
 	require.Equal(t, "One", out[kNextState])
 	require.Equal(t, obj{kInput: obj{"v": 1.0}, "afterInputPath": obj{"v": 1.0}}, inspected(t, out))
+}
+
+func TestTestState_JSONataStateWithoutExpressions(t *testing.T) {
+	l := newTestStateLocal(t)
+	def := `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Pass","Next":"B"},` +
+		`"B":{"Type":"Fail","Error":"E","Cause":"C"}}}`
+
+	out := l.ok(opTestState, obj{kDefinitn: def, kStateName: "A", kInput: inputV1, kInspLevel: levelTrace})
+	require.Equal(t, statusOK, out[kStatus])
+	require.Equal(t, "B", out[kNextState])
+	require.Equal(t, obj{kInput: obj{"v": 1.0}}, inspected(t, out))
+
+	expr := `{"QueryLanguage":"JSONata","Type":"Pass","Output":"{% $states.input %}","End":true}`
+	out = l.ok(opTestState, obj{kDefinitn: expr, kInput: `{}`})
+	require.Equal(t, "FAILED", out[kStatus])
+	require.Equal(t, "States.Runtime", out["error"])
+}
+
+func TestTestState_FindsAStateInsideAParallelBranch(t *testing.T) {
+	l := newTestStateLocal(t)
+	def := `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[` +
+		`{"StartAt":"Inner","States":{"Inner":{"Type":"Pass","Result":1,"End":true}}}]}}}`
+
+	out := l.ok(opTestState, obj{kDefinitn: def, kStateName: "Inner", kInput: `{}`})
+	require.Equal(t, statusOK, out[kStatus])
+	require.JSONEq(t, `1`, str(t, out[kOutput]))
+}
+
+func TestTestState_MockedResultIsCheckedAgainstTheAPIShape(t *testing.T) {
+	l := newTestStateLocal(t)
+	def := `{"Type":"Task","Resource":"arn:aws:states:::events:putEvents","Parameters":{"Entries":[]},"End":true}`
+	mock := func(result string, extra obj) obj {
+		m := obj{kResult: result}
+		maps.Copy(m, extra)
+
+		return obj{kDefinitn: def, kInput: `{}`, kMock: m}
+	}
+
+	l.fail(opTestState, mock(`{"Entries":"not a list"}`, nil), "ValidationException",
+		"Mock result schema validation error: Field 'Entries' must be an array")
+	l.fail(opTestState, mock(`{"Entries":[{"EventId":["x"]}]}`, nil), "ValidationException",
+		"Mock result schema validation error: Field 'EventId' must be a string")
+
+	out := l.ok(opTestState, mock(`{"random":"json"}`, nil))
+	require.Equal(t, statusOK, out[kStatus])
+
+	out = l.ok(opTestState, mock(`{"Entries":"not a list"}`, obj{"fieldValidationMode": "NONE"}))
+	require.Equal(t, statusOK, out[kStatus])
+
+	start := `{"Type":"Task","Resource":"arn:aws:states:::states:startExecution","Parameters":{},"End":true}`
+	l.fail(opTestState, obj{kDefinitn: start, kMock: obj{kResult: `{}`}}, "ValidationException",
+		"Mock result schema validation error: Required field 'ExecutionArn' is missing")
 }
