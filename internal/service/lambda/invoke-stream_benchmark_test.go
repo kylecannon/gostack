@@ -22,13 +22,29 @@ type streamOp struct {
 	want int
 	// async marks an operation whose invocation runs after the answer.
 	async bool
+	// options names what the cell adds to a plain call, and headers are the
+	// request headers that add it, as name, value pairs.
+	options string
+	headers []string
 }
+
+// opStream and streamPath are InvokeWithResponseStream's name and its path
+// for the function bench.
+const (
+	opStream   = "InvokeWithResponseStream"
+	streamPath = "/2021-11-15/functions/bench/response-streaming-invocations"
+)
 
 // The operations BenchmarkInvokeVariants times.
 var streamOps = []streamOp{
+	{name: opStream, path: streamPath, want: http.StatusOK},
 	{
-		name: "InvokeWithResponseStream", path: "/2021-11-15/functions/bench/response-streaming-invocations",
-		want: http.StatusOK,
+		name: opStream, path: streamPath, want: http.StatusOK,
+		options: "log-tail", headers: []string{"X-Amz-Log-Type", "Tail"},
+	},
+	{
+		name: opStream, path: streamPath, want: http.StatusNoContent,
+		options: "dry-run", headers: []string{"X-Amz-Invocation-Type", kindDryRun},
 	},
 	{name: "InvokeAsync", path: "/2014-11-13/functions/bench/invoke-async/", want: http.StatusAccepted, async: true},
 }
@@ -41,13 +57,15 @@ var streamOps = []streamOp{
 //	BenchmarkInvokeVariants/op=InvokeWithResponseStream/payload=1KiB/concurrency=16
 //
 // InvokeWithResponseStream waits for the result and decodes the event stream
-// it answers; InvokeAsync times the 202, and the invocations it queued run
-// out, untimed, after each iteration.
+// it answers; options=log-tail asks for the log tail, which the completion
+// event carries, and options=dry-run times the 204, which runs nothing, both
+// at 1 KiB. InvokeAsync times the 202, and the invocations it queued run out,
+// untimed, after each iteration.
 //
 // Cells left out, by the 8 ms limit of docs/standards.md: the streamed invoke
-// at 64 KiB and 16 callers, which costs what RequestResponse Invoke does
-// there (8.7 ms on 4 CPUs under Linux), and each operation's maximum payload,
-// which the 64 KiB cells stand for.
+// at 64 KiB and 16 callers, whose runs took 10.6, 7.2 and 6.9 ms in a 4 CPU
+// Linux container, and each operation's maximum payload, which the 64 KiB
+// cells stand for.
 func BenchmarkInvokeVariants(b *testing.B) {
 	sizes := []struct {
 		name string
@@ -57,11 +75,15 @@ func BenchmarkInvokeVariants(b *testing.B) {
 	for _, op := range streamOps {
 		for _, s := range sizes {
 			for _, workers := range []int{1, 16} {
-				if !op.async && s.size > 1<<10 && workers > 1 {
+				if s.size > 1<<10 && (op.options != "" || (!op.async && workers > 1)) {
 					continue
 				}
 
 				name := fmt.Sprintf("op=%s/payload=%s/concurrency=%d", op.name, s.name, workers)
+				if op.options != "" {
+					name += "/options=" + op.options
+				}
+
 				b.Run(name, func(b *testing.B) { benchInvokeVariant(b, op, s.size, workers) })
 			}
 		}
@@ -123,6 +145,10 @@ func callVariant(url, payload string, op streamOp) error {
 
 	req.Header.Set("Authorization", benchAuth)
 
+	for i := 0; i+1 < len(op.headers); i += 2 {
+		req.Header.Set(op.headers[i], op.headers[i+1])
+	}
+
 	resp, err := loopback.Do(req)
 	if err != nil {
 		return fmt.Errorf("call: %w", err)
@@ -136,7 +162,7 @@ func callVariant(url, payload string, op streamOp) error {
 		return fmt.Errorf("%s answered %d: %.200s", op.name, resp.StatusCode, body)
 	}
 
-	if op.async {
+	if op.async || op.want == http.StatusNoContent {
 		_, err = io.Copy(io.Discard, resp.Body)
 
 		return err //nolint:wrapcheck // a benchmark's own read
