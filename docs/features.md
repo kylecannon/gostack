@@ -74,7 +74,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [17](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
-| [stepfunctions](#stepfunctions) | In progress | 34 of 37 | 36 | 34 of 36 | [39](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
+| [stepfunctions](#stepfunctions) | In progress | 35 of 37 | 36 | 35 of 36 | [39](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
 | [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [0](parity.md#sts) | [row](parity.md#sts) |  |
 | [support](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [swf](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -94,7 +94,7 @@ Operations LocalStack implements that gostack does not:
 - [sns](#sns) (0): none.
 - [sqs](#sqs) (0): none.
 - [ssm](#ssm) (24): `CreateDocument`, `CreatePatchBaseline`, `DeleteDocument`, `DeletePatchBaseline`, `DeregisterPatchBaselineForPatchGroup`, `DeregisterTargetFromMaintenanceWindow`, `DeregisterTaskFromMaintenanceWindow`, `DescribeDocument`, `DescribeDocumentPermission`, `DescribeMaintenanceWindowTargets`, `DescribeMaintenanceWindowTasks`, `DescribePatchBaselines`, `GetCommandInvocation`, `GetDocument`, `GetPatchBaselineForPatchGroup`, `ListCommands`, `ListDocuments`, `ModifyDocumentPermission`, `RegisterPatchBaselineForPatchGroup`, `RegisterTargetWithMaintenanceWindow`, `RegisterTaskWithMaintenanceWindow`, `SendCommand`, `UpdateDocument`, `UpdateDocumentDefaultVersion`.
-- [stepfunctions](#stepfunctions) (2): `TestState`, `UpdateMapRun`.
+- [stepfunctions](#stepfunctions) (1): `UpdateMapRun`.
 - [sts](#sts) (0): none.
 
 ## Services with code
@@ -619,11 +619,11 @@ Other headings of compat.md with a table row under them that names ssm: [Gateway
 
 ### stepfunctions
 
-Status: In progress. Operations implemented: 34 of 37.
+Status: In progress. Operations implemented: 35 of 37.
 
-LocalStack implements 36 of the 37 operations; gostack implements 34 of those.
+LocalStack implements 36 of the 37 operations; gostack implements 35 of those.
 
-In progress because 307 of the 878 tests LocalStack passes do not pass on gostack.
+In progress because 195 of the 878 tests LocalStack passes do not pass on gostack.
 
 Parity: [stepfunctions in parity.md](parity.md#stepfunctions), which counts its excluded tests.
 
@@ -633,7 +633,7 @@ Headings of [compat.md](compat.md) that name stepfunctions: [Step Functions vari
 
 Other headings of compat.md with a table row under them that names stepfunctions: [CloudWatch Logs](compat.md#cloudwatch-logs).
 
-**Implemented (34)**
+**Implemented (35)**
 
 - Create (3): `CreateActivity`†, `CreateStateMachine`†, `CreateStateMachineAlias`†
 - Delete (4): `DeleteActivity`†, `DeleteStateMachine`†, `DeleteStateMachineAlias`†, `DeleteStateMachineVersion`†
@@ -645,14 +645,14 @@ Other headings of compat.md with a table row under them that names stepfunctions
 - Start (2): `StartExecution`†, `StartSyncExecution`†
 - Stop (1): `StopExecution`†
 - Tag (1): `TagResource`†
+- Test (1): `TestState`†
 - Untag (1): `UntagResource`†
 - Update (2): `UpdateStateMachine`†, `UpdateStateMachineAlias`†
 - Validate (1): `ValidateStateMachineDefinition`†
 
-**Not implemented, answered 501 (3)**
+**Not implemented, answered 501 (2)**
 
 - Redrive (1): `RedriveExecution`
-- Test (1): `TestState`†
 - Update (1): `UpdateMapRun`†
 
 ### sts
