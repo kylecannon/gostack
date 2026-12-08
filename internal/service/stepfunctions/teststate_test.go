@@ -247,6 +247,24 @@ func TestTestState_ContextObject(t *testing.T) {
 		"Invalid Context object provided: 'Map' field is not supported when mocking a Context object")
 }
 
+func TestTestState_MockedMapRecordsWhatItRead(t *testing.T) {
+	l := newTestStateLocal(t)
+	def := `{"Type":"Map","ItemsPath":"$.Values","ToleratedFailureCount":2,"MaxConcurrency":3,` +
+		`"ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},"End":true}`
+
+	out := l.ok(opTestState, obj{
+		kDefinitn: def, kInput: `{"Values":["a","b"]}`, kInspLevel: levelTrace, kMock: obj{kResult: `[1,2]`},
+	})
+	require.Equal(t, statusOK, out[kStatus])
+	require.JSONEq(t, `[1, 2]`, str(t, out[kOutput]))
+
+	data, ok := out[kInspection].(map[string]any)
+	require.True(t, ok)
+	require.InDelta(t, 3.0, data["maxConcurrency"], 0)
+	require.InDelta(t, 2.0, data["toleratedFailureCount"], 0)
+	require.JSONEq(t, `["a","b"]`, str(t, data["afterItemsPath"]))
+}
+
 func TestTestState_MockedResultIsCheckedAgainstTheAPIShape(t *testing.T) {
 	l := newTestStateLocal(t)
 	def := `{"Type":"Task","Resource":"arn:aws:states:::events:putEvents","Parameters":{"Entries":[]},"End":true}`

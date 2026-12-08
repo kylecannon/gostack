@@ -430,6 +430,26 @@ func inspectionData(d *asl.Object) *sfnapi.InspectionData {
 		AfterResultPath: text("afterResultPath"), Variables: text("variables"),
 	}
 
+	out.AfterItemsPath = text("afterItemsPath")
+
+	num := func(k string) any {
+		v, _ := d.Get(k)
+
+		return v
+	}
+
+	if v, ok := num("maxConcurrency").(int64); ok {
+		out.MaxConcurrency = new(int32(max(0, min(v, math.MaxInt32))))
+	}
+
+	if v, ok := num("toleratedFailureCount").(int64); ok {
+		out.ToleratedFailureCount = new(int32(max(0, min(v, math.MaxInt32))))
+	}
+
+	if v, ok := num("toleratedFailurePercentage").(float64); ok {
+		out.ToleratedFailurePercentage = new(v)
+	}
+
 	if v, ok := d.Get("errorDetails"); ok {
 		if o, _ := v.(*asl.Object); o != nil {
 			out.ErrorDetails = errorDetails(o)

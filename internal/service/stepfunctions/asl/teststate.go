@@ -592,3 +592,28 @@ func (t *tsState) literalOutput(st *State, r stateResult) stateResult {
 
 	return r
 }
+
+// mapInspection records what a mocked Map state read: its items, its
+// concurrency and the failures it tolerates.
+func (t *tsState) mapInspection(f *frame, st *State, input any) {
+	if st.Type != typeMap || t.jsonata {
+		return
+	}
+
+	if st.ItemsPath.set {
+		items, err := f.mapItems(st, &f.hist, input)
+		if err == nil {
+			t.set("afterItemsPath", items)
+		}
+	}
+
+	t.data.Set("maxConcurrency", st.MaxConcurrency)
+
+	if tol := st.tolerance; tol.hasCount && tol.countPath == "" {
+		t.data.Set("toleratedFailureCount", tol.count)
+	}
+
+	if tol := st.tolerance; tol.hasPercentage && tol.percentagePath == "" {
+		t.data.Set("toleratedFailurePercentage", tol.percentage)
+	}
+}
