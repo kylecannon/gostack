@@ -21,6 +21,10 @@ const (
 	levelDebug   = "DEBUG"
 	levelTrace   = "TRACE"
 	levelInfo    = "INFO"
+	kContext     = "context"
+	kRetryIndex  = "retryIndex"
+	payloadX     = `{"Payload":"x"}`
+	passEnd      = `{"Type":"Pass","End":true}`
 	boom         = "Boom"
 	kErrorOutput = "errorOutput"
 	kStateConfig = "stateConfiguration"
@@ -116,7 +120,7 @@ func TestTestState_TaskCallsLambda(t *testing.T) {
 	def := `{"Type":"Task","Resource":"` + fnARN + `","Next":"After"}`
 
 	out := l.ok(opTestState, obj{
-		kDefinitn: def, kInput: `{"Name":"Ada"}`, "roleArn": role, kInspLevel: levelDebug,
+		kDefinitn: def, kInput: `{"Name":"Ada"}`, kRoleArn: role, kInspLevel: levelDebug,
 	})
 	require.Equal(t, statusOK, out[kStatus])
 	require.Equal(t, "After", out[kNextState])
@@ -136,9 +140,9 @@ func TestTestState_MockedTaskAndCatch(t *testing.T) {
 	def := `{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"f"},` +
 		`"Catch":[{"ErrorEquals":["Boom"],"Next":"Handle"}],"End":true}`
 
-	out := l.ok(opTestState, obj{kDefinitn: def, kInput: `{}`, kMock: obj{kResult: `{"Payload":"x"}`}})
+	out := l.ok(opTestState, obj{kDefinitn: def, kInput: `{}`, kMock: obj{kResult: payloadX}})
 	require.Equal(t, statusOK, out[kStatus])
-	require.JSONEq(t, `{"Payload":"x"}`, str(t, out[kOutput]))
+	require.JSONEq(t, payloadX, str(t, out[kOutput]))
 
 	out = l.ok(opTestState, obj{
 		kDefinitn: def, kInput: `{}`, kInspLevel: levelDebug,
@@ -160,7 +164,7 @@ func TestTestState_RetryAndValidation(t *testing.T) {
 		kDefinitn: def, kInput: `{}`, kMock: mock, kInspLevel: levelDebug, kStateConfig: obj{kRetryCount: 1},
 	})
 	require.Equal(t, "RETRIABLE", out[kStatus])
-	require.Equal(t, obj{"retryIndex": 0.0, "retryBackoffIntervalSeconds": 4.0},
+	require.Equal(t, obj{kRetryIndex: 0.0, "retryBackoffIntervalSeconds": 4.0},
 		member(t, inspected(t, out), "errorDetails"))
 
 	out = l.ok(opTestState, obj{
@@ -168,7 +172,7 @@ func TestTestState_RetryAndValidation(t *testing.T) {
 	})
 	require.Equal(t, "FAILED", out[kStatus])
 
-	l.fail(opTestState, obj{kDefinitn: `{"Type":"Pass","End":true}`, kMock: obj{kResult: `1`}}, "ValidationException",
+	l.fail(opTestState, obj{kDefinitn: passEnd, kMock: obj{kResult: `1`}}, "ValidationException",
 		"State type 'Pass' is not supported when a mock is specified")
 	parallel := `{"Type":"Parallel","Branches":[{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}}],"End":true}`
 	l.fail(opTestState, obj{kDefinitn: parallel}, "InvalidDefinition",
@@ -207,7 +211,7 @@ func TestTestState_JSONataStateWithoutExpressions(t *testing.T) {
 	})
 	require.Equal(t, "FAILED", out[kStatus])
 	require.Equal(t,
-		obj{kInput: obj{}, "afterArguments": obj{"FunctionName": "f"}, "errorDetails": obj{"retryIndex": 0.0}},
+		obj{kInput: obj{}, "afterArguments": obj{"FunctionName": "f"}, "errorDetails": obj{kRetryIndex: 0.0}},
 		inspected(t, out))
 
 	expr := `{"QueryLanguage":"JSONata","Type":"Pass","Output":"{% $states.input %}","End":true}`
@@ -230,9 +234,9 @@ func TestTestState_ContextObject(t *testing.T) {
 	l := newTestStateLocal(t)
 	def := `{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"f",` +
 		`"Payload":{"name.$":"$$.Execution.Name","bare.$":"$$.State"}},"ResultPath":"$.ctx","End":true}`
-	mock := obj{kResult: `{"Payload":"x"}`}
+	mock := obj{kResult: payloadX}
 	call := func(ctx string) obj {
-		return obj{kDefinitn: def, kInput: `{}`, kMock: mock, "context": ctx, kInspLevel: levelTrace}
+		return obj{kDefinitn: def, kInput: `{}`, kMock: mock, kContext: ctx, kInspLevel: levelTrace}
 	}
 
 	out := l.ok(opTestState, call(`{"Execution":{"Name":"mine"},"State":{}}`))

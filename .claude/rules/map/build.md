@@ -8,7 +8,7 @@ paths:
   - "scripts/**"
   - "tools/**"
   - "/.golangci.yml"
-verified-at: 54da927b592a0aa47023233cb4cae4a23c5154bf
+verified-at: 75255ca84f137f929398553ab00380d783ace883
 ---
 # Build, images and CI
 The toolchain pin, both images, CI workflows, scripts and the golangci-lint module.
@@ -22,14 +22,13 @@ The toolchain pin, both images, CI workflows, scripts and the golangci-lint modu
     - build.
   - `parity.yml` builds the image and runs `make parity` for the touched services, then `make parity-check` and `ledger.py uncommitted`; localstack-operations runs `make features-localstack-check` per PR.
   - `fuzz.yml` runs `make fuzz` on a schedule. `release.yml` builds both images natively per arch; main publishes `:edge`, a tag `:<version>` after `scripts/release.sh`'s gate and an amd64 `make smoke`; a manual run with `tag` is a dry run.
-  - `go-packages.sh` maps files to packages for pre-commit.
   - `make smoke IMAGE=<ref>` runs the README compose: health, ready, `SMOKE_VERSION`, a call per service, state across a kill. Full uses its awslocal, slim `amazon/aws-cli`.
-  - `make licenses-check`: both images hold LICENSE, NOTICE and a licence per build-info module, from `collect-licenses.sh` under `/usr/share/licenses/gostack`.
+  - `make licenses-check`: both images hold LICENSE, NOTICE and a licence per build-info module (`collect-licenses.sh`).
   - `scripts/writeback-fault.sh`: persistence tests in a privileged container.
 - Pins: Dockerfile FROM and syntax digests, hashed `docker/requirements.txt`, actions by SHA.
 - Touches: every area via make targets; `go.mod`; wire card (`gen`, `gen-check`).
 - Watch out:
   - Run Go through `make`. A bare `go` may pick the wrong toolchain; CI's `setup-go` sets `GOTOOLCHAIN=local`, which the Makefile overrides.
-  - `GEN_SERVICES` in the Makefile must match `codegen/cmd/gostack-codegen/config.go`.
+  - `GEN_SERVICES` in the Makefile must match `codegen/cmd/gostack-codegen/config.go`. `make gen` also runs `-mockshapes` (`asl/mockshape/shapes_gen.go`); `gen-check` holds it.
   - `CI=true` skips the post-parity features refresh.
   - `parity-diff` builds the image only when `GOSTACK_IMAGE` is left at its default.

@@ -789,8 +789,7 @@ func (f *frame) retry(st *State, fl *Failure) (time.Duration, bool) {
 // and calls done with its result.
 func (x *Execution) attempt(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
 	if x.ts.mocks(st) {
-		x.ts.mapInspection(f, st, input)
-		done(x.ts.answer())
+		done(x.ts.mocked(f, st, input))
 
 		return
 	}

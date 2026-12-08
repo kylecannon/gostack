@@ -2,7 +2,6 @@ package asl
 
 import (
 	"context"
-	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -108,6 +107,12 @@ func hasExpression(v any) bool {
 		return slices.ContainsFunc(x, hasExpression)
 	case *Object:
 		for _, k := range x.Keys() {
+			// The states of a Map's processor or a Parallel's branches are
+			// tested by name, not with the state that holds them.
+			if slices.Contains(nestedPrograms, k) {
+				continue
+			}
+
 			c, _ := x.Get(k)
 			if hasExpression(c) {
 				return true
@@ -119,8 +124,9 @@ func hasExpression(v any) bool {
 	return false
 }
 
-// ErrTestStateJSONata is the error of a state written in JSONata.
-var ErrTestStateJSONata = errors.New("JSONata states are not supported by this emulator")
+// nestedPrograms are the fields of a state that hold the states of other
+// programs.
+var nestedPrograms = []string{fieldBranches, fieldItemProcessor, fieldIterator}
 
 // ParseState reads a state written alone, as TestState takes it without a
 // state machine around it.
@@ -140,7 +146,7 @@ func ParseState(definition string) (*Program, error) {
 		return nil, err
 	}
 
-	p := &Program{StartAt: testStateName, States: map[string]*State{testStateName: st}}
+	p := &Program{StartAt: testStateName, States: map[string]*State{testStateName: st}, Order: []string{testStateName}}
 
 	return p, nil
 }
@@ -152,7 +158,9 @@ func (p *Program) StateOf(name string) *State {
 		return st
 	}
 
-	for _, st := range p.States {
+	for _, n := range p.Order {
+		st := p.States[n]
+
 		for _, b := range st.Branches {
 			if found := b.StateOf(name); found != nil {
 				return found
@@ -210,7 +218,8 @@ func RunTestState(ctx context.Context, cfg *TestStateConfig) *TestStateResult {
 		MachineARN: cfg.MachineARN, MachineName: cfg.MachineName, Input: cfg.Input, Start: cfg.Start,
 	}
 
-	if m := cfg.Mock; m != nil && st.Type == typeTask {
+	// A function named by its ARN is invoked, whatever the request mocks.
+	if m := cfg.Mock; m != nil && st.Type == typeTask && st.task.kind != resourceLambda {
 		ec.Mock = NewMockCase(map[string][]MockResponse{
 			st.Name: {{Return: m.Return, Throw: m.Throw, Error: m.Error, Cause: m.Cause}},
 		})
@@ -221,12 +230,17 @@ func RunTestState(ctx context.Context, cfg *TestStateConfig) *TestStateResult {
 
 	x.turn(x.begin)
 
+	expired := make(chan struct{})
+	cancel := cfg.Host.After(testStateTimeout, func() { close(expired) })
+
+	defer cancel()
+
 	select {
 	case <-x.Done():
 	case <-ctx.Done():
 		x.Stop(nil, nil, cfg.Host.Now())
 		<-x.Done()
-	case <-time.After(testStateTimeout):
+	case <-expired:
 		x.Stop(nil, nil, cfg.Host.Now())
 		<-x.Done()
 	}
@@ -404,6 +418,11 @@ func (t *tsState) entered(f *frame, st *State, input any) {
 		return
 	}
 
+	// The context object is the one the request gives, as a whole.
+	for _, k := range slices.Clone(f.ctx.Keys()) {
+		f.ctx.Delete(k)
+	}
+
 	for _, k := range t.cfg.Context.Keys() {
 		v, _ := t.cfg.Context.Get(k)
 		f.ctx.Set(k, clone(v))
@@ -473,6 +492,12 @@ func (t *tsState) beforeRetry(f *frame, st *State, fl *Failure) {
 
 		return
 	}
+
+	// LocalStack tries each retrier in turn, and the last one it tried is the
+	// one it names.
+	if len(st.Retry) > 0 {
+		t.hasRetry, t.retryIndex = true, int64(len(st.Retry)-1)
+	}
 }
 
 // retriable ends the run at a retry the state would make, and reports whether
@@ -536,7 +561,7 @@ func (t *tsState) mocks(st *State) bool {
 	return t != nil && t.cfg.Mock != nil && (st.Type == typeMap || st.Type == typeParallel)
 }
 
-// answer is the mocked answer of a Map or Parallel state.
+// answer is the mocked answer of a state.
 func (t *tsState) answer() (any, error) {
 	m := t.cfg.Mock
 	if m.Throw {
@@ -546,6 +571,26 @@ func (t *tsState) answer() (any, error) {
 	}
 
 	return clone(m.Return), nil
+}
+
+// mocked is the answer of a mocked Map or Parallel state. A Map reads what it
+// would read first, and a request that says more iterations failed than it
+// tolerates fails it when it has a Retry or a Catch to take that.
+func (t *tsState) mocked(f *frame, st *State, input any) (any, error) {
+	if st.Type == typeMap && !t.jsonata {
+		count, err := t.mapInspection(f, st, input)
+		if err != nil {
+			return nil, err
+		}
+
+		if failed := t.cfg.MapIterationFailureCount; failed > count && (len(st.Retry) > 0 || len(st.Catch) > 0) {
+			return nil, &Failure{
+				Event: evTaskFailed, Name: new(statesExceedTolerance), Cause: new(exceedToleranceCause), States: true,
+			}
+		}
+	}
+
+	return t.answer()
 }
 
 // WrapState is a state machine of the one state of definition, to check it
@@ -594,26 +639,37 @@ func (t *tsState) literalOutput(st *State, r stateResult) stateResult {
 }
 
 // mapInspection records what a mocked Map state read: its items, its
-// concurrency and the failures it tolerates.
-func (t *tsState) mapInspection(f *frame, st *State, input any) {
-	if st.Type != typeMap || t.jsonata {
-		return
-	}
-
+// concurrency and the failures it tolerates, and returns the count it
+// tolerates.
+func (t *tsState) mapInspection(f *frame, st *State, input any) (int64, error) {
 	if st.ItemsPath.set {
 		items, err := f.mapItems(st, &f.hist, input)
-		if err == nil {
-			t.set("afterItemsPath", items)
+		if err != nil {
+			return 0, err
 		}
+
+		t.set("afterItemsPath", items)
 	}
 
-	t.data.Set("maxConcurrency", st.MaxConcurrency)
-
-	if tol := st.tolerance; tol.hasCount && tol.countPath == "" {
-		t.data.Set("toleratedFailureCount", tol.count)
+	maxConcurrency, err := f.maxConcurrency(st, &f.hist, input)
+	if err != nil {
+		return 0, err
 	}
 
-	if tol := st.tolerance; tol.hasPercentage && tol.percentagePath == "" {
-		t.data.Set("toleratedFailurePercentage", tol.percentage)
+	t.data.Set("maxConcurrency", maxConcurrency)
+
+	count, percentage, err := f.tolerance(st, &f.hist, input)
+	if err != nil {
+		return 0, err
 	}
+
+	if st.tolerance.hasCount {
+		t.data.Set("toleratedFailureCount", count)
+	}
+
+	if st.tolerance.hasPercentage {
+		t.data.Set("toleratedFailurePercentage", percentage)
+	}
+
+	return count, nil
 }

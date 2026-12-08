@@ -216,7 +216,11 @@ func (x *Execution) enterTask(f *frame, st *State, k func(stateResult)) func(sta
 	}
 	f.ctx.Set("Task", obj("Token", token))
 	f.task = x.newCallback(token)
-	f.task.unregister = x.host.Register(f.task)
+	// A TestState run keeps its token to itself: its execution is in no
+	// registry, and a token it names may be another execution's.
+	if x.ts == nil {
+		f.task.unregister = x.host.Register(f.task)
+	}
 
 	return func(r stateResult) {
 		f.ctx.Delete("Task")
@@ -230,6 +234,14 @@ func (x *Execution) task(f *frame, st *State, tf *histCtx, input any, done func(
 	t := &taskRun{x: x, f: f, st: st, tf: tf, res: st.task, done: done}
 
 	if t.res.kind == resourceUnsupported && x.ts.hasMock() {
+		// As LocalStack's StateTaskService, the Parameters come first.
+		_, err := f.parameters(st, input, NewObject())
+		if err != nil {
+			t.finish(nil, err)
+
+			return
+		}
+
 		out, err := x.ts.answer()
 		t.finish(out, err)
 
@@ -494,7 +506,7 @@ func (f *frame) role(st *State, input any) (*string, error) {
 // parameters is the Parameters of st evaluated against input, or orElse when
 // the state has none.
 func (f *frame) parameters(st *State, input, orElse any) (any, error) {
-	if st.Language == JSONata && st.raw != nil {
+	if st.Language == JSONata && st.raw != nil && f.x.ts != nil {
 		// Arguments are taken as written: a JSONata state with an
 		// expression in them does not run (RunTestState).
 		args, ok := st.raw.Get("Arguments")

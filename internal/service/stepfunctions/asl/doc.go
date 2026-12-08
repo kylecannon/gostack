@@ -30,6 +30,14 @@
 // a JSONata state fails at its start. VariableReferences is the static
 // analysis DescribeStateMachine answers.
 //
+// RunTestState runs one state of a program on the same interpreter, as
+// TestState does: a program of that state alone, with hooks (teststate.go)
+// that record what each stage produced, answer a mock in place of the state's
+// work, and end the run where the state hands over. A JSONata state that holds
+// no expression runs there, taking its Arguments and Output as written.
+// mockshape checks a mocked result against the output shape of the API its
+// integration calls.
+//
 // An execution runs in continuation style under its own lock, a bounded
 // number of steps per turn. Where it has to wait, a Wait state, a retry
 // interval or a timeout, it registers with Host.After and returns, and the

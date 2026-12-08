@@ -2,6 +2,9 @@ package stepfunctions_test
 
 import (
 	"fmt"
+	"maps"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/kylecannon/gostack/internal/service/stepfunctions"
@@ -15,64 +18,128 @@ import (
 //
 //	BenchmarkTestState/state=task-mocked/level=TRACE/input=16KiB/concurrency=16
 //
-// The Task states are mocked or call a function that answers its payload; at
+// The state axis is what the call tests: a Pass, a Choice, a Task that is
+// mocked, calls a function, ends RETRIABLE or CAUGHT_ERROR on a mocked error,
+// is mocked with a result of 40 entries checked against its API shape in each
+// field validation mode, takes a context object and variables, a state named
+// inside a machine's Parallel branch, a mocked Map that records its inspection
+// data and a mocked Parallel, and a JSONata Pass with no expressions. At
 // concurrency 16 one iteration is 16 simultaneous calls, so ns/op is per
-// sixteen.
-var testStates = []struct {
-	name, definition string
-	mock             obj
-	roleArn          string
-}{
-	{name: "pass", definition: `{"Type":"Pass","End":true}`},
-	{
-		name: "choice",
-		definition: `{"Type":"Choice","Choices":[{"Variable":"$.items","IsPresent":true,"Next":"A"}],` +
-			`"Default":"B"}`,
-	},
-	{
-		name: "task-mocked", roleArn: role,
-		definition: `{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke",` +
-			`"Parameters":{"FunctionName":"f"},"End":true}`,
-		mock: obj{kResult: `{"Payload":{}}`},
-	},
-	{name: "task-lambda", roleArn: role, definition: `{"Type":"Task","Resource":"` + fnARN + `","End":true}`},
+// sixteen. The slowest cell measured 4.2 ms on 10 cores.
+type testStateCell struct {
+	name string
+	// request is the TestState call, without its input and level.
+	request obj
+	// status is the status the call answers with.
+	status string
+}
+
+const (
+	mockedInvoke = `{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke",` +
+		`"Parameters":{"FunctionName":"f","Payload.$":"$$"},"End":true}`
+	mapState = `{"Type":"Map","ItemsPath":"$.items","ToleratedFailureCount":2,` +
+		`"ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},"End":true}`
+	parallelState = `{"Type":"Parallel","Branches":[{"StartAt":"A","States":{"A":{"Type":"Pass","End":true}}},` +
+		`{"StartAt":"B","States":{"B":{"Type":"Pass","End":true}}}],"End":true}`
+	nestedMachine = `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[` +
+		`{"StartAt":"Inner","States":{"Inner":{"Type":"Pass","End":true}}}]}}}`
+	retryTask = `{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"f"},` +
+		`"Retry":[{"ErrorEquals":["Boom"],"IntervalSeconds":2,"MaxAttempts":5}],"End":true}`
+	catchTask = `{"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Parameters":{"FunctionName":"f"},` +
+		`"Catch":[{"ErrorEquals":["Boom"],"Next":"H"}],"End":true}`
+	listObjects = `{"Type":"Task","Resource":"arn:aws:states:::aws-sdk:s3:listObjectsV2",` +
+		`"Parameters":{"Bucket":"b"},"End":true}`
+)
+
+// listing is a mocked ListObjectsV2 answer of 40 objects.
+func listing() string {
+	var b strings.Builder
+
+	b.WriteString(`{"Contents":[`)
+
+	for i := range 40 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+
+		b.WriteString(`{"Key":"object-` + strconv.Itoa(i) + `","Size":` + strconv.Itoa(i) + `,"StorageClass":"STANDARD"}`)
+	}
+
+	b.WriteString(`],"IsTruncated":false}`)
+
+	return b.String()
+}
+
+func testStateCells() []testStateCell {
+	boomMock := obj{kErrorOutput: obj{kError: boom, kCause: "c"}}
+	validated := func(mode string) obj {
+		return obj{
+			kDefinitn: listObjects, kMock: obj{kResult: listing(), "fieldValidationMode": mode},
+			kRoleArn: role,
+		}
+	}
+
+	return []testStateCell{
+		{name: "pass", request: obj{kDefinitn: passEnd}, status: statusOK},
+		{name: "choice", status: statusOK, request: obj{kDefinitn: `{"Type":"Choice","Choices":[` +
+			`{"Variable":"$.items","IsPresent":true,"Next":"A"}],"Default":"B"}`}},
+		{name: "task-mocked", status: statusOK, request: obj{
+			kDefinitn: mockedInvoke, kMock: obj{kResult: payloadX}, kRoleArn: role,
+		}},
+		{name: "task-lambda", status: statusOK, request: obj{
+			kDefinitn: `{"Type":"Task","Resource":"` + fnARN + `","End":true}`, kRoleArn: role,
+		}},
+		{name: "task-retriable", status: "RETRIABLE", request: obj{
+			kDefinitn: retryTask, kMock: boomMock, kStateConfig: obj{kRetryCount: 2},
+		}},
+		{name: "task-caught", status: "CAUGHT_ERROR", request: obj{kDefinitn: catchTask, kMock: boomMock}},
+		{name: "validation=STRICT", status: statusOK, request: validated("STRICT")},
+		{name: "validation=PRESENT", status: statusOK, request: validated("PRESENT")},
+		{name: "validation=NONE", status: statusOK, request: validated("NONE")},
+		{name: "task-context-variables", status: statusOK, request: obj{
+			kDefinitn: mockedInvoke, kMock: obj{kResult: payloadX}, "variables": `{"a":1,"b":[1,2]}`,
+			kContext: `{"Execution":{"Id":"i","Name":"n"},"State":{"Name":"s","RetryCount":0}}`,
+		}},
+		{name: "nested-state", status: statusOK, request: obj{kDefinitn: nestedMachine, kStateName: "Inner"}},
+		{name: "map-mocked", status: statusOK, request: obj{kDefinitn: mapState, kMock: obj{kResult: `[1,2,3]`}}},
+		{name: "parallel-mocked", status: statusOK, request: obj{
+			kDefinitn: parallelState, kMock: obj{kResult: `[1,2]`},
+		}},
+		{name: "jsonata-pass", status: statusOK, request: obj{
+			kDefinitn: `{"QueryLanguage":"JSONata","Type":"Pass","Output":{"a":1},"End":true}`,
+		}},
+	}
 }
 
 // BenchmarkTestState calls TestState across the state, level, input and
 // concurrency axes.
 func BenchmarkTestState(b *testing.B) {
-	for _, s := range testStates {
+	for _, s := range testStateCells() {
 		for _, level := range []string{levelInfo, levelTrace} {
 			for _, in := range syncInputs {
 				for _, callers := range []int{1, 16} {
 					name := fmt.Sprintf("state=%s/level=%s/input=%s/concurrency=%d", s.name, level, in.name, callers)
 
-					b.Run(name, func(b *testing.B) {
-						benchTestState(b, s.definition, s.mock, s.roleArn, level, in.input, callers)
-					})
+					b.Run(name, func(b *testing.B) { benchTestState(b, s, level, in.input, callers) })
 				}
 			}
 		}
 	}
 }
 
-func benchTestState(b *testing.B, definition string, mock obj, roleArn string, level, input string, callers int) {
+func benchTestState(b *testing.B, cell testStateCell, level, input string, callers int) {
 	p := stepfunctions.New(nil)
 	h := tasksHandler(b, p, map[string]fakeFunction{fnARN: echo})
 
-	req := obj{kDefinitn: definition, kInput: input, kInspLevel: level}
-	if mock != nil {
-		req[kMock] = mock
-	}
-
-	if roleArn != "" {
-		req["roleArn"] = roleArn
-	}
+	req := obj{kInput: input, kInspLevel: level}
+	maps.Copy(req, cell.request)
 
 	body := marshal(b, req)
 
+	// A call that is refused answers 400: the cell must measure one that
+	// answers what it names.
 	out := serveOnce(b, h, targetSFN, "states", opTestState, req)
-	require.Equal(b, statusOK, out[kStatus], "%v", out)
+	require.Equal(b, cell.status, out[kStatus], "%v", out)
 
 	sinks := make([]*sink, callers)
 	for caller := range callers {

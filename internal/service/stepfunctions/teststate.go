@@ -52,8 +52,6 @@ func (p *Provider) TestState(ctx context.Context, in *sfnapi.TestStateInput) (*s
 
 	res := asl.RunTestState(ctx, cfg)
 
-	c.state.forgetTokens(cfg.ARN)
-
 	return testStateOutput(res, deref(in.InspectionLevel)), nil
 }
 
@@ -84,7 +82,7 @@ func (p *Provider) testStateConfig(c call, in *sfnapi.TestStateInput) (*asl.Test
 		return nil, err
 	}
 
-	variables, tctx, err := testStateObjects(in)
+	variables, tctx, err := testStateObjects(in, mock)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +94,7 @@ func (p *Provider) testStateConfig(c call, in *sfnapi.TestStateInput) (*asl.Test
 
 	roleARN := deref(in.RoleArn)
 	if in.RoleArn == nil {
-		if st.IsType(asl.StateTypeTask) && mock == nil {
+		if st.IsType(asl.StateTypeTask) && in.Mock == nil {
 			return nil, sfnapi.NewValidationException("RoleArn must be specified when testing a Task state")
 		}
 
@@ -128,7 +126,8 @@ func count(p *int32) int32 {
 }
 
 // testStateObjects reads the variables and the context object of a request.
-func testStateObjects(in *sfnapi.TestStateInput) (variables, tctx *asl.Object, err error) {
+// A context object is read only with a mock, as LocalStack does.
+func testStateObjects(in *sfnapi.TestStateInput, mock *asl.TestMock) (variables, tctx *asl.Object, err error) {
 	if in.Variables != nil {
 		v, perr := asl.ParseJSON(*in.Variables)
 		if perr != nil {
@@ -138,7 +137,7 @@ func testStateObjects(in *sfnapi.TestStateInput) (variables, tctx *asl.Object, e
 		variables, _ = v.(*asl.Object)
 	}
 
-	if in.Context != nil {
+	if in.Context != nil && mock != nil {
 		tctx, err = parseTestContext(*in.Context)
 	}
 
@@ -231,7 +230,8 @@ func checkTestMock(in *sfnapi.TestStateInput, st *asl.State) (*asl.TestMock, err
 	}
 
 	if m.Result == nil {
-		return &asl.TestMock{}, nil
+		// A mock that says nothing is no mock.
+		return nil, nil //nolint:nilnil // no mock is not an error
 	}
 
 	v, err := asl.ParseJSON(*m.Result)
@@ -303,7 +303,7 @@ func checkMockedResult(v any, st *asl.State) error {
 // contextTypes are the members of the context object a request may give, and
 // the JSON type of each.
 var contextTypes = map[string]map[string]string{
-	"Execution":    {"Id": jsString, "Input": "object", jsName: jsString, "RoleArn": jsString, "StartTime": jsString},
+	"Execution":    {"Id": jsString, "Input": jsAny, jsName: jsString, "RoleArn": jsString, "StartTime": jsString},
 	"State":        {"EnteredTime": jsString, jsName: jsString, "RetryCount": jsInteger},
 	"StateMachine": {"Id": jsString, jsName: jsString},
 	"Task":         {"Token": jsString},
@@ -313,6 +313,7 @@ const (
 	jsName    = "Name"
 	jsString  = "string"
 	jsInteger = "integer"
+	jsAny     = "any"
 )
 
 const contextInvalid = "Invalid Context object provided: "
@@ -363,12 +364,7 @@ func checkContextMembers(part string, members map[string]string, v any) error {
 
 		got, _ := fields.Get(name)
 		if !contextTypeIs(got, want) {
-			article := "a " + want
-			if want == "object" || want == jsInteger {
-				article = "an " + want
-			}
-
-			return sfnapi.NewValidationException(contextInvalid + part + "." + name + " must be " + article)
+			return sfnapi.NewValidationException(contextInvalid + part + "." + name + " must be a " + want)
 		}
 	}
 
@@ -385,6 +381,8 @@ func contextTypeIs(v any, typ string) bool {
 		_, ok := v.(int64)
 
 		return ok
+	case jsAny:
+		return true
 	default:
 		_, ok := v.(*asl.Object)
 

@@ -4140,7 +4140,9 @@ task token callbacks. `UpdateMapRun` and `RedriveExecution` answer 501 through t
 same interpreter, in a program of that state alone, and stops where the state
 hands over: its next state, a Catch that took an error, or a Retry that would
 run it again. A JSONata machine is
-stored, and its executions fail at their start. `DescribeStateMachine` and `DescribeStateMachineForExecution`
+stored, and its executions fail at their start; `TestState` runs a JSONata
+state that holds no `{% %}` expression, with its `Arguments` and `Output` as
+written. `DescribeStateMachine` and `DescribeStateMachineForExecution`
 answer `variableReferences`, the variables each state reads, sorted as
 LocalStack's test sorts them.
 

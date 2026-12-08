@@ -1079,8 +1079,9 @@ gostack builds state machine definitions: create, describe, list, update,
 delete, versions, aliases, tags and `ValidateStateMachineDefinition`, and
 runs JSONPath executions, distributed Map included, with `ListMapRuns` and
 `DescribeMapRun`, Task states that call Lambda and SQS, task tokens,
-activities, `SFN_MOCK_CONFIG` and `TestState` (JSONPath states; a JSONata state fails
-with `States.Runtime`). `UpdateMapRun` and `RedriveExecution` answer `501
+activities, `SFN_MOCK_CONFIG` and `TestState` (JSONPath states, and a JSONata
+state that holds no `{% %}` expression; a JSONata state with one fails with
+`States.Runtime`). `UpdateMapRun` and `RedriveExecution` answer `501
 InternalFailure`; `docs/features.md` lists both sets.
 
 | Behavior | LocalStack | gostack | Why |
@@ -1101,6 +1102,11 @@ InternalFailure`; `docs/features.md` lists both sets.
 | A Retry whose `IntervalSeconds`, `MaxAttempts` or `MaxDelaySeconds` is negative, has a fraction (`1.0`) or an exponent (`1e1`) | Refused by the parser: `ASLParserException line L:C, at -1, mismatched input '-1' expecting INT`, naming the token as written; several are listed as a Python list | Refused with the same text, at the same line and column; the parser's faults come before any other | The lexer reads such a number as a NUMBER, where the grammar takes an INT. |
 | A distributed Map run whose execution is stopped, or whose Map state a failed sibling branch cancels | The map run reads `SUCCEEDED` in both cases, and its `Executions` count leaves `Running` at the number of items it stopped (not checked by a test of LocalStack's) | Reads `ABORTED`, with its running items and executions counted as aborted and `Running` at 0 | `ABORTED` is one of AWS's `MapRunStatus` values; nothing in a stopped or cancelled run failed. A run still going when its execution fails or times out reads `FAILED`. |
 | An inline Map item cut short when the execution times out | The item is aborted only when the execution is stopped | A `MapIterationAborted` event for the item, and no further item is opened | After a timeout nothing can still run; LocalStack's event type for it was not checked. |
+| `TestState` of a JSONata state | Evaluates its expressions | Runs only a state with no `{% %}` expression, taking its `Arguments` and `Output` as written; a state that holds one answers `FAILED` with `States.Runtime` | There is no JSONata engine yet. |
+| `TestState` of a Wait state | Waits its time; with a `Next`, answers `FAILED` with an output | Does not wait and answers the next state, as the other states do | LocalStack's answer has no snapshot, and a request that waits for 5 minutes is not one a caller wants. |
+| `TestState` of a Choice state with a mock | Skips the state's body | Runs the state; the mock is checked and not used | A mock on a Choice has nothing to answer: the rules decide the next state. |
+| A mocked result checked against an API shape by `TestState`, for an integration other than the 23 operations of `dynamodb`, `events`, `kms`, `lambda`, `s3`, `secretsmanager`, `sns`, `sqs`, `ssm` and `stepfunctions` that `gostack-codegen -mockshapes` lists | Checks any operation against its botocore model | Checks only those; the result of any other is taken as given | The shapes are generated for the operations the parity tests mock; reading them from the models of every integration comes with the integrations themselves. |
+| The ARN of a `TestState` execution | `...:express:<state machine name>:<execution name>` | `...:express:TestState-<id>:<uuid>:<uuid>`, as `StartSyncExecution` writes an express ARN | It is built with the helper that writes every express execution ARN; only a template that returns `$$.Execution.Id` shows it. |
 
 ## JSON null inside a list or a map
 
