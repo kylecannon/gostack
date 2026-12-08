@@ -52,7 +52,17 @@ func (p *Provider) TestState(ctx context.Context, in *sfnapi.TestStateInput) (*s
 
 	res := asl.RunTestState(ctx, cfg)
 
+	// The run's execution ARN is its own, so the only tokens under it are the
+	// activity tasks it handed out.
+	c.state.forgetTokens(cfg.ARN)
+
 	return testStateOutput(res, deref(in.InspectionLevel)), nil
+}
+
+// isBranching reports whether st is a Map or Parallel state, which TestState
+// runs only mocked.
+func isBranching(st *asl.State) bool {
+	return st.IsType(asl.StateTypeMap) || st.IsType(asl.StateTypeParallel)
 }
 
 // testStateConfig checks the request and reads it into a run.
@@ -208,7 +218,7 @@ func checkTestMock(in *sfnapi.TestStateInput, st *asl.State) (*asl.TestMock, err
 	}
 
 	if m == nil {
-		if st.IsType(asl.StateTypeMap) || st.IsType(asl.StateTypeParallel) {
+		if isBranching(st) {
 			return nil, sfnapi.NewInvalidDefinition(unsupportedStates)
 		}
 
@@ -230,7 +240,13 @@ func checkTestMock(in *sfnapi.TestStateInput, st *asl.State) (*asl.TestMock, err
 	}
 
 	if m.Result == nil {
-		// A mock that says nothing is no mock.
+		// A mock that says nothing is no mock. LocalStack then runs a Map's or
+		// Parallel's branches for real, which TestState here does not, so it
+		// refuses them as it refuses no mock at all.
+		if isBranching(st) {
+			return nil, sfnapi.NewInvalidDefinition(unsupportedStates)
+		}
+
 		return nil, nil //nolint:nilnil // no mock is not an error
 	}
 
@@ -353,7 +369,7 @@ func parseTestContext(text string) (*asl.Object, error) {
 func checkContextMembers(part string, members map[string]string, v any) error {
 	fields, ok := v.(*asl.Object)
 	if !ok {
-		return sfnapi.NewValidationException(contextInvalid + part + " must be an object")
+		return sfnapi.NewValidationException(contextInvalid + part + " must be a object")
 	}
 
 	for _, name := range fields.Keys() {

@@ -28,3 +28,14 @@ func QueuedActivityTasks(p *Provider, account, region, arn string) int {
 
 	return 0
 }
+
+// RegisteredTokens is how many task tokens, and executions holding tokens,
+// the account and region keep for SendTask* calls.
+func RegisteredTokens(p *Provider, account, region string) (tokens, executions int) {
+	s := p.states.Get(account, region)
+
+	s.taskMu.Lock()
+	defer s.taskMu.Unlock()
+
+	return len(s.tokens), len(s.execTokens)
+}

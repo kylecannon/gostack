@@ -51,7 +51,7 @@ type TestStateConfig struct {
 	RetrierRetryCount int64
 	// MapIterationFailureCount is how many iterations of a mocked Map failed.
 	MapIterationFailureCount int64
-	// Context replaces the members of the context object it names.
+	// Context replaces the whole context object.
 	Context *Object
 
 	ARN, Name, RoleARN, MachineARN, MachineName string
