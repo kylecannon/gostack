@@ -38,9 +38,12 @@ type Ref struct {
 	ResultWrapper   string        `json:"resultWrapper"`
 	Streaming       bool          `json:"streaming"`
 	HostLabel       bool          `json:"hostLabel"`
-	EventPayload    bool          `json:"eventpayload"`
-	EventHeader     bool          `json:"eventheader"`
-	ContextParam    *ContextParam `json:"contextParam"`
+	// IdempotencyToken marks a member a client fills with a new UUID when
+	// it is not given.
+	IdempotencyToken bool          `json:"idempotencyToken"`
+	EventPayload     bool          `json:"eventpayload"`
+	EventHeader      bool          `json:"eventheader"`
+	ContextParam     *ContextParam `json:"contextParam"`
 }
 
 // XMLNamespace is the "xmlNamespace" trait: the namespace an XML element

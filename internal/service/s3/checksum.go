@@ -11,44 +11,33 @@ import (
 	"strings"
 
 	s3api "github.com/kylecannon/gostack/internal/api/s3"
+	"github.com/kylecannon/gostack/internal/checksum"
 )
 
 // The checksum algorithms S3 accepts, by their names in the API, and the type
 // of a checksum over a whole object.
 const (
-	algorithmCRC32     = "CRC32"
-	algorithmCRC32C    = "CRC32C"
-	algorithmCRC64NVME = "CRC64NVME"
-	algorithmSHA1      = "SHA1"
-	algorithmSHA256    = "SHA256"
+	algorithmCRC32     = checksum.CRC32
+	algorithmCRC32C    = checksum.CRC32C
+	algorithmCRC64NVME = checksum.CRC64NVME
+	algorithmSHA1      = checksum.SHA1
+	algorithmSHA256    = checksum.SHA256
 
 	checksumFullObject = "FULL_OBJECT"
 
-	// crc64NVMEPolynomial is the CRC-64/NVME polynomial 0xad93d23594c93659 in
-	// the bit-reversed form hash/crc64 takes. crc64 starts from and ends with
-	// all ones, as CRC-64/NVME does.
-	crc64NVMEPolynomial = 0x9a6c9329ac4bc9b5
+	crc64NVMEPolynomial = checksum.CRC64NVMEPolynomial
 )
 
-var (
-	crc32cTable    = crc32.MakeTable(crc32.Castagnoli)
-	crc64NVMETable = crc64.MakeTable(crc64NVMEPolynomial)
-)
+var crc64NVMETable = checksum.CRC64NVMETable
 
 // newChecksum returns the hash of algorithm. An object stored without one gets
 // CRC64NVME, LocalStack's S3Object default.
 func newChecksum(algorithm string) hash.Hash {
 	switch algorithm {
-	case algorithmCRC32:
-		return crc32.NewIEEE()
-	case algorithmCRC32C:
-		return crc32.New(crc32cTable)
-	case algorithmSHA1:
-		return sha1.New() //nolint:gosec // see the import.
-	case algorithmSHA256:
-		return sha256.New()
+	case algorithmCRC32, algorithmCRC32C, algorithmSHA1, algorithmSHA256:
+		return checksum.New(algorithm)
 	default:
-		return crc64.New(crc64NVMETable)
+		return checksum.New(algorithmCRC64NVME)
 	}
 }
 
@@ -69,7 +58,7 @@ func checksumSize(algorithm string) int {
 
 // encodeChecksum is the wire form of a checksum: base64 of its big-endian bytes.
 func encodeChecksum(h hash.Hash) string {
-	return base64.StdEncoding.EncodeToString(h.Sum(nil))
+	return checksum.Encode(h)
 }
 
 // knownAlgorithm reports whether algorithm is one S3 accepts

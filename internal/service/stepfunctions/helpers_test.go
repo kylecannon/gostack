@@ -125,7 +125,7 @@ func handlerFor(tb testing.TB, p *stepfunctions.Provider, eng gateway.Dirtier,
 ) http.Handler {
 	tb.Helper()
 
-	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{"0.0.0.0:4566"}} }
+	settings := func() gateway.Settings { return gateway.Settings{Listen: []string{gatewayListen}} }
 
 	reg := p.Registration()
 	regs := append([]service.Registration{reg, logs.New().Registration()}, others...)

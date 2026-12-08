@@ -232,7 +232,7 @@ func (p *Provider) getSecretValue(
 	case !resp.OK():
 		err = secretFailure(resp)
 
-		return nil, err == nil && errorType(resp.Body) == secretNotFoundType, err
+		return nil, err == nil && resp.Failure().Code == secretNotFoundType, err
 	}
 
 	built, err := parameterOfSecret(resp.Body)
@@ -253,28 +253,12 @@ func secretFailure(resp inproc.Response) error {
 		return nil
 	}
 
-	kind := errorType(resp.Body)
-	if kind == "" {
+	kind := resp.Failure().Code
+	if resp.Failure().Untyped() {
 		kind = "no error type"
 	}
 
 	return awserr.Internal(fmt.Sprintf("secretsmanager GetSecretValue answered status %d with %s", resp.Status, kind))
-}
-
-// errorType is the type of an error answer, without its namespace, empty when
-// the body names none.
-func errorType(body []byte) string {
-	var failure struct {
-		Type string `json:"__type"`
-	}
-
-	_ = json.Unmarshal(body, &failure)
-
-	if i := strings.LastIndexByte(failure.Type, '#'); i >= 0 {
-		return failure.Type[i+1:]
-	}
-
-	return failure.Type
 }
 
 // parameterOfSecret builds the Parameter of a GetSecretValue answer body.

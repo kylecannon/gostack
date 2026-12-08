@@ -144,7 +144,7 @@ func (h host) S3(action string, parameters any) (any, error) {
 	}
 
 	if !resp.OK() {
-		return nil, s3Error(action, resp.Body)
+		return nil, s3Error(action, resp)
 	}
 
 	switch action {
@@ -240,22 +240,13 @@ func listContents(body []byte) (any, error) {
 	return items, nil
 }
 
-// s3ErrorBody is the error document of an S3 answer.
-type s3ErrorBody struct {
-	Code    string `xml:"Code"`
-	Message string `xml:"Message"`
-}
-
 // s3Error is the botocore ClientError a failed S3 call raises.
-func s3Error(action string, body []byte) error {
-	var e s3ErrorBody
-
-	// A body that is not an error document leaves Code empty.
-	_ = xml.Unmarshal(body, &e)
-
+func s3Error(action string, resp inproc.Response) error {
+	failure := resp.Failure()
 	op := strings.ToUpper(action[:1]) + action[1:]
 
-	return pyError("ClientError", "An error occurred ("+e.Code+") when calling the "+op+" operation: "+e.Message)
+	return pyError("ClientError", "An error occurred ("+failure.Code+") when calling the "+op+" operation: "+
+		failure.Message)
 }
 
 // camelToSnake is LocalStack's camel_to_snake_case of an API action.

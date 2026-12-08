@@ -159,8 +159,8 @@ func readProgram(o *Object, language string) (*Program, error) {
 		return nil, errDefinition
 	}
 
-	for _, name := range states.keys {
-		so, ok := states.vals[name].(*Object)
+	for _, name := range states.Keys() {
+		so, ok := states.Value(name).(*Object)
 		if !ok {
 			return nil, errDefinition
 		}
@@ -528,12 +528,12 @@ func readRule(o *Object) *choiceRule {
 		r.assign, _ = a.(*Object)
 	}
 
-	for _, k := range o.keys {
+	for _, k := range o.Keys() {
 		switch {
 		case k == "And" || k == "Or":
 			r.op = k
 
-			list, _ := o.vals[k].([]any)
+			list, _ := o.Value(k).([]any)
 			for _, x := range list {
 				if xo, ok := x.(*Object); ok {
 					r.rules = append(r.rules, readRule(xo))
@@ -542,12 +542,12 @@ func readRule(o *Object) *choiceRule {
 		case k == "Not":
 			r.op = k
 
-			if xo, ok := o.vals[k].(*Object); ok {
+			if xo, ok := o.Value(k).(*Object); ok {
 				r.rules = []*choiceRule{readRule(xo)}
 			}
 		case choiceOperators[k]:
 			r.op = k
-			r.value = o.vals[k]
+			r.value = o.Value(k)
 		case strings.HasPrefix(k, "Condition"):
 			r.op = k
 		default:
