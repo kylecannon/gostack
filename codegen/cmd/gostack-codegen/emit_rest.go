@@ -571,24 +571,31 @@ func (g *generator) emitEvent(p *printer, stream string, ev *field) error {
 	case payload == nil:
 		p.f("\t\t\tpayload, err := awsjson.Marshal(e)")
 		emitEventMarshalCheck(p)
-		p.f("\t\t\tdata = eventstream.AppendEvent(data, %q, \"application/json\", payload)", ev.member)
+		p.f("\t\t\tdata, err = eventstream.AppendEvent(data, %q, \"application/json\", payload)", ev.member)
 	case payload.typ == typeBytes:
-		p.f("\t\t\tdata = eventstream.AppendEvent(data, %q, \"application/octet-stream\", e.%s)", ev.member, payload.goName)
+		p.f("\t\t\tvar err error")
+		p.f("\t\t\tdata, err = eventstream.AppendEvent(data, %q, \"application/octet-stream\", e.%s)",
+			ev.member, payload.goName)
 	case payload.pair.p.shape.Type == spec.TypeStructure:
 		p.f("\t\t\tpayload, err := awsjson.Marshal(e.%s)", payload.goName)
 		emitEventMarshalCheck(p)
-		p.f("\t\t\tdata = eventstream.AppendEvent(data, %q, \"application/json\", payload)", ev.member)
+		p.f("\t\t\tdata, err = eventstream.AppendEvent(data, %q, \"application/json\", payload)", ev.member)
 	default:
 		return fmt.Errorf("event %s of %s: payload %s of type %s is not supported",
 			ev.member, stream, payload.member, payload.typ)
 	}
 
+	// An event too large for the format, which only a payload limit raised
+	// past 24 MiB lets through, answers an error rather than a stream a
+	// client refuses.
+	emitEventMarshalCheck(p)
 	p.f("\t\t}")
 
 	return nil
 }
 
-// emitEventMarshalCheck writes the answer to an event that does not encode.
+// emitEventMarshalCheck writes the answer to an event that does not encode or
+// does not fit an event message.
 func emitEventMarshalCheck(p *printer) {
 	p.f("\t\t\tif err != nil {")
 	p.f("\t\t\t\twriteError(w, rc, awserr.Internal(err.Error()))")

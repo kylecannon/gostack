@@ -20,7 +20,12 @@ func BenchmarkAppendEvent(b *testing.B) {
 			b.ReportAllocs()
 
 			for b.Loop() {
-				buf = eventstream.AppendEvent(buf[:0], "PayloadChunk", "application/octet-stream", payload)
+				var err error
+
+				buf, err = eventstream.AppendEvent(buf[:0], "PayloadChunk", "application/octet-stream", payload)
+				if err != nil {
+					b.Fatal(err)
+				}
 			}
 		})
 	}
@@ -29,14 +34,17 @@ func BenchmarkAppendEvent(b *testing.B) {
 func BenchmarkDecode(b *testing.B) {
 	for _, s := range payloadSizes {
 		b.Run("payload="+s.name, func(b *testing.B) {
-			stream := eventstream.AppendEvent(nil, "PayloadChunk", "application/octet-stream",
+			stream, err := eventstream.AppendEvent(nil, "PayloadChunk", "application/octet-stream",
 				bytes.Repeat([]byte("x"), s.size))
+			if err != nil {
+				b.Fatal(err)
+			}
 
 			b.SetBytes(int64(s.size))
 			b.ReportAllocs()
 
 			for b.Loop() {
-				_, err := eventstream.Decode(bytes.NewReader(stream))
+				_, err = eventstream.Decode(bytes.NewReader(stream))
 				if err != nil {
 					b.Fatal(err)
 				}

@@ -30,10 +30,21 @@ const (
 	// headerFixed is what a string header adds to its name and value: the
 	// name's length byte, the type byte and the value's two length bytes.
 	headerFixed = 1 + 1 + 2
-	// maxMessage is the longest message the format allows, 16 MiB of payload
-	// with 128 KiB of headers and the framing.
-	maxMessage = 16*1024*1024 + 128*1024 + preludeLen + crcLen
+	// maxMessage is the longest message MaxPayload and MaxHeaders make.
+	maxMessage = MaxPayload + MaxHeaders + preludeLen + crcLen
 )
+
+// MaxPayload and MaxHeaders are the longest payload and headers a message
+// may carry: botocore 1.42.59's _MAX_PAYLOAD_LENGTH (24 MiB) and
+// _MAX_HEADERS_LENGTH (128 KiB), past which its reader refuses the message.
+const (
+	MaxPayload = 24 * 1024 * 1024
+	MaxHeaders = 128 * 1024
+)
+
+// ErrTooLarge is a message Append refuses: a payload over MaxPayload, headers
+// over MaxHeaders, a header name over 255 bytes or a value over 32767.
+var ErrTooLarge = errors.New("event stream message too large")
 
 // Header is one string-valued header of a message.
 type Header struct {
@@ -58,8 +69,9 @@ func (m *Message) Header(name string) string {
 }
 
 // AppendEvent appends to dst the event message of eventType with payload,
-// whose Content-Type is contentType, and returns the extended slice.
-func AppendEvent(dst []byte, eventType, contentType string, payload []byte) []byte {
+// whose Content-Type is contentType, and returns the extended slice. It
+// refuses what Append refuses, and then returns dst unchanged.
+func AppendEvent(dst []byte, eventType, contentType string, payload []byte) ([]byte, error) {
 	return Append(dst, Message{
 		Headers: []Header{
 			{Name: ":event-type", Value: eventType},
@@ -70,13 +82,22 @@ func AppendEvent(dst []byte, eventType, contentType string, payload []byte) []by
 	})
 }
 
-// Append appends the encoding of m to dst and returns the extended slice. A
-// header name is at most 255 bytes and a value at most 32767; longer ones are
-// cut, which no caller in this module sends.
-func Append(dst []byte, m Message) []byte {
+// Append appends the encoding of m to dst and returns the extended slice. It
+// refuses with ErrTooLarge a message a client would refuse, or that the
+// format cannot say, and then returns dst unchanged.
+func Append(dst []byte, m Message) ([]byte, error) {
 	headersLen := 0
+
 	for _, h := range m.Headers {
-		headersLen += headerFixed + len(name(h.Name)) + len(value(h.Value))
+		if len(h.Name) > math.MaxUint8 || len(h.Value) > math.MaxInt16 {
+			return dst, fmt.Errorf("%w: header %.64s", ErrTooLarge, h.Name)
+		}
+
+		headersLen += headerFixed + len(h.Name) + len(h.Value)
+	}
+
+	if headersLen > MaxHeaders || len(m.Payload) > MaxPayload {
+		return dst, fmt.Errorf("%w: %d bytes of headers and %d of payload", ErrTooLarge, headersLen, len(m.Payload))
 	}
 
 	total := preludeLen + headersLen + len(m.Payload) + crcLen
@@ -87,27 +108,16 @@ func Append(dst []byte, m Message) []byte {
 	dst = binary.BigEndian.AppendUint32(dst, crc32.ChecksumIEEE(dst[start:start+8]))
 
 	for _, h := range m.Headers {
-		n, v := name(h.Name), value(h.Value)
-		dst = append(dst, byte(len(n))) //nolint:gosec // cut to fit by name
-		dst = append(dst, n...)
+		dst = append(dst, byte(len(h.Name))) //nolint:gosec // checked above
+		dst = append(dst, h.Name...)
 		dst = append(dst, typeString)
-		dst = binary.BigEndian.AppendUint16(dst, uint16(len(v))) //nolint:gosec // cut to fit by value
-		dst = append(dst, v...)
+		dst = binary.BigEndian.AppendUint16(dst, uint16(len(h.Value))) //nolint:gosec // checked above
+		dst = append(dst, h.Value...)
 	}
 
 	dst = append(dst, m.Payload...)
 
-	return binary.BigEndian.AppendUint32(dst, crc32.ChecksumIEEE(dst[start:]))
-}
-
-// name is a header name cut to the 255 bytes its length byte can say.
-func name(s string) string {
-	return s[:min(len(s), math.MaxUint8)]
-}
-
-// value is a string value cut to the 32767 bytes the format allows.
-func value(s string) string {
-	return s[:min(len(s), math.MaxInt16)]
+	return binary.BigEndian.AppendUint32(dst, crc32.ChecksumIEEE(dst[start:])), nil
 }
 
 // ErrMalformed is a message that does not parse or whose CRC does not match.
@@ -148,7 +158,9 @@ func decodeOne(r io.Reader, prelude [preludeLen]byte) (Message, error) {
 		return Message{}, fmt.Errorf("%w: prelude crc", ErrMalformed)
 	}
 
-	if total > maxMessage || uint64(total) < uint64(preludeLen)+uint64(headersLen)+crcLen {
+	if total > maxMessage || headersLen > MaxHeaders ||
+		uint64(total) < uint64(preludeLen)+uint64(headersLen)+crcLen ||
+		uint64(total)-uint64(preludeLen)-uint64(headersLen)-crcLen > MaxPayload {
 		return Message{}, fmt.Errorf("%w: length %d with headers of %d", ErrMalformed, total, headersLen)
 	}
 

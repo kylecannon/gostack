@@ -212,8 +212,9 @@ func Test_files_LambdaEventStream(t *testing.T) {
 	require.NotEmpty(t, writer, "the writer is generated")
 
 	chunk := strings.Index(writer,
-		`eventstream.AppendEvent(data, "PayloadChunk", "application/octet-stream", e.Payload)`)
-	complete := strings.Index(writer, `eventstream.AppendEvent(data, "InvokeComplete", "application/json", payload)`)
+		`data, err = eventstream.AppendEvent(data, "PayloadChunk", "application/octet-stream", e.Payload)`)
+	complete := strings.Index(writer,
+		`data, err = eventstream.AppendEvent(data, "InvokeComplete", "application/json", payload)`)
 	bindings := strings.Index(writer, "out.encodeBindings(w.Header())")
 
 	require.GreaterOrEqual(t, chunk, 0, writer)

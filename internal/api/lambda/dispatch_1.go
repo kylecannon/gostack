@@ -2612,7 +2612,12 @@ func writeInvokeWithResponseStream(w http.ResponseWriter, rc *request.Context, o
 	var data []byte
 	if s := out.EventStream; s != nil {
 		if e := s.PayloadChunk; e != nil {
-			data = eventstream.AppendEvent(data, "PayloadChunk", "application/octet-stream", e.Payload)
+			var err error
+			data, err = eventstream.AppendEvent(data, "PayloadChunk", "application/octet-stream", e.Payload)
+			if err != nil {
+				writeError(w, rc, awserr.Internal(err.Error()))
+				return
+			}
 		}
 		if e := s.InvokeComplete; e != nil {
 			payload, err := awsjson.Marshal(e)
@@ -2620,7 +2625,11 @@ func writeInvokeWithResponseStream(w http.ResponseWriter, rc *request.Context, o
 				writeError(w, rc, awserr.Internal(err.Error()))
 				return
 			}
-			data = eventstream.AppendEvent(data, "InvokeComplete", "application/json", payload)
+			data, err = eventstream.AppendEvent(data, "InvokeComplete", "application/json", payload)
+			if err != nil {
+				writeError(w, rc, awserr.Internal(err.Error()))
+				return
+			}
 		}
 	}
 	out.encodeBindings(w.Header())
@@ -3011,15 +3020,4 @@ func serveListFunctionsByCodeSigningConfig(h Handler, w http.ResponseWriter, rc 
 		out = &ListFunctionsByCodeSigningConfigOutput{}
 	}
 	writeListFunctionsByCodeSigningConfig(w, rc, out)
-}
-
-func readListFunctionsByCodeSigningConfig(rc *request.Context) (*ListFunctionsByCodeSigningConfigInput, *awserr.Error) {
-	in := &ListFunctionsByCodeSigningConfigInput{}
-	labels, _ := path23.Match(rc.Request.URL.EscapedPath())
-	d := rest.NewDecoder(rc.Request, labels)
-	in.decodeBindings(d)
-	if err := d.Err(); err != nil {
-		return nil, err
-	}
-	return in, nil
 }
