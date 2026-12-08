@@ -181,3 +181,21 @@ func TestInvokeAsync(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Contains(t, string(body), "ResourceNotFoundException")
 }
+
+// TestInvokeVariantsReachAnotherAccount: as Invoke, the streamed invoke and
+// InvokeAsync take another account's function ARN, which a resource-based
+// policy can grant, so a missing one is not found rather than denied.
+func TestInvokeVariantsReachAnotherAccount(t *testing.T) {
+	_, c := newInvoker(t, newFakeEngine(), time.Hour)
+
+	other := "arn:aws:lambda:us-east-1:111111111111:function:elsewhere"
+
+	for _, path := range []string{
+		"/2021-11-15/functions/" + other + "/response-streaming-invocations",
+		"/2014-11-13/functions/" + other + "/invoke-async/",
+	} {
+		status, _, body := c.post(path, []byte(`{}`))
+		assert.Equal(t, http.StatusNotFound, status, path)
+		assert.Contains(t, string(body), "Function not found: "+other+":$LATEST", path)
+	}
+}
