@@ -192,6 +192,11 @@ func TestListFunctionsMasterRegion(t *testing.T) {
 		assert.NotContains(t, got, "NextMarker", region)
 	}
 
+	// Without FunctionVersion ALL, which AWS documents MasterRegion with and
+	// which is not verified against AWS, it answers the same.
+	got := c.ok(http.StatusOK, http.MethodGet, functionsPath+"?MasterRegion=us-east-1", nil)
+	assert.Equal(t, []any{}, got["Functions"], "without FunctionVersion")
+
 	all := c.ok(http.StatusOK, http.MethodGet, functionsPath+"?FunctionVersion=ALL", nil)
 	assert.Len(t, all["Functions"], 1, "without MasterRegion the function is listed")
 
