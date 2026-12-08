@@ -104,6 +104,25 @@ func TestInvokeWithResponseStream(t *testing.T) {
 	assert.Contains(t, string(tail), `print {"hello":"world"}`)
 }
 
+// TestInvokeWithResponseStreamTooLarge: with
+// LAMBDA_LIMITS_MAX_FUNCTION_PAYLOAD_SIZE_BYTES raised past the event
+// stream's 24 MiB, a result over it answers an internal error rather than a
+// message a client refuses.
+func TestInvokeWithResponseStreamTooLarge(t *testing.T) {
+	fake := newFakeEngine()
+	fake.response = []byte(`"` + strings.Repeat("a", eventstream.MaxPayload) + `"`)
+
+	_, c, _ := newInvokerTuned(t, fake, time.Hour, func(s *lambda.Settings) { s.MaxPayloadSize = 30 << 20 })
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	got := c.invokeStream("fn", `{}`)
+	assert.Equal(t, http.StatusInternalServerError, got.status)
+	assert.Contains(t, string(got.body[:min(len(got.body), 256)]), "InternalError")
+	assert.Contains(t, string(got.body[:min(len(got.body), 256)]), eventstream.ErrTooLarge.Error())
+}
+
 // TestInvokeWithResponseStreamError: a handler error sends no chunk; the
 // InvokeComplete carries ErrorCode Unhandled and the error payload.
 func TestInvokeWithResponseStreamError(t *testing.T) {
