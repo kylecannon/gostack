@@ -27,6 +27,11 @@ func (s *Service) Response(op *model.Operation, resp inproc.Response) (any, erro
 		return pyjson.NewObject(), nil
 	}
 
+	err := s.eventStream(op)
+	if err != nil {
+		return nil, err
+	}
+
 	switch s.Metadata.Protocol {
 	case protoJSON:
 		return s.jsonBody(resp.Body, sh)

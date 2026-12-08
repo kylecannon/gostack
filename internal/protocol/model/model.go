@@ -107,7 +107,10 @@ type Shape struct {
 	Payload         string `json:"payload,omitempty"`
 	Streaming       bool   `json:"streaming,omitempty"`
 	Document        bool   `json:"document,omitempty"`
-	Exception       bool   `json:"exception,omitempty"`
+	// EventStream marks a structure whose members are the events of an
+	// event stream.
+	EventStream bool `json:"eventstream,omitempty"`
+	Exception   bool `json:"exception,omitempty"`
 	// ErrorCode is the code of an exception's "error" trait, empty when the
 	// code is the shape's name.
 	ErrorCode string `json:"errorCode,omitempty"`
