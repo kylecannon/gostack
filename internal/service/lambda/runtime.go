@@ -38,6 +38,7 @@ var (
 // *container.Docker implements it.
 type Engine interface {
 	EnsureImage(ctx context.Context, image string, platform container.Platform) error
+	Repull(ctx context.Context, image string, platform container.Platform) error
 	ImageConfig(ctx context.Context, image string) (container.ImageConfig, error)
 	Create(ctx context.Context, spec container.Spec) (string, error)
 	Copy(ctx context.Context, id, dir string, content io.Reader) error

@@ -90,23 +90,20 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 	default:
 	}
 
-	// The pull is outside the startup timeout, as LocalStack pulls before it
-	// starts the clock. Shutdown ends the wait for it.
-	pullCtx, cancelPull := context.WithCancel(ctx)
-	unhook := p.envs.onShutdown(cancelPull)
-	err = eng.EnsureImage(pullCtx, image, platform)
-
-	unhook()
-	cancelPull()
-
+	ic, err := p.bringImage(ctx, eng, spec, image, platform)
 	if err != nil {
-		return fmt.Errorf("pull %s: %w", image, err)
+		return err
+	}
+
+	cs := p.containerSpec(ctx, spec, h, e, set, flags, image, platform)
+	if spec.image != "" {
+		cs.Cmd, cs.WorkingDir = imageCommand(ic, spec.imageConfig)
 	}
 
 	startCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	err = p.createAndStart(startCtx, eng, spec, e, p.containerSpec(ctx, spec, h, e, set, flags, image, platform))
+	err = p.createAndStart(startCtx, eng, spec, e, cs)
 	if err != nil {
 		return timedOut(startCtx, err)
 	}
@@ -172,21 +169,52 @@ func (p *Provider) containerSpec(
 	}
 }
 
+// bringImage pulls image for platform when Docker lacks it and reads an Image
+// function's image configuration, whose command its container runs. Docker
+// remembers a finished pull, so an image removed since (docker rmi) is one the
+// inspect does not find: that one is pulled again, once. It runs outside the
+// startup timeout, as LocalStack pulls before it starts the clock, and
+// shutdown ends the wait for it.
+func (p *Provider) bringImage(
+	ctx context.Context, eng Engine, spec *runSpec, image string, platform container.Platform,
+) (container.ImageConfig, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	unhook := p.envs.onShutdown(cancel)
+	defer unhook()
+
+	err := eng.EnsureImage(ctx, image, platform)
+	if err != nil {
+		return container.ImageConfig{}, fmt.Errorf("pull %s: %w", image, err)
+	}
+
+	if spec.image == "" {
+		return container.ImageConfig{}, nil
+	}
+
+	ic, err := eng.ImageConfig(ctx, image)
+	if errors.Is(err, container.ErrNoImage) {
+		err = eng.Repull(ctx, image, platform)
+		if err != nil {
+			return container.ImageConfig{}, fmt.Errorf("pull %s: %w", image, err)
+		}
+
+		ic, err = eng.ImageConfig(ctx, image)
+	}
+
+	if err != nil {
+		return container.ImageConfig{}, fmt.Errorf("inspect the image: %w", err)
+	}
+
+	return ic, nil
+}
+
 // createAndStart creates e's container with lambda-runtime-init and the code
-// copied in, starts it and finds its address. An Image function's container
-// runs its image's command, which the image's configuration holds.
+// copied in, starts it and finds its address.
 func (p *Provider) createAndStart(
 	ctx context.Context, eng Engine, spec *runSpec, e *environment, cs container.Spec,
 ) error {
-	if spec.image != "" {
-		ic, err := eng.ImageConfig(ctx, cs.Image)
-		if err != nil {
-			return fmt.Errorf("inspect the image: %w", err)
-		}
-
-		cs.Cmd, cs.WorkingDir = imageCommand(ic, spec.imageConfig)
-	}
-
 	id, err := eng.Create(ctx, cs)
 	if err != nil {
 		return fmt.Errorf("create the container: %w", err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kylecannon/gostack/internal/container"
+	"github.com/kylecannon/gostack/internal/service/lambda"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -160,8 +161,8 @@ func TestImageFunctionInvoke(t *testing.T) {
 	}
 }
 
-// TestImageFunctionMissingImage: an image the daemon cannot give answers the
-// invocation's ServiceException, naming the image.
+// TestImageFunctionMissingImage: an image the daemon lacks and cannot pull
+// answers the invocation's ServiceException, naming the image and the pull.
 func TestImageFunctionMissingImage(t *testing.T) {
 	fake := newFakeEngine()
 	_, c := newInvoker(t, fake, time.Hour)
@@ -175,6 +176,48 @@ func TestImageFunctionMissingImage(t *testing.T) {
 	got := c.invoke("img", `{}`)
 	assert.Equal(t, http.StatusInternalServerError, got.status, got.body)
 	assert.Contains(t, got.body, "ServiceException")
-	assert.Contains(t, got.body, imageURI)
+	assert.Contains(t, got.body, "pull "+imageURI+": pull access denied for "+imageURI)
 	assert.Zero(t, fake.createdCount())
+}
+
+// TestImageFunctionImageRemoved: an image removed after its pull (docker rmi)
+// is pulled again, once, before the function's next start; one that the
+// pull cannot bring back answers the pull's failure.
+func TestImageFunctionImageRemoved(t *testing.T) {
+	config := container.ImageConfig{Entrypoint: []string{entryScript}, Cmd: []string{appHandler}, WorkingDir: taskDir}
+
+	fake := newFakeEngine()
+	fake.registry = map[string]container.ImageConfig{imageURI: config}
+	p, c := newInvoker(t, fake, time.Hour)
+
+	c.ok(http.StatusCreated, http.MethodPost, functionsPath, obj{
+		fieldFunctionName: imageFunction, fieldRole: role, fieldPackageType: packageImage,
+		fieldCode: obj{fieldImageURI: imageURI},
+	})
+	c.active(imageFunction)
+
+	got := c.invoke(imageFunction, `{}`)
+	require.Equal(t, http.StatusOK, got.status, got.body)
+
+	// Drop the environment so the next invocation starts a container.
+	lambda.RemoveIdle(p)
+	fake.loseImage(imageURI)
+
+	got = c.invoke(imageFunction, `{}`)
+	require.Equal(t, http.StatusOK, got.status, got.body)
+	assert.Equal(t, []string{entryScript, appHandler}, fake.specOf().Cmd)
+
+	fake.mu.Lock()
+	assert.Equal(t, 1, fake.pulls, "EnsureImage remembered the first pull")
+	assert.Equal(t, 1, fake.repulls)
+	fake.registry = nil
+	fake.mu.Unlock()
+
+	lambda.RemoveIdle(p)
+	fake.loseImage(imageURI)
+
+	got = c.invoke(imageFunction, `{}`)
+	assert.Equal(t, http.StatusInternalServerError, got.status, got.body)
+	assert.Contains(t, got.body, "pull "+imageURI+": pull access denied")
+	assert.Equal(t, 2, fake.createdCount(), "no container without its image")
 }
