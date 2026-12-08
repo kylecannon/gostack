@@ -106,7 +106,7 @@ func nameOf(raw jsontext.Value) aslName {
 		return nameStates
 	case "Retry":
 		return nameRetry
-	case "Branches":
+	case fieldBranches:
 		return nameBranches
 	case fieldItemProcessor, fieldIterator:
 		return nameProcessor

@@ -4148,9 +4148,14 @@ delete of state machines, versions, aliases, tags and
 `StartExecution`, `StartSyncExecution`, `DescribeExecution`,
 `GetExecutionHistory`, `StopExecution` and `ListExecutions`, and the map runs
 of a distributed Map: `ListMapRuns` and `DescribeMapRun`, activities, and the
-task token callbacks. `UpdateMapRun`, `RedriveExecution` and `TestState`
-answer 501 through the generated `Unimplemented`. A JSONata machine is
-stored, and its executions fail at their start. `DescribeStateMachine` and `DescribeStateMachineForExecution`
+task token callbacks. `UpdateMapRun` and `RedriveExecution` answer 501 through the generated
+`Unimplemented`. `TestState` runs one state of a JSONPath definition on the
+same interpreter, in a program of that state alone, and stops where the state
+hands over: its next state, a Catch that took an error, or a Retry that would
+run it again. A JSONata machine is
+stored, and its executions fail at their start; `TestState` runs a JSONata
+state that holds no `{% %}` expression, with its `Arguments` and `Output` as
+written. `DescribeStateMachine` and `DescribeStateMachineForExecution`
 answer `variableReferences`, the variables each state reads, sorted as
 LocalStack's test sorts them.
 

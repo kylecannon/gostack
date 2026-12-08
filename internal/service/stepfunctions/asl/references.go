@@ -106,7 +106,7 @@ func valueReferences(name, key string, v any, refs map[string][]string) {
 		}
 	case []any:
 		for _, item := range t {
-			if bo, ok := item.(*Object); ok && key == "Branches" {
+			if bo, ok := item.(*Object); ok && key == fieldBranches {
 				statesReferences(bo, refs)
 
 				continue

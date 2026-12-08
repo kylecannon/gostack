@@ -292,11 +292,11 @@ func TestWaitForTaskToken(t *testing.T) {
 		token := l.token()
 
 		l.ok(opSendHeartbeat, obj{kTaskToken: token})
-		l.ok(opSendSuccess, obj{kTaskToken: token, kOutput: `{"done":true}`})
+		l.ok(opSendSuccess, obj{kTaskToken: token, kOutput: doneAnswer})
 
 		out := l.awaitEndReal(exec)
 		require.Equal(t, statusDone, out[kStatus], "%v", out)
-		require.JSONEq(t, `{"done":true}`, str(t, out[kOutput]))
+		require.JSONEq(t, doneAnswer, str(t, out[kOutput]))
 		require.Equal(t, []string{
 			evExecStarted, evTaskEntered, evTaskScheduled, evTaskStarted, "TaskSubmitted", evTaskSucceeded,
 			evTaskExited, evExecSucceeded,

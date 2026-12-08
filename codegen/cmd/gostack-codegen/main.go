@@ -31,9 +31,16 @@ func run(args []string, stdout io.Writer) error {
 	fixtures := fs.String("fixtures", "",
 		"botocore protocol fixture directory; generates a service for each rest fixture group under -out instead")
 
+	mockShapes := fs.String("mockshapes", "",
+		"file to write the output shapes TestState checks mocked results against to, instead of a service")
+
 	err := fs.Parse(args)
 	if err != nil {
 		return fmt.Errorf("parse flags: %w", err)
+	}
+
+	if *mockShapes != "" {
+		return runMockShapes(*specs, *mockShapes)
 	}
 
 	if *fixtures != "" {
