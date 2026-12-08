@@ -2,13 +2,14 @@ package lambda
 
 import (
 	"context"
-	"fmt"
-	"io"
+	"errors"
 	"net/http"
 
 	lambdaapi "github.com/kylecannon/gostack/internal/api/lambda"
+	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/kylecannon/gostack/internal/protocol/eventstream"
+	"github.com/kylecannon/gostack/internal/request"
 )
 
 // InvokeWithResponseStream runs a function as Invoke does and answers its
@@ -61,31 +62,16 @@ func (p *Provider) InvokeWithResponseStream(
 // InvokeAsync is the deprecated asynchronous invoke: the request body is the
 // event, run as Invoke runs an Event invocation, and the answer is 202. AWS
 // still serves it for the AWS CLI's invoke-async; LocalStack Community answers
-// it 501.
+// it 501. The caller's X-Amzn-Trace-Id is not passed on, as the model says.
 func (p *Provider) InvokeAsync(
 	ctx context.Context, in *lambdaapi.InvokeAsyncInput,
 ) (*lambdaapi.InvokeAsyncOutput, error) {
-	var payload []byte
-
-	if in.InvokeArgs != nil {
-		var err error
-
-		payload, err = io.ReadAll(protocol.LimitBody(in.InvokeArgs))
-		if err != nil {
-			return nil, fmt.Errorf("read the invoke args: %w", err)
-		}
-
-		if protocol.OverBody(len(payload)) {
-			return nil, protocol.BodyTooLarge()
-		}
-
-		// An empty body is no payload, as Invoke reads one.
-		if len(payload) == 0 {
-			payload = nil
-		}
+	payload, err := invokeArgs(ctx)
+	if err != nil {
+		return nil, err
 	}
 
-	_, err := p.Invoke(ctx, &lambdaapi.InvokeInput{
+	_, err = p.Invoke(context.WithValue(ctx, untracedKey{}, true), &lambdaapi.InvokeInput{
 		FunctionName: in.FunctionName, InvocationType: new(invokeEvent), Payload: payload,
 	})
 	if err != nil {
@@ -93,4 +79,39 @@ func (p *Provider) InvokeAsync(
 	}
 
 	return &lambdaapi.InvokeAsyncOutput{Status: new(int32(http.StatusAccepted))}, nil
+}
+
+// invokeArgs reads the body of the call in ctx, InvokeAsync's event, as the
+// generated reader reads Invoke's: charged to the bodies in flight, held to
+// the request's cap, and answered as Invoke answers one that does not read.
+// An empty body is no payload, as it is to Invoke.
+func invokeArgs(ctx context.Context) ([]byte, error) {
+	rc, ok := request.From(ctx)
+	if !ok || rc.Request == nil || rc.Request.Body == nil {
+		return nil, nil
+	}
+
+	body, err := protocol.ReadRequest(rc.Request)
+
+	switch {
+	case errors.Is(err, protocol.ErrBusy):
+		return nil, protocol.ThrottledJSON()
+	case protocol.OverRequest(rc.Request, len(body)):
+		return nil, protocol.BodyTooLarge()
+	case err != nil:
+		return nil, malformedBody()
+	case len(body) == 0:
+		return nil, nil
+	}
+
+	return body, nil
+}
+
+// malformedBody is the generated decoder's answer to a body that does not
+// read.
+func malformedBody() *awserr.Error {
+	return &awserr.Error{
+		Code: "SerializationException", Message: "The request body is not well-formed or does not match the model.",
+		StatusCode: http.StatusBadRequest, Fault: awserr.FaultSender,
+	}
 }

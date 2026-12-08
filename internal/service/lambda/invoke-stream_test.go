@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/kylecannon/gostack/internal/protocol/eventstream"
+	"github.com/kylecannon/gostack/internal/service/lambda"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -180,6 +182,66 @@ func TestInvokeAsync(t *testing.T) {
 	status, _, body = c.post("/2014-11-13/functions/nope/invoke-async/", []byte(`{}`))
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Contains(t, string(body), "ResourceNotFoundException")
+}
+
+// asyncPath is the InvokeAsync path of the function fn.
+const asyncPath = "/2014-11-13/functions/fn/invoke-async/"
+
+// TestInvokeAsyncBody: InvokeAsync's body is held to the cap Invoke's is,
+// and one that does not read is answered as Invoke answers it; neither
+// runs the function.
+func TestInvokeAsyncBody(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	old := protocol.MaxBody()
+	protocol.SetMaxBody(1 << 10)
+	t.Cleanup(func() { protocol.SetMaxBody(old) })
+
+	over := []byte(`"` + strings.Repeat("a", 4<<10) + `"`)
+
+	status, _, body := c.post(asyncPath, over)
+	assert.Equal(t, http.StatusRequestEntityTooLarge, status, string(body))
+	assert.Contains(t, string(body), "RequestEntityTooLarge")
+
+	broken := []byte("not gzip")
+	wantStatus, _, want := c.post("/2015-03-31/functions/fn/invocations", broken, "Content-Encoding", "gzip")
+	require.Equal(t, http.StatusBadRequest, wantStatus, string(want))
+
+	status, _, body = c.post(asyncPath, broken, "Content-Encoding", "gzip")
+	assert.Equal(t, wantStatus, status, string(body))
+	assert.JSONEq(t, string(want), string(body), "the answer Invoke gives")
+	assert.Contains(t, string(body), "SerializationException")
+
+	lambda.WaitWork(p)
+	assert.Zero(t, invocations(fake), "neither body runs the function")
+
+	status, _, body = c.post(asyncPath, []byte(`"`+strings.Repeat("a", 1<<10-2)+`"`))
+	assert.Equal(t, http.StatusAccepted, status, "a body at the cap runs: %s", body)
+}
+
+// TestInvokeAsyncDropsTrace: InvokeAsync does not pass the caller's
+// X-Amzn-Trace-Id on, as its model says; the function runs under a new root.
+func TestInvokeAsyncDropsTrace(t *testing.T) {
+	fake := newFakeEngine()
+	p, c := newInvoker(t, fake, time.Hour)
+
+	c.create("fn", zipOf(t, "x"), nil)
+	c.active("fn")
+
+	status, _, body := c.post(asyncPath, []byte(`{}`),
+		"X-Amzn-Trace-Id", "Root=1-3152b799-8954dae64eda91bc9a23a7e8;Parent=7fa8c0f79203be72;Sampled=1")
+	require.Equal(t, http.StatusAccepted, status, string(body))
+
+	lambda.WaitWork(p)
+
+	traces := fake.tracesOf()
+	require.Len(t, traces, 1)
+	assert.Regexp(t, `^Root=1-[0-9a-f]{8}-[0-9a-f]{24};Parent=[0-9a-f]{16};Sampled=1$`, traces[0])
+	assert.NotContains(t, traces[0], "3152b799")
 }
 
 // TestInvokeVariantsReachAnotherAccount: as Invoke, the streamed invoke and

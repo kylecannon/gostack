@@ -246,11 +246,15 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 // headerTrace is the request header of the caller's X-Ray trace.
 const headerTrace = "X-Amzn-Trace-Id"
 
+// untracedKey marks a context whose call's X-Amzn-Trace-Id an invocation
+// does not keep: InvokeAsync's, whose model says it does not propagate one.
+type untracedKey struct{}
+
 // incomingTrace is the X-Amzn-Trace-Id of the call in ctx, empty when it has
-// none.
+// none or does not pass it on.
 func incomingTrace(ctx context.Context) string {
 	rc, ok := request.From(ctx)
-	if !ok || rc.Request == nil {
+	if !ok || rc.Request == nil || ctx.Value(untracedKey{}) != nil {
 		return ""
 	}
 
