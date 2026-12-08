@@ -71,7 +71,27 @@ const (
 	fieldAction          = "Action"
 	fieldZipFile         = "ZipFile"
 	fieldPublish         = "Publish"
+	fieldRuntime         = "Runtime"
+	fieldArchitectures   = "Architectures"
+	fieldEphemeral       = "EphemeralStorage"
+	fieldApplyOn         = "ApplyOn"
+	fieldOptimization    = "OptimizationStatus"
+	fieldPackageType     = "PackageType"
+	fieldCommand         = "Command"
+	fieldSize            = "Size"
+	fieldSnapStart       = "SnapStart"
+	fieldWorkingDir      = "WorkingDirectory"
 )
+
+// handlerIndex is the handler of the tests' Zip functions, and packageImage
+// the PackageType of an Image function.
+const (
+	handlerIndex = "index.handler"
+	packageImage = "Image"
+)
+
+// applyPublished is the SnapStart ApplyOn that optimizes published versions.
+const applyPublished = "PublishedVersions"
 
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.DiscardHandler))
@@ -269,7 +289,7 @@ func (c *client) fail(status int, method, path string, body any, code, message s
 // zipBody is a CreateFunction body for a Zip function holding code.
 func zipBody(name string, code []byte) obj {
 	return obj{
-		fieldFunctionName: name, "Runtime": runtimePython, fieldRole: role, fieldHandler: "index.handler",
+		fieldFunctionName: name, fieldRuntime: runtimePython, fieldRole: role, fieldHandler: handlerIndex,
 		fieldCode: obj{fieldZipFile: code},
 	}
 }

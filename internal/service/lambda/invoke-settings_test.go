@@ -187,7 +187,7 @@ func TestInvokeArchitecture(t *testing.T) {
 			fake := newFakeEngine()
 			_, c, _ := newInvokerTuned(t, fake, time.Hour, tt.tune)
 
-			c.create("fn", zipOf(t, "x"), obj{"Architectures": []string{armArch}})
+			c.create("fn", zipOf(t, "x"), obj{fieldArchitectures: []string{armArch}})
 			c.active("fn")
 			require.Equal(t, http.StatusOK, c.invoke("fn", `{}`).status)
 

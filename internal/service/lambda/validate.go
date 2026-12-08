@@ -298,6 +298,35 @@ func checkSnapStart(s *lambdaapi.SnapStart, runtime string) error {
 	return nil
 }
 
+// The bounds of the model's EphemeralStorageSize, in MiB.
+const (
+	minEphemeral = 512
+	maxEphemeral = 10240
+)
+
+// checkEphemeral refuses an ephemeral storage size outside 512 to 10240 MiB,
+// as AWS words a member constraint. LocalStack takes any size.
+func checkEphemeral(s *lambdaapi.EphemeralStorage) error {
+	if s == nil || s.Size == nil {
+		return nil
+	}
+
+	value := "Value '" + strconv.Itoa(int(*s.Size)) + "' at 'ephemeralStorage.size' failed to satisfy constraint: "
+
+	switch {
+	case *s.Size < minEphemeral:
+		return validation(validationMessage([]string{
+			value + "Member must have value greater than or equal to " + strconv.Itoa(minEphemeral),
+		}))
+	case *s.Size > maxEphemeral:
+		return validation(validationMessage([]string{
+			value + "Member must have value less than or equal to " + strconv.Itoa(maxEphemeral),
+		}))
+	default:
+		return nil
+	}
+}
+
 // checkPublishTo refuses a PublishTo other than LATEST_PUBLISHED.
 func checkPublishTo(publishTo *string) error {
 	if publishTo == nil || *publishTo == "LATEST_PUBLISHED" {

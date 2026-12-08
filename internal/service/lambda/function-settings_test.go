@@ -90,6 +90,35 @@ func TestRecursionAndRuntimeManagement(t *testing.T) {
 		"ResourceNotFoundException", "Function not found: "+arnPrefix+"nofn:$LATEST")
 }
 
+// TestSnapStartStored: SnapStart is kept on $LATEST with optimization Off and
+// turned On for the versions published from it, as AWS reports a SnapStart
+// function; a runtime without SnapStart is refused.
+func TestSnapStartStored(t *testing.T) {
+	_, c := newProvider(t, time.Hour)
+
+	created := c.create("fn", zipOf(t, "x"), obj{
+		fieldRuntime: "java21", fieldSnapStart: obj{fieldApplyOn: applyPublished},
+	})
+	assert.Equal(t, obj{fieldApplyOn: applyPublished, fieldOptimization: "Off"}, member(t, created, fieldSnapStart))
+	c.active("fn")
+
+	published := c.ok(http.StatusCreated, http.MethodPost, functionsPath+"/fn/versions", nil)
+	assert.Equal(t, obj{fieldApplyOn: applyPublished, fieldOptimization: "On"},
+		member(t, published, fieldSnapStart))
+
+	got := c.ok(http.StatusOK, http.MethodGet, functionsPath+"/fn/configuration?Qualifier=1", nil)
+	assert.Equal(t, "On", member(t, got, fieldSnapStart)[fieldOptimization])
+
+	off := c.ok(http.StatusOK, http.MethodPut, functionsPath+"/fn/configuration",
+		obj{fieldSnapStart: obj{fieldApplyOn: "None"}})
+	assert.Equal(t, obj{fieldApplyOn: "None", fieldOptimization: "Off"}, member(t, off, fieldSnapStart))
+
+	c.fail(http.StatusBadRequest, http.MethodPost, functionsPath, obj{
+		fieldFunctionName: "py", fieldRuntime: "python3.9", fieldRole: role, fieldHandler: handlerIndex,
+		fieldCode: obj{fieldZipFile: zipOf(t, "x")}, fieldSnapStart: obj{fieldApplyOn: applyPublished},
+	}, "InvalidParameterValueException", "python3.9 is not supported for SnapStart enabled functions.")
+}
+
 // TestAccountSettings counts the region's functions, their packages and its
 // layers', and takes reserved concurrency from the unreserved executions.
 func TestAccountSettings(t *testing.T) {

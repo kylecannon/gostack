@@ -133,11 +133,6 @@ func (p *Provider) prepare(ctx context.Context, in *lambdaapi.InvokeInput) (*inv
 
 	id := requestID(ctx)
 
-	if spec.code == nil {
-		return nil, t, serviceError("[" + id + "] Internal error while executing lambda " + t.name + ":" +
-			orLatest(t.qualifier) + ". Caused by NotImplementedError: Container images are a Pro feature.")
-	}
-
 	eng, h, err := p.engineAndHost(ctx)
 	if err != nil {
 		return nil, t, conflict("The operation cannot be performed at this time. " +
@@ -251,11 +246,15 @@ func (p *Provider) run(ctx context.Context, r *invocationRun) (result, error) {
 // headerTrace is the request header of the caller's X-Ray trace.
 const headerTrace = "X-Amzn-Trace-Id"
 
+// untracedKey marks a context whose call's X-Amzn-Trace-Id an invocation
+// does not keep: InvokeAsync's, whose model says it does not propagate one.
+type untracedKey struct{}
+
 // incomingTrace is the X-Amzn-Trace-Id of the call in ctx, empty when it has
-// none.
+// none or does not pass it on.
 func incomingTrace(ctx context.Context) string {
 	rc, ok := request.From(ctx)
-	if !ok || rc.Request == nil {
+	if !ok || rc.Request == nil || ctx.Value(untracedKey{}) != nil {
 		return ""
 	}
 
@@ -456,6 +455,17 @@ func specFrom(t target, fn *function, v *version) *runSpec {
 
 	if len(v.Architectures) > 0 {
 		spec.arch = v.Architectures[0]
+	}
+
+	if v.Image != nil {
+		spec.image = v.Image.URI
+
+		if ic := v.ImageConfig; ic != nil {
+			spec.imageConfig = lambdaapi.ImageConfig{
+				EntryPoint: slices.Clone(ic.EntryPoint), Command: slices.Clone(ic.Command),
+				WorkingDirectory: ic.WorkingDirectory,
+			}
+		}
 	}
 
 	for _, ref := range v.Layers {

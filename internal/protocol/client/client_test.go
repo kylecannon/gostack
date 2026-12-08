@@ -1,8 +1,10 @@
 package client_test
 
 import (
+	"net/http"
 	"testing"
 
+	"github.com/kylecannon/gostack/internal/inproc"
 	"github.com/kylecannon/gostack/internal/protocol/client"
 	"github.com/kylecannon/gostack/internal/pyjson"
 	"github.com/stretchr/testify/require"
@@ -37,6 +39,29 @@ func TestLookup(t *testing.T) {
 	require.Nil(t, client.Lookup("ec2"))
 	require.Equal(t, "QueueDoesNotExist", client.Lookup("sqs").Exception("QueueDoesNotExist"))
 	require.Empty(t, client.Lookup("sqs").Exception("NoSuchThing"))
+}
+
+// An answer that is an event stream is refused before the call runs, and
+// when it is read anyway, instead of parsing its frames as JSON.
+func TestEventStreamRefused(t *testing.T) {
+	t.Parallel()
+
+	lambda := client.Lookup("lambda")
+	stream := lambda.Operations["InvokeWithResponseStream"]
+	in := params(t, `{"FunctionName":"f","Payload":"{}"}`)
+
+	_, err := lambda.Request(stream, in, account, region)
+	require.ErrorIs(t, err, client.ErrEventStream)
+	require.ErrorContains(t, err, "InvokeWithResponseStream of lambda")
+
+	_, err = lambda.Response(stream, inproc.Response{
+		Status: http.StatusOK, Header: http.Header{"Content-Type": {"application/vnd.amazon.eventstream"}},
+		Body: []byte{0, 0, 0, 16, 0, 0, 0, 0, 5, 194, 72, 235, 125, 152, 200, 255},
+	})
+	require.ErrorIs(t, err, client.ErrEventStream)
+
+	_, err = lambda.Request(lambda.Operations["Invoke"], in, account, region)
+	require.NoError(t, err, "a plain invoke is no event stream")
 }
 
 func TestRequestFillsIdempotencyToken(t *testing.T) {

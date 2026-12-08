@@ -296,7 +296,7 @@ func benchCreate(b *testing.B, persisted bool, size, workers, layers int) {
 	arns := publishBenchLayers(b, l, layers)
 	// Each worker sends the same body but for its name, which the loop sets.
 	create := obj{
-		"Runtime": runtimePython, fieldRole: role, fieldHandler: "index.handler", fieldCode: obj{fieldZipFile: code},
+		fieldRuntime: runtimePython, fieldRole: role, fieldHandler: handlerIndex, fieldCode: obj{fieldZipFile: code},
 	}
 	if layers > 0 {
 		create[fieldLayers] = arns
@@ -594,19 +594,27 @@ func BenchmarkReads(b *testing.B) {
 	}
 }
 
+// listQueries are the query strings of BenchmarkListFunctions beside the
+// plain list, with the name each adds: every version, and a MasterRegion,
+// which lists the functions replicated from that region, none in gostack.
+var listQueries = []struct{ query, name string }{
+	{"", ""},
+	{"?FunctionVersion=ALL", "/versions=all"},
+	{"?MasterRegion=us-east-1&FunctionVersion=ALL", "/versions=all/options=master-region"},
+}
+
 // BenchmarkListFunctions lists the first page of 10 and of 1,000 functions,
-// and every version of 10.
+// and every version of 10, and asks for the replicas of a MasterRegion
+// among 10.
 func BenchmarkListFunctions(b *testing.B) {
 	for _, count := range []int{10, 1000} {
-		for _, all := range []bool{false, true} {
+		for _, q := range listQueries {
+			all := q.query != ""
 			if all && count > 10 {
 				continue
 			}
 
-			path, name := functionsPath, fmt.Sprintf("functions=%d", count)
-			if all {
-				path, name = functionsPath+"?FunctionVersion=ALL", name+"/versions=all"
-			}
+			path, name := functionsPath+q.query, fmt.Sprintf("functions=%d", count)+q.name
 
 			b.Run(name, func(b *testing.B) {
 				l := newBenchLambda(b, false)

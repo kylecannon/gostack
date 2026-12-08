@@ -269,10 +269,15 @@ func (v *version) takeUpdate(
 		v.Role = *in.Role
 	}
 
+	err := checkEphemeral(in.EphemeralStorage)
+	if err != nil {
+		return err
+	}
+
 	v.takeScalars(in)
 
 	if in.Runtime != nil {
-		err := checkRuntime(in.Runtime)
+		err = checkRuntime(in.Runtime)
 		if err != nil {
 			return err
 		}
@@ -280,18 +285,9 @@ func (v *version) takeUpdate(
 		v.Runtime = *in.Runtime
 	}
 
-	if in.SnapStart != nil {
-		err := checkSnapStart(in.SnapStart, v.Runtime)
-		if err != nil {
-			return err
-		}
-
-		applyOn := none
-		if in.SnapStart.ApplyOn != nil {
-			applyOn = *in.SnapStart.ApplyOn
-		}
-
-		v.SnapStart = lambdaapi.SnapStartResponse{ApplyOn: new(applyOn), OptimizationStatus: new("Off")}
+	err = v.takeSnapStart(in.SnapStart)
+	if err != nil {
+		return err
 	}
 
 	if in.Environment != nil {
@@ -300,7 +296,7 @@ func (v *version) takeUpdate(
 			env = map[string]string{}
 		}
 
-		err := checkEnvironment(ctx, env)
+		err = checkEnvironment(ctx, env)
 		if err != nil {
 			return err
 		}
@@ -316,6 +312,28 @@ func (v *version) takeUpdate(
 
 		v.Layers = layers.refs
 	}
+
+	return nil
+}
+
+// takeSnapStart sets an update's SnapStart, when it has one, for the
+// runtime the version has after the update.
+func (v *version) takeSnapStart(in *lambdaapi.SnapStart) error {
+	if in == nil {
+		return nil
+	}
+
+	err := checkSnapStart(in, v.Runtime)
+	if err != nil {
+		return err
+	}
+
+	applyOn := none
+	if in.ApplyOn != nil {
+		applyOn = *in.ApplyOn
+	}
+
+	v.SnapStart = lambdaapi.SnapStartResponse{ApplyOn: new(applyOn), OptimizationStatus: new("Off")}
 
 	return nil
 }

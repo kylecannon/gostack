@@ -183,3 +183,42 @@ func Test_files_S3Codec(t *testing.T) {
 	assert.Equal(t, "io.ReadCloser", g.ops[opGetObject].output.payload.typ)
 	assert.Equal(t, "io.Reader", g.ops["UploadPart"].input.payload.typ)
 }
+
+// Test_files_LambdaEventStream holds the writer of an event stream payload:
+// each event of the union in model order, the eventpayload blob raw and the
+// other event as json, under the event stream Content-Type, with the header
+// bindings set only once every event has encoded.
+func Test_files_LambdaEventStream(t *testing.T) {
+	t.Parallel()
+
+	p, err := newTestLoader(t).Botocore("lambda")
+	require.NoError(t, err)
+
+	g, err := newModel("lambda", serviceTable["lambda"], p, nil)
+	require.NoError(t, err)
+
+	files, err := g.files()
+	require.NoError(t, err)
+
+	var writer string
+
+	for _, src := range files {
+		_, rest, ok := strings.Cut(string(src), "func writeInvokeWithResponseStream(")
+		if ok {
+			writer, _, _ = strings.Cut(rest, "\n}\n")
+		}
+	}
+
+	require.NotEmpty(t, writer, "the writer is generated")
+
+	chunk := strings.Index(writer,
+		`data, err = eventstream.AppendEvent(data, "PayloadChunk", "application/octet-stream", e.Payload)`)
+	complete := strings.Index(writer,
+		`data, err = eventstream.AppendEvent(data, "InvokeComplete", "application/json", payload)`)
+	bindings := strings.Index(writer, "out.encodeBindings(w.Header())")
+
+	require.GreaterOrEqual(t, chunk, 0, writer)
+	require.Greater(t, complete, chunk, "events in model order")
+	assert.Greater(t, bindings, complete, "bindings after the events encode")
+	assert.Contains(t, writer, "eventstream.ContentType, body)")
+}

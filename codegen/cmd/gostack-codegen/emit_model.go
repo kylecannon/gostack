@@ -94,7 +94,7 @@ func clientShape(s *spec.Shape) *model.Shape {
 		Type: s.Type, Member: clientRef(s.Member), Key: clientRef(s.Key), Value: clientRef(s.Value),
 		LocationName: s.LocationName, XMLNamespace: namespaceURI(s.XMLNamespace), Flattened: s.Flattened,
 		TimestampFormat: s.TimestampFormat, JSONValue: s.JSONValue, Payload: s.Payload, Streaming: s.Streaming,
-		Document: s.Document, Exception: s.Exception,
+		Document: s.Document, EventStream: s.EventStream, Exception: s.Exception,
 	}
 
 	if s.Error != nil {

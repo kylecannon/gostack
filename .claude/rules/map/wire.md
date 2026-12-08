@@ -6,19 +6,19 @@ paths:
   - "codegen/**"
   - "specs/**"
   - "scripts/vendor-specs.sh"
-verified-at: 55b7a2c4e351f157e0e8cb67711b663e207e4b99
+verified-at: db79945502ed148398c9326a5685440d185e24d8
 ---
 # Wire layer and codegen
-AWS wire codecs, and a generator writing each service's code from vendored botocore specs.
+AWS wire codecs and a generator writing each service's code from botocore specs.
 - Entry points: `codegen/cmd/gostack-codegen/main.go`, `config.go`, `model.go`, `mockshapes.go` (`-mockshapes`); `codegen/spec/{load,patch}.go`; `internal/protocol/doc.go`.
 - How it works:
   - Codecs live under `internal/protocol/`:
     - `query`: SQS, SNS, STS, IAM, SES forms;
-    - `awsjson`: every json 1.0 and 1.1 service (SQS too);
-    - `rest`: `awsjson` for Lambda's rest-json, `restxml` for S3 (`restjson/` is fixtures);
-    - `awschunked`.
-  - `client`: botocore as a client (requests from a client model, answers back), with `internal/pyjson` values.
-  - Top-level files (`charge.go`, `in-flight.go`, `max-body.go`, `raise-body.go`, `reserve-heap.go`, `dense-queue.go`) account body size and decode memory; `RaiseBody` lifts it for Lambda zips. No cbor, ec2, event-stream.
+    - `awsjson`: every json 1.0 and 1.1 service, SQS too;
+    - `rest`: `awsjson` for Lambda's rest-json, `restxml` for S3 (`restjson/`: fixtures);
+    - `awschunked`; `eventstream`: Lambda's streamed invoke.
+  - `client`: botocore as a client, requests from a model, answers as `internal/pyjson`, no event streams.
+  - Top-level files (`charge.go`, `in-flight.go`, `max-body.go`, `raise-body.go`, `reserve-heap.go`, `dense-queue.go`) count body size and decode memory; `RaiseBody` for Lambda zips. No cbor or ec2.
   - `RawMembers` keeps an input member as json (`awsjson/raw.go`).
   - Codegen reads `specs/botocore/<svc>/<version>/service-2.json` patched by `specs/localstack/spec-patches.json`. SQS query uses `specs/localstack/sqs-query`.
   - Per service it writes types, `codec_json.go` or `codec_query.go`, `dispatch.go`, `operations.go` (the interface and an `Unimplemented` answering 501), `errors.go`, `model.go` (the unpatched client model), validation and REST routes.

@@ -39,10 +39,37 @@ var errNullTimestamp = errors.New(`Invalid timestamp "None": Parser must be a st
 // errNotList is the error of a list given null.
 var errNotList = errors.New("'NoneType' object is not iterable")
 
+// ErrEventStream is the error of an operation that answers an event stream,
+// which this client cannot read; it refuses it before the call runs.
+var ErrEventStream = errors.New("the answer is an event stream, which this client cannot read")
+
+// eventStream is ErrEventStream naming op when op's answer has an event
+// stream member, nil otherwise.
+func (s *Service) eventStream(op *model.Operation) error {
+	sh := s.Shape(op.Output)
+	if sh == nil {
+		return nil
+	}
+
+	for i := range sh.Members {
+		if m := s.Shape(&sh.Members[i]); m != nil && m.EventStream {
+			return fmt.Errorf("%s of %s: %w", op.Name, s.name, ErrEventStream)
+		}
+	}
+
+	return nil
+}
+
 // Request is the inproc call of op with params, normalised, in account and
 // region.
 func (s *Service) Request(op *model.Operation, params any, account, region string) (inproc.Call, error) {
 	md := s.Metadata
+
+	err := s.eventStream(op)
+	if err != nil {
+		return inproc.Call{}, err
+	}
+
 	call := inproc.Call{
 		Account: account, Region: region, Service: md.SigningName, Method: http.MethodPost, Path: "/",
 	}
@@ -57,8 +84,6 @@ func (s *Service) Request(op *model.Operation, params any, account, region strin
 	}
 
 	in = withTokens(in, s.Shape(op.Input))
-
-	var err error
 
 	switch md.Protocol {
 	case protoJSON:

@@ -10,6 +10,7 @@ import (
 	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/protocol"
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
+	"github.com/kylecannon/gostack/internal/protocol/eventstream"
 	"github.com/kylecannon/gostack/internal/protocol/rest"
 	"github.com/kylecannon/gostack/internal/request"
 	"github.com/kylecannon/gostack/internal/service"
@@ -2609,20 +2610,34 @@ func readInvokeWithResponseStream(rc *request.Context) (*InvokeWithResponseStrea
 
 func writeInvokeWithResponseStream(w http.ResponseWriter, rc *request.Context, out *InvokeWithResponseStreamOutput) {
 	var data []byte
-	var err error
-	if out.EventStream != nil {
-		data, err = awsjson.Marshal(out.EventStream)
-	}
-	if err != nil {
-		writeError(w, rc, awserr.Internal(err.Error()))
-		return
+	if s := out.EventStream; s != nil {
+		if e := s.PayloadChunk; e != nil {
+			var err error
+			data, err = eventstream.AppendEvent(data, "PayloadChunk", "application/octet-stream", e.Payload)
+			if err != nil {
+				writeError(w, rc, awserr.Internal(err.Error()))
+				return
+			}
+		}
+		if e := s.InvokeComplete; e != nil {
+			payload, err := awsjson.Marshal(e)
+			if err != nil {
+				writeError(w, rc, awserr.Internal(err.Error()))
+				return
+			}
+			data, err = eventstream.AppendEvent(data, "InvokeComplete", "application/json", payload)
+			if err != nil {
+				writeError(w, rc, awserr.Internal(err.Error()))
+				return
+			}
+		}
 	}
 	out.encodeBindings(w.Header())
 	var body io.Reader
 	if data != nil {
 		body = bytes.NewReader(data)
 	}
-	_ = awsjson.WriteRestResponse(w, rc.RequestID, rest.Status(out.StatusCode, 200), "application/json", body)
+	_ = awsjson.WriteRestResponse(w, rc.RequestID, rest.Status(out.StatusCode, 200), eventstream.ContentType, body)
 }
 
 func serveListAliases(h Handler, w http.ResponseWriter, rc *request.Context) {
@@ -3005,15 +3020,4 @@ func serveListFunctionsByCodeSigningConfig(h Handler, w http.ResponseWriter, rc 
 		out = &ListFunctionsByCodeSigningConfigOutput{}
 	}
 	writeListFunctionsByCodeSigningConfig(w, rc, out)
-}
-
-func readListFunctionsByCodeSigningConfig(rc *request.Context) (*ListFunctionsByCodeSigningConfigInput, *awserr.Error) {
-	in := &ListFunctionsByCodeSigningConfigInput{}
-	labels, _ := path23.Match(rc.Request.URL.EscapedPath())
-	d := rest.NewDecoder(rc.Request, labels)
-	in.decodeBindings(d)
-	if err := d.Err(); err != nil {
-		return nil, err
-	}
-	return in, nil
 }

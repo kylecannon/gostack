@@ -3,7 +3,6 @@ package lambda
 import (
 	"context"
 	jsonv1 "encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 
@@ -28,10 +27,6 @@ func (p *Provider) invokeARN(ctx context.Context, fnARN string, payload []byte, 
 	spec, invokedARN, err := p.specOf(t)
 	if err != nil {
 		return invoked{}, err
-	}
-
-	if spec.code == nil {
-		return invoked{}, errors.New("container images are a Pro feature")
 	}
 
 	eng, h, err := p.engineAndHost(ctx)

@@ -211,7 +211,7 @@ func TestInvoke(t *testing.T) {
 	assert.Equal(t, "bar", env["FOO"], "the function's own variables")
 	assert.Equal(t, "fn", env["AWS_LAMBDA_FUNCTION_NAME"])
 	assert.Equal(t, "/aws/lambda/fn", env["AWS_LAMBDA_LOG_GROUP_NAME"])
-	assert.Equal(t, "index.handler", env["_HANDLER"])
+	assert.Equal(t, handlerIndex, env["_HANDLER"])
 	assert.Equal(t, "3", env["AWS_LAMBDA_FUNCTION_TIMEOUT"])
 	assert.Equal(t, "128", env["AWS_LAMBDA_FUNCTION_MEMORY_SIZE"])
 

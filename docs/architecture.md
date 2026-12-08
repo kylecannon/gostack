@@ -4011,8 +4011,10 @@ request, a zip in S3 or an image URI; `GetFunction`, `GetFunctionConfiguration`,
 weighted routing; tags; event source mappings; event invoke configs; reserved
 and provisioned concurrency; resource policies; function URL configs; layers
 and their permissions; code signing configs; `GetAccountSettings`; the
-recursion and runtime management configs; `Invoke`; and calls to a function
-URL. The rest answer 501 through the generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
+recursion and runtime management configs; `Invoke`, `InvokeWithResponseStream`
+(`invoke-stream.go`, the result as one event-stream chunk through
+`internal/protocol/eventstream`) and the deprecated `InvokeAsync`; and calls to
+a function URL. The rest answer 501 through the generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
 "Lambda".
 
 **State.** A `State` per account and region in a `store.Bundle` holds the
@@ -4041,8 +4043,10 @@ unpacks the layer packages into the function's container; `docs/compat.md`,
 which streams the blob.
 
 **Invoke.** A function runs in a container of its runtime's image,
-`public.ecr.aws/lambda/<runtime>`, pulled at the first invoke, which gostack
-starts through `internal/container` on the Docker socket mounted at
+`public.ecr.aws/lambda/<runtime>`, or an Image function in one of its own image,
+which runs the image's command (`imageCommand`); the image is pulled at the
+first invoke when the daemon lacks it, and an Image function's again when it
+went after that pull (`bringImage`). gostack starts the container through `internal/container` on the Docker socket mounted at
 `/var/run/docker.sock` (`runtime.go`, `start.go`). LocalStack's
 lambda-runtime-init, the release pinned in `specs/SOURCES.lock` and baked into
 both images at `/usr/lib/gostack/lambda-runtime-init/init`

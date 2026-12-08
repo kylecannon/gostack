@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -27,7 +28,9 @@ type fakeEngine struct {
 	mu         sync.Mutex
 	containers map[string]*fakeContainer
 	created    int
-	pulls      int
+	// pulls counts the pulls EnsureImage made and repulls those Repull made,
+	// under mu.
+	pulls, repulls int
 	// hold, when set, keeps every new container from reporting ready until
 	// it is closed.
 	hold chan struct{}
@@ -62,6 +65,20 @@ type fakeEngine struct {
 	// blocked, when set, holds the result of every invocation whose payload
 	// holds "block" until it is closed.
 	blocked chan struct{}
+	// images are the configurations of the images the daemon has, for
+	// Image functions, under mu.
+	images map[string]container.ImageConfig
+	// registry holds the images a pull brings that the daemon lacks, under
+	// mu. A runtime image is always pulled; any other image in neither images
+	// nor registry fails to pull.
+	registry map[string]container.ImageConfig
+	// pulled are the images and platforms a pull brought, which EnsureImage
+	// then answers from without looking, as Docker remembers a finished pull,
+	// under mu.
+	pulled map[string]bool
+	// ensured are the images and platforms EnsureImage was asked for, in
+	// order, under mu.
+	ensured []string
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -87,12 +104,56 @@ func newFakeEngine() *fakeEngine {
 	return &fakeEngine{containers: map[string]*fakeContainer{}, started: make(chan string, 64)}
 }
 
-func (f *fakeEngine) EnsureImage(context.Context, string, container.Platform) error {
+// EnsureImage pulls image unless a pull of it for platform finished before.
+func (f *fakeEngine) EnsureImage(_ context.Context, image string, platform container.Platform) error {
+	key := image + "|" + platform.String()
+
 	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.ensured = append(f.ensured, key)
+	if f.pulled[key] {
+		return nil
+	}
+
 	f.pulls++
-	f.mu.Unlock()
+
+	err := f.fetch(image)
+	if err != nil {
+		return err
+	}
+
+	if f.pulled == nil {
+		f.pulled = map[string]bool{}
+	}
+
+	f.pulled[key] = true
 
 	return nil
+}
+
+// Repull pulls image whatever an earlier pull left.
+func (f *fakeEngine) Repull(_ context.Context, image string, _ container.Platform) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.repulls++
+
+	return f.fetch(image)
+}
+
+// ImageConfig answers what images holds for image, and ErrNoImage for an
+// image the daemon lacks.
+func (f *fakeEngine) ImageConfig(_ context.Context, image string) (container.ImageConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	ic, ok := f.images[image]
+	if !ok {
+		return container.ImageConfig{}, fmt.Errorf("inspect %s: %w", image, container.ErrNoImage)
+	}
+
+	return ic, nil
 }
 
 func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, error) {
@@ -246,6 +307,40 @@ func (f *fakeEngine) Remove(_ context.Context, idOrName string) error {
 	c.posting.Wait()
 
 	return nil
+}
+
+// runtimeImages is the repository of the runtime images, which every pull
+// brings.
+const runtimeImages = "public.ecr.aws/lambda/"
+
+// fetch brings image to the daemon: one it has or a runtime image as it is,
+// one in registry by copying it into images. Any other has no repository.
+// The caller holds mu.
+func (f *fakeEngine) fetch(image string) error {
+	if _, ok := f.images[image]; ok || strings.HasPrefix(image, runtimeImages) {
+		return nil
+	}
+
+	ic, ok := f.registry[image]
+	if !ok {
+		return errors.New("pull access denied for " + image + ", repository does not exist")
+	}
+
+	if f.images == nil {
+		f.images = map[string]container.ImageConfig{}
+	}
+
+	f.images[image] = ic
+
+	return nil
+}
+
+// loseImage takes image from the daemon, as docker rmi does, and leaves the
+// pull EnsureImage remembers.
+func (f *fakeEngine) loseImage(image string) {
+	f.mu.Lock()
+	delete(f.images, image)
+	f.mu.Unlock()
 }
 
 // live is the number of containers created and not removed.

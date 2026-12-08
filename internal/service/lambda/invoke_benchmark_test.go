@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/container"
 	"github.com/kylecannon/gostack/internal/service/lambda"
 )
 
@@ -33,8 +34,9 @@ type invokeCell struct {
 	// LAMBDA_DOCKER_FLAGS, which a container's start parses, optTrace
 	// sends a caller's X-Amzn-Trace-Id, which each invocation parses,
 	// optReserved reserves the function's concurrency, which each
-	// invocation's lease checks, and optProvisioned invokes a version that
-	// runs on provisioned concurrency.
+	// invocation's lease checks, optProvisioned invokes a version that
+	// runs on provisioned concurrency, and optImage invokes an Image
+	// function, whose image's configuration each start reads.
 	options string
 }
 
@@ -44,6 +46,7 @@ const (
 	optTrace       = "trace-header"
 	optReserved    = "reserved-concurrency"
 	optProvisioned = "provisioned-concurrency"
+	optImage       = "image"
 )
 
 // benchConcurrencyLimit is the reservation and the provisioned concurrency of
@@ -83,7 +86,8 @@ const benchTrace = "Root=1-3152b799-8954dae64eda91bc9a23a7e8;Parent=7fa8c0f79203
 // provisioned, warm, at 1 KiB: each invocation takes a lease that counts
 // against them. type=Event with options=reserved-concurrency times the 202
 // of an Event that takes its first try's lease against the reservation
-// before it answers.
+// before it answers. options=image starts cold containers of an Image
+// function, from an image the daemon has, at 1 KiB.
 //
 // Cells left out, by the 8 ms limit of docs/standards.md: RequestResponse at
 // 64 KiB and 16 callers (8.7 ms warm and 9.3 ms cold on 4 CPUs under Linux),
@@ -142,11 +146,13 @@ func invokeCells() []invokeCell {
 		}
 	}
 
-	// The flags are parsed at a container's start, so their cells are cold;
-	// a trace header is parsed at every invocation, so its cells are warm.
+	// The flags and an image's configuration are read at a container's
+	// start, so their cells are cold; a trace header is parsed at every
+	// invocation, so its cells are warm.
 	for _, workers := range []int{1, 16} {
 		cells = append(cells,
 			invokeCell{kind: kindSync, cold: true, payload: small.name, size: small.size, workers: workers, options: optFlags},
+			invokeCell{kind: kindSync, cold: true, payload: small.name, size: small.size, workers: workers, options: optImage},
 			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optTrace},
 			invokeCell{kind: kindSync, payload: small.name, size: small.size, workers: workers, options: optReserved},
 			invokeCell{kind: kindEvent, payload: small.name, size: small.size, workers: workers, options: optReserved},
@@ -166,7 +172,7 @@ func benchInvoke(b *testing.B, cell invokeCell) {
 
 	p, c, lp := newInvokerTuned(b, fake, time.Hour, tune)
 
-	c.create("bench", zipOf(b, "x"), nil)
+	createBench(fake, c, "bench", cell.options)
 	c.active("bench")
 
 	trace := ""
@@ -274,6 +280,27 @@ func benchInvokeAmong(b *testing.B, functions int) {
 			b.StartTimer()
 		}
 	}
+}
+
+// createBench creates the function name: an Image function, of an image the
+// fake daemon has, for optImage, and a zip function otherwise.
+func createBench(fake *fakeEngine, c *client, name, options string) {
+	if options != optImage {
+		c.create(name, zipOf(c.t, "x"), nil)
+
+		return
+	}
+
+	fake.mu.Lock()
+	fake.images = map[string]container.ImageConfig{imageURI: {
+		Entrypoint: []string{entryScript}, Cmd: []string{appHandler}, WorkingDir: taskDir,
+	}}
+	fake.mu.Unlock()
+
+	c.ok(http.StatusCreated, http.MethodPost, functionsPath, obj{
+		fieldFunctionName: name, fieldRole: role, fieldPackageType: packageImage,
+		fieldCode: obj{fieldImageURI: imageURI},
+	})
 }
 
 // setConcurrency sets the concurrency a cell's options name on the

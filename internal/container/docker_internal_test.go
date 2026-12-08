@@ -215,6 +215,31 @@ func Test_Create_imageRemovedAfterPull(t *testing.T) {
 	assert.Len(t, f.queries(http.MethodPost, "/containers/create"), 2)
 }
 
+// Test_ImageConfig_imageRemovedAfterPull: an image removed after its pull
+// was cached is ErrNoImage to the inspect, EnsureImage still answers from
+// its cache, and Repull brings it back.
+func Test_ImageConfig_imageRemovedAfterPull(t *testing.T) {
+	f := &fakeDaemon{version: oldAPI}
+	d := connectTo(t, f)
+
+	require.NoError(t, d.EnsureImage(t.Context(), fnImage, arm))
+	require.Equal(t, 1, f.pullCount())
+
+	f.setPresent(false)
+
+	_, err := d.ImageConfig(t.Context(), fnImage)
+	require.ErrorIs(t, err, ErrNoImage)
+
+	require.NoError(t, d.EnsureImage(t.Context(), fnImage, arm))
+	assert.Equal(t, 1, f.pullCount(), "EnsureImage remembers the pull")
+
+	require.NoError(t, d.Repull(t.Context(), fnImage, arm))
+	assert.Equal(t, 2, f.pullCount())
+
+	_, err = d.ImageConfig(t.Context(), fnImage)
+	require.NoError(t, err)
+}
+
 // Test_Create_otherPlatformBelowAPI149: below API 1.49 an inspect cannot ask
 // for a platform, so another platform's image under the tag counts as
 // present; the create that then finds no image for the function's platform
