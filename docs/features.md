@@ -337,7 +337,7 @@ Persistence: state saved when `PERSIST_LOGS` is on.
 
 Headings of [compat.md](compat.md) that name logs: [CloudWatch Logs](compat.md#cloudwatch-logs).
 
-Other headings of compat.md with a table row under them that names logs: [Gateway and process](compat.md#gateway-and-process), [S3 limits](compat.md#s3-limits), [SNS delivery](compat.md#sns-delivery).
+Other headings of compat.md with a table row under them that names logs: [Gateway and process](compat.md#gateway-and-process), [S3 limits](compat.md#s3-limits), [SNS delivery](compat.md#sns-delivery), [Step Functions](compat.md#step-functions).
 
 **Implemented (18)**
 
