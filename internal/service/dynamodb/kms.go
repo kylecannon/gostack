@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	api "github.com/kylecannon/gostack/internal/api/dynamodb"
 	"github.com/kylecannon/gostack/internal/inproc"
@@ -76,7 +75,7 @@ func (p *Provider) managedKey(ctx context.Context, c caller) (string, error) {
 	case err != nil:
 		return "", api.NewInternalServerError(err.Error())
 	case !resp.OK():
-		return "", api.NewInternalServerError("kms CreateKey: " + kmsFailure(resp.Body))
+		return "", api.NewInternalServerError("kms CreateKey: " + kmsFailure(resp))
 	}
 
 	var made keyAnswer
@@ -107,10 +106,10 @@ func (p *Provider) keyUsable(ctx context.Context, c caller, arn string) (bool, e
 		return true, nil
 	case err != nil:
 		return false, api.NewInternalServerError(err.Error())
-	case !resp.OK() && kmsErrorType(resp.Body) == kmsNotFound:
+	case !resp.OK() && resp.Failure().Code == kmsNotFound:
 		return false, nil
 	case !resp.OK():
-		return false, api.NewInternalServerError("kms DescribeKey: " + kmsFailure(resp.Body))
+		return false, api.NewInternalServerError("kms DescribeKey: " + kmsFailure(resp))
 	}
 
 	var described keyAnswer
@@ -155,29 +154,9 @@ type keyMetadata struct {
 	Enabled bool   `json:"Enabled"`
 }
 
-// kmsErrorType is the error type of a KMS error answer, with any namespace
-// before a # dropped.
-func kmsErrorType(body []byte) string {
-	var failure struct {
-		Type string `json:"__type"`
-	}
-
-	_ = json.Unmarshal(body, &failure)
-
-	if i := strings.LastIndexByte(failure.Type, '#'); i >= 0 {
-		return failure.Type[i+1:]
-	}
-
-	return failure.Type
-}
-
 // kmsFailure is the error type and message of a KMS error answer.
-func kmsFailure(body []byte) string {
-	var failure struct {
-		Message string `json:"message"`
-	}
+func kmsFailure(resp inproc.Response) string {
+	failure := resp.Failure()
 
-	_ = json.Unmarshal(body, &failure)
-
-	return kmsErrorType(body) + ": " + failure.Message
+	return failure.Code + ": " + failure.Message
 }

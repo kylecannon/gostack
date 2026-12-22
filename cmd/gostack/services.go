@@ -114,7 +114,7 @@ func registrations(cfg *config.Config, changed func(name string), built *provide
 		built.iam.Registration(),
 		ses.New().Registration(),
 		logs.New().Registration(),
-		stepfunctions.New().Registration(),
+		stepfunctions.New(liveSettings(cfg, stepfunctionsSettings)).Registration(),
 		built.lambda.Registration(),
 	}
 }

@@ -58,7 +58,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [kinesis](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [kinesisfirehose](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | CloudFormation resource providers only |
 | [kms](#kms) | Parity done | 45 of 53 | 45 | 45 of 45 | [0](parity.md#kms) | [row](parity.md#kms) |  |
-| [lambda_](#lambda_) | In progress | 34 of 85 | 64 | 34 of 64 | [52](parity.md#lambda) | [row](parity.md#lambda) |  |
+| [lambda_](#lambda_) | In progress | 68 of 85 | 64 | 64 of 64 | [54](parity.md#lambda) | [row](parity.md#lambda) |  |
 | [logs](#logs) | In progress | 18 of 107 | 52 | 18 of 52 | [0](parity.md#logs) | [row](parity.md#logs) |  |
 | [opensearch](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger | engine deferred |
 | [redshift](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -74,7 +74,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [17](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
-| [stepfunctions](#stepfunctions) | In progress | 17 of 37 | 36 | 17 of 36 | [18](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
+| [stepfunctions](#stepfunctions) | In progress | 35 of 37 | 36 | 35 of 36 | [39](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
 | [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [0](parity.md#sts) | [row](parity.md#sts) |  |
 | [support](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [swf](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -86,7 +86,7 @@ Operations LocalStack implements that gostack does not:
 - [dynamodbstreams](#dynamodbstreams) (0): none.
 - [iam](#iam) (97): `AddRoleToInstanceProfile`, `AddUserToGroup`, `AttachGroupPolicy`, `AttachUserPolicy`, `CreateAccountAlias`, `CreateGroup`, `CreateInstanceProfile`, `CreateLoginProfile`, `CreateOpenIDConnectProvider`, `CreateSAMLProvider`, `CreateServiceLinkedRole`, `CreateServiceSpecificCredential`, `CreateVirtualMFADevice`, `DeactivateMFADevice`, `DeleteAccountAlias`, `DeleteAccountPasswordPolicy`, `DeleteGroup`, `DeleteGroupPolicy`, `DeleteInstanceProfile`, `DeleteLoginProfile`, `DeleteOpenIDConnectProvider`, `DeleteRolePermissionsBoundary`, `DeleteSAMLProvider`, `DeleteSSHPublicKey`, `DeleteServerCertificate`, `DeleteServiceLinkedRole`, `DeleteServiceSpecificCredential`, `DeleteSigningCertificate`, `DeleteUserPermissionsBoundary`, `DeleteUserPolicy`, `DeleteVirtualMFADevice`, `DetachGroupPolicy`, `DetachUserPolicy`, `EnableMFADevice`, `GetAccessKeyLastUsed`, `GetAccountAuthorizationDetails`, `GetAccountPasswordPolicy`, `GetAccountSummary`, `GetCredentialReport`, `GetGroup`, `GetGroupPolicy`, `GetInstanceProfile`, `GetLoginProfile`, `GetOpenIDConnectProvider`, `GetSAMLProvider`, `GetSSHPublicKey`, `GetServerCertificate`, `GetServiceLinkedRoleDeletionStatus`, `GetUser`, `GetUserPolicy`, `ListAccountAliases`, `ListAttachedGroupPolicies`, `ListAttachedUserPolicies`, `ListGroupPolicies`, `ListGroups`, `ListInstanceProfileTags`, `ListMFADevices`, `ListOpenIDConnectProviderTags`, `ListOpenIDConnectProviders`, `ListSAMLProviders`, `ListServerCertificates`, `ListServiceSpecificCredentials`, `ListSigningCertificates`, `ListUserPolicies`, `ListUserTags`, `ListUsers`, `ListVirtualMFADevices`, `PutGroupPolicy`, `PutRolePermissionsBoundary`, `PutUserPermissionsBoundary`, `PutUserPolicy`, `RemoveRoleFromInstanceProfile`, `RemoveUserFromGroup`, `ResetServiceSpecificCredential`, `SimulatePrincipalPolicy`, `TagInstanceProfile`, `TagOpenIDConnectProvider`, `TagUser`, `UntagInstanceProfile`, `UntagOpenIDConnectProvider`, `UntagUser`, `UpdateAccessKey`, `UpdateAccountPasswordPolicy`, `UpdateAssumeRolePolicy`, `UpdateGroup`, `UpdateLoginProfile`, `UpdateOpenIDConnectProviderThumbprint`, `UpdateRole`, `UpdateRoleDescription`, `UpdateSAMLProvider`, `UpdateSSHPublicKey`, `UpdateServiceSpecificCredential`, `UpdateSigningCertificate`, `UpdateUser`, `UploadSSHPublicKey`, `UploadServerCertificate`, `UploadSigningCertificate`.
 - [kms](#kms) (0): none.
-- [lambda_](#lambda_) (30): `AddLayerVersionPermission`, `CreateCodeSigningConfig`, `CreateFunctionUrlConfig`, `DeleteCodeSigningConfig`, `DeleteFunctionCodeSigningConfig`, `DeleteFunctionUrlConfig`, `DeleteLayerVersion`, `DeleteProvisionedConcurrencyConfig`, `GetAccountSettings`, `GetCodeSigningConfig`, `GetFunctionCodeSigningConfig`, `GetFunctionRecursionConfig`, `GetFunctionUrlConfig`, `GetLayerVersion`, `GetLayerVersionByArn`, `GetLayerVersionPolicy`, `GetProvisionedConcurrencyConfig`, `ListCodeSigningConfigs`, `ListFunctionUrlConfigs`, `ListFunctionsByCodeSigningConfig`, `ListLayerVersions`, `ListLayers`, `ListProvisionedConcurrencyConfigs`, `PublishLayerVersion`, `PutFunctionCodeSigningConfig`, `PutFunctionRecursionConfig`, `PutProvisionedConcurrencyConfig`, `RemoveLayerVersionPermission`, `UpdateCodeSigningConfig`, `UpdateFunctionUrlConfig`.
+- [lambda_](#lambda_) (0): none.
 - [logs](#logs) (34): `CancelExportTask`, `CreateDelivery`, `CreateExportTask`, `DeleteDelivery`, `DeleteDeliveryDestination`, `DeleteDeliveryDestinationPolicy`, `DeleteDeliverySource`, `DeleteDestination`, `DeleteMetricFilter`, `DeleteResourcePolicy`, `DeleteSubscriptionFilter`, `DescribeDeliveries`, `DescribeDeliveryDestinations`, `DescribeDeliverySources`, `DescribeDestinations`, `DescribeExportTasks`, `DescribeMetricFilters`, `DescribeQueries`, `DescribeResourcePolicies`, `DescribeSubscriptionFilters`, `GetDelivery`, `GetDeliveryDestination`, `GetDeliveryDestinationPolicy`, `GetDeliverySource`, `GetQueryResults`, `PutDeliveryDestination`, `PutDeliveryDestinationPolicy`, `PutDeliverySource`, `PutDestination`, `PutDestinationPolicy`, `PutMetricFilter`, `PutResourcePolicy`, `PutSubscriptionFilter`, `StartQuery`.
 - [s3](#s3) (0): none.
 - [secretsmanager](#secretsmanager) (0): none.
@@ -94,7 +94,7 @@ Operations LocalStack implements that gostack does not:
 - [sns](#sns) (0): none.
 - [sqs](#sqs) (0): none.
 - [ssm](#ssm) (24): `CreateDocument`, `CreatePatchBaseline`, `DeleteDocument`, `DeletePatchBaseline`, `DeregisterPatchBaselineForPatchGroup`, `DeregisterTargetFromMaintenanceWindow`, `DeregisterTaskFromMaintenanceWindow`, `DescribeDocument`, `DescribeDocumentPermission`, `DescribeMaintenanceWindowTargets`, `DescribeMaintenanceWindowTasks`, `DescribePatchBaselines`, `GetCommandInvocation`, `GetDocument`, `GetPatchBaselineForPatchGroup`, `ListCommands`, `ListDocuments`, `ModifyDocumentPermission`, `RegisterPatchBaselineForPatchGroup`, `RegisterTargetWithMaintenanceWindow`, `RegisterTaskWithMaintenanceWindow`, `SendCommand`, `UpdateDocument`, `UpdateDocumentDefaultVersion`.
-- [stepfunctions](#stepfunctions) (19): `CreateActivity`, `DeleteActivity`, `DescribeActivity`, `DescribeExecution`, `DescribeMapRun`, `DescribeStateMachineForExecution`, `GetActivityTask`, `GetExecutionHistory`, `ListActivities`, `ListExecutions`, `ListMapRuns`, `SendTaskFailure`, `SendTaskHeartbeat`, `SendTaskSuccess`, `StartExecution`, `StartSyncExecution`, `StopExecution`, `TestState`, `UpdateMapRun`.
+- [stepfunctions](#stepfunctions) (1): `UpdateMapRun`.
 - [sts](#sts) (0): none.
 
 ## Services with code
@@ -112,7 +112,7 @@ Persistence: state saved when `PERSIST_DYNAMODB` is on.
 
 Headings of [compat.md](compat.md) that name dynamodb: [DynamoDB](compat.md#dynamodb), [DynamoDB operations](compat.md#dynamodb-operations), [DynamoDB and KMS](compat.md#dynamodb-and-kms), [DynamoDB expressions and reads](compat.md#dynamodb-expressions-and-reads), [DynamoDB batches and transactions](compat.md#dynamodb-batches-and-transactions).
 
-Other headings of compat.md with a table row under them that names dynamodb: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [DynamoDB Streams](compat.md#dynamodb-streams), [Lambda](compat.md#lambda).
+Other headings of compat.md with a table row under them that names dynamodb: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [DynamoDB Streams](compat.md#dynamodb-streams), [Lambda](compat.md#lambda), [Step Functions](compat.md#step-functions).
 
 **Implemented (36)**
 
@@ -240,7 +240,7 @@ Persistence: state saved when `PERSIST_KMS` is on.
 
 Headings of [compat.md](compat.md) that name kms: [KMS](compat.md#kms), [DynamoDB and KMS](compat.md#dynamodb-and-kms).
 
-Other headings of compat.md with a table row under them that names kms: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 default encryption](compat.md#s3-default-encryption), [S3 limits](compat.md#s3-limits), [SSM Parameter Store](compat.md#ssm-parameter-store).
+Other headings of compat.md with a table row under them that names kms: [Gateway and process](compat.md#gateway-and-process), [S3](compat.md#s3), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 default encryption](compat.md#s3-default-encryption), [S3 limits](compat.md#s3-limits), [SSM Parameter Store](compat.md#ssm-parameter-store), [Step Functions](compat.md#step-functions).
 
 **Implemented (45)**
 
@@ -282,11 +282,11 @@ Other headings of compat.md with a table row under them that names kms: [Gateway
 
 ### lambda_
 
-Status: In progress. Operations implemented: 34 of 85.
+Status: In progress. Operations implemented: 68 of 85.
 
-LocalStack implements 64 of the 85 operations; gostack implements 34 of those.
+LocalStack implements 64 of the 85 operations; gostack implements 64 of those.
 
-In progress because 77 of the 463 tests LocalStack passes do not pass on gostack.
+In progress because 4 of the 461 tests LocalStack passes do not pass on gostack.
 
 Parity: [lambda in parity.md](parity.md#lambda), which counts its excluded tests.
 
@@ -294,38 +294,34 @@ Persistence: state saved when `PERSIST_LAMBDA` is on.
 
 Headings of [compat.md](compat.md) that name lambda_: [Lambda containers](compat.md#lambda-containers), [Lambda](compat.md#lambda).
 
-Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs).
+Other headings of compat.md with a table row under them that names lambda_: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [CloudWatch Logs](compat.md#cloudwatch-logs), [Step Functions](compat.md#step-functions).
 
-**Implemented (34)**
+**Implemented (68)**
 
-- Add (1): `AddPermission`†
-- Create (3): `CreateAlias`†, `CreateEventSourceMapping`†, `CreateFunction`†
-- Delete (5): `DeleteAlias`†, `DeleteEventSourceMapping`†, `DeleteFunction`†, `DeleteFunctionConcurrency`†, `DeleteFunctionEventInvokeConfig`†
-- Get (7): `GetAlias`†, `GetEventSourceMapping`†, `GetFunction`†, `GetFunctionConcurrency`†, `GetFunctionConfiguration`†, `GetFunctionEventInvokeConfig`†, `GetPolicy`†
-- Invoke (1): `Invoke`†
-- List (6): `ListAliases`†, `ListEventSourceMappings`†, `ListFunctionEventInvokeConfigs`†, `ListFunctions`†, `ListTags`†, `ListVersionsByFunction`†
-- Publish (1): `PublishVersion`†
-- Put (2): `PutFunctionConcurrency`†, `PutFunctionEventInvokeConfig`†
-- Remove (1): `RemovePermission`†
+- Add (2): `AddLayerVersionPermission`†, `AddPermission`†
+- Create (5): `CreateAlias`†, `CreateCodeSigningConfig`†, `CreateEventSourceMapping`†, `CreateFunction`†, `CreateFunctionUrlConfig`†
+- Delete (10): `DeleteAlias`†, `DeleteCodeSigningConfig`†, `DeleteEventSourceMapping`†, `DeleteFunction`†, `DeleteFunctionCodeSigningConfig`†, `DeleteFunctionConcurrency`†, `DeleteFunctionEventInvokeConfig`†, `DeleteFunctionUrlConfig`†, `DeleteLayerVersion`†, `DeleteProvisionedConcurrencyConfig`†
+- Get (17): `GetAccountSettings`†, `GetAlias`†, `GetCodeSigningConfig`†, `GetEventSourceMapping`†, `GetFunction`†, `GetFunctionCodeSigningConfig`†, `GetFunctionConcurrency`†, `GetFunctionConfiguration`†, `GetFunctionEventInvokeConfig`†, `GetFunctionRecursionConfig`†, `GetFunctionUrlConfig`†, `GetLayerVersion`†, `GetLayerVersionByArn`†, `GetLayerVersionPolicy`†, `GetPolicy`†, `GetProvisionedConcurrencyConfig`†, `GetRuntimeManagementConfig`
+- Invoke (3): `Invoke`†, `InvokeAsync`, `InvokeWithResponseStream`
+- List (12): `ListAliases`†, `ListCodeSigningConfigs`†, `ListEventSourceMappings`†, `ListFunctionEventInvokeConfigs`†, `ListFunctionUrlConfigs`†, `ListFunctions`†, `ListFunctionsByCodeSigningConfig`†, `ListLayerVersions`†, `ListLayers`†, `ListProvisionedConcurrencyConfigs`†, `ListTags`†, `ListVersionsByFunction`†
+- Publish (2): `PublishLayerVersion`†, `PublishVersion`†
+- Put (6): `PutFunctionCodeSigningConfig`†, `PutFunctionConcurrency`†, `PutFunctionEventInvokeConfig`†, `PutFunctionRecursionConfig`†, `PutProvisionedConcurrencyConfig`†, `PutRuntimeManagementConfig`
+- Remove (2): `RemoveLayerVersionPermission`†, `RemovePermission`†
 - Tag (1): `TagResource`†
 - Untag (1): `UntagResource`†
-- Update (5): `UpdateAlias`†, `UpdateEventSourceMapping`†, `UpdateFunctionCode`†, `UpdateFunctionConfiguration`†, `UpdateFunctionEventInvokeConfig`†
+- Update (7): `UpdateAlias`†, `UpdateCodeSigningConfig`†, `UpdateEventSourceMapping`†, `UpdateFunctionCode`†, `UpdateFunctionConfiguration`†, `UpdateFunctionEventInvokeConfig`†, `UpdateFunctionUrlConfig`†
 
-**Not implemented, answered 501 (51)**
+**Not implemented, answered 501 (17)**
 
-- Add (1): `AddLayerVersionPermission`†
 - Checkpoint (1): `CheckpointDurableExecution`
-- Create (3): `CreateCapacityProvider`, `CreateCodeSigningConfig`†, `CreateFunctionUrlConfig`†
-- Delete (6): `DeleteCapacityProvider`, `DeleteCodeSigningConfig`†, `DeleteFunctionCodeSigningConfig`†, `DeleteFunctionUrlConfig`†, `DeleteLayerVersion`†, `DeleteProvisionedConcurrencyConfig`†
-- Get (15): `GetAccountSettings`†, `GetCapacityProvider`, `GetCodeSigningConfig`†, `GetDurableExecution`, `GetDurableExecutionHistory`, `GetDurableExecutionState`, `GetFunctionCodeSigningConfig`†, `GetFunctionRecursionConfig`†, `GetFunctionScalingConfig`, `GetFunctionUrlConfig`†, `GetLayerVersion`†, `GetLayerVersionByArn`†, `GetLayerVersionPolicy`†, `GetProvisionedConcurrencyConfig`†, `GetRuntimeManagementConfig`
-- Invoke (2): `InvokeAsync`, `InvokeWithResponseStream`
-- List (9): `ListCapacityProviders`, `ListCodeSigningConfigs`†, `ListDurableExecutionsByFunction`, `ListFunctionUrlConfigs`†, `ListFunctionVersionsByCapacityProvider`, `ListFunctionsByCodeSigningConfig`†, `ListLayerVersions`†, `ListLayers`†, `ListProvisionedConcurrencyConfigs`†
-- Publish (1): `PublishLayerVersion`†
-- Put (5): `PutFunctionCodeSigningConfig`†, `PutFunctionRecursionConfig`†, `PutFunctionScalingConfig`, `PutProvisionedConcurrencyConfig`†, `PutRuntimeManagementConfig`
-- Remove (1): `RemoveLayerVersionPermission`†
+- Create (1): `CreateCapacityProvider`
+- Delete (1): `DeleteCapacityProvider`
+- Get (5): `GetCapacityProvider`, `GetDurableExecution`, `GetDurableExecutionHistory`, `GetDurableExecutionState`, `GetFunctionScalingConfig`
+- List (3): `ListCapacityProviders`, `ListDurableExecutionsByFunction`, `ListFunctionVersionsByCapacityProvider`
+- Put (1): `PutFunctionScalingConfig`
 - Send (3): `SendDurableExecutionCallbackFailure`, `SendDurableExecutionCallbackHeartbeat`, `SendDurableExecutionCallbackSuccess`
 - Stop (1): `StopDurableExecution`
-- Update (3): `UpdateCapacityProvider`, `UpdateCodeSigningConfig`†, `UpdateFunctionUrlConfig`†
+- Update (1): `UpdateCapacityProvider`
 
 ### logs
 
@@ -341,7 +337,7 @@ Persistence: state saved when `PERSIST_LOGS` is on.
 
 Headings of [compat.md](compat.md) that name logs: [CloudWatch Logs](compat.md#cloudwatch-logs).
 
-Other headings of compat.md with a table row under them that names logs: [Gateway and process](compat.md#gateway-and-process), [S3 limits](compat.md#s3-limits), [SNS delivery](compat.md#sns-delivery).
+Other headings of compat.md with a table row under them that names logs: [Gateway and process](compat.md#gateway-and-process), [S3 limits](compat.md#s3-limits), [SNS delivery](compat.md#sns-delivery), [Step Functions](compat.md#step-functions).
 
 **Implemented (18)**
 
@@ -383,7 +379,7 @@ Persistence: state saved when `PERSIST_S3` is on.
 
 Headings of [compat.md](compat.md) that name s3: [S3](compat.md#s3), [S3 versioning and Object Lock](compat.md#s3-versioning-and-object-lock), [S3 default encryption](compat.md#s3-default-encryption), [S3 where AWS is unverified](compat.md#s3-where-aws-is-unverified), [S3 limits](compat.md#s3-limits), [S3 wire details](compat.md#s3-wire-details).
 
-Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [IAM](compat.md#iam), [Lambda](compat.md#lambda), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names s3: [Gateway and process](compat.md#gateway-and-process), [CORS](compat.md#cors), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [IAM](compat.md#iam), [Lambda](compat.md#lambda), [Step Functions](compat.md#step-functions), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (90)**
 
@@ -498,7 +494,7 @@ Status: In progress. Operations implemented: 36 of 42.
 
 LocalStack implements 36 of the 42 operations; gostack implements 36 of those.
 
-In progress because 7 of the 191 tests LocalStack passes do not pass on gostack.
+In progress because 6 of the 191 tests LocalStack passes do not pass on gostack.
 
 Parity: [sns in parity.md](parity.md#sns), which counts its excluded tests.
 
@@ -506,7 +502,7 @@ Persistence: state saved when `PERSIST_SNS` is on.
 
 Headings of [compat.md](compat.md) that name sns: [SNS](compat.md#sns), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS platform applications, endpoints and SMS](compat.md#sns-platform-applications-endpoints-and-sms), [SNS delivery](compat.md#sns-delivery).
 
-Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SES](compat.md#ses).
+Other headings of compat.md with a table row under them that names sns: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SES](compat.md#ses), [Step Functions](compat.md#step-functions).
 
 **Implemented (36)**
 
@@ -547,7 +543,7 @@ Persistence: state saved when `PERSIST_SQS` is on.
 
 Headings of [compat.md](compat.md) that name sqs: [SQS](compat.md#sqs).
 
-Other headings of compat.md with a table row under them that names sqs: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
+Other headings of compat.md with a table row under them that names sqs: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [Request nesting limits](compat.md#request-nesting-limits), [Request memory limits](compat.md#request-memory-limits), [S3 limits](compat.md#s3-limits), [SNS topics, signing and parity](compat.md#sns-topics-signing-and-parity), [SNS delivery](compat.md#sns-delivery), [Secrets Manager](compat.md#secrets-manager), [Step Functions](compat.md#step-functions), [Accepted LocalStack-only behavior](compat.md#accepted-localstack-only-behavior).
 
 **Implemented (23)**
 
@@ -583,7 +579,7 @@ Persistence: state saved when `PERSIST_SSM` is on.
 
 Headings of [compat.md](compat.md) that name ssm: [SSM Parameter Store](compat.md#ssm-parameter-store).
 
-Other headings of compat.md with a table row under them that names ssm: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms).
+Other headings of compat.md with a table row under them that names ssm: [Gateway and process](compat.md#gateway-and-process), [Where gostack follows AWS](compat.md#where-gostack-follows-aws), [KMS](compat.md#kms), [Step Functions](compat.md#step-functions).
 
 **Implemented (17)**
 
@@ -622,44 +618,40 @@ Other headings of compat.md with a table row under them that names ssm: [Gateway
 
 ### stepfunctions
 
-Status: In progress. Operations implemented: 17 of 37.
+Status: In progress. Operations implemented: 35 of 37.
 
-LocalStack implements 36 of the 37 operations; gostack implements 17 of those.
+LocalStack implements 36 of the 37 operations; gostack implements 35 of those.
 
-In progress because 694 of the 890 tests LocalStack passes do not pass on gostack.
+In progress because 131 of the 878 tests LocalStack passes do not pass on gostack.
 
 Parity: [stepfunctions in parity.md](parity.md#stepfunctions), which counts its excluded tests.
 
 Persistence: state saved when `PERSIST_STEPFUNCTIONS` is on.
 
-Headings of [compat.md](compat.md) that name stepfunctions: [Step Functions](compat.md#step-functions).
+Headings of [compat.md](compat.md) that name stepfunctions: [Step Functions variables](compat.md#step-functions-variables), [Step Functions](compat.md#step-functions).
 
 Other headings of compat.md with a table row under them that names stepfunctions: [CloudWatch Logs](compat.md#cloudwatch-logs).
 
-**Implemented (17)**
+**Implemented (35)**
 
-- Create (2): `CreateStateMachine`†, `CreateStateMachineAlias`†
-- Delete (3): `DeleteStateMachine`†, `DeleteStateMachineAlias`†, `DeleteStateMachineVersion`†
-- Describe (2): `DescribeStateMachine`†, `DescribeStateMachineAlias`†
-- List (4): `ListStateMachineAliases`†, `ListStateMachineVersions`†, `ListStateMachines`†, `ListTagsForResource`†
+- Create (3): `CreateActivity`†, `CreateStateMachine`†, `CreateStateMachineAlias`†
+- Delete (4): `DeleteActivity`†, `DeleteStateMachine`†, `DeleteStateMachineAlias`†, `DeleteStateMachineVersion`†
+- Describe (6): `DescribeActivity`†, `DescribeExecution`†, `DescribeMapRun`†, `DescribeStateMachine`†, `DescribeStateMachineAlias`†, `DescribeStateMachineForExecution`†
+- Get (2): `GetActivityTask`†, `GetExecutionHistory`†
+- List (7): `ListActivities`†, `ListExecutions`†, `ListMapRuns`†, `ListStateMachineAliases`†, `ListStateMachineVersions`†, `ListStateMachines`†, `ListTagsForResource`†
 - Publish (1): `PublishStateMachineVersion`†
+- Send (3): `SendTaskFailure`†, `SendTaskHeartbeat`†, `SendTaskSuccess`†
+- Start (2): `StartExecution`†, `StartSyncExecution`†
+- Stop (1): `StopExecution`†
 - Tag (1): `TagResource`†
+- Test (1): `TestState`†
 - Untag (1): `UntagResource`†
 - Update (2): `UpdateStateMachine`†, `UpdateStateMachineAlias`†
 - Validate (1): `ValidateStateMachineDefinition`†
 
-**Not implemented, answered 501 (20)**
+**Not implemented, answered 501 (2)**
 
-- Create (1): `CreateActivity`†
-- Delete (1): `DeleteActivity`†
-- Describe (4): `DescribeActivity`†, `DescribeExecution`†, `DescribeMapRun`†, `DescribeStateMachineForExecution`†
-- Get (2): `GetActivityTask`†, `GetExecutionHistory`†
-- List (3): `ListActivities`†, `ListExecutions`†, `ListMapRuns`†
 - Redrive (1): `RedriveExecution`
-- Send (3): `SendTaskFailure`†, `SendTaskHeartbeat`†, `SendTaskSuccess`†
-- Start (2): `StartExecution`†, `StartSyncExecution`†
-- Stop (1): `StopExecution`†
-- Test (1): `TestState`†
 - Update (1): `UpdateMapRun`†
 
 ### sts

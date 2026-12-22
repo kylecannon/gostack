@@ -112,6 +112,29 @@ func Test_Do_ReturnsANon2xxAnswerAsAResponse(t *testing.T) {
 	assert.False(t, resp.OK())
 }
 
+func Test_Do_AnAnswerToHEADHasNoBody(t *testing.T) {
+	client := inproc.New()
+	t.Cleanup(client.Close)
+	client.Bind(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, "<Error><Code>NoSuchKey</Code></Error>")
+	}))
+
+	call := inproc.Call{Account: account, Region: region, Service: "s3", Method: http.MethodHead, Path: "/b/k"}
+
+	resp, err := client.Do(t.Context(), call)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, resp.Status)
+	assert.Empty(t, resp.Body)
+	assert.Equal(t, "404", resp.Failure().Code)
+
+	call.Method = http.MethodGet
+
+	resp, err = client.Do(t.Context(), call)
+	require.NoError(t, err)
+	assert.Equal(t, "NoSuchKey", resp.Failure().Code)
+}
+
 func Test_Do_WithoutAHandlerFails(t *testing.T) {
 	client := inproc.New()
 	t.Cleanup(client.Close)

@@ -37,6 +37,7 @@ var importPaths = map[string]string{
 	"constraint":  "github.com/kylecannon/gostack/internal/protocol/constraint",
 	"context":     "context",
 	"errors":      "errors",
+	"eventstream": "github.com/kylecannon/gostack/internal/protocol/eventstream",
 	"http":        "net/http",
 	"io":          "io",
 	"jsontext":    "encoding/json/jsontext",

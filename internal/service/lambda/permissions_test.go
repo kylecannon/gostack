@@ -11,7 +11,7 @@ import (
 
 // permission is the body of an AddPermission of lambda:InvokeFunction.
 func permission(sid, principal string) obj {
-	return obj{"StatementId": sid, "Action": "lambda:InvokeFunction", "Principal": principal}
+	return obj{"StatementId": sid, fieldAction: "lambda:InvokeFunction", "Principal": principal}
 }
 
 // with is base with more members.

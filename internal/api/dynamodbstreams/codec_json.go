@@ -38,7 +38,8 @@ func decodeListStreamsJSON(body []byte) (*ListStreamsInput, *awserr.Error) {
 	return awsjson.Decode[ListStreamsInput](body)
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *DescribeStreamOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -49,7 +50,8 @@ func (v *DescribeStreamOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *GetRecordsOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -60,7 +62,8 @@ func (v *GetRecordsOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *GetShardIteratorOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {
@@ -71,7 +74,8 @@ func (v *GetShardIteratorOutput) AppendJSON(b []byte) ([]byte, error) {
 	return w.Result()
 }
 
-// AppendJSON appends v as json, as encoding/json/v2 writes it.
+// AppendJSON appends v as json, as encoding/json/v2 writes it but for a
+// whole float, which keeps its fraction.
 func (v *ListStreamsOutput) AppendJSON(b []byte) ([]byte, error) {
 	w := awsjson.NewWriter(b)
 	if v == nil {

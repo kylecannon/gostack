@@ -6,6 +6,111 @@ import (
 	"github.com/kylecannon/gostack/internal/protocol/awsjson"
 )
 
+// appendJSONDescribeImportTasksOutput appends v as a json object.
+func appendJSONDescribeImportTasksOutput(w *awsjson.Writer, v *DescribeImportTasksOutput) {
+	start := w.ObjectStart()
+	if v.Imports != nil {
+		w.Raw(`,"imports":`)
+		w.Byte('[')
+		for i0 := range v.Imports {
+			if i0 > 0 {
+				w.Byte(',')
+			}
+			appendJSONImport(w, &v.Imports[i0])
+		}
+		w.Byte(']')
+	}
+	if v.NextToken != nil {
+		w.Raw(`,"nextToken":`)
+		w.String(*v.NextToken)
+	}
+	w.ObjectEnd(start)
+}
+
+// appendJSONDescribeIndexPoliciesOutput appends v as a json object.
+func appendJSONDescribeIndexPoliciesOutput(w *awsjson.Writer, v *DescribeIndexPoliciesOutput) {
+	start := w.ObjectStart()
+	if v.IndexPolicies != nil {
+		w.Raw(`,"indexPolicies":`)
+		w.Byte('[')
+		for i0 := range v.IndexPolicies {
+			if i0 > 0 {
+				w.Byte(',')
+			}
+			appendJSONIndexPolicy(w, &v.IndexPolicies[i0])
+		}
+		w.Byte(']')
+	}
+	if v.NextToken != nil {
+		w.Raw(`,"nextToken":`)
+		w.String(*v.NextToken)
+	}
+	w.ObjectEnd(start)
+}
+
+// appendJSONDescribeLogGroupsOutput appends v as a json object.
+func appendJSONDescribeLogGroupsOutput(w *awsjson.Writer, v *DescribeLogGroupsOutput) {
+	start := w.ObjectStart()
+	if v.LogGroups != nil {
+		w.Raw(`,"logGroups":`)
+		w.Byte('[')
+		for i0 := range v.LogGroups {
+			if i0 > 0 {
+				w.Byte(',')
+			}
+			appendJSONLogGroup(w, &v.LogGroups[i0])
+		}
+		w.Byte(']')
+	}
+	if v.NextToken != nil {
+		w.Raw(`,"nextToken":`)
+		w.String(*v.NextToken)
+	}
+	w.ObjectEnd(start)
+}
+
+// appendJSONDescribeLogStreamsOutput appends v as a json object.
+func appendJSONDescribeLogStreamsOutput(w *awsjson.Writer, v *DescribeLogStreamsOutput) {
+	start := w.ObjectStart()
+	if v.LogStreams != nil {
+		w.Raw(`,"logStreams":`)
+		w.Byte('[')
+		for i0 := range v.LogStreams {
+			if i0 > 0 {
+				w.Byte(',')
+			}
+			appendJSONLogStream(w, &v.LogStreams[i0])
+		}
+		w.Byte(']')
+	}
+	if v.NextToken != nil {
+		w.Raw(`,"nextToken":`)
+		w.String(*v.NextToken)
+	}
+	w.ObjectEnd(start)
+}
+
+// appendJSONDescribeMetricFiltersOutput appends v as a json object.
+func appendJSONDescribeMetricFiltersOutput(w *awsjson.Writer, v *DescribeMetricFiltersOutput) {
+	start := w.ObjectStart()
+	if v.MetricFilters != nil {
+		w.Raw(`,"metricFilters":`)
+		w.Byte('[')
+		for i0 := range v.MetricFilters {
+			if i0 > 0 {
+				w.Byte(',')
+			}
+			appendJSONMetricFilter(w, &v.MetricFilters[i0])
+		}
+		w.Byte(']')
+	}
+	if v.NextToken != nil {
+		w.Raw(`,"nextToken":`)
+		w.String(*v.NextToken)
+	}
+	w.ObjectEnd(start)
+}
+
 // appendJSONDescribeQueriesOutput appends v as a json object.
 func appendJSONDescribeQueriesOutput(w *awsjson.Writer, v *DescribeQueriesOutput) {
 	start := w.ObjectStart()
@@ -2900,152 +3005,6 @@ func appendJSONTrimString(w *awsjson.Writer, v *TrimString) {
 			w.String(v.WithKeys[i0])
 		}
 		w.Byte(']')
-	}
-	w.ObjectEnd(start)
-}
-
-// appendJSONTypeConverter appends v as a json object.
-func appendJSONTypeConverter(w *awsjson.Writer, v *TypeConverter) {
-	start := w.ObjectStart()
-	if v.Entries != nil {
-		w.Raw(`,"entries":`)
-		w.Byte('[')
-		for i0 := range v.Entries {
-			if i0 > 0 {
-				w.Byte(',')
-			}
-			appendJSONTypeConverterEntry(w, &v.Entries[i0])
-		}
-		w.Byte(']')
-	}
-	w.ObjectEnd(start)
-}
-
-// appendJSONTypeConverterEntry appends v as a json object.
-func appendJSONTypeConverterEntry(w *awsjson.Writer, v *TypeConverterEntry) {
-	start := w.ObjectStart()
-	if v.Key != nil {
-		w.Raw(`,"key":`)
-		w.String(*v.Key)
-	}
-	if v.Type != nil {
-		w.Raw(`,"type":`)
-		w.String(*v.Type)
-	}
-	w.ObjectEnd(start)
-}
-
-// appendJSONUntagLogGroupOutput appends v as a json object.
-func appendJSONUntagLogGroupOutput(w *awsjson.Writer, v *UntagLogGroupOutput) {
-	start := w.ObjectStart()
-	w.ObjectEnd(start)
-}
-
-// appendJSONUntagResourceOutput appends v as a json object.
-func appendJSONUntagResourceOutput(w *awsjson.Writer, v *UntagResourceOutput) {
-	start := w.ObjectStart()
-	w.ObjectEnd(start)
-}
-
-// appendJSONUpdateAnomalyOutput appends v as a json object.
-func appendJSONUpdateAnomalyOutput(w *awsjson.Writer, v *UpdateAnomalyOutput) {
-	start := w.ObjectStart()
-	w.ObjectEnd(start)
-}
-
-// appendJSONUpdateDeliveryConfigurationOutput appends v as a json object.
-func appendJSONUpdateDeliveryConfigurationOutput(w *awsjson.Writer, v *UpdateDeliveryConfigurationOutput) {
-	start := w.ObjectStart()
-	w.ObjectEnd(start)
-}
-
-// appendJSONUpdateLogAnomalyDetectorOutput appends v as a json object.
-func appendJSONUpdateLogAnomalyDetectorOutput(w *awsjson.Writer, v *UpdateLogAnomalyDetectorOutput) {
-	start := w.ObjectStart()
-	w.ObjectEnd(start)
-}
-
-// appendJSONUpdateScheduledQueryOutput appends v as a json object.
-func appendJSONUpdateScheduledQueryOutput(w *awsjson.Writer, v *UpdateScheduledQueryOutput) {
-	start := w.ObjectStart()
-	if v.ScheduledQueryArn != nil {
-		w.Raw(`,"scheduledQueryArn":`)
-		w.String(*v.ScheduledQueryArn)
-	}
-	if v.Name != nil {
-		w.Raw(`,"name":`)
-		w.String(*v.Name)
-	}
-	if v.Description != nil {
-		w.Raw(`,"description":`)
-		w.String(*v.Description)
-	}
-	if v.QueryLanguage != nil {
-		w.Raw(`,"queryLanguage":`)
-		w.String(*v.QueryLanguage)
-	}
-	if v.QueryString != nil {
-		w.Raw(`,"queryString":`)
-		w.String(*v.QueryString)
-	}
-	if v.LogGroupIdentifiers != nil {
-		w.Raw(`,"logGroupIdentifiers":`)
-		w.Byte('[')
-		for i0 := range v.LogGroupIdentifiers {
-			if i0 > 0 {
-				w.Byte(',')
-			}
-			w.String(v.LogGroupIdentifiers[i0])
-		}
-		w.Byte(']')
-	}
-	if v.ScheduleExpression != nil {
-		w.Raw(`,"scheduleExpression":`)
-		w.String(*v.ScheduleExpression)
-	}
-	if v.Timezone != nil {
-		w.Raw(`,"timezone":`)
-		w.String(*v.Timezone)
-	}
-	if v.StartTimeOffset != nil {
-		w.Raw(`,"startTimeOffset":`)
-		w.Int64(*v.StartTimeOffset)
-	}
-	if v.DestinationConfiguration != nil {
-		w.Raw(`,"destinationConfiguration":`)
-		appendJSONDestinationConfiguration(w, v.DestinationConfiguration)
-	}
-	if v.State != nil {
-		w.Raw(`,"state":`)
-		w.String(*v.State)
-	}
-	if v.LastTriggeredTime != nil {
-		w.Raw(`,"lastTriggeredTime":`)
-		w.Int64(*v.LastTriggeredTime)
-	}
-	if v.LastExecutionStatus != nil {
-		w.Raw(`,"lastExecutionStatus":`)
-		w.String(*v.LastExecutionStatus)
-	}
-	if v.ScheduleStartTime != nil {
-		w.Raw(`,"scheduleStartTime":`)
-		w.Int64(*v.ScheduleStartTime)
-	}
-	if v.ScheduleEndTime != nil {
-		w.Raw(`,"scheduleEndTime":`)
-		w.Int64(*v.ScheduleEndTime)
-	}
-	if v.ExecutionRoleArn != nil {
-		w.Raw(`,"executionRoleArn":`)
-		w.String(*v.ExecutionRoleArn)
-	}
-	if v.CreationTime != nil {
-		w.Raw(`,"creationTime":`)
-		w.Int64(*v.CreationTime)
-	}
-	if v.LastUpdatedTime != nil {
-		w.Raw(`,"lastUpdatedTime":`)
-		w.Int64(*v.LastUpdatedTime)
 	}
 	w.ObjectEnd(start)
 }

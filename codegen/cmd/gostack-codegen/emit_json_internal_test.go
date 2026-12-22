@@ -17,8 +17,8 @@ import (
 const attributeValue = "AttributeValue"
 
 // jsonOneModel is a json 1.1 service with errors that carry members, one of
-// them under a message member named "Message", a union and a structure the
-// service options treat as one.
+// them under a message member named "Message", a union, a structure the
+// service options treat as one, and a structure of numbers on the output.
 const jsonOneModel = `{"metadata":{"protocol":"json","jsonVersion":"1.1","targetPrefix":"JsonOne_20200101",
 	"apiVersion":"2020-01-01","endpointPrefix":"jsonone"},
 	"operations":{"Do":{"name":"Do","input":{"shape":"DoRequest"},"output":{"shape":"DoResponse"},
@@ -28,8 +28,15 @@ const jsonOneModel = `{"metadata":{"protocol":"json","jsonVersion":"1.1","target
 		"Blob":{"type":"blob"},
 		"Boolean":{"type":"boolean"},
 		"Integer":{"type":"integer"},
+		"Long":{"type":"long"},
+		"Float":{"type":"float"},
+		"Double":{"type":"double"},
 		"DoRequest":{"type":"structure","members":{"Value":{"shape":"AttributeValue"},"Choice":{"shape":"Choice"}}},
-		"DoResponse":{"type":"structure","members":{"Value":{"shape":"AttributeValue"}}},
+		"DoResponse":{"type":"structure","members":{"Value":{"shape":"AttributeValue"},"Numbers":{"shape":"Numbers"}}},
+		"Numbers":{"type":"structure","members":{"D":{"shape":"Double"},"F":{"shape":"Float"},
+			"I":{"shape":"Integer"},"L":{"shape":"Long"},"DL":{"shape":"DoubleList"},"DM":{"shape":"DoubleMap"}}},
+		"DoubleList":{"type":"list","member":{"shape":"Double"}},
+		"DoubleMap":{"type":"map","key":{"shape":"String"},"value":{"shape":"Double"}},
 		"AttributeValue":{"type":"structure","members":{"S":{"shape":"String"},"B":{"shape":"Blob"},
 			"BOOL":{"shape":"Boolean"},"L":{"shape":"AttributeList"},"M":{"shape":"AttributeMap"}}},
 		"AttributeList":{"type":"list","member":{"shape":"AttributeValue"}},
@@ -146,6 +153,25 @@ func TestErrorMembers(t *testing.T) {
 		if string(gotJSON) != string(wantJSON) {
 			t.Errorf("%s: got %s, want %s", tt.give, gotJSON, wantJSON)
 		}
+	}
+}
+
+// TestWholeFloats checks that a float or double member's whole number is
+// written with a fraction, alone, in a list and in a map, as AWS writes it,
+// and that an integer or long is not.
+func TestWholeFloats(t *testing.T) {
+	d, f, i, l := 25.0, 1.0, int32(25), int64(1)
+	out := &DoOutput{Numbers: &Numbers{D: &d, F: &f, I: &i, L: &l,
+		DL: []float64{0, 2.5, -3}, DM: map[string]float64{"a": 100}}}
+
+	got, err := out.AppendJSON(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := ` + "`" + `{"Numbers":{"D":25.0,"F":1.0,"I":25,"L":1,"DL":[0.0,2.5,-3.0],"DM":{"a":100.0}}}` + "`" + `
+	if string(got) != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }
 

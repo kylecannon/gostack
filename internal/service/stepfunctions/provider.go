@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,30 +20,51 @@ import (
 	"github.com/kylecannon/gostack/internal/store"
 )
 
-// Provider implements state machines, their versions and aliases, and tags.
-// Every other operation answers 501, because it embeds sfnapi.Unimplemented.
+// Provider implements state machines, their versions and aliases, tags, and
+// executions of JSONPath machines. Every other operation answers 501, because
+// it embeds sfnapi.Unimplemented.
 type Provider struct {
 	sfnapi.Unimplemented
 
 	states *store.Bundle[State]
-	// logs is how a logging configuration's log group is checked.
+	// settings are read on each call that needs them.
+	settings func() Settings
+	// mock is the SFN_MOCK_CONFIG file last read.
+	mock *mockFile
+	// logs is how a logging configuration's log group is checked, and how
+	// Task states and Map states call other services.
 	logs *inproc.Client
 	// now is the clock, replaced in tests.
 	now func() time.Time
 	// newRevisionID makes the id of a revision, replaced in tests.
 	newRevisionID func() string
+	// timers wake the executions waiting on a Wait state or a retry.
+	timers *timers
+	// stopping is closed by Shutdown, releasing every StartSyncExecution
+	// still waiting.
+	stopping chan struct{}
+	stopOnce sync.Once
 }
 
 var _ sfnapi.Handler = (*Provider)(nil)
 
-// New returns a Provider with no state machines. Its logging checks fail with
-// inproc.ErrNotBound until the gateway binds it.
-func New() *Provider {
+// New returns a Provider with no state machines, reading its settings through
+// settings; nil reads the defaults. Its logging checks and service calls fail
+// with inproc.ErrNotBound until the gateway binds it.
+func New(settings func() Settings) *Provider {
+	if settings == nil {
+		settings = func() Settings { return Settings{} }
+	}
+
 	return &Provider{
 		states:        store.NewBundle(newState, (*State).reset),
+		settings:      settings,
+		mock:          &mockFile{},
 		logs:          inproc.New(),
 		now:           time.Now,
 		newRevisionID: newUUID,
+		timers:        &timers{},
+		stopping:      make(chan struct{}),
 	}
 }
 
@@ -56,6 +78,8 @@ func (p *Provider) Registration() service.Registration {
 		Mutating: mutating,
 		Persist:  p,
 		Reset:    p.Reset,
+		Shutdown: p.Shutdown,
+		Close:    p.Close,
 		Bind:     p.logs.Bind,
 		Handler:  p,
 	}
@@ -74,6 +98,8 @@ var mutatingOperations = map[string]bool{
 	"DeleteStateMachineAlias":    true,
 	"TagResource":                true,
 	"UntagResource":              true,
+	"CreateActivity":             true,
+	"DeleteActivity":             true,
 }
 
 // mutating is the persistence rule of Step Functions: only the operations it

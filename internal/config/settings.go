@@ -68,6 +68,9 @@ type Settings struct {
 	// SNSSESSenderAddress is SNS_SES_SENDER_ADDRESS, trimmed: the sender of the
 	// email SNS delivers. Empty means the default sender.
 	SNSSESSenderAddress string
+	// SFNMockConfig is SFN_MOCK_CONFIG, trimmed: the path of Step Functions'
+	// mock configuration file. Empty means none.
+	SFNMockConfig string
 	// LegacySNSGCMPublishing is LEGACY_SNS_GCM_PUBLISHING: SNS publishes to GCM
 	// with the legacy server key instead of FCM's HTTP v1 API.
 	LegacySNSGCMPublishing bool
@@ -118,10 +121,12 @@ type Settings struct {
 	// default. A runtime update does not change it.
 	MaxRequestBody int64
 	// MaxInFlightBodies is GOSTACK_MAX_IN_FLIGHT_BODIES: the most bytes the request
-	// bodies being buffered at once may hold in all, 64 MiB by default, never less
-	// than one byte more than MaxRequestBody. Zero means no bound. A body waits
-	// for room in order and is answered with its protocol's throttling error when
-	// none comes in time. It is read at start-up, as MaxRequestBody is.
+	// bodies being buffered at once may hold in all, 64 MiB by default; start-up
+	// raises a value below twice one byte more than MaxRequestBody to that. A
+	// body Lambda reads past MaxRequestBody is charged to a bound of its own,
+	// which this does not size, and zero turns both off. A body waits for room
+	// in order and is answered with its protocol's throttling error when none
+	// comes in time. It is read at start-up, as MaxRequestBody is.
 	MaxInFlightBodies int64
 	// RequestBodyIdleTimeout is GOSTACK_REQUEST_BODY_IDLE_TIMEOUT: how long a
 	// buffered request body longer than 64 KiB may send nothing before its request
@@ -207,6 +212,7 @@ func (s *Settings) values() map[string]any {
 		varSQSDisableMaxMessageLimit:       s.SQSDisableMaxNumberOfMessageLimit,
 		varSNSCertURLHost:                  s.SNSCertURLHost,
 		varSNSSESSenderAddress:             s.SNSSESSenderAddress,
+		varSFNMockConfig:                   s.SFNMockConfig,
 		varLegacySNSGCMPublishing:          s.LegacySNSGCMPublishing,
 		varFailFast:                        s.FailFast,
 		varIncludeStackTraces:              s.IncludeStackTracesInHTTPResponse,
@@ -286,6 +292,7 @@ func buildSettings(get lookup, base baseline) (*Settings, error) {
 		SQSDisableMaxNumberOfMessageLimit: isTrue(get(varSQSDisableMaxMessageLimit)),
 		SNSCertURLHost:                    strings.TrimSpace(get(varSNSCertURLHost)),
 		SNSSESSenderAddress:               strings.TrimSpace(get(varSNSSESSenderAddress)),
+		SFNMockConfig:                     strings.TrimSpace(get(varSFNMockConfig)),
 		LegacySNSGCMPublishing:            isTrue(get(varLegacySNSGCMPublishing)),
 		FailFast:                          isTrue(get(varFailFast)),
 		IncludeStackTracesInHTTPResponse:  isTrue(get(varIncludeStackTraces)),

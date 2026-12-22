@@ -10,7 +10,8 @@ import (
 // The json encoders write each operation output without reflection: an
 // AppendJSON method on the output type, which awsjson.WriteResponse calls, and
 // an appendJSON<Struct> function for each struct below an output. Their bytes
-// are those encoding/json/v2 writes for the same value with awsjson's options:
+// are those encoding/json/v2 writes for the same value with awsjson's options,
+// but for a whole float, which keeps its fraction (25.0) as AWS writes it:
 // members in declaration order, a nil member left out (omitzero), a nil list
 // or map inside a list or map written as null, map members in Go's map order.
 // Strings go through awsjson's run quoting.
@@ -87,7 +88,8 @@ func (g *generator) jsonOutputs() []*structType {
 const jsonEncodeRounds = 100
 
 // jsonTestFile writes the encode tests: every operation's output has a
-// generated encoder, and that encoder writes what v2 writes.
+// generated encoder, and that encoder writes what v2 writes but for a whole
+// float's fraction.
 func (g *generator) jsonTestFile() (string, error) {
 	p := &printer{}
 
@@ -131,7 +133,8 @@ func (g *generator) jsonTestFile() (string, error) {
 // emitJSONEncoders writes the AppendJSON methods and the struct functions.
 func (g *generator) emitJSONEncoders(p *printer) error {
 	for _, st := range g.jsonOutputs() {
-		p.f("// AppendJSON appends v as json, as encoding/json/v2 writes it.")
+		p.f("// AppendJSON appends v as json, as encoding/json/v2 writes it but for a")
+		p.f("// whole float, which keeps its fraction.")
 		p.f("func (v *%s) AppendJSON(b []byte) ([]byte, error) {", st.goName)
 		p.f("\tw := awsjson.NewWriter(b)")
 		p.f("\tif v == nil {")

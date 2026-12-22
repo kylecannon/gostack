@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -275,34 +274,6 @@ func bodyEnvOrder(body []byte, env map[string]string) []string {
 	return order
 }
 
-// layerVersionARN is LocalStack's LAYER_VERSION_ARN_PATTERN.
-var layerVersionARN = regexp.MustCompile(`^arn:aws[a-zA-Z-]*:lambda:[^:]+:\d{12}:layer:[^:]+(?::(\d+))?$`)
-
-// checkLayers refuses layers: gostack keeps none, so every one LocalStack
-// would look up does not exist.
-func checkLayers(layers []string) error {
-	if len(layers) > layerLimit {
-		return invalidParameter("Cannot reference more than 5 layers.")
-	}
-
-	if len(layers) == 0 {
-		return nil
-	}
-
-	// No layer exists, so the first one is reported.
-	arn := layers[0]
-
-	if m := layerVersionARN.FindStringSubmatch(arn); m == nil || m[1] == "" {
-		return validation("1 validation error detected: Value '[" + arn + "]' at 'layers' failed to satisfy " +
-			"constraint: Member must satisfy constraint: [Member must have length less than or equal to 2048, " +
-			"Member must have length greater than or equal to 1, Member must satisfy regular expression pattern: " +
-			`(arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:layer:` +
-			`[a-zA-Z0-9-_]+:[0-9]+)|(arn:[a-zA-Z0-9-]+:lambda:::awslayer:[a-zA-Z0-9-_]+), Member must not be null]`)
-	}
-
-	return invalidParameter("Layer version " + arn + " does not exist.")
-}
-
 // layerLimit is how many layers a function may name.
 const layerLimit = 5
 
@@ -325,6 +296,35 @@ func checkSnapStart(s *lambdaapi.SnapStart, runtime string) error {
 	}
 
 	return nil
+}
+
+// The bounds of the model's EphemeralStorageSize, in MiB.
+const (
+	minEphemeral = 512
+	maxEphemeral = 10240
+)
+
+// checkEphemeral refuses an ephemeral storage size outside 512 to 10240 MiB,
+// as AWS words a member constraint. LocalStack takes any size.
+func checkEphemeral(s *lambdaapi.EphemeralStorage) error {
+	if s == nil || s.Size == nil {
+		return nil
+	}
+
+	value := "Value '" + strconv.Itoa(int(*s.Size)) + "' at 'ephemeralStorage.size' failed to satisfy constraint: "
+
+	switch {
+	case *s.Size < minEphemeral:
+		return validation(validationMessage([]string{
+			value + "Member must have value greater than or equal to " + strconv.Itoa(minEphemeral),
+		}))
+	case *s.Size > maxEphemeral:
+		return validation(validationMessage([]string{
+			value + "Member must have value less than or equal to " + strconv.Itoa(maxEphemeral),
+		}))
+	default:
+		return nil
+	}
 }
 
 // checkPublishTo refuses a PublishTo other than LATEST_PUBLISHED.

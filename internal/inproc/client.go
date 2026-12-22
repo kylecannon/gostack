@@ -117,6 +117,12 @@ func (r Response) NotEnabled() bool {
 		bytes.Contains(r.Body, []byte(awserr.ServiceNotImplementedPhrase))
 }
 
+// Failure is the AWS error the answer carries, read with awserr.Read: its
+// code, message and status, whatever protocol the service speaks.
+func (r Response) Failure() *awserr.Error {
+	return awserr.Read(r.Status, r.Header, r.Body)
+}
+
 func ok(status int) bool {
 	return status >= http.StatusOK && status < http.StatusMultipleChoices
 }
@@ -204,7 +210,14 @@ func (c *Client) Do(ctx context.Context, call Call) (Response, error) {
 
 	w.finish()
 
-	return Response{Status: w.status, Header: w.sent, Body: body.Bytes()}, nil
+	resp := Response{Status: w.status, Header: w.sent, Body: body.Bytes()}
+	if req.Method == http.MethodHead {
+		// An answer to HEAD carries no body over HTTP, so a client reads an
+		// error from its status alone.
+		resp.Body = nil
+	}
+
+	return resp, nil
 }
 
 // serve runs the handler and turns a panic into ErrAborted, so that a handler

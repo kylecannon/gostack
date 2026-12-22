@@ -114,6 +114,10 @@ func (v *version) fillOptional(c *lambdaapi.FunctionConfiguration) {
 		c.Environment = &lambdaapi.EnvironmentResponse{Variables: maps.Clone(v.Environment)}
 	}
 
+	for _, ref := range v.Layers {
+		c.Layers = append(c.Layers, lambdaapi.Layer{Arn: new(ref.ARN), CodeSize: new(ref.Code.Size)})
+	}
+
 	if ic := v.ImageConfig; ic != nil && (len(ic.Command) > 0 || len(ic.EntryPoint) > 0 || ic.WorkingDirectory != nil) {
 		shown := &lambdaapi.ImageConfig{Command: ic.Command, EntryPoint: ic.EntryPoint}
 		if ic.WorkingDirectory != nil && *ic.WorkingDirectory != "" {

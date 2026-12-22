@@ -91,6 +91,10 @@ func (l *logging) output() *sfnapi.LoggingConfiguration {
 // the resource, which may hold colons itself.
 const arnFields = 6
 
+// arnResourceType is the field of a Step Functions ARN that names its
+// resource type: stateMachine, execution or express.
+const arnResourceType = 5
+
 // logGroupRef names a log group in its account and region.
 type logGroupRef struct {
 	account, region, name string
@@ -129,7 +133,7 @@ func (p *Provider) checkLogGroup(ctx context.Context, l *logging) error {
 		return nil
 	}
 
-	body, err := json.Marshal(map[string]string{"logGroupName": group.name, "logStreamName": validationStream})
+	body, err := json.Marshal(logsRequest{LogGroupName: group.name, LogStreamName: validationStream})
 	if err != nil {
 		return awserr.Internal("encode CreateLogStream: " + err.Error())
 	}
@@ -144,25 +148,9 @@ func (p *Provider) checkLogGroup(ctx context.Context, l *logging) error {
 		return nil
 	case err != nil:
 		return awserr.Internal("logs CreateLogStream: " + err.Error())
-	case resp.OK() || errorType(resp.Body) == "ResourceAlreadyExistsException":
+	case resp.OK() || resp.Failure().Code == "ResourceAlreadyExistsException":
 		return nil
 	default:
 		return errNoDestination
 	}
-}
-
-// errorType is the type of an error answer, without its namespace, empty when
-// the body names none.
-func errorType(body []byte) string {
-	var failure struct {
-		Type string `json:"__type"`
-	}
-
-	_ = json.Unmarshal(body, &failure)
-
-	if i := strings.LastIndexByte(failure.Type, '#'); i >= 0 {
-		return failure.Type[i+1:]
-	}
-
-	return failure.Type
 }

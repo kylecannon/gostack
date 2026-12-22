@@ -33,7 +33,7 @@ func TestInvokeDockerFlags(t *testing.T) {
 		s.MaxPayloadSize = 7*1024*1024 + 100
 	})
 
-	c.create("fn", zipOf(t, "x"), obj{"Environment": obj{"Variables": obj{"FOO": "fn", "BAR": "fn"}}})
+	c.create("fn", zipOf(t, "x"), obj{fieldEnvironment: obj{fieldVariables: obj{"FOO": "fn", "BAR": "fn"}}})
 	c.active("fn")
 
 	got := c.invoke("fn", `{}`)
@@ -49,8 +49,10 @@ func TestInvokeDockerFlags(t *testing.T) {
 	assert.Equal(t, []container.Ulimit{
 		{Name: "nofile", Soft: 1024, Hard: 1024}, {Name: "core", Soft: 10737418240, Hard: 10737418240},
 	}, spec.Ulimits)
-	assert.Equal(t, []string{"db:10.0.0.9", "cache:10.0.0.7", "localhost.localstack.cloud:127.0.0.1"}, spec.ExtraHosts,
-		"a later --add-host of a host replaces the earlier in its place")
+	assert.Equal(t, []string{
+		"db:10.0.0.9", "cache:10.0.0.7", "localhost.localstack.cloud:127.0.0.1",
+		"sync-localhost.localstack.cloud:127.0.0.1", "streaming-localhost.localstack.cloud:127.0.0.1",
+	}, spec.ExtraHosts, "a later --add-host of a host replaces the earlier in its place")
 	assert.Equal(t, "a", spec.Labels["team"])
 	assert.Equal(t, "fn", spec.Labels["gostack.lambda.function"])
 	assert.True(t, spec.Privileged)
@@ -185,7 +187,7 @@ func TestInvokeArchitecture(t *testing.T) {
 			fake := newFakeEngine()
 			_, c, _ := newInvokerTuned(t, fake, time.Hour, tt.tune)
 
-			c.create("fn", zipOf(t, "x"), obj{"Architectures": []string{armArch}})
+			c.create("fn", zipOf(t, "x"), obj{fieldArchitectures: []string{armArch}})
 			c.active("fn")
 			require.Equal(t, http.StatusOK, c.invoke("fn", `{}`).status)
 

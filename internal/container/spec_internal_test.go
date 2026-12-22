@@ -14,7 +14,8 @@ import (
 // configuration Docker takes, and two bindings of one port share it.
 func Test_createConfig(t *testing.T) {
 	config, host, err := createConfig(Spec{
-		Name: "fn", Image: "img", Entrypoint: []string{"/init"}, Env: []string{"A=1"},
+		Name: "fn", Image: "img", Entrypoint: []string{"/init"}, Cmd: []string{"/run", "h"}, WorkingDir: "/w",
+		Env:    []string{"A=1"},
 		Labels: map[string]string{"k": "v"}, Network: "net", User: "1000", Privileged: true,
 		ExtraHosts: []string{"db:10.0.0.9"}, DNS: []netip.Addr{netip.MustParseAddr("10.0.0.2")},
 		Ulimits: []Ulimit{{Name: "nofile", Soft: 1024, Hard: 2048}}, Binds: []string{"/host:/ctr"},
@@ -28,6 +29,8 @@ func Test_createConfig(t *testing.T) {
 
 	assert.Equal(t, "img", config.Image)
 	assert.Equal(t, []string{"/init"}, config.Entrypoint)
+	assert.Equal(t, []string{"/run", "h"}, config.Cmd)
+	assert.Equal(t, "/w", config.WorkingDir)
 	assert.Equal(t, []string{"A=1"}, config.Env)
 	assert.Equal(t, map[string]string{"k": "v"}, config.Labels)
 	assert.Equal(t, "1000", config.User)

@@ -25,6 +25,10 @@ const (
 	apiPrefix  = modulePath + "/internal/api/"
 	svcPrefix  = modulePath + "/internal/service/"
 	inprocPath = modulePath + "/internal/inproc"
+	// clientPath is the client model registry, which imports every generated
+	// service's model; callers follows it, so a service importing it is a
+	// DEPENDS_ON key naming each of them.
+	clientPath = modulePath + "/internal/protocol/client"
 )
 
 // parityTables are the hand-kept tables parity/ledger.py selects the services
@@ -153,7 +157,7 @@ func Test_parityTables(t *testing.T) {
 		require.True(t, reach["sqs"], "sqs mounts queue-URL paths an AWS call can match")
 	})
 
-	t.Run("internal/api/<svc> is imported by internal/service/<svc> alone", func(t *testing.T) {
+	t.Run("internal/api/<svc> is imported by internal/service/<svc> and the client model alone", func(t *testing.T) {
 		require.Empty(t, strayAPIImports(graph), "a change to internal/api/<svc> selects only <svc> and its dependents")
 	})
 
@@ -453,11 +457,16 @@ func sameFunc(h http.HandlerFunc, want func(http.ResponseWriter, *http.Request))
 }
 
 // strayAPIImports lists every import of internal/api/<svc> by a package
-// outside internal/service/<svc> and internal/api/<svc>.
+// outside internal/service/<svc> and internal/api/<svc>, other than
+// clientPath.
 func strayAPIImports(graph map[string][]string) []string {
 	var strays []string
 
 	for _, pkg := range slices.Sorted(maps.Keys(graph)) {
+		if pkg == clientPath {
+			continue
+		}
+
 		for _, imported := range graph[pkg] {
 			if svc, ok := serviceOf(imported, apiPrefix); ok && !ownedBy(pkg, svc) {
 				strays = append(strays, pkg+" imports "+imported)

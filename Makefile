@@ -209,13 +209,15 @@ tidy-check:
 
 # The generated code gen-check holds to the generator: the services, and the
 # test-only services of the rest protocol fixtures.
-GEN_DIRS := internal/api internal/protocol/restxml/fixturegen_test internal/protocol/restjson/fixturegen_test
+GEN_DIRS := internal/api internal/protocol/restxml/fixturegen_test internal/protocol/restjson/fixturegen_test \
+	internal/service/stepfunctions/asl/mockshape/shapes_gen.go
 
 # Regenerates internal/api/<service> from the vendored specs, and a service for
 # each rest protocol fixture group under internal/protocol/<protocol>/fixturegen_test.
 gen:
 	go run ./codegen/cmd/gostack-codegen -services $(subst $(space),$(comma),$(strip $(GEN_SERVICES)))
 	go run ./codegen/cmd/gostack-codegen -fixtures internal/protocol/testdata/botocore -out internal/protocol
+	go run ./codegen/cmd/gostack-codegen -mockshapes internal/service/stepfunctions/asl/mockshape/shapes_gen.go
 
 # Fails when regenerating changes generated code: a modified file, or a
 # generated file that is not tracked yet, which git diff alone would not show.

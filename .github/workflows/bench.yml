@@ -28,9 +28,10 @@ jobs:
   select:
     runs-on: ubuntu-latest
     # Three builds, one of them from an empty cache, then one timed run of each
-    # benchmark of a selected package and of each the head alone holds: about 12
-    # minutes when everything is selected.
-    timeout-minutes: 30
+    # benchmark of a selected package and of each the head alone holds. A change
+    # to a package every service imports selects nearly everything, which took
+    # 23 to 27 minutes in December 2026 and grows with each benchmark added.
+    timeout-minutes: 60
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
       shards: ${{ steps.select.outputs.shards }}

@@ -31,9 +31,16 @@ func run(args []string, stdout io.Writer) error {
 	fixtures := fs.String("fixtures", "",
 		"botocore protocol fixture directory; generates a service for each rest fixture group under -out instead")
 
+	mockShapes := fs.String("mockshapes", "",
+		"file to write the output shapes TestState checks mocked results against to, instead of a service")
+
 	err := fs.Parse(args)
 	if err != nil {
 		return fmt.Errorf("parse flags: %w", err)
+	}
+
+	if *mockShapes != "" {
+		return runMockShapes(*specs, *mockShapes)
 	}
 
 	if *fixtures != "" {
@@ -104,6 +111,23 @@ func generate(name string, loader *spec.Loader, outRoot *os.Root) error {
 	files, err := g.files()
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
+	}
+
+	// Only a service gets its model: the fixture services are for the codecs.
+	// A client reads botocore's model as it is, without LocalStack's patches.
+	client, err := loader.BotocoreClient(name)
+	if err != nil {
+		return fmt.Errorf("%s: model.go: %w", name, err)
+	}
+
+	body, err := g.modelFile(client)
+	if err != nil {
+		return fmt.Errorf("%s: model.go: %w", name, err)
+	}
+
+	files["model.go"], err = g.render(body)
+	if err != nil {
+		return fmt.Errorf("%s: model.go: %w", name, err)
 	}
 
 	err = outRoot.MkdirAll(name, dirPerm)

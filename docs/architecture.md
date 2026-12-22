@@ -147,6 +147,16 @@ This departs on purpose from the earlier Rust attempts, which use Smithy.
 LocalStack's snapshots were recorded against patched botocore, so those specs
 are what the oracle checks.
 
+The client model is the exception. Every generated service also gets
+`internal/api/<svc>/model.go`, read from stock botocore without LocalStack's
+patches, which `internal/protocol/client` builds requests and parses answers
+from. LocalStack's Step Functions calls services with boto3 over stock
+botocore, so its service integrations see the unpatched shapes: S3's
+GetObject answer has no StatusCode member there, for one.
+`internal/protocol/client` is the one package outside a service's own that
+imports `internal/api/<svc>`; `cmd/gostack/parity-tables_internal_test.go`
+allows it and follows its imports when it checks the parity selection.
+
 ### moto counts as spec
 
 About 20 services (iam, ec2, ssm, secretsmanager, route53, logs, sts, acm, ses,
@@ -376,6 +386,9 @@ internal/
   gateway/                   listener mux (TLS / HTTP1 / h2c), chi root router, middleware stack, CORS, content decoding, panic recovery
   route/                     service detection: signing name, X-Amz-Target, path rules, host, form Action; explicit ambiguity error
   protocol/                  runtime codec support: query, json, restjson, restxml, ec2, cbor, aws-chunked, event-stream
+  protocol/client/           botocore as a client: a request of any protocol from a service's client model, the answer back
+  pyjson/                    JSON values as Python's json module reads and writes them (ordered objects, int apart from float)
+  checksum/                  the flexible checksums (CRC32, CRC32C, CRC64NVME, SHA1, SHA256) S3 and the client compute
   sigv4/                     credential scope, presigned URLs (SigV2/V4), optional verification
   account/                   credential parser (FromRequest), access key to account id (accounts.py rules), region rewrite
   inproc/                    a service's calls to another service of the same process, through the gateway's handler
@@ -523,8 +536,9 @@ The rule: for a request body that a generated decoder, the query form reader
 or the SQS number echo reads, in every protocol, the heap one request
 allocates is at most four times its decoded size plus a constant
 (`protocol.DecodeSlack`, 16 MiB, and 8 MiB of bookkeeping), for any body up to
-`GOSTACK_MAX_REQUEST_BODY`; and what all requests hold at once is bounded by
-`GOSTACK_MAX_IN_FLIGHT_BODIES`, not by the number of connections. A request
+`GOSTACK_MAX_REQUEST_BODY`, or up to the cap an operation raises it to; and what all requests hold at once is bounded by
+`GOSTACK_MAX_IN_FLIGHT_BODIES` and, for the raised bodies, by a bound of their
+own, not by the number of connections. A request
 that would pass a bound is refused with its protocol's own error before the
 allocation. `docs/compat.md` lists the answers.
 
@@ -581,8 +595,8 @@ Settings, all read at start-up:
 
 | Variable | Default | Sized for |
 |---|---|---|
-| `GOSTACK_MAX_REQUEST_BODY` | 16 MiB | The cap on a buffered body, after gzip decoding. |
-| `GOSTACK_MAX_IN_FLIGHT_BODIES` | 64 MiB | Bodies and decoding past their free allowances: four form bodies at the cap, or one json or xml body at the cap with the 32 MiB of decoding it is admitted with, and room for 48 MiB of decoding at most. It counts bytes charged and not the heap; the Go memory limit set from the container's keeps the heap inside it (see the next list). |
+| `GOSTACK_MAX_REQUEST_BODY` | 16 MiB | The cap on a buffered body, after gzip decoding. Lambda's `CreateFunction` and `UpdateFunctionCode` raise it for their own bodies to 70,167,211 bytes (`service.Registration.RaisedBody`, `protocol.RaiseBody`), room for a 50 MiB zip as base64 json. |
+| `GOSTACK_MAX_IN_FLIGHT_BODIES` | 64 MiB | Bodies and decoding past their free allowances: four form bodies at the cap, or one json or xml body at the cap with the 32 MiB of decoding it is admitted with, and room for 48 MiB of decoding at most. It counts bytes charged and not the heap; the Go memory limit set from the container's keeps the heap inside it (see the next list). A body raised past `GOSTACK_MAX_REQUEST_BODY` is charged to the raised bound instead (below), which this setting does not size; `0` turns both off. |
 | `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` | 20 s | A slow but honest client sends its next packet well within it (a stalled mobile link, a paused debugger); a client that stopped gives back its share of the pool. |
 
 How each piece is bounded, and why this way:
@@ -736,6 +750,30 @@ How each piece is bounded, and why this way:
   admitted with 6 MiB whose next step waits gives them back 5.0 s after its
   client closed. `SetInFlight` raises a bound below twice one
   byte over `GOSTACK_MAX_REQUEST_BODY` to that, so decoding room is never zero.
+- **Raised bodies** (`service.Registration.RaisedBody`,
+  `protocol.RaiseBody`): Lambda's `CreateFunction` and `UpdateFunctionCode`
+  read a body past `GOSTACK_MAX_REQUEST_BODY`, up to 70,167,211 bytes. One that
+  states a length within `GOSTACK_MAX_REQUEST_BODY` is read as any other. A
+  longer one, or one of unknown length, is moved before it is read to the
+  raised bound, a pool of its own of two bodies at the largest raised cap
+  (140,334,424 bytes with Lambda registered), which charges it and its
+  decoding as the in-flight bound charges any other body, so on the pool a
+  raised body waits for and throttles only other raised bodies. The in-flight
+  bound and
+  the heap room a dense decode weighs (`heapRoom`, next list) stay what they
+  are with nothing raised. What the raised body may hold of its pool, its
+  length (the raised cap when it states none) and the pool's room for
+  decoding, is reserved on the heap (`ReserveHeapBeside`'s account, lock
+  taken before and apart from the pool's) until its request is answered, so
+  a dense decode weighs it as another request's reservation, and only while
+  it is held: a dense decode and a raised body each throttle the other there.
+  A body that states its length and whose reservation passes the heap's room
+  alone answers `413`; one that fits once others are given back answers the
+  json throttle. A body that states no length claims the whole cap, so when
+  its reservation does not fit it is not raised and is read under
+  `GOSTACK_MAX_REQUEST_BODY` as before.
+  `GOSTACK_MAX_IN_FLIGHT_BODIES=0` turns the raised bound off with the other:
+  the body is read up to its cap uncharged and reserves nothing.
 - **Idle bodies.** An armed meter sets the connection's read deadline
   `GOSTACK_REQUEST_BODY_IDLE_TIMEOUT` ahead before each read and clears it at
   the end of the body and when the charge is given back, so a request held open
@@ -1112,7 +1150,8 @@ than gostack allows") otherwise:
    (`/memory/classes/heap/objects:bytes`, never below what is live), what
    other decodes have reserved and the bound fit the Go memory limit less the
    in-flight bound (64 MiB, which every body and decode the pool admits stays
-   under) and `protocol.HeapSlack` (48 MiB: the runtime's own structures and
+   under; a raised body's reservation counts with what is reserved) and
+   `protocol.HeapSlack` (48 MiB: the runtime's own structures and
    stacks, the spans' unused room and what a handler builds). When the heap
    stands in the way and the bound and what is reserved would fit were
    nothing live, it runs a collection, only ever from the dense lane's
@@ -1509,7 +1548,8 @@ written by hand.
   reflection: each output type has an `AppendJSON` that `WriteResponse`
   calls, and each struct below an output an `appendJSON<Struct>` function,
   the one place its members are written, through `awsjson.Writer`. Their bytes
-  are v2's for the same value; the generated `codec_json_test.go` of each
+  are v2's for the same value, except a whole float, written with a fraction
+  (`25.0`) as AWS and LocalStack write it; the generated `codec_json_test.go` of each
   service checks that every output has an encoder and compares the two on
   random values (`TestJSONEncodeMatchesV2`, `FuzzJSONEncode`). A value v2
   refuses (invalid UTF-8) goes to v2, which writes its own error. Documents and
@@ -3969,8 +4009,12 @@ request, a zip in S3 or an image URI; `GetFunction`, `GetFunctionConfiguration`,
 `ListFunctions`, `UpdateFunctionCode`, `UpdateFunctionConfiguration` and
 `DeleteFunction`; `PublishVersion` and `ListVersionsByFunction`; aliases with
 weighted routing; tags; event source mappings; event invoke configs; reserved
-concurrency; resource policies; and `Invoke`. The rest answer 501 through the
-generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
+and provisioned concurrency; resource policies; function URL configs; layers
+and their permissions; code signing configs; `GetAccountSettings`; the
+recursion and runtime management configs; `Invoke`, `InvokeWithResponseStream`
+(`invoke-stream.go`, the result as one event-stream chunk through
+`internal/protocol/eventstream`) and the deprecated `InvokeAsync`; and calls to
+a function URL. The rest answer 501 through the generated `Unimplemented`. What it answers differently is in `docs/compat.md`,
 "Lambda".
 
 **State.** A `State` per account and region in a `store.Bundle` holds the
@@ -3988,14 +4032,21 @@ running.
 `CodeSha256` and stored as a blob. A zip in S3 is read with `GetObject` through
 the in-process client, in the caller's account and region. With persistence on the blob
 store is Lambda's assets (`internal/persist`); the snapshot names each package
-by id and `References` hands the engine the ids it keeps. A package is removed
-when no version of any function names it. `GetFunction` answers a
+by id and `References` hands the engine the ids it keeps. A function's package
+is removed when no version of any function names it. A layer version's
+package is removed when the version is deleted and no function version names
+it, or else when the last function version that names it goes: a function or
+version delete, an update that changes its layers, or a reset. `start.go`
+unpacks the layer packages into the function's container; `docs/compat.md`,
+"Lambda", has where, in what order, and how LocalStack differs. `GetFunction` answers a
 `Code.Location` under Lambda's developer routes (`/_gostack/services/lambda/code/<id>`),
 which streams the blob.
 
 **Invoke.** A function runs in a container of its runtime's image,
-`public.ecr.aws/lambda/<runtime>`, pulled at the first invoke, which gostack
-starts through `internal/container` on the Docker socket mounted at
+`public.ecr.aws/lambda/<runtime>`, or an Image function in one of its own image,
+which runs the image's command (`imageCommand`); the image is pulled at the
+first invoke when the daemon lacks it, and an Image function's again when it
+went after that pull (`bringImage`). gostack starts the container through `internal/container` on the Docker socket mounted at
 `/var/run/docker.sock` (`runtime.go`, `start.go`). LocalStack's
 lambda-runtime-init, the release pinned in `specs/SOURCES.lock` and baked into
 both images at `/usr/lib/gostack/lambda-runtime-init/init`
@@ -4055,13 +4106,41 @@ came between, so concurrent updates each apply whole. Kinesis sources are
 stored and never polled. S3 notifications reach a function as an `Event`
 `Invoke` through the gateway (`internal/service/s3`, `events.go`).
 
+**Concurrency.** Every invocation takes a lease before it takes a container
+(`leases.go`), in LocalStack's order: free provisioned concurrency of its
+version or of an alias that routes to it, then the function's reservation
+less what its versions provision, then the region's 1000 less every
+reservation, every provisioned config of a function with none, and the
+on-demand invocations running of functions with none. A `State` keeps that
+allocation as each call changes it, and the leases count the running
+invocations per account and region, so a lease reads two numbers; an
+invocation stays in the count it took its lease under until it ends, which is
+where gostack's count parts from LocalStack's (`docs/compat.md`, "Lambda").
+With none free a `RequestResponse` invoke answers `429
+TooManyRequestsException` and an `Event` waits for a retry on a timer in
+`later`, uncounted. An `Event` takes the lease of its first try before it
+answers 202, so a function's events lease in the order they were queued, as
+LocalStack's queue hands them out. A provisioned config starts its containers
+when it is put; they stay until the config, its version or its alias moves or
+goes, with no keep-alive. An alias update moves its config to the new
+version. What a restart leaves of a config is in `docs/compat.md`, "Lambda".
+
+**Function URLs.** `ClaimHost` takes a function URL's host (`url-invoke.go`),
+whose shape `docs/compat.md`, "Lambda", gives; `functionURL` builds the URL
+for each answer and the config stores none. The id
+is found in an index of the region's URLs, kept with every change to them.
+Two functions given the same id with the `_custom_id_` tag both hold it;
+`docs/compat.md`, "Lambda", says which one a call reaches. The body is held
+to `GOSTACK_MAX_REQUEST_BODY`.
+
 **Settings.** Event invoke configs are kept per function and qualifier,
 reserved concurrency per function, held to LocalStack's account limits, and
 resource policies per function and qualifier. A reservation of `0` sends an
-`Event` invocation straight to its on-failure destination; no other
-reservation or policy is enforced (`docs/compat.md`, "Lambda"). Mappings,
-invoke configs, reservations and policies persist with the functions; queued
-events and stream positions do not.
+`Event` invocation straight to its on-failure destination. No resource,
+layer or code signing policy is enforced (`docs/compat.md`, "Lambda").
+`snapshot.go` saves all of it with the functions, mappings, layers and code
+signing configs of each account and region; `docs/compat.md`, "Lambda",
+lists what persists and what does not.
 
 ### Step Functions (`internal/service/stepfunctions`)
 
@@ -4069,9 +4148,20 @@ LocalStack's Step Functions is its own provider with an ANTLR parser of the
 Amazon States Language (`services/stepfunctions/provider.py` and `asl/` at
 8b9a79f). gostack builds the definitions: create, describe, list, update and
 delete of state machines, versions, aliases, tags and
-`ValidateStateMachineDefinition`. Executions, activities, map runs and
-`TestState` answer 501 through the generated `Unimplemented`; JSONPath
-execution comes first, and a JSONata engine after it.
+`ValidateStateMachineDefinition`, and the executions of a JSONPath machine:
+`StartExecution`, `StartSyncExecution`, `DescribeExecution`,
+`GetExecutionHistory`, `StopExecution` and `ListExecutions`, and the map runs
+of a distributed Map: `ListMapRuns` and `DescribeMapRun`, activities, and the
+task token callbacks. `UpdateMapRun` and `RedriveExecution` answer 501 through the generated
+`Unimplemented`. `TestState` runs one state of a JSONPath definition on the
+same interpreter, in a program of that state alone, and stops where the state
+hands over: its next state, a Catch that took an error, or a Retry that would
+run it again. A JSONata machine is
+stored, and its executions fail at their start; `TestState` runs a JSONata
+state that holds no `{% %}` expression, with its `Arguments` and `Output` as
+written. `DescribeStateMachine` and `DescribeStateMachineForExecution`
+answer `variableReferences`, the variables each state reads, sorted as
+LocalStack's test sorts them.
 
 **State.** A `State` per account and region in a `store.Bundle` holds the
 machines, versions and aliases by ARN under one lock, which every operation
@@ -4093,16 +4183,72 @@ else is, in that exception's `Error=ValueError Args=[...]` text. A JSONata defin
 checked for shape only and stored as written. Unknown fields and unreachable
 states are not checked.
 
+**Executions.** `asl.ParseProgram` compiles the definition and `asl.Start`
+runs it: Pass, Task, Choice, Wait, Succeed, Fail, Parallel and Map,
+with the path fields, intrinsics, variables, Retry and Catch. A distributed Map reads
+its items with `Host.S3` (`getObject` as JSON or CSV, `listObjectsV2`) through
+the in-process client, runs each item with no history events of its own, as
+LocalStack does, keeps a map run record with LocalStack's item and execution
+counts, checks its tolerated failure count and percentage, and writes a
+`ResultWriter` manifest with `putObject`. The history is LocalStack's, event for event, with its
+previous event ids, which `TestExecutionHistory` holds for a machine of Pass,
+Choice, Wait, Parallel and Map. An execution runs in continuation style under
+its own lock, at most 64 steps a turn. A Wait state, a retry interval or a
+timeout parks it with `Host.After` on the provider's timer heap, which arms
+one `time.AfterFunc` for the earliest deadline only, so no goroutine waits
+idle. A panic inside a step fails the execution with `States.Runtime`, and
+so does the event that would take its history past 25,000; a distributed
+Map item counts its muted events against the same limit. Once an execution
+ends, the work it had queued is dropped. A map runs no more items at once
+than it has. `Close` aborts every running execution and empties
+the timer heap; `Shutdown` releases a waiting `StartSyncExecution`, and a
+caller that goes away stops its run.
+`StartSyncExecution` runs an express machine to its end and answers; an
+express execution is dropped from the `State` when it ends, and
+`DescribeExecution` and `GetExecutionHistory` refuse an express ARN, as
+LocalStack does. History is not paged and executions are not persisted.
+
+**Tasks.** `asl.parseResource` reads a Task state's `Resource` as LocalStack's
+`ResourceARN` does: an `arn:aws:states:::<service>:<action>[.<pattern>]`
+integration, a Lambda function ARN, or an activity ARN. An integration is one
+entry in `asl.serviceTasks` (its parameters, the members of its answer, its
+failure mapping, whether it takes `.waitForTaskToken`) and one in the
+provider's `serviceCalls` (its required parameters and the call through
+`internal/inproc`); built are `lambda:invoke` and `sqs:sendMessage`. Every
+other resource fails the state with `States.Runtime`. A call runs on a
+goroutine of its own and re-enters the execution through its turn; the
+execution holds no lock while it waits. The history is LocalStack's
+(`TaskScheduled`, `TaskStarted`, `TaskSubmitted`, `TaskSucceeded`,
+`TaskFailed`, `TaskTimedOut`, and the `LambdaFunction*` and `Activity*`
+events), with `TimeoutSeconds`, `HeartbeatSeconds` and their paths.
+A `.waitForTaskToken` task and an activity task register a task token in the
+`State` under `taskMu`, a leaf lock taken under the execution's own; the
+token stays registered for the execution's life, as LocalStack's
+`CallbackPoolManager` keeps it, so a late `SendTaskFailure` answers 200.
+`SendTaskSuccess` and `SendTaskHeartbeat` need the execution still running.
+An activity task waits in its activity's queue until `GetActivityTask` takes
+it; `GetActivityTask` waits up to 60 seconds on the activity's wake channel,
+and `Shutdown` releases it. `SFN_MOCK_CONFIG` is read again when its
+modification time changes; the test case a machine ARN names after `#` answers
+the states it lists from its `MockedResponses`, a range key answering as many
+calls as it spans, and a test case or file that is not there answers
+`InvalidName` with LocalStack's text.
+
 **Logging.** A logging configuration that names a log group is checked as AWS
 does it: `CreateLogStream` of
 `log_stream_created_by_aws_to_validate_log_delivery_subscriptions` in that
 group, through the in-process client. With Logs unbound or not enabled the
-check passes.
+check passes. An execution of a machine that logs creates a stream of its own,
+`states/` and the execution ARN with each `:` made `/` (Logs refuses a colon
+in a stream name), and writes its events at the configured level, with or
+without execution data.
 
 **Persistence.** `PERSIST_STEPFUNCTIONS`, in the `{"v":1}` envelope. Restore
 checks each machine's ARN against its name, account and region, each version
-against its machine, and each alias route against a version of its machine,
-before it replaces anything.
+against its machine, each alias route against a version of its machine, and
+each activity's ARN against its name, before it replaces anything. Activities
+are kept, in the order they were created; the tasks waiting for a poller are
+not.
 
 ## Dependencies
 

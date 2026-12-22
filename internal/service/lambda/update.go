@@ -178,24 +178,45 @@ func (p *Provider) replaceLatest(s *State, fn *function, v *version) {
 	p.start(s, fn, v)
 }
 
-// UpdateFunctionConfiguration changes the configuration of $LATEST.
+// UpdateFunctionConfiguration changes the configuration of $LATEST. The
+// packages of the layers it takes off are removed once nothing names them.
 func (p *Provider) UpdateFunctionConfiguration(
 	ctx context.Context, in *lambdaapi.UpdateFunctionConfigurationInput,
 ) (*lambdaapi.FunctionConfiguration, error) {
+	out, dropped, err := p.updateConfiguration(ctx, in)
+	p.dropLayerCode(dropped)
+
+	return out, err
+}
+
+// updateConfiguration is UpdateFunctionConfiguration, which also answers the
+// packages of the layers $LATEST named before, when the update set its
+// layers.
+func (p *Provider) updateConfiguration(
+	ctx context.Context, in *lambdaapi.UpdateFunctionConfigurationInput,
+) (*lambdaapi.FunctionConfiguration, []string, error) {
 	c, err := callOf(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	t, err := c.resolve(str(in.FunctionName), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	t.qualifier = ""
 
 	p.transfer.RLock()
 	defer p.transfer.RUnlock()
+
+	// The layers are found under the transfer lock, which keeps their
+	// packages from being removed until the function names them, and before
+	// the function's State lock, since a layer may be in the same State.
+	var layers layerFound
+	if len(in.Layers) > 0 {
+		layers.refs, layers.err = p.findLayers(in.Layers, t.account, t.region)
+	}
 
 	s := p.stateAt(t.account, t.region)
 
@@ -204,28 +225,41 @@ func (p *Provider) UpdateFunctionConfiguration(
 
 	fn, err := latestOf(s, t, in.RevisionId)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	v := fn.latest().clone()
 
-	err = v.takeUpdate(ctx, in)
+	err = v.takeUpdate(ctx, in, layers)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if fn.latest().starting {
-		return nil, inProgress(t)
+		return nil, nil, inProgress(t)
+	}
+
+	var dropped []string
+	if in.Layers != nil {
+		dropped = layerBlobs(fn.latest())
 	}
 
 	p.replaceLatest(s, fn, v)
 
-	return v.out(t.name, t.account, t.region, outOptions{}), nil
+	return v.out(t.name, t.account, t.region, outOptions{}), dropped, nil
+}
+
+// layerFound is what findLayers found of an update's layers.
+type layerFound struct {
+	refs []layerRef
+	err  error
 }
 
 // takeUpdate sets what an UpdateFunctionConfiguration request changes, in
 // LocalStack's order of checks.
-func (v *version) takeUpdate(ctx context.Context, in *lambdaapi.UpdateFunctionConfigurationInput) error {
+func (v *version) takeUpdate(
+	ctx context.Context, in *lambdaapi.UpdateFunctionConfigurationInput, layers layerFound,
+) error {
 	if in.Role != nil {
 		err := checkRole(in.Role)
 		if err != nil {
@@ -235,10 +269,15 @@ func (v *version) takeUpdate(ctx context.Context, in *lambdaapi.UpdateFunctionCo
 		v.Role = *in.Role
 	}
 
+	err := checkEphemeral(in.EphemeralStorage)
+	if err != nil {
+		return err
+	}
+
 	v.takeScalars(in)
 
 	if in.Runtime != nil {
-		err := checkRuntime(in.Runtime)
+		err = checkRuntime(in.Runtime)
 		if err != nil {
 			return err
 		}
@@ -246,18 +285,9 @@ func (v *version) takeUpdate(ctx context.Context, in *lambdaapi.UpdateFunctionCo
 		v.Runtime = *in.Runtime
 	}
 
-	if in.SnapStart != nil {
-		err := checkSnapStart(in.SnapStart, v.Runtime)
-		if err != nil {
-			return err
-		}
-
-		applyOn := none
-		if in.SnapStart.ApplyOn != nil {
-			applyOn = *in.SnapStart.ApplyOn
-		}
-
-		v.SnapStart = lambdaapi.SnapStartResponse{ApplyOn: new(applyOn), OptimizationStatus: new("Off")}
+	err = v.takeSnapStart(in.SnapStart)
+	if err != nil {
+		return err
 	}
 
 	if in.Environment != nil {
@@ -266,7 +296,7 @@ func (v *version) takeUpdate(ctx context.Context, in *lambdaapi.UpdateFunctionCo
 			env = map[string]string{}
 		}
 
-		err := checkEnvironment(ctx, env)
+		err = checkEnvironment(ctx, env)
 		if err != nil {
 			return err
 		}
@@ -274,9 +304,36 @@ func (v *version) takeUpdate(ctx context.Context, in *lambdaapi.UpdateFunctionCo
 		v.Environment = maps.Clone(env)
 	}
 
-	if len(in.Layers) > 0 {
-		return checkLayers(in.Layers)
+	// An empty list takes every layer off.
+	if in.Layers != nil {
+		if layers.err != nil {
+			return layers.err
+		}
+
+		v.Layers = layers.refs
 	}
+
+	return nil
+}
+
+// takeSnapStart sets an update's SnapStart, when it has one, for the
+// runtime the version has after the update.
+func (v *version) takeSnapStart(in *lambdaapi.SnapStart) error {
+	if in == nil {
+		return nil
+	}
+
+	err := checkSnapStart(in, v.Runtime)
+	if err != nil {
+		return err
+	}
+
+	applyOn := none
+	if in.ApplyOn != nil {
+		applyOn = *in.ApplyOn
+	}
+
+	v.SnapStart = lambdaapi.SnapStartResponse{ApplyOn: new(applyOn), OptimizationStatus: new("Off")}
 
 	return nil
 }

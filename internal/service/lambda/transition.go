@@ -12,8 +12,10 @@ import (
 // Successful, each with the function it runs. Lock order: a State's lock, then
 // transitions.mu.
 type transitions struct {
-	mu     sync.Mutex
-	armed  map[*time.Timer]func()
+	mu    sync.Mutex
+	armed map[*time.Timer]func()
+	// delays are the delays the armed timers were set with.
+	delays map[*time.Timer]time.Duration
 	closed bool
 	// running counts the callbacks armed and not yet stopped or ended.
 	running sync.WaitGroup
@@ -32,6 +34,7 @@ func (t *transitions) stop(ctx context.Context) {
 	}
 
 	t.armed = map[*time.Timer]func(){}
+	t.delays = nil
 	t.mu.Unlock()
 
 	done := make(chan struct{})
@@ -67,6 +70,7 @@ func (t *transitions) arm(delay time.Duration, fn func()) {
 		t.mu.Lock()
 		_, live := t.armed[timer]
 		delete(t.armed, timer)
+		delete(t.delays, timer)
 		t.mu.Unlock()
 
 		if live {
@@ -74,6 +78,25 @@ func (t *transitions) arm(delay time.Duration, fn func()) {
 		}
 	})
 	t.armed[timer] = fn
+
+	if t.delays == nil {
+		t.delays = map[*time.Timer]time.Duration{}
+	}
+
+	t.delays[timer] = delay
+}
+
+// pending is the delay of every armed timer.
+func (t *transitions) pending() []time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	out := make([]time.Duration, 0, len(t.delays))
+	for _, d := range t.delays {
+		out = append(out, d)
+	}
+
+	return out
 }
 
 // fire runs, now, the function of every transition still armed, as its timer
@@ -96,6 +119,7 @@ func (t *transitions) fire() {
 	}
 
 	clear(t.armed)
+	clear(t.delays)
 	t.mu.Unlock()
 
 	for _, fn := range due {

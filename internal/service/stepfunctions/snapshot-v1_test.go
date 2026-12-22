@@ -17,8 +17,23 @@ func Test_Restore_loadsVersion1(t *testing.T) {
 	saved, err := os.ReadFile("testdata/snapshot-v1.json")
 	require.NoError(t, err)
 
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	require.Equal(t, 1, p.SnapshotVersion())
+	require.NoError(t, p.Restore(bytes.NewReader(saved)))
+
+	var again bytes.Buffer
+	require.NoError(t, p.Snapshot(&again))
+	require.Equal(t, string(saved), again.String())
+}
+
+// Test_Restore_loadsVersion1Extras does the same for
+// testdata/snapshot-v1-extras.json, the version 1 fixture that holds the
+// activities added after the frozen file.
+func Test_Restore_loadsVersion1Extras(t *testing.T) {
+	saved, err := os.ReadFile("testdata/snapshot-v1-extras.json")
+	require.NoError(t, err)
+
+	p := stepfunctions.New(nil)
 	require.NoError(t, p.Restore(bytes.NewReader(saved)))
 
 	var again bytes.Buffer

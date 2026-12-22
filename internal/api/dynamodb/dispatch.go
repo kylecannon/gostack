@@ -2480,7 +2480,7 @@ func readBody(rc *request.Context) ([]byte, *awserr.Error) {
 			Fault:      awserr.FaultSender,
 		}
 	}
-	if protocol.OverBody(len(body)) {
+	if protocol.OverRequest(rc.Request, len(body)) {
 		return nil, &awserr.Error{Code: "413", StatusCode: 413, Fault: awserr.FaultSender}
 	}
 	if !utf8.Valid(body) {

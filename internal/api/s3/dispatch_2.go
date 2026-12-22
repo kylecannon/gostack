@@ -2881,7 +2881,7 @@ func errXMLBody(err error) *awserr.Error {
 	return errMalformedBody()
 }
 
-// readBody reads a request body that is not streamed, up to protocol.MaxBody bytes.
+// readBody reads a request body that is not streamed, up to its cap (protocol.RequestBodyLimit).
 func readBody(rc *request.Context) ([]byte, *awserr.Error) {
 	body, err := protocol.ReadRequest(rc.Request)
 	if errors.Is(err, protocol.ErrBusy) {
@@ -2890,7 +2890,7 @@ func readBody(rc *request.Context) ([]byte, *awserr.Error) {
 	if errors.Is(err, protocol.ErrBodyIdle) {
 		return nil, protocol.RequestTimeout()
 	}
-	if protocol.OverBody(len(body)) {
+	if protocol.OverRequest(rc.Request, len(body)) {
 		return nil, errBodyTooLarge()
 	}
 	if err != nil {

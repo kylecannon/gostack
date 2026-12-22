@@ -2272,7 +2272,7 @@ func readBody(rc *request.Context) ([]byte, *awserr.Error) {
 			Fault:      awserr.FaultSender,
 		}
 	}
-	if protocol.OverBody(len(body)) {
+	if protocol.OverRequest(rc.Request, len(body)) {
 		return nil, protocol.BodyTooLarge()
 	}
 	if !utf8.Valid(body) {

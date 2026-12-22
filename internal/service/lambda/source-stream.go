@@ -243,7 +243,7 @@ func (s *streamSource) recordsError(err error) error {
 		s.shards = nil
 
 		return nil
-	case ce.code == "ResourceNotFoundException", ce.code == "AccessDeniedException":
+	case ce.code == "ResourceNotFoundException", ce.code == accessDeniedCode:
 		return err
 	default:
 		return nil

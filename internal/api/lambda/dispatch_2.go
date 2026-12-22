@@ -15,6 +15,17 @@ import (
 	"github.com/kylecannon/gostack/internal/request"
 )
 
+func readListFunctionsByCodeSigningConfig(rc *request.Context) (*ListFunctionsByCodeSigningConfigInput, *awserr.Error) {
+	in := &ListFunctionsByCodeSigningConfigInput{}
+	labels, _ := path23.Match(rc.Request.URL.EscapedPath())
+	d := rest.NewDecoder(rc.Request, labels)
+	in.decodeBindings(d)
+	if err := d.Err(); err != nil {
+		return nil, err
+	}
+	return in, nil
+}
+
 func writeListFunctionsByCodeSigningConfig(w http.ResponseWriter, rc *request.Context, out *ListFunctionsByCodeSigningConfigOutput) {
 	data, err := awsjson.Marshal(out)
 	if err != nil {
@@ -1509,13 +1520,13 @@ func errMalformedBody() *awserr.Error {
 	}
 }
 
-// readBody reads a request body that is not streamed, up to protocol.MaxBody bytes.
+// readBody reads a request body that is not streamed, up to its cap (protocol.RequestBodyLimit).
 func readBody(rc *request.Context) ([]byte, *awserr.Error) {
 	body, err := protocol.ReadRequest(rc.Request)
 	if errors.Is(err, protocol.ErrBusy) {
 		return nil, protocol.ThrottledJSON()
 	}
-	if protocol.OverBody(len(body)) {
+	if protocol.OverRequest(rc.Request, len(body)) {
 		return nil, protocol.BodyTooLarge()
 	}
 	if err != nil {

@@ -33,7 +33,7 @@ func TestConcurrentCallsSnapshotAndReset(t *testing.T) {
 			for i := range rounds {
 				code := zipOf(t, name+strconv.Itoa(i))
 				c.call(http.MethodPost, functionsPath, zipBody(name, code))
-				c.call(http.MethodPut, functionsPath+"/"+name+"/code", obj{fieldZipFile: code, "Publish": true})
+				c.call(http.MethodPut, functionsPath+"/"+name+"/code", obj{fieldZipFile: code, fieldPublish: true})
 				c.call(http.MethodPut, functionsPath+"/"+name+"/configuration", obj{fieldTimeout: i + 1})
 				c.call(http.MethodPost, functionsPath+"/"+name+"/versions", nil)
 				c.call(http.MethodPost, functionsPath+"/"+name+"/aliases", obj{fieldName: "a", fieldFunctionVersion: "1"})

@@ -1,6 +1,7 @@
 package lambda
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -39,13 +40,6 @@ type callError struct {
 
 func (e *callError) Error() string {
 	return e.code + ": " + e.message
-}
-
-// errorBody is a json protocol error.
-type errorBody struct {
-	Type         string `json:"__type"`
-	Message      string `json:"message"`
-	MessageUpper string `json:"Message"`
 }
 
 // arnPart is the part i of an ARN, empty when it has none.
@@ -95,25 +89,9 @@ func (p *Provider) do(ctx context.Context, arn, service, target string, in, out 
 // query-compatible service from x-amzn-query-error, else __type without its
 // namespace.
 func answerError(resp inproc.Response) error {
-	var eb errorBody
+	failure := resp.Failure()
 
-	_ = json.Unmarshal(resp.Body, &eb)
-
-	code := eb.Type
-	if i := strings.LastIndexByte(code, '#'); i >= 0 {
-		code = code[i+1:]
-	}
-
-	if q := resp.Header.Get("X-Amzn-Query-Error"); q != "" {
-		code, _, _ = strings.Cut(q, ";")
-	}
-
-	msg := eb.Message
-	if msg == "" {
-		msg = eb.MessageUpper
-	}
-
-	return &callError{status: resp.Status, code: code, message: msg}
+	return &callError{status: resp.Status, code: cmp.Or(failure.QueryCode, failure.Code), message: failure.Message}
 }
 
 // queueURL is a URL SQS reads the queue an ARN names from.

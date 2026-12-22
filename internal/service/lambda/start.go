@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	lambdaapi "github.com/kylecannon/gostack/internal/api/lambda"
 	"github.com/kylecannon/gostack/internal/container"
 )
 
@@ -30,6 +31,8 @@ const (
 	initMode = 0o755
 	// taskRoot is where a function's code is copied.
 	taskRoot = "/var/task"
+	// layerRoot is where a function's layers are unpacked.
+	layerRoot = "/opt"
 	// imagePrefix is the repository of AWS's public runtime images.
 	imagePrefix = "public.ecr.aws/lambda/"
 	// resultWait is how much longer than its timeout an invocation is waited
@@ -64,7 +67,7 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 		timeout = defaultStartupTimeout
 	}
 
-	image, err := runtimeImage(spec.runtime)
+	image, err := imageOf(spec)
 	if err != nil {
 		return err
 	}
@@ -79,28 +82,28 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 	switch {
 	case flags.platform != nil:
 		platform = *flags.platform
-	case set.IgnoreArchitecture:
+	case set.IgnoreArchitecture, spec.image != "":
+		// An Image function runs on the platform its image was built for, so
+		// an image built on the Docker host runs whatever architecture the
+		// function names, and one the daemon lacks is pulled for the host's.
 		platform = container.Platform{}
 	default:
 	}
 
-	// The pull is outside the startup timeout, as LocalStack pulls before it
-	// starts the clock. Shutdown ends the wait for it.
-	pullCtx, cancelPull := context.WithCancel(ctx)
-	unhook := p.envs.onShutdown(cancelPull)
-	err = eng.EnsureImage(pullCtx, image, platform)
-
-	unhook()
-	cancelPull()
-
+	ic, err := p.bringImage(ctx, eng, spec, image, platform)
 	if err != nil {
-		return fmt.Errorf("pull %s: %w", image, err)
+		return err
+	}
+
+	cs := p.containerSpec(ctx, spec, h, e, set, flags, image, platform)
+	if spec.image != "" {
+		cs.Cmd, cs.WorkingDir = imageCommand(ic, spec.imageConfig)
 	}
 
 	startCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	err = p.createAndStart(startCtx, eng, spec, e, p.containerSpec(ctx, spec, h, e, set, flags, image, platform))
+	err = p.createAndStart(startCtx, eng, spec, e, cs)
 	if err != nil {
 		return timedOut(startCtx, err)
 	}
@@ -124,6 +127,13 @@ func (p *Provider) startContainer(ctx context.Context, eng Engine, spec *runSpec
 // the container's hosts file.
 const localstackDomain = "localhost.localstack.cloud"
 
+// hostPrefixes are put before localstackDomain in the hosts file too: the
+// fixed host prefixes botocore adds to the endpoint of Step Functions
+// StartSyncExecution and Logs StartLiveTail, which LocalStack's DNS server
+// answers like the domain itself. The specs' other prefixes carry a label,
+// such as {AccountId}., that no hosts file can list.
+var hostPrefixes = []string{"", "sync-", "streaming-"}
+
 // containerSpec is the container e runs in: the runtime image with
 // lambda-runtime-init as entrypoint, on gostack's network, with
 // LAMBDA_DOCKER_FLAGS applied over it.
@@ -146,7 +156,9 @@ func (p *Provider) containerSpec(
 
 	ip, err := netip.ParseAddr(hostOnly(h.address))
 	if err == nil {
-		extraHosts = append(extraHosts, localstackDomain+":"+ip.String())
+		for _, prefix := range hostPrefixes {
+			extraHosts = append(extraHosts, prefix+localstackDomain+":"+ip.String())
+		}
 	}
 
 	return container.Spec{
@@ -155,6 +167,47 @@ func (p *Provider) containerSpec(
 		User: flags.user, Privileged: flags.privileged, ExtraHosts: extraHosts, DNS: flags.dns,
 		Ulimits: flags.ulimits, Binds: flags.binds, Ports: flags.ports,
 	}
+}
+
+// bringImage pulls image for platform when Docker lacks it and reads an Image
+// function's image configuration, whose command its container runs. Docker
+// remembers a finished pull, so an image removed since (docker rmi) is one the
+// inspect does not find: that one is pulled again, once. It runs outside the
+// startup timeout, as LocalStack pulls before it starts the clock, and
+// shutdown ends the wait for it.
+func (p *Provider) bringImage(
+	ctx context.Context, eng Engine, spec *runSpec, image string, platform container.Platform,
+) (container.ImageConfig, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	unhook := p.envs.onShutdown(cancel)
+	defer unhook()
+
+	err := eng.EnsureImage(ctx, image, platform)
+	if err != nil {
+		return container.ImageConfig{}, fmt.Errorf("pull %s: %w", image, err)
+	}
+
+	if spec.image == "" {
+		return container.ImageConfig{}, nil
+	}
+
+	ic, err := eng.ImageConfig(ctx, image)
+	if errors.Is(err, container.ErrNoImage) {
+		err = eng.Repull(ctx, image, platform)
+		if err != nil {
+			return container.ImageConfig{}, fmt.Errorf("pull %s: %w", image, err)
+		}
+
+		ic, err = eng.ImageConfig(ctx, image)
+	}
+
+	if err != nil {
+		return container.ImageConfig{}, fmt.Errorf("inspect the image: %w", err)
+	}
+
+	return ic, nil
 }
 
 // createAndStart creates e's container with lambda-runtime-init and the code
@@ -238,26 +291,72 @@ func (p *Provider) copyIn(ctx context.Context, eng Engine, id string, spec *runS
 		return fmt.Errorf("copy lambda-runtime-init: %w", err)
 	}
 
+	// A layer's files are unpacked into /opt in the order the function
+	// names its layers, so a later layer's file replaces an earlier one's,
+	// as AWS's "Managing Lambda dependencies with layers" describes.
+	for _, layer := range spec.layers {
+		err = p.copyZip(ctx, eng, id, layerRoot, layer)
+		if err != nil {
+			return fmt.Errorf("copy a layer: %w", err)
+		}
+	}
+
 	if spec.code == nil {
 		return nil
 	}
 
-	blob, err := p.blobs.Open(spec.code.Blob)
+	err = p.copyZip(ctx, eng, id, taskRoot, spec.code)
+	if err != nil {
+		return fmt.Errorf("copy the code: %w", err)
+	}
+
+	return nil
+}
+
+// copyZip unpacks the package code into dir of the container.
+func (p *Provider) copyZip(ctx context.Context, eng Engine, id, dir string, code *codeRef) error {
+	blob, err := p.blobs.Open(code.Blob)
 	if err != nil {
 		return fmt.Errorf("open the package: %w", err)
 	}
 
 	defer func() { _ = blob.Close() }()
 
-	tar = container.Zip(&seekReaderAt{r: blob}, spec.code.Size)
-	err = eng.Copy(ctx, id, taskRoot, tar)
+	tar := container.Zip(&seekReaderAt{r: blob}, code.Size)
+	err = eng.Copy(ctx, id, dir, tar)
 	_ = tar.Close()
 
 	if err != nil {
-		return fmt.Errorf("copy the code: %w", err)
+		return fmt.Errorf("unpack the package: %w", err)
 	}
 
 	return nil
+}
+
+// imageCommand is what lambda-runtime-init runs in an Image function's
+// container, and where: the image's ENTRYPOINT then its CMD, each replaced by
+// the function's ImageConfig EntryPoint or Command when set, in its WORKDIR or
+// the ImageConfig WorkingDirectory. lambda-runtime-init is the container's
+// entrypoint: it runs its arguments as the runtime's bootstrap and takes the
+// last one as the handler when there are two or more, which is what AWS's
+// base images' /lambda-entrypoint.sh <handler> needs.
+func imageCommand(ic container.ImageConfig, override lambdaapi.ImageConfig) ([]string, string) {
+	entry := ic.Entrypoint
+	if len(override.EntryPoint) > 0 {
+		entry = override.EntryPoint
+	}
+
+	cmd := ic.Cmd
+	if len(override.Command) > 0 {
+		cmd = override.Command
+	}
+
+	dir := ic.WorkingDir
+	if wd := str(override.WorkingDirectory); wd != "" {
+		dir = wd
+	}
+
+	return append(slices.Clone(entry), cmd...), dir
 }
 
 // platformOf is the Docker platform of a Lambda architecture.
@@ -267,6 +366,16 @@ func platformOf(arch string) container.Platform {
 	}
 
 	return container.Platform{OS: "linux", Arch: "amd64"}
+}
+
+// imageOf is the image spec's function runs in: an Image function's own, or
+// its runtime's.
+func imageOf(spec *runSpec) (string, error) {
+	if spec.image != "" {
+		return spec.image, nil
+	}
+
+	return runtimeImage(spec.runtime)
 }
 
 // runtimeImage is the image a runtime's functions run in, as LocalStack's

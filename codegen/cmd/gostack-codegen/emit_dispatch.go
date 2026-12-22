@@ -421,7 +421,7 @@ func (g *generator) emitReaders(p *printer) {
 		p.f("\t\t\tFault: awserr.FaultSender,")
 		p.f("\t\t}")
 		p.f("\t}")
-		p.f("\tif protocol.OverBody(len(body)) {")
+		p.f("\tif protocol.OverRequest(rc.Request, len(body)) {")
 		p.f("\t\treturn nil, %s", g.jsonOverBody())
 		p.f("\t}")
 		p.f("\tif !utf8.Valid(body) {")

@@ -14,6 +14,12 @@ type Spec struct {
 	Image      string
 	Platform   Platform
 	Entrypoint []string
+	// Cmd is the arguments of the entrypoint; nil is none, not the image's,
+	// once Entrypoint is set.
+	Cmd []string
+	// WorkingDir is the directory the entrypoint runs in; empty is the
+	// image's.
+	WorkingDir string
 	Env        []string
 	Labels     map[string]string
 	// Network is the network the container joins; empty is the default
@@ -54,7 +60,8 @@ type PortBinding struct {
 // createConfig is the container and host configuration of spec.
 func createConfig(spec Spec) (*containerapi.Config, *containerapi.HostConfig, error) {
 	config := &containerapi.Config{
-		Image: spec.Image, Entrypoint: spec.Entrypoint, Env: spec.Env, Labels: spec.Labels, User: spec.User,
+		Image: spec.Image, Entrypoint: spec.Entrypoint, Cmd: spec.Cmd, WorkingDir: spec.WorkingDir, Env: spec.Env,
+		Labels: spec.Labels, User: spec.User,
 	}
 	host := &containerapi.HostConfig{
 		NetworkMode: containerapi.NetworkMode(spec.Network), Privileged: spec.Privileged,

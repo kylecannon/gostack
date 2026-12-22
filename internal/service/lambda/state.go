@@ -68,10 +68,16 @@ func (s *status) settle() {
 // configuration as LocalStack's VersionFunctionConfiguration holds it. Its
 // fields are the snapshot's.
 type version struct {
-	Qualifier     string                      `json:"qualifier"`
-	Description   string                      `json:"description"`
-	Role          string                      `json:"role"`
-	Timeout       int32                       `json:"timeout"`
+	Qualifier   string `json:"qualifier"`
+	Description string `json:"description"`
+	Role        string `json:"role"`
+	Timeout     int32  `json:"timeout"`
+	// starting is set while a transition is armed for the version: an update
+	// of $LATEST then conflicts. It is not saved: Restore starts again the
+	// transition of a version saved in one. It sits in the padding after
+	// Timeout, which keeps a version in the 448-byte size class; moving a
+	// saved field instead would change the order of the snapshot's keys.
+	starting      bool
 	Runtime       string                      `json:"runtime,omitzero"`
 	MemorySize    int32                       `json:"memorySize"`
 	Handler       string                      `json:"handler,omitzero"`
@@ -87,20 +93,19 @@ type version struct {
 	RuntimeARN    string                      `json:"runtimeArn,omitzero"`
 	Code          *codeRef                    `json:"code,omitzero"`
 	Image         *imageRef                   `json:"image,omitzero"`
-	LastModified  string                      `json:"lastModified"`
-	RevisionID    string                      `json:"revisionId"`
+	// Layers are the layer versions the version names, in the order they are
+	// unpacked into /opt.
+	Layers       []layerRef `json:"layers,omitzero"`
+	LastModified string     `json:"lastModified"`
+	RevisionID   string     `json:"revisionId"`
 	// Internal changes with every change to the configuration or code, and is
 	// what PublishVersion compares to tell whether $LATEST changed since the
 	// last version.
 	Internal string `json:"internal"`
 	Status   status `json:"status"`
 
-	// starting is set while a transition is armed for the version: an update
-	// of $LATEST then conflicts. gen tells the transition armed last from an
-	// older one. Neither is saved: Restore starts again the transition of a
-	// version saved in one.
-	starting bool
-	gen      uint64
+	// gen tells the transition armed last from an older one. It is not saved.
+	gen uint64
 }
 
 // clone copies v deeply enough that changing the copy's fields leaves v as it
@@ -109,6 +114,7 @@ func (v *version) clone() *version {
 	c := *v
 	c.Environment = cloneEnv(v.Environment)
 	c.Architectures = slices.Clone(v.Architectures)
+	c.Layers = slices.Clone(v.Layers)
 	c.starting, c.gen = false, 0
 
 	if v.ImageConfig != nil {
@@ -170,6 +176,18 @@ type function struct {
 	// $LATEST for the unqualified function. A slice is never changed once
 	// stored: a change stores a new one.
 	Policies map[string][]*statement
+	// URLs are the function URLs by qualifier: $LATEST or an alias.
+	URLs map[string]*urlConfig
+	// CodeSigning is the ARN of the code signing configuration the function
+	// names, empty when it names none.
+	CodeSigning string
+	// Recursion is the function's RecursiveLoop, empty for Terminate.
+	Recursion string
+	// Runtimes are the runtime management configurations by qualifier.
+	Runtimes map[string]*runtimeManagement
+	// Provisioned are the provisioned concurrency configs by qualifier: a
+	// version or an alias.
+	Provisioned map[string]provisioned
 }
 
 // latest is the function's $LATEST version, which every function has.
@@ -225,13 +243,68 @@ type State struct {
 	functions map[string]*function
 	// mappings are the event source mappings by UUID.
 	mappings map[string]*mapping
-	// seq numbers functions, aliases and mappings in the order they were
-	// created.
+	// cscs are the code signing configurations by ARN.
+	cscs map[string]*codeSigningConfig
+	// layers are the layers by name.
+	layers map[string]*layer
+	// seq numbers functions, aliases, mappings, code signing configurations
+	// and layers in the order they were created.
 	seq uint64
+	// allocated is the sum of every function's allocation: the concurrency
+	// on-demand invocations of a function with no reservation cannot use.
+	// Every change to a reservation, a provisioned config or the functions
+	// moves it (realloc), so a lease reads it without a walk.
+	allocated int
+}
+
+// allocation is the concurrency fn takes from the account's unreserved
+// pool before any invocation runs, as LocalStack's get_invocation_lease
+// counts it: its reservation, or what its configs provision.
+func (f *function) allocation() int {
+	if f.Reserved != nil {
+		return int(*f.Reserved)
+	}
+
+	return int(f.provisionedSum())
+}
+
+// realloc runs change, which changes fn's reservation or provisioned
+// configs, and moves the State's allocated by what fn's allocation moved.
+// The caller holds the lock for writing.
+func (s *State) realloc(fn *function, change func()) {
+	before := fn.allocation()
+	change()
+	s.allocated += fn.allocation() - before
+}
+
+// dropFunction removes fn from the State. The caller holds the lock for
+// writing.
+func (s *State) dropFunction(fn *function) {
+	delete(s.functions, fn.Name)
+	s.allocated -= fn.allocation()
+}
+
+// recount sets allocated from the functions. The caller holds the lock for
+// writing.
+func (s *State) recount() {
+	s.allocated = 0
+	for _, fn := range s.functions {
+		s.allocated += fn.allocation()
+	}
 }
 
 func newState(string, string) *State {
-	return &State{functions: map[string]*function{}, mappings: map[string]*mapping{}}
+	return &State{
+		functions: map[string]*function{}, mappings: map[string]*mapping{},
+		cscs: map[string]*codeSigningConfig{}, layers: map[string]*layer{},
+	}
+}
+
+// taken is what take empties a State of.
+type taken struct {
+	functions map[string]*function
+	mappings  map[string]*mapping
+	layers    map[string]*layer
 }
 
 // reset empties the State in place.
@@ -241,18 +314,23 @@ func (s *State) reset() {
 
 	s.functions = map[string]*function{}
 	s.mappings = map[string]*mapping{}
+	s.cscs = map[string]*codeSigningConfig{}
+	s.layers = map[string]*layer{}
+	s.allocated = 0
 }
 
-// take empties the State and returns the functions and mappings it held. The
-// caller removes their code and stops their pollers.
-func (s *State) take() (map[string]*function, map[string]*mapping) {
+// take empties the State and returns the functions, mappings and layers it
+// held. The caller removes their code and stops their pollers.
+func (s *State) take() taken {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	functions, mappings := s.functions, s.mappings
+	out := taken{functions: s.functions, mappings: s.mappings, layers: s.layers}
 	s.functions, s.mappings = map[string]*function{}, map[string]*mapping{}
+	s.cscs, s.layers = map[string]*codeSigningConfig{}, map[string]*layer{}
+	s.allocated = 0
 
-	return functions, mappings
+	return out
 }
 
 // next is the State's next sequence number. The caller holds the lock.

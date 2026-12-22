@@ -157,12 +157,14 @@ func Meters(length int64) bool {
 // buffered at once may hold. Zero or less means no bound. A bound below twice
 // one byte more than MaxBody is raised to it, so that every body MaxBody admits
 // fits with at least as much room again for what it decodes into: decoding is
-// charged up to the bound less one body (DecodeHold), never zero. Start-up
-// calls it once, after SetMaxBody and before the gateway serves; a test that
-// changes it puts the old value back.
+// charged up to the bound less one body (DecodeHold), never zero. It also sets
+// the raised bound (setRaisedPool), which is off with the in-flight bound off.
+// Start-up calls it once, after SetMaxBody and SetRaisedBody and before the
+// gateway serves; a test that changes it puts the old value back.
 func SetInFlight(bound int64) {
 	if bound <= 0 {
 		inFlight.Store(nil)
+		raisedPool.Store(nil)
 
 		return
 	}
@@ -172,6 +174,7 @@ func SetInFlight(bound int64) {
 	}
 
 	inFlight.Store(&bodyPool{capacity: bound})
+	setRaisedPool()
 }
 
 // InFlight returns the in-flight bound and what is charged against it now. Both
@@ -264,6 +267,9 @@ func SetBodyWait(wait time.Duration) {
 type bodyPool struct {
 	mu       sync.Mutex
 	capacity int64
+	// share is the most one body is charged of the raised bound
+	// (setRaisedPool), and zero for the in-flight bound (bodyShare).
+	share    int64
 	used     int64
 	steps    []*bodyWaiter
 	growing  []*bodyWaiter
@@ -714,9 +720,14 @@ func (m *BodyMeter) Init(ctx context.Context, body io.ReadCloser, length int64) 
 }
 
 // bodyShare is the most one body is charged: one byte more than MaxBody, or
-// half the bound when there is no MaxBody. SetInFlight keeps it to half the
-// bound at most, so what one request decodes always has room beside its body.
+// half the bound when there is no MaxBody, and one byte more than RaisedBody
+// of the raised bound. SetInFlight keeps it to half the bound at most, so what
+// one request decodes always has room beside its body.
 func (p *bodyPool) bodyShare() int64 {
+	if p.share > 0 {
+		return p.share
+	}
+
 	if limit := MaxBody(); limit > 0 {
 		return min(limit+1, p.capacity)
 	}

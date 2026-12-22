@@ -167,7 +167,7 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 		// API 1.49 the tag holds another platform's image, which the inspect
 		// cannot tell apart: pull it again without the inspect and create
 		// once more, as LocalStack pulls before every first use.
-		err = d.repull(ctx, spec.Image, spec.Platform)
+		err = d.Repull(ctx, spec.Image, spec.Platform)
 		if err == nil {
 			res, err = d.cli.ContainerCreate(ctx, opts)
 		}
@@ -178,6 +178,37 @@ func (d *Docker) Create(ctx context.Context, spec Spec) (string, error) {
 	}
 
 	return res.ID, nil
+}
+
+// ImageConfig is what an image runs when a container of it overrides nothing.
+type ImageConfig struct {
+	Entrypoint []string
+	Cmd        []string
+	WorkingDir string
+}
+
+// ErrNoImage is an image the daemon does not have.
+var ErrNoImage = errors.New("no such image")
+
+// ImageConfig reads the entrypoint, command and working directory of an
+// image the daemon has, and fails with ErrNoImage for one it lacks.
+func (d *Docker) ImageConfig(ctx context.Context, image string) (ImageConfig, error) {
+	res, err := d.cli.ImageInspect(ctx, image)
+	if cerrdefs.IsNotFound(err) {
+		return ImageConfig{}, fmt.Errorf("inspect %s: %w: %w", image, ErrNoImage, err)
+	}
+
+	if err != nil {
+		return ImageConfig{}, fmt.Errorf("inspect %s: %w", image, err)
+	}
+
+	if res.Config == nil {
+		return ImageConfig{}, nil
+	}
+
+	return ImageConfig{
+		Entrypoint: res.Config.Entrypoint, Cmd: res.Config.Cmd, WorkingDir: res.Config.WorkingDir,
+	}, nil
 }
 
 // Copy extracts the tar stream content into the container at dir.
@@ -256,12 +287,13 @@ func (d *Docker) Inspect(ctx context.Context, idOrName, networkName string) (End
 	return out, nil
 }
 
-// repull pulls image for platform without the inspect, sharing a forced pull
-// in flight. A pull that is not forced, or has finished, is replaced in the
-// same hold of d.mu that looks it up, so a create that found no image never
-// waits on an inspect that answers with another platform's image; the callers
-// of the replaced pull still get its outcome.
-func (d *Docker) repull(ctx context.Context, image string, platform Platform) error {
+// Repull pulls image for platform without the inspect, for an image that went
+// after EnsureImage remembered its pull, sharing a forced pull in flight. A
+// pull that is not forced, or has finished, is replaced in the same hold of
+// d.mu that looks it up, so a create that found no image never waits on an
+// inspect that answers with another platform's image; the callers of the
+// replaced pull still get its outcome.
+func (d *Docker) Repull(ctx context.Context, image string, platform Platform) error {
 	key := pullKey(image, platform)
 
 	d.mu.Lock()

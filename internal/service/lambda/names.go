@@ -51,6 +51,10 @@ const (
 	opCreateFunction = "CreateFunction"
 	opDeleteFunction = "DeleteFunction"
 	opGetFunction    = "GetFunction"
+	// opUpdateFunctionCode carries an inline zip, as CreateFunction does.
+	opUpdateFunctionCode = "UpdateFunctionCode"
+	// opUpdateFunctionConfiguration takes Environment, as CreateFunction does.
+	opUpdateFunctionConfiguration = "UpdateFunctionConfiguration"
 )
 
 // latest is the qualifier of the unpublished version.
@@ -119,7 +123,7 @@ func validateFunctionName(nameOrARN, operation string) []string {
 	maxLength := 170
 
 	switch operation {
-	case opGetFunction, "Invoke":
+	case opGetFunction, "Invoke", "InvokeWithResponseStream", "InvokeAsync":
 		pattern = arnNamePatternGet
 	case opCreateFunction:
 		if loc.name == nameOrARN {
@@ -189,11 +193,12 @@ var resourceBasedOperations = map[string]bool{
 	"DeleteFunctionEventInvokeConfig": true, "DeleteProvisionedConcurrencyConfig": true, "GetAlias": true,
 	opGetFunction: true, "GetFunctionConcurrency": true, "GetFunctionConfiguration": true,
 	"GetFunctionEventInvokeConfig": true, "GetPolicy": true, "GetProvisionedConcurrencyConfig": true,
-	"Invoke": true, "ListAliases": true, "ListFunctionEventInvokeConfigs": true,
+	"Invoke": true, "InvokeAsync": true, "InvokeWithResponseStream": true, "ListAliases": true,
+	"ListFunctionEventInvokeConfigs":    true,
 	"ListProvisionedConcurrencyConfigs": true, "ListTags": true, "ListVersionsByFunction": true,
 	"PublishVersion": true, "PutFunctionConcurrency": true, "PutFunctionEventInvokeConfig": true,
 	"PutProvisionedConcurrencyConfig": true, "TagResource": true, "UntagResource": true, "UpdateAlias": true,
-	"UpdateFunctionCode": true, "UpdateFunctionEventInvokeConfig": true,
+	opUpdateFunctionCode: true, "UpdateFunctionEventInvokeConfig": true,
 }
 
 // target is the function a call names, resolved against the call's account
@@ -300,10 +305,13 @@ func validation(msg string) error {
 	}
 }
 
+// accessDeniedCode is the code of an AccessDeniedException.
+const accessDeniedCode = "AccessDeniedException"
+
 // errAccessDenied is LocalStack's AccessDeniedException(None) for a call on
 // a function of another account that no resource policy can grant.
 func errAccessDenied() error {
-	return &awserr.Error{Code: "AccessDeniedException", StatusCode: http.StatusForbidden, Fault: awserr.FaultSender}
+	return &awserr.Error{Code: accessDeniedCode, StatusCode: http.StatusForbidden, Fault: awserr.FaultSender}
 }
 
 // serviceError is LocalStack's LambdaServiceException, a 500.

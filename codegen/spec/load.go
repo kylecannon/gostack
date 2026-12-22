@@ -55,36 +55,9 @@ func (l *Loader) Close() error {
 // Botocore loads the latest api-version of a botocore service and applies
 // LocalStack's patches for it, the way LocalStack's PatchingLoader does.
 func (l *Loader) Botocore(name string) (*Service, error) {
-	dir := path.Join("botocore", name)
-
-	f, err := l.root.Open(dir)
+	data, version, err := l.readBotocore(name)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", dir, err)
-	}
-
-	entries, err := f.ReadDir(-1)
-	_ = f.Close()
-
-	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", dir, err)
-	}
-
-	var versions []string
-	for _, e := range entries {
-		if e.IsDir() {
-			versions = append(versions, e.Name())
-		}
-	}
-
-	if len(versions) == 0 {
-		return nil, fmt.Errorf("no api-version under %s", dir)
-	}
-
-	version := slices.Max(versions)
-
-	data, err := l.root.ReadFile(path.Join(dir, version, modelFile))
-	if err != nil {
-		return nil, fmt.Errorf("read %s model: %w", name, err)
+		return nil, err
 	}
 
 	if ops := l.patches[path.Join(name, version, "service-2")]; len(ops) > 0 {
@@ -92,6 +65,17 @@ func (l *Loader) Botocore(name string) (*Service, error) {
 		if err != nil {
 			return nil, fmt.Errorf("patch %s model: %w", name, err)
 		}
+	}
+
+	return ParseBytes(data)
+}
+
+// BotocoreClient loads the latest api-version of a botocore service as a
+// boto3 client reads it: without LocalStack's patches.
+func (l *Loader) BotocoreClient(name string) (*Service, error) {
+	data, _, err := l.readBotocore(name)
+	if err != nil {
+		return nil, err
 	}
 
 	return ParseBytes(data)
@@ -110,4 +94,42 @@ func (l *Loader) File(rel string) (*Service, error) {
 	}
 
 	return ParseBytes(data)
+}
+
+// readBotocore reads the model of the latest api-version of a botocore service,
+// and that version.
+func (l *Loader) readBotocore(name string) ([]byte, string, error) {
+	dir := path.Join("botocore", name)
+
+	f, err := l.root.Open(dir)
+	if err != nil {
+		return nil, "", fmt.Errorf("open %s: %w", dir, err)
+	}
+
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+
+	if err != nil {
+		return nil, "", fmt.Errorf("list %s: %w", dir, err)
+	}
+
+	var versions []string
+	for _, e := range entries {
+		if e.IsDir() {
+			versions = append(versions, e.Name())
+		}
+	}
+
+	if len(versions) == 0 {
+		return nil, "", fmt.Errorf("no api-version under %s", dir)
+	}
+
+	version := slices.Max(versions)
+
+	data, err := l.root.ReadFile(path.Join(dir, version, modelFile))
+	if err != nil {
+		return nil, "", fmt.Errorf("read %s model: %w", name, err)
+	}
+
+	return data, version, nil
 }

@@ -1,14 +1,17 @@
 package lambda_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,7 +28,9 @@ type fakeEngine struct {
 	mu         sync.Mutex
 	containers map[string]*fakeContainer
 	created    int
-	pulls      int
+	// pulls counts the pulls EnsureImage made and repulls those Repull made,
+	// under mu.
+	pulls, repulls int
 	// hold, when set, keeps every new container from reporting ready until
 	// it is closed.
 	hold chan struct{}
@@ -43,6 +48,37 @@ type fakeEngine struct {
 	// finished counts the invocations whose result was reported, and
 	// records the event records they carried, for the delivery benchmarks.
 	finished, records atomic.Int64
+	// recordCopies, when set, keeps in copies every file a Copy puts in a
+	// container, under mu.
+	recordCopies bool
+	copies       []fakeCopy
+	// answerInit, when set, makes every invocation answer its container's
+	// AWS_LAMBDA_INITIALIZATION_TYPE, as LocalStack's invocation-type test
+	// function does.
+	answerInit bool
+	// answerFunction, when set, makes every invocation answer its
+	// container's AWS_LAMBDA_FUNCTION_NAME.
+	answerFunction bool
+	// failProvisioned, when set, fails the start of every container of
+	// provisioned concurrency.
+	failProvisioned bool
+	// blocked, when set, holds the result of every invocation whose payload
+	// holds "block" until it is closed.
+	blocked chan struct{}
+	// images are the configurations of the images the daemon has, for
+	// Image functions, under mu.
+	images map[string]container.ImageConfig
+	// registry holds the images a pull brings that the daemon lacks, under
+	// mu. A runtime image is always pulled; any other image in neither images
+	// nor registry fails to pull.
+	registry map[string]container.ImageConfig
+	// pulled are the images and platforms a pull brought, which EnsureImage
+	// then answers from without looking, as Docker remembers a finished pull,
+	// under mu.
+	pulled map[string]bool
+	// ensured are the images and platforms EnsureImage was asked for, in
+	// order, under mu.
+	ensured []string
 }
 
 // loopback is the client of the fake's callbacks and of the invoke
@@ -68,12 +104,56 @@ func newFakeEngine() *fakeEngine {
 	return &fakeEngine{containers: map[string]*fakeContainer{}, started: make(chan string, 64)}
 }
 
-func (f *fakeEngine) EnsureImage(context.Context, string, container.Platform) error {
+// EnsureImage pulls image unless a pull of it for platform finished before.
+func (f *fakeEngine) EnsureImage(_ context.Context, image string, platform container.Platform) error {
+	key := image + "|" + platform.String()
+
 	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.ensured = append(f.ensured, key)
+	if f.pulled[key] {
+		return nil
+	}
+
 	f.pulls++
-	f.mu.Unlock()
+
+	err := f.fetch(image)
+	if err != nil {
+		return err
+	}
+
+	if f.pulled == nil {
+		f.pulled = map[string]bool{}
+	}
+
+	f.pulled[key] = true
 
 	return nil
+}
+
+// Repull pulls image whatever an earlier pull left.
+func (f *fakeEngine) Repull(_ context.Context, image string, _ container.Platform) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.repulls++
+
+	return f.fetch(image)
+}
+
+// ImageConfig answers what images holds for image, and ErrNoImage for an
+// image the daemon lacks.
+func (f *fakeEngine) ImageConfig(_ context.Context, image string) (container.ImageConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	ic, ok := f.images[image]
+	if !ok {
+		return container.ImageConfig{}, fmt.Errorf("inspect %s: %w", image, container.ErrNoImage)
+	}
+
+	return ic, nil
 }
 
 func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, error) {
@@ -108,10 +188,43 @@ func (f *fakeEngine) Create(_ context.Context, spec container.Spec) (string, err
 	return spec.Name, nil
 }
 
-func (*fakeEngine) Copy(_ context.Context, _, _ string, content io.Reader) error {
-	_, err := io.Copy(io.Discard, content)
+func (f *fakeEngine) Copy(_ context.Context, _, dir string, content io.Reader) error {
+	f.mu.Lock()
+	record := f.recordCopies
+	f.mu.Unlock()
 
-	return err //nolint:wrapcheck // a test double
+	if !record {
+		_, err := io.Copy(io.Discard, content)
+
+		return err //nolint:wrapcheck // a test double
+	}
+
+	tr := tar.NewReader(content)
+
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return err //nolint:wrapcheck // a test double
+		}
+
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			return err //nolint:wrapcheck // a test double
+		}
+
+		f.mu.Lock()
+		f.copies = append(f.copies, fakeCopy{path: strings.TrimSuffix(dir, "/") + "/" + h.Name, body: string(body)})
+		f.mu.Unlock()
+	}
+}
+
+// fakeCopy is a file a Copy put in a container.
+type fakeCopy struct {
+	path, body string
 }
 
 func (f *fakeEngine) Start(ctx context.Context, id string) error {
@@ -126,6 +239,11 @@ func (f *fakeEngine) Start(ctx context.Context, id string) error {
 
 	f.mu.Lock()
 	hold := f.hold
+	status, body := "ready", []byte(nil)
+
+	if f.failProvisioned && c.env["AWS_LAMBDA_INITIALIZATION_TYPE"] == "provisioned-concurrency" {
+		status, body = "error", []byte(`{"errorMessage": "init failed", "errorType": "Exception"}`)
+	}
 	f.mu.Unlock()
 
 	c.posting.Go(func() {
@@ -137,7 +255,7 @@ func (f *fakeEngine) Start(ctx context.Context, id string) error {
 			}
 		}
 
-		c.post(detached, "/status/"+c.env["LOCALSTACK_RUNTIME_ID"]+"/ready", nil)
+		c.post(detached, "/status/"+c.env["LOCALSTACK_RUNTIME_ID"]+"/"+status, body)
 	})
 
 	// A benchmark starts more containers than the buffer holds and reads
@@ -189,6 +307,40 @@ func (f *fakeEngine) Remove(_ context.Context, idOrName string) error {
 	c.posting.Wait()
 
 	return nil
+}
+
+// runtimeImages is the repository of the runtime images, which every pull
+// brings.
+const runtimeImages = "public.ecr.aws/lambda/"
+
+// fetch brings image to the daemon: one it has or a runtime image as it is,
+// one in registry by copying it into images. Any other has no repository.
+// The caller holds mu.
+func (f *fakeEngine) fetch(image string) error {
+	if _, ok := f.images[image]; ok || strings.HasPrefix(image, runtimeImages) {
+		return nil
+	}
+
+	ic, ok := f.registry[image]
+	if !ok {
+		return errors.New("pull access denied for " + image + ", repository does not exist")
+	}
+
+	if f.images == nil {
+		f.images = map[string]container.ImageConfig{}
+	}
+
+	f.images[image] = ic
+
+	return nil
+}
+
+// loseImage takes image from the daemon, as docker rmi does, and leaves the
+// pull EnsureImage remembers.
+func (f *fakeEngine) loseImage(image string) {
+	f.mu.Lock()
+	delete(f.images, image)
+	f.mu.Unlock()
 }
 
 // live is the number of containers created and not removed.
@@ -285,10 +437,23 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 	c.engine.mu.Lock()
 	c.traces = append(c.traces, in.TraceID)
 	response := c.engine.response
+	blocked := c.engine.blocked
+
+	if c.engine.answerInit {
+		response = []byte(strconv.Quote(c.env["AWS_LAMBDA_INITIALIZATION_TYPE"]))
+	}
+
+	if c.engine.answerFunction {
+		response = []byte(strconv.Quote(c.env["AWS_LAMBDA_FUNCTION_NAME"]))
+	}
 	c.engine.mu.Unlock()
 
 	if response == nil {
 		response = []byte(in.Payload)
+	}
+
+	if blocked == nil || !strings.Contains(in.Payload, "block") {
+		blocked = nil
 	}
 
 	_, _ = w.Write([]byte("OK"))
@@ -296,6 +461,14 @@ func (c *fakeContainer) serveInvoke(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
 
 	c.posting.Go(func() {
+		if blocked != nil {
+			select {
+			case <-blocked:
+			case <-c.stop:
+				return
+			}
+		}
+
 		logs, _ := json.Marshal(map[string]string{
 			"logs": "START RequestId: " + in.InvokeID + "\nprint " + in.Payload + "\nEND RequestId: " + in.InvokeID + "\n",
 		})
@@ -326,4 +499,12 @@ func (c *fakeContainer) post(ctx context.Context, path string, body []byte) {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
 	}
+}
+
+// copied is every file a Copy put in a container, in order.
+func (f *fakeEngine) copied() []fakeCopy {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.copies)
 }

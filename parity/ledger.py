@@ -190,7 +190,9 @@ DEVELOPER_SUFFIX = ".go"
 SERVICE_PACKAGE = "github.com/kylecannon/gostack/internal/service/"
 
 # A change under internal/service/<svc>/ or internal/api/<svc>/ (generated from
-# that service's model, imported by internal/service/<svc>/ alone, and own only
+# that service's model, imported by internal/service/<svc>/ and by the client
+# model in internal/protocol/client, whose importers are DEPENDS_ON keys naming
+# <svc>, and own only
 # once that directory exists), where <svc> is in TEST_DIRS, is that service's
 # own. Every other path selects every
 # service, except these, which cannot change what the image does or how the
@@ -224,6 +226,7 @@ GO_TEST_SUFFIX = "_test.go"
 # of them can break another service's suite, so it selects every service.
 # Test_parityTables in cmd/gostack walks registrations() and fails when this
 # differs from the hooks the services set.
+# - lambda claims the hosts of function URLs, <id>.lambda-url.<region>.<host>.
 # - s3 claims its hosts, falls back to unsigned path-style calls and
 #   preprocesses every request.
 # - sqs mounts its queue-URL paths, /<account>/<queue>, which a path-style
@@ -235,7 +238,7 @@ GO_TEST_SUFFIX = "_test.go"
 # the service's own /_gostack/services/<svc> and /_aws/<svc> prefixes, which no
 # other service's request reaches. sqs's developer endpoint is one, and sqs is in
 # the list for its queue-URL Mount alone.
-ROUTING_REACH = ("s3", "sqs")
+ROUTING_REACH = ("lambda", "s3", "sqs")
 # The path prefixes the gateway keeps for its own endpoints: /_gostack, and the
 # /_localstack and /_aws names it also answers, and /_localstack_lambda, where
 # lambda-runtime-init reports to Lambda (LocalStack's executor_endpoint.py).
@@ -307,8 +310,24 @@ DEPENDS_ON = {
     "sns": ("ses", "sqs"),
     "ssm": ("secretsmanager",),
     # stepfunctions checks a logging configuration's log group with logs, and
-    # its tests make roles with iam and functions with lambda.
-    "stepfunctions": ("iam", "lambda", "logs"),
+    # its tests make roles with iam and functions with lambda. Task states call
+    # lambda and sqs, and a distributed Map reads and writes s3. aws-sdk tasks
+    # call any generated service, built from its model (internal/protocol/client).
+    "stepfunctions": (
+        "dynamodb",
+        "dynamodbstreams",
+        "iam",
+        "kms",
+        "lambda",
+        "logs",
+        "s3",
+        "secretsmanager",
+        "ses",
+        "sns",
+        "sqs",
+        "ssm",
+        "sts",
+    ),
     # sts reads a role's RoleId from iam through inproc (AssumeRole).
     "sts": ("iam",),
     EVERY_SERVICE: ("sts",),

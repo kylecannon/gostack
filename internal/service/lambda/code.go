@@ -305,6 +305,35 @@ func (p *Provider) serveCode(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, body)
 }
 
+// codeWithID is the package with the Code.Location id that a function
+// version, a layer version or a function version's layer names in s, nil
+// when none does. The caller holds the lock.
+func (s *State) codeWithID(id string) *codeRef {
+	for _, fn := range s.functions {
+		for _, v := range fn.Versions {
+			if v.Code != nil && v.Code.ID == id {
+				return v.Code
+			}
+
+			for _, ref := range v.Layers {
+				if ref.Code.ID == id {
+					return ref.Code
+				}
+			}
+		}
+	}
+
+	for _, l := range s.layers {
+		for _, lv := range l.Versions {
+			if lv.Code.ID == id {
+				return lv.Code
+			}
+		}
+	}
+
+	return nil
+}
+
 // findCode is the package with the Code.Location id, nil when no version
 // names one.
 func (p *Provider) findCode(id string) *codeRef {
@@ -318,17 +347,9 @@ func (p *Provider) findCode(id string) *codeRef {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 
-		for _, fn := range s.functions {
-			for _, v := range fn.Versions {
-				if v.Code != nil && v.Code.ID == id {
-					found = v.Code
+		found = s.codeWithID(id)
 
-					return false
-				}
-			}
-		}
-
-		return true
+		return found == nil
 	})
 
 	return found

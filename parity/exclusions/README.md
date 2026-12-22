@@ -25,6 +25,7 @@ Reasons in use:
 | `depends-on:<service>` | Needs a service outside the current scope. Several services are joined by `+` with no space (`depends-on:lambda+iam`); text after a space or a comma is a note and is not read. `eventbridge` names the service gostack calls `events`. parity-check fails on one that names a service with an `internal/service/<service>/` package: remove the exclusion and run the test, or drop that service from the reason. |
 | `engine-deferred` | Needs a real engine (OpenSearch, Transcribe) that gostack defers. |
 | `runner-docker` | Needs Docker from inside the runner. |
+| `unbounded-wait` | Retries its check without a usable bound, so a gostack answer that differs holds the runner until the CI job's time limit instead of failing. The note says what would let it end. |
 
 Adding an entry for a test that passes is a deferral, not a fix. parity-check
 fails when a test that passes in the gostack column turns into an exclusion,

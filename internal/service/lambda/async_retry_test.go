@@ -23,6 +23,8 @@ const (
 	topicPrefix    = "arn:aws:sns:us-east-1:000000000000:"
 
 	fieldDeadLetterConfig = "DeadLetterConfig"
+	fieldEnvironment      = "Environment"
+	fieldVariables        = "Variables"
 	fieldBatchSize        = "BatchSize"
 	fieldEnabled          = "Enabled"
 	fieldTargetARN        = "TargetArn"

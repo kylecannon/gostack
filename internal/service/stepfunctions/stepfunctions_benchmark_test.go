@@ -16,6 +16,7 @@ import (
 	"github.com/kylecannon/gostack/internal/gateway"
 	"github.com/kylecannon/gostack/internal/persist"
 	"github.com/kylecannon/gostack/internal/service/stepfunctions"
+	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
 	"github.com/stretchr/testify/require"
 )
 
@@ -109,7 +110,7 @@ func send(h http.Handler, w *sink, op string, body []byte) error {
 
 	req.Header = http.Header{
 		"Authorization": {benchAuth},
-		"Content-Type":  {"application/x-amz-json-1.0"},
+		"Content-Type":  {amzJSON10},
 		"X-Amz-Target":  {"AWSStepFunctions." + op},
 	}
 	w.status = http.StatusOK
@@ -188,23 +189,37 @@ func BenchmarkCreateStateMachine(b *testing.B) {
 			}
 		}
 	}
+
+	// Definitions whose states retry: the validator then walks the text for
+	// retriers, which the chains above never hold and so never walk. Near
+	// 64 KiB, one create took 1 ms on a 10-core Mac.
+	for _, def := range []struct {
+		name string
+		size int
+	}{{"retries-small", 0}, {"retries-64KiB", 12 << 10}} {
+		b.Run("definition="+def.name+"/publish=false/concurrency=1", func(b *testing.B) {
+			benchCreate(b, createCell{definition: retries(def.size), workers: 1})
+		})
+	}
+}
+
+// retries is chain(size) with each Pass state a Task with a retrier whose
+// fields are all set, about five times as large: chain(12 KiB) is near 64 KiB.
+func retries(size int) string {
+	return strings.ReplaceAll(chain(size), `"Type":"Pass",`,
+		`"Type":"Task","Resource":"arn:aws:states:::lambda:invoke","Retry":[{"ErrorEquals":["States.ALL"],`+
+			`"IntervalSeconds":1,"MaxAttempts":3,"MaxDelaySeconds":5,"BackoffRate":2}],`)
 }
 
 func benchCreate(b *testing.B, cell createCell) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 
 	// The persisted rows go through a real engine whose save is an hour away,
 	// so they measure what a create adds by marking the state dirty, not the
 	// save.
 	var eng gateway.Dirtier
 	if cell.persisted {
-		engine := persist.New(persist.Config{
-			PersistVarSet: true, BaseDir: b.TempDir(), Frequency: time.Hour,
-			MountDetector: func(string) bool { return false },
-		})
-		engine.Register(sfnName, p.Registration().Persist)
-		b.Cleanup(func() { require.NoError(b, engine.Close(context.Background())) })
-		eng = engine
+		eng = benchEngine(b, p)
 	}
 
 	h := handlerFor(b, p, eng)
@@ -253,6 +268,21 @@ func benchCreate(b *testing.B, cell createCell) {
 	}
 }
 
+// benchEngine is a persistence engine for p whose save is an hour away, so a
+// persisted cell measures what marking the state dirty adds, not the save.
+func benchEngine(b *testing.B, p *stepfunctions.Provider) *persist.Engine {
+	b.Helper()
+
+	engine := persist.New(persist.Config{
+		PersistVarSet: true, BaseDir: b.TempDir(), Frequency: time.Hour,
+		MountDetector: func(string) bool { return false },
+	})
+	engine.Register(sfnName, p.Registration().Persist)
+	b.Cleanup(func() { require.NoError(b, engine.Close(context.Background())) })
+
+	return engine
+}
+
 // BenchmarkDescribeStateMachine reads one machine back, each caller its own
 // or all of them the same one, across the definition axis.
 func BenchmarkDescribeStateMachine(b *testing.B) {
@@ -271,6 +301,21 @@ func BenchmarkDescribeStateMachine(b *testing.B) {
 			}
 		}
 	}
+
+	// A definition whose states read a variable: the first describe of each
+	// machine parses it for its variable references, which the chains above
+	// cannot spell and so never parse. benchDescribe describes once before
+	// timing, so this cell is the steady state; BenchmarkVariableReferences
+	// is the one-time parse.
+	b.Run("definition=variables/machine=own/concurrency=1", func(b *testing.B) {
+		benchDescribe(b, readsVariables(64<<10), machineOwn, 1)
+	})
+}
+
+// readsVariables is chain(size) with each Pass state reading the variable v,
+// about half as large again.
+func readsVariables(size int) string {
+	return strings.ReplaceAll(chain(size), `"Type":"Pass",`, `"Type":"Pass","Parameters":{"x.$":"$v"},`)
 }
 
 // machineOwn is the machine axis's value for a machine of each caller's own.
@@ -279,7 +324,7 @@ const machineOwn = "own"
 // benchDescribe reads back a machine of definition, machine being machineOwn
 // for one each caller or nameShared for one they all read.
 func benchDescribe(b *testing.B, definition, machine string, workers int) {
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	h := handlerFor(b, p, nil)
 
 	bodies := make([][]byte, workers)
@@ -300,6 +345,13 @@ func benchDescribe(b *testing.B, definition, machine string, workers int) {
 		sinks[worker] = newSink()
 	}
 
+	// One describe before timing reads each machine's variable references,
+	// which a machine keeps, so the timed loop is the same from its first
+	// iteration to its last whatever b.N is.
+	for worker := range workers {
+		require.NoError(b, send(h, sinks[worker], opDescribe, bodies[worker]))
+	}
+
 	b.SetBytes(int64(len(definition) * workers))
 	b.ReportAllocs()
 
@@ -308,6 +360,39 @@ func benchDescribe(b *testing.B, definition, machine string, workers int) {
 			return send(h, sinks[worker], opDescribe, bodies[worker])
 		})
 		require.NoError(b, err)
+	}
+}
+
+// BenchmarkVariableReferences is the parse the first describe of a machine
+// runs for the variables its states read, across the definition axis: the
+// cost a machine pays once, which BenchmarkDescribeStateMachine leaves out.
+// The definitions are readsVariables, and chain for a definition that cannot
+// spell a reference and so is not parsed.
+//
+// Cell left out: a 1 MiB definition that reads variables, 20 to 22 ms an
+// operation in the --cpus 4 container pre-check (docs/standards.md,
+// "Benchmarks"), over the 10 ms a gate cell may take; the 64 KiB cell covers
+// the payload axis.
+func BenchmarkVariableReferences(b *testing.B) {
+	cells := []struct {
+		name, definition string
+	}{
+		{"references=variables/definition=small", readsVariables(0)},
+		{"references=variables/definition=64KiB", readsVariables(64 << 10)},
+		{"references=none/definition=1MiB", chain(1<<20 - 1<<10)},
+	}
+
+	for _, cell := range cells {
+		require.Less(b, len(cell.definition), 1<<20, cell.name)
+
+		b.Run(cell.name, func(b *testing.B) {
+			b.SetBytes(int64(len(cell.definition)))
+			b.ReportAllocs()
+
+			for b.Loop() {
+				_ = asl.VariableReferences(cell.definition)
+			}
+		})
 	}
 }
 
@@ -324,7 +409,7 @@ var snapshotSizes = []int{10, 300}
 func filled(b *testing.B, count int) *stepfunctions.Provider {
 	b.Helper()
 
-	p := stepfunctions.New()
+	p := stepfunctions.New(nil)
 	h := handlerFor(b, p, nil)
 
 	for i := range count {
@@ -339,10 +424,55 @@ func filled(b *testing.B, count int) *stepfunctions.Provider {
 	return p
 }
 
-func BenchmarkSnapshot(b *testing.B) {
+// activitySizes are the activities a snapshot and a restore run at, a region
+// holding nothing else.
+var activitySizes = []int{10, 1000}
+
+// withActivities is a provider holding count activities.
+func withActivities(b *testing.B, count int) *stepfunctions.Provider {
+	b.Helper()
+
+	p := stepfunctions.New(nil)
+	h := handlerFor(b, p, nil)
+
+	for i := range count {
+		require.NoError(b, send(h, newSink(), "CreateActivity", marshal(b, obj{kName: "a-" + strconv.Itoa(i)})))
+	}
+
+	return p
+}
+
+// snapshotCell is a provider a snapshot and a restore run on, by name.
+type snapshotCell struct {
+	name   string
+	filled func(*testing.B) *stepfunctions.Provider
+}
+
+// snapshotCells are the machine counts, then the activity counts.
+func snapshotCells() []snapshotCell {
+	cells := make([]snapshotCell, 0, len(snapshotSizes)+len(activitySizes))
+
 	for _, count := range snapshotSizes {
-		b.Run(fmt.Sprintf("machines=%d", count), func(b *testing.B) {
-			p := filled(b, count)
+		cells = append(cells, snapshotCell{
+			fmt.Sprintf("machines=%d", count),
+			func(b *testing.B) *stepfunctions.Provider { return filled(b, count) },
+		})
+	}
+
+	for _, count := range activitySizes {
+		cells = append(cells, snapshotCell{
+			fmt.Sprintf("activities=%d", count),
+			func(b *testing.B) *stepfunctions.Provider { return withActivities(b, count) },
+		})
+	}
+
+	return cells
+}
+
+func BenchmarkSnapshot(b *testing.B) {
+	for _, cell := range snapshotCells() {
+		b.Run(cell.name, func(b *testing.B) {
+			p := cell.filled(b)
 
 			var size bytes.Buffer
 			require.NoError(b, p.Snapshot(&size))
@@ -357,12 +487,12 @@ func BenchmarkSnapshot(b *testing.B) {
 }
 
 func BenchmarkRestore(b *testing.B) {
-	for _, count := range snapshotSizes {
-		b.Run(fmt.Sprintf("machines=%d", count), func(b *testing.B) {
+	for _, cell := range snapshotCells() {
+		b.Run(cell.name, func(b *testing.B) {
 			var saved bytes.Buffer
-			require.NoError(b, filled(b, count).Snapshot(&saved))
+			require.NoError(b, cell.filled(b).Snapshot(&saved))
 
-			p := stepfunctions.New()
+			p := stepfunctions.New(nil)
 
 			b.SetBytes(int64(saved.Len()))
 			b.ReportAllocs()

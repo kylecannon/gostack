@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -99,6 +100,12 @@ func Validate(definition string, opts Options) []Diagnostic {
 	obj, ok := root.(map[string]any)
 	if !ok {
 		return []Diagnostic{{Code: CodeSchema, Message: "Definition must be a valid JSON object"}}
+	}
+
+	// LocalStack's parser runs before anything is built, so what it refuses is
+	// all it reports.
+	if faults := retryParseFaults(definition); len(faults) > 0 {
+		return []Diagnostic{{Code: CodeSchema, Message: parserErrorMessage(faults), whole: true}}
 	}
 
 	v := &validator{opts: opts}
@@ -323,9 +330,9 @@ func (v *validator) state(state, states map[string]any, location, language strin
 	}
 
 	switch kind {
-	case "Choice":
+	case typeChoice:
 		v.choice(state, states, location)
-	case "Fail", "Succeed":
+	case typeFail, typeSucceed:
 	default:
 		v.transition(state, states, location)
 	}
@@ -341,16 +348,42 @@ func (v *validator) state(state, states map[string]any, location, language strin
 	}
 
 	switch kind {
-	case "Wait":
+	case typeWait:
 		v.wait(state, location, language)
-	case "Task":
+	case typeTask:
 		v.task(state, location, language)
-	case "Parallel":
+	case typeParallel:
 		v.parallel(state, location)
-	case "Map":
+	case typeMap:
 		v.mapState(state, location)
 	default:
 	}
+
+	if v.fault == "" {
+		v.fault = retryFault(state)
+	}
+}
+
+// retryLimits are the bounds of a retrier's integer fields, in the order
+// LocalStack builds them, and the ValueError it raises for a value outside.
+var retryLimits = []struct {
+	field    string
+	min, max float64
+	message  string
+}{
+	{"IntervalSeconds", 1, 99999999, "IntervalSeconds value MUST be a positive integer between 1 and 99999999, got '%s'."},
+	{"MaxAttempts", 0, 99999999, "MaxAttempts value MUST be a positive integer between 0 and 99999999, got '%s'."},
+	{"MaxDelaySeconds", 1, 31622401, "MaxDelaySeconds value MUST be a positive integer between 1 and 31622401, got '%s'."},
+}
+
+// pyNumber is a JSON number as Python prints it once parsed: a whole number
+// as an integer.
+func pyNumber(n float64) string {
+	if n == math.Trunc(n) && math.Abs(n) < 1e15 {
+		return strconv.FormatInt(int64(n), 10)
+	}
+
+	return strconv.FormatFloat(n, 'g', -1, 64)
 }
 
 // transition checks that a state that moves on either names its Next, which
@@ -537,7 +570,7 @@ const resourceFields = 7
 // not recognize, and what an EXPRESS machine may not run.
 func (v *validator) resource(resource, location string) {
 	parts := strings.SplitN(resource, ":", resourceFields)
-	if len(parts) < 6 || parts[0] != "arn" || parts[2] != "states" {
+	if len(parts) < 6 || parts[0] != arnWord || parts[2] != statesService {
 		return
 	}
 
@@ -581,7 +614,7 @@ func (v *validator) resource(resource, location string) {
 // integrations lists, per service of an optimized integration, the actions AWS
 // recognizes. A service missing here is not checked.
 var integrations = map[string][]string{
-	"dynamodb": {"getItem", "putItem", "updateItem", "deleteItem"},
+	dynamodbService: {"getItem", "putItem", "updateItem", "deleteItem"},
 }
 
 // parallel checks a Parallel state's branches, each a state machine body whose
@@ -622,9 +655,9 @@ func (v *validator) mapState(state map[string]any, location string) {
 		v.fault = labelFault(label)
 	}
 
-	field := "ItemProcessor"
+	field := fieldItemProcessor
 	if _, ok := state[field]; !ok {
-		field = "Iterator"
+		field = fieldIterator
 	}
 
 	processor, ok := state[field]

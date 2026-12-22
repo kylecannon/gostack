@@ -324,6 +324,12 @@ func Test_Loader(t *testing.T) {
 
 		_, ok := svc.Shapes["NoSuchBucket"].Members.Lookup("BucketName")
 		assert.True(t, ok, "patch /shapes/NoSuchBucket/members/BucketName adds the member")
+
+		client, err := loader.BotocoreClient("s3")
+		require.NoError(t, err)
+
+		_, ok = client.Shapes["NoSuchBucket"].Members.Lookup("BucketName")
+		assert.False(t, ok, "a client reads the model without the patches")
 	})
 
 	t.Run("s3 carries the rest traits", func(t *testing.T) {

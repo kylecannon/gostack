@@ -77,9 +77,9 @@ func (p *Provider) publishToTopic(ctx context.Context, arn, body string, attribu
 	return nil
 }
 
-// invokeAsync invokes the function fnARN names with payload, as an Event
+// invokeEventOf invokes the function fnARN names with payload, as an Event
 // invocation the account makes in region.
-func (p *Provider) invokeAsync(ctx context.Context, accountID, region, fnARN string, payload []byte) error {
+func (p *Provider) invokeEventOf(ctx context.Context, accountID, region, fnARN string, payload []byte) error {
 	resp, err := p.client.Do(ctx, inproc.Call{
 		Account: accountID, Region: region, Service: serviceName, Method: http.MethodPost,
 		Path: functionsPath + "/" + fnARN + "/invocations", Body: payload,
