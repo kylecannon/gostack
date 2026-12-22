@@ -239,6 +239,23 @@ func genericArgs(sig *signature) ([]any, int) {
 	return args, units
 }
 
+const (
+	// copies is the length of an array of long strings, and copyBytes the
+	// length of each: 1 MiB, 256 units, against one item.
+	copies    = 1 << 8
+	copyBytes = 1 << 20
+)
+
+// longCopies is one long string many times over.
+func longCopies() *Array {
+	a := &Array{Items: make([]any, copies)}
+	s := strings.Repeat("a", copyBytes)
+	for i := range a.Items {
+		a.Items[i] = s
+	}
+	return a
+}
+
 func fixed(args ...any) func(*evalState) []any {
 	return func(*evalState) []any { return args }
 }
@@ -268,6 +285,10 @@ func loopOverrides() map[string][]loopCase {
 			{name: "absent string", args: fixed(bigText(), "~"), units: text},
 			{name: "string", args: fixed(bigText(), " "), units: text},
 			{name: "regex", args: func(st *evalState) []any { return []any{bigText(), regexArg(st, `/ /`)} }, units: text},
+		},
+		"distinct": {
+			{name: "numbers", args: fixed(numbers()), units: loopItems},
+			{name: "long duplicates", args: fixed(longCopies()), units: copies * stringUnits(copyBytes)},
 		},
 		"number":       {{name: "digits", args: fixed(repeatTo("1")), units: text}},
 		"parseInteger": {{name: "words", args: fixed(repeatTo("one "), "w"), units: text}},
@@ -475,6 +496,14 @@ func operatorCases() []operatorCase {
 		{name: "map step", expr: `($r := $x.($); 1)`, baseline: `($r := $x; 1)`, units: loopItems},
 		{name: "equality", expr: `$objs = $objs2`, baseline: `($r := $objs; 1)`, units: loopItems},
 		{name: "in", expr: `-1 in $x`, baseline: `($r := $x; 1)`, units: loopItems},
+		{
+			name: "in long strings", expr: `$long in $longs`, baseline: `($r := $longs; 1)`,
+			units: copies * stringUnits(copyBytes),
+		},
+		{
+			name: "template string", expr: `($r := $longs.(<<{$}>>); 1)`, baseline: `($r := $longs.($); 1)`,
+			units: copies * stringUnits(copyBytes),
+		},
 		{name: "array constructor", expr: `($r := [$x, $x]; 1)`, baseline: `($r := $x; 1)`, units: loopItems},
 		{name: "range", expr: `($r := [1..16384]; 1)`, baseline: `1`, units: loopItems},
 		{name: "transform", expr: `($r := $objs ~> |$|{"b": 1}|; 1)`, baseline: `($r := $objs; 1)`, units: loopItems},
@@ -536,6 +565,8 @@ func operatorBindings() map[string]any {
 	return map[string]any{
 		"x": numbers(), "strs": strs(), "objs": objects(),
 		"objs2": objects(), "o": bigObject(),
+		// $long differs from every member of $longs in its last byte.
+		"longs": longCopies(), "long": strings.Repeat("a", copyBytes-1) + "b",
 		// $t is $s in a string of its own, so that comparing them reads both.
 		"s": bigText(), "t": string([]byte(bigText())),
 	}
@@ -584,5 +615,69 @@ func Test_operatorLoopsTick(t *testing.T) {
 			}
 			require.Empty(t, verdict)
 		})
+	}
+}
+
+// Test_indexKeysInDescendingOrder builds objects whose keys are array
+// indices that each go in front of the ones before. An insert for each key
+// moves every later one: at this size that is over 500 GB of copying with
+// no tick, half a minute and more, where one sort takes well under a second.
+// The bound lies far from both.
+func Test_indexKeysInDescendingOrder(t *testing.T) {
+	const n = 1 << 18
+	down := &Array{Items: make([]any, n)}
+	singles := &Array{Items: make([]any, n)}
+	for i := range n {
+		down.Items[i] = float64(n - 1 - i)
+		o := NewObject()
+		o.Set(strconv.Itoa(n-1-i), float64(i))
+		singles.Items[i] = o
+	}
+	for name, expr := range map[string]string{
+		"group by": `$x{$string($): $}`,
+		"merge":    `$merge($singles)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, err := Compile(expr, Options{})
+			require.NoError(t, err)
+			start := time.Now()
+			v, err := e.Evaluate(t.Context(), nil, map[string]any{"x": down, "singles": singles})
+			require.NoError(t, err)
+			require.Less(t, time.Since(start), 10*time.Second)
+			o, ok := v.(*Object)
+			require.True(t, ok)
+			require.Equal(t, n, o.Len())
+			for i, k := range o.Keys() {
+				if k != strconv.Itoa(i) {
+					t.Fatalf("key %d is %s", i, k)
+				}
+			}
+		})
+	}
+}
+
+// Test_orderedObject holds the one sort to the order Set keeps.
+func Test_orderedObject(t *testing.T) {
+	for _, keys := range [][]string{
+		nil,
+		{"b", "a"},
+		{"3", "1", "2"},
+		{"b", "10", "a", "9", "01", "4294967295", "4294967294", "", "-1", "0"},
+	} {
+		want := NewObject()
+		vals := map[string]any{}
+		for i, k := range keys {
+			want.Set(k, float64(i))
+			vals[k] = float64(i)
+		}
+		got := orderedObject(nil, keys, vals)
+		require.Equal(t, append([]string{}, want.keys...), append([]string{}, got.keys...))
+		require.Equal(t, want.vals, got.vals)
+		require.Equal(t, want.indexes, got.indexes)
+
+		// A key set later still lands in its place.
+		want.Set("5", true)
+		got.Set("5", true)
+		require.Equal(t, want.keys, got.keys)
 	}
 }

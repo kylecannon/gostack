@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -127,6 +128,29 @@ func Test_RegisterFunction_context(t *testing.T) {
 	// A function that stops on its context's end is the timeout too.
 	_, err = quits.runIn(loopState(0), nil, nil)
 	requireCode(t, err, "D1012")
+}
+
+// Test_RegisterFunction_atTheDeadline has a registered function return at
+// the instant its context ends, which only a fake clock can do: that is the
+// timeout, whatever the function returned.
+func Test_RegisterFunction_atTheDeadline(t *testing.T) {
+	for name, fn := range map[string]func(ctx context.Context) (any, error){
+		"a value":           func(context.Context) (any, error) { return "ok", nil },
+		"the context's end": func(ctx context.Context) (any, error) { return nil, ctx.Err() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e, err := Compile("$host()", Options{Timeout: time.Second})
+				require.NoError(t, err)
+				require.NoError(t, e.RegisterFunction("host", "", func(ctx context.Context, _ []any) (any, error) {
+					<-ctx.Done()
+					return fn(ctx)
+				}))
+				_, err = e.Evaluate(t.Context(), nil, nil)
+				requireCode(t, err, "D1012")
+			})
+		})
+	}
 }
 
 func Test_Expression_guardrails(t *testing.T) {

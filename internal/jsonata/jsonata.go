@@ -19,27 +19,29 @@
 // with an error wrapping context.Canceled.
 //
 // The evaluator counts its work in ticks and looks at the clock and the
-// context each time the count passes a multiple of 256. Every builtin in
-// the function table that loops over its input, and each operator and path
-// stage that ticks_internal_test.go lists, ticks as it works through its
-// items or its string 4 KiB at a time. Those tests check each of them on
-// large input: it looks at the clock at least once for every 1024 of those
-// units of work it does, counted over the whole call.
+// context each time the count passes a multiple of 256. A loop ticks for
+// each item it works through and for each 4 KiB of string. The tests in
+// ticks_internal_test.go run every builtin in the function table, and the
+// operators and path stages listed there, on large input, and check that
+// each looks at the clock in proportion to its input.
 //
-// Some work is a single pass of constant cost for each byte or item, such
-// as a copy, a byte search, a sum or a conversion the standard library
-// makes: that pass charges all its ticks in one count before it starts and
-// is not stopped part way, so an evaluation can run past its timeout by one
-// such pass over the largest value it holds, its input included. The tests
-// check the loop a case drives; a second pass in the same call after one
-// that ticks is not checked on its own. A registered function is not
-// stopped while it runs; see RegisterFunction.
+// The timeout is a guard against an expression that runs away, not a hard
+// limit. An evaluation can run past it in these ways:
+//
+//   - Work that is a single pass, such as a copy, a byte search, a sum or a
+//     conversion the standard library makes, is not stopped part way.
+//   - The tests count looks at the clock over a whole call. They do not
+//     measure the longest stretch between two looks, nor check a second pass
+//     in the same call on its own, so a loop on input of an unusual shape,
+//     such as very long strings, may still run long between looks.
+//   - A registered function is not stopped while it runs; see
+//     RegisterFunction.
 //
 // The total memory an evaluation holds is not capped: many values, each
 // within MaxLength, can together take as much as the time allows. A caller
 // that evaluates expressions it does not trust must set a Timeout or pass a
-// context with a deadline; without one an expression can run, and allocate,
-// without end.
+// context with a deadline, and needs a limit outside this package, such as
+// a process it can end, where running past the timeout would matter.
 package jsonata
 
 import (

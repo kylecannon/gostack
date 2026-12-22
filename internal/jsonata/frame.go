@@ -139,7 +139,8 @@ func (s *evalState) work(n int) error {
 // the context is cancelled.
 func (s *evalState) check() error {
 	s.checks++
-	if s.timeout > 0 && time.Since(s.start) > s.timeout || s.stopAt > 0 && s.checks >= s.stopAt {
+	// At the timeout and not only past it: hostContext ends at that instant.
+	if s.timeout > 0 && time.Since(s.start) >= s.timeout || s.stopAt > 0 && s.checks >= s.stopAt {
 		return &Error{Code: "D1012", Value: float64(s.timeout.Milliseconds())}
 	}
 	if s.ctx == nil {

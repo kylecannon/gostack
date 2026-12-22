@@ -1692,7 +1692,8 @@ func fnMerge(c *callCtx, args []any) (any, error) {
 		return nil, nil
 	}
 	st := c.env.state
-	result := NewObject()
+	var keys []string
+	vals := map[string]any{}
 	for _, it := range a.Items {
 		err := st.tick()
 		if err != nil {
@@ -1704,11 +1705,14 @@ func fnMerge(c *callCtx, args []any) (any, error) {
 				if err != nil {
 					return nil, err
 				}
-				result.Set(k, o.vals[k])
+				if _, seen := vals[k]; !seen {
+					keys = append(keys, k)
+				}
+				vals[k] = o.vals[k]
 			}
 		}
 	}
-	return result, nil
+	return orderedObject(st, keys, vals), nil
 }
 
 func fnReverse(c *callCtx, args []any) (any, error) {
@@ -1907,11 +1911,12 @@ func fnDistinct(c *callCtx, args []any) (any, error) {
 	results := &Array{sequence: a.sequence}
 	scalars := map[any]struct{}{}
 	var others []any
-	err := st.work(len(a.Items))
-	if err != nil {
-		return nil, err
-	}
 	for _, it := range a.Items {
+		// Finding a string in the set reads all of it.
+		err := st.work(1 + stringWork(it, it))
+		if err != nil {
+			return nil, err
+		}
 		switch it.(type) {
 		case string, float64, bool, Null:
 			// NaN is never found again, as NaN === NaN is false.
