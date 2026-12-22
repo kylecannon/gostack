@@ -341,6 +341,48 @@ func Test_loop_keeps_the_timings_of_a_worker_that_ran_one_cycle(t *testing.T) {
 	assert.Zero(t, run.Untimed)
 }
 
+// A loaded machine can take the whole window to schedule a worker. These windows
+// are over before any worker starts, so nothing here depends on the scheduler.
+func Test_loop_runs_one_cycle_a_worker_when_the_window_is_over_before_it_starts(t *testing.T) {
+	l := loop{workers: 3, duration: -time.Second, ops: []string{"op"}}
+	cycle := func(_ context.Context, _ int, rec *recorder) {
+		rec.measure("op", func() error { return nil })
+		rec.cycles++
+	}
+
+	run, err := l.run(t.Context(), cycle)
+	require.NoError(t, err)
+	assert.Equal(t, 3, run.Cycles)
+	assert.Equal(t, 3, run.Ops["op"].Count)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err = l.run(ctx, cycle)
+	require.ErrorIs(t, err, errNoCycle, "a cancelled run starts no cycle")
+}
+
+// oneMessage is a driver whose every receive takes one message.
+type oneMessage struct{}
+
+func (oneMessage) send(context.Context, string, []message) error { return nil }
+
+func (oneMessage) receive(context.Context, string, int, int) ([]string, error) {
+	return []string{"handle"}, nil
+}
+
+func (oneMessage) remove(context.Context, string, []string) error { return nil }
+
+func Test_an_SQS_worker_runs_one_cycle_when_the_window_is_over_before_it_starts(t *testing.T) {
+	var out samples
+
+	w := &worker{drv: oneMessage{}, out: &out}
+	w.run(t.Context(), time.Now().Add(-time.Second), 0)
+
+	assert.Equal(t, 1, out.cycles)
+	assert.Len(t, out.send, 1)
+}
+
 func Test_summarizeCell_keeps_a_run_without_timings_out_of_the_spread(t *testing.T) {
 	runs := []runResult{
 		{Cycles: 4, Ops: map[string]opStats{"op": {Count: 200, P50us: 100, P99us: 300}}},
