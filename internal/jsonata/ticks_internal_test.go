@@ -53,8 +53,7 @@ type loopCase struct {
 
 // chargedOnce names the cases whose builtin charges its work in one count
 // before a single pass of constant cost for each byte or item, a copy, a
-// scan or a sum, and does not look at the clock during that pass. The
-// package docs say how far past the timeout such a pass can run.
+// scan or a sum, and does not look at the clock during that pass.
 var chargedOnce = map[string]bool{
 	"append/generic":             true,
 	"average/generic":            true,
@@ -504,6 +503,10 @@ func operatorCases() []operatorCase {
 			name: "template string", expr: `($r := $longs.(<<{$}>>); 1)`, baseline: `($r := $longs.($); 1)`,
 			units: copies * stringUnits(copyBytes),
 		},
+		{
+			name: "template text", expr: `($r := $longs.(<<` + strings.Repeat("a", copyBytes) + `>>); 1)`,
+			baseline: `($r := $longs.($); 1)`, units: copies * stringUnits(copyBytes),
+		},
 		{name: "array constructor", expr: `($r := [$x, $x]; 1)`, baseline: `($r := $x; 1)`, units: loopItems},
 		{name: "range", expr: `($r := [1..16384]; 1)`, baseline: `1`, units: loopItems},
 		{name: "transform", expr: `($r := $objs ~> |$|{"b": 1}|; 1)`, baseline: `($r := $objs; 1)`, units: loopItems},
@@ -620,19 +623,30 @@ func Test_operatorLoopsTick(t *testing.T) {
 
 // Test_indexKeysInDescendingOrder builds objects whose keys are array
 // indices that each go in front of the ones before. An insert for each key
-// moves every later one: at this size that is over 500 GB of copying with
-// no tick, half a minute and more, where one sort takes well under a second.
-// The bound lies far from both.
+// moves every later one, over 100 GB of copying at this size with no tick,
+// where one sort costs about what ascending keys do. Descending keys took
+// more than 15 times as long as ascending ones with the inserts, so the bound
+// is set by the ascending run on the same machine.
 func Test_indexKeysInDescendingOrder(t *testing.T) {
-	const n = 1 << 18
-	down := &Array{Items: make([]any, n)}
-	singles := &Array{Items: make([]any, n)}
-	for i := range n {
-		down.Items[i] = float64(n - 1 - i)
-		o := NewObject()
-		o.Set(strconv.Itoa(n-1-i), float64(i))
-		singles.Items[i] = o
+	const n = 1 << 17
+	// input is n numbers, and n objects of one key each, whose keys are
+	// 0 to n-1 upwards or downwards.
+	input := func(down bool) map[string]any {
+		nums := &Array{Items: make([]any, n)}
+		singles := &Array{Items: make([]any, n)}
+		for i := range n {
+			key := i
+			if down {
+				key = n - 1 - i
+			}
+			nums.Items[i] = float64(key)
+			o := NewObject()
+			o.Set(strconv.Itoa(key), true)
+			singles.Items[i] = o
+		}
+		return map[string]any{"x": nums, "singles": singles}
 	}
+	up, down := input(false), input(true)
 	for name, expr := range map[string]string{
 		"group by": `$x{$string($): $}`,
 		"merge":    `$merge($singles)`,
@@ -641,9 +655,15 @@ func Test_indexKeysInDescendingOrder(t *testing.T) {
 			e, err := Compile(expr, Options{})
 			require.NoError(t, err)
 			start := time.Now()
-			v, err := e.Evaluate(t.Context(), nil, map[string]any{"x": down, "singles": singles})
+			_, err = e.Evaluate(t.Context(), nil, up)
 			require.NoError(t, err)
-			require.Less(t, time.Since(start), 10*time.Second)
+			ascending := time.Since(start)
+
+			start = time.Now()
+			v, err := e.Evaluate(t.Context(), nil, down)
+			require.NoError(t, err)
+			require.Less(t, time.Since(start), 5*ascending+time.Second)
+
 			o, ok := v.(*Object)
 			require.True(t, ok)
 			require.Equal(t, n, o.Len())

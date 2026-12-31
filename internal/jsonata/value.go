@@ -72,7 +72,7 @@ func (o *Object) Set(key string, value any) {
 }
 
 // orderedObject is an object of vals, whose keys are given in insertion
-// order. It puts the keys that are array indices in order with one sort,
+// order, each once. The object takes both over. It puts the keys that are array indices in order with one sort,
 // where a Set for each key would move every later index each time. It ticks
 // st, and aborts when st stops the evaluation.
 func orderedObject(st *evalState, keys []string, vals map[string]any) *Object {

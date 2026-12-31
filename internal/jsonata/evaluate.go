@@ -1214,8 +1214,10 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 	}
 
 	// The groups' values are evaluated in the order the object keeps its keys.
+	// Only the order is wanted here: a value that is undefined gets no key.
+	order := orderedObject(st, groupKeys, nil).keys
 	result := NewObject()
-	for _, k := range orderedObject(st, groupKeys, nil).keys {
+	for _, k := range order {
 		entry := groups[k]
 		context := entry.data
 		genv := env
