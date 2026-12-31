@@ -567,6 +567,25 @@ func passes(n int, last string) string {
 	return b.String()
 }
 
+// haltNow stops x from its OnEvents, which a run calls between two turns with no
+// lock held. It returns once x has halted: Stop waits for the caller, so there
+// is no sleeping until then.
+func haltNow(x *Execution) {
+	go x.Stop(nil, nil, time.Now())
+
+	for {
+		x.mu.Lock()
+		halted := x.halt != haltNone
+		x.mu.Unlock()
+
+		if halted {
+			return
+		}
+
+		runtime.Gosched()
+	}
+}
+
 // stopBetween runs a definition and stops it after its first stepBudget states,
 // where the execution yields before it enters the next.
 func stopBetween(t *testing.T, definition, input string) *Execution {
@@ -578,39 +597,19 @@ func stopBetween(t *testing.T, definition, input string) *Execution {
 		x       *Execution
 		once    sync.Once
 		started = make(chan struct{})
-		stopped = make(chan struct{})
 	)
 
 	// The events of the first states are delivered with no lock held, before
 	// the next state is entered.
 	cfg.OnEvents = func([]*sfnapi.HistoryEvent) {
 		<-started
-		once.Do(func() {
-			go func() {
-				defer close(stopped)
-				x.Stop(nil, nil, time.Now())
-			}()
-
-			// Stop waits for this function once it has halted x, so there is no
-			// sleeping until then.
-			for {
-				x.mu.Lock()
-				halted := x.halt != haltNone
-				x.mu.Unlock()
-
-				if halted {
-					return
-				}
-
-				runtime.Gosched()
-			}
-		})
+		once.Do(func() { haltNow(x) })
 	}
 
 	x = Start(cfg)
 
 	close(started)
-	<-stopped
+	<-x.Done()
 
 	require.Equal(t, StatusAborted, x.Result().Status)
 

@@ -189,6 +189,12 @@ func (tt mapRunCut) test(t *testing.T) {
 		Succeeded: want.Succeeded, ResultsWritten: want.Succeeded, Running: 1, Total: want.Total,
 	}, r.Items)
 
+	if tt.limit == 0 {
+		n.mu.Lock()
+		require.Equal(t, 1, n.going[r.ARN].workers, "one child runs")
+		n.mu.Unlock()
+	}
+
 	require.Equal(t, fiveItems, succeeded(t, n))
 	require.Equal(t, calls+again, h.called())
 

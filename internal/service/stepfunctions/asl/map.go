@@ -136,7 +136,7 @@ func (m *mapRun) start() {
 	case err != nil:
 		m.finish(err)
 	case m.rec != nil && m.intolerable():
-		// The children that failed for good before a redrive are too many.
+		// Only after a redrive: the children that failed for good are too many.
 		m.finish(m.exceeded())
 	case m.closed == len(m.items):
 		m.finish(nil)

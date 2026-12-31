@@ -1,7 +1,7 @@
 ---
 paths:
   - "internal/service/stepfunctions/**"
-verified-at: 38d7c68dfbd7338168c433c04b0e67bc3d3aff77
+verified-at: 542caa9c4f48f18b38bed0aa63c0563cbb14a48f
 ---
 # Step Functions
 State machines, versions, aliases, tags, executions (JSONPath and JSONata), tasks, activities, TestState.

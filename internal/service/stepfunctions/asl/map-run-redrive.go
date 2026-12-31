@@ -13,8 +13,9 @@ import (
 // executions that did not succeed run again, those of type EXPRESS from the
 // start and those of type STANDARD from the state they were at. The history has
 // nothing of a child, so what an ended execution keeps of them is text made for
-// it, once, when the execution ends. Until then a map run only notes what has
-// become of each child.
+// it. While the map run goes on it notes what has become of each child, and makes
+// the record of one of type STANDARD that fails. The rest is made once, when the
+// execution ends.
 
 // maxMapRunRedrives is how often AWS redrives a map run.
 const maxMapRunRedrives = 1000
@@ -148,6 +149,10 @@ func (c *childProgress) ended(i int, job *frame, s partState) {
 func (c *childProgress) noteEnd(err error) {
 	if c != nil {
 		c.complete = err == nil
+		if c.complete {
+			// Nor are these children run again whose failure it tolerated.
+			c.left = nil
+		}
 	}
 }
 

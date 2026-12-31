@@ -21,6 +21,8 @@ const (
 	fromReader = "of an ItemReader"
 	getObject  = "getObject"
 	getF       = "getObject f"
+	// clientError is the kind of the error of an S3 call that fails.
+	clientError = "ClientError"
 )
 
 // bucket is an s3Files whose missing objects are errors.
@@ -33,7 +35,7 @@ func (s *s3Files) strict(action string, parameters any) (any, error) {
 	if _, ok := s.bodies[key]; !ok && action == getObject {
 		s.calls = append(s.calls, action+" "+key)
 
-		return nil, &pyError{kind: "ClientError", msg: "NoSuchKey"}
+		return nil, &pyError{kind: clientError, msg: "NoSuchKey"}
 	}
 
 	return s.call(action, parameters)
@@ -215,7 +217,7 @@ func Test_redriveResultWriter(t *testing.T) {
 
 					puts = append(puts, Compact(parameters))
 					if len(puts) <= fails {
-						return nil, &pyError{kind: "ClientError", msg: "no such bucket"}
+						return nil, &pyError{kind: clientError, msg: "no such bucket"}
 					}
 
 					return NewObject(), nil
@@ -271,6 +273,7 @@ func Test_redriveMapRunThatSucceeded(t *testing.T) {
 		<-x.Done()
 		require.Equal(t, statesQueryEvalError, *x.Result().Error)
 		require.Equal(t, MapRunSucceeded, onlyRun(t, x).Status)
+		require.Empty(t, x.redrive.left.progress.children.left, "a record is kept of a child that never runs again")
 
 		n := redrive(t, x)
 		require.Equal(t, `[1,null,3]`, succeeded(t, n))
