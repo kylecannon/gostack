@@ -33,7 +33,7 @@ func (p *Provider) TestState(ctx context.Context, in *sfnapi.TestStateInput) (*s
 		return nil, err
 	}
 
-	cfg, err := p.testStateConfig(c, in)
+	cfg, err := p.testStateConfig(c, in) //nolint:contextcheck // a function gets the context of its evaluation.
 	if err != nil {
 		return nil, err
 	}

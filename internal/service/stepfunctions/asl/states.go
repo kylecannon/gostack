@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
 )
 
 // stateResult is what the body of a state ends with: its output before
@@ -124,6 +122,12 @@ func (f *frame) scope(input any) *scope {
 
 // body runs what a state of the given type does.
 func (x *Execution) body(f *frame, st *State, input any, k func(stateResult)) {
+	if st.queries != nil && x.ts == nil {
+		f.queryBody(st, input, k)
+
+		return
+	}
+
 	switch st.Type {
 	case typePass:
 		out, err := f.pass(st, input)
@@ -143,9 +147,36 @@ func (x *Execution) body(f *frame, st *State, input any, k func(stateResult)) {
 	}
 }
 
+// stateOutput applies OutputPath to r, which a Catch's output passes by.
+func (f *frame) stateOutput(st *State, r stateResult) (any, error) {
+	if r.caught {
+		return r.out, nil
+	}
+
+	expr, ok := st.OutputPath.expression()
+
+	switch {
+	case !ok:
+		return NewObject(), nil
+	case expr != "$":
+		v, err := f.scope(r.out).sample(expr)
+		if err != nil {
+			return nil, f.invalidPath(err)
+		}
+
+		return v, nil
+	default:
+		return r.out, nil
+	}
+}
+
 // endState applies OutputPath, picks the next state and records the exited
 // event.
 func (x *Execution) endState(f *frame, st *State, r stateResult) {
+	if errors.Is(r.err, errStopped) {
+		return
+	}
+
 	if r.err != nil {
 		f.fail(f.commonFailure(&f.hist, r.err, ""))
 
@@ -158,25 +189,11 @@ func (x *Execution) endState(f *frame, st *State, r stateResult) {
 
 	r = x.ts.literalOutput(st, r)
 
-	output := r.out
+	output, err := f.stateOutput(st, r)
+	if err != nil {
+		f.fail(f.commonFailure(&f.hist, err, "OutputPath"))
 
-	if !r.caught {
-		expr, ok := st.OutputPath.expression()
-
-		switch {
-		case !ok:
-			output = NewObject()
-		case expr != "$":
-			v, err := f.scope(r.out).sample(expr)
-			if err != nil {
-				f.fail(f.commonFailure(&f.hist, f.invalidPath(err), "OutputPath"))
-
-				return
-			}
-
-			output = v
-		default:
-		}
+		return
 	}
 
 	f.input = output
@@ -644,7 +661,7 @@ func (x *Execution) handleFailure(f *frame, st *State, err error, retryCount *in
 		return
 	}
 
-	if st.Type == typeTask {
+	if st.Type == typeTask && !fl.recorded {
 		x.addEvent(&f.hist, fl.Event, fl.setEvent, false)
 	}
 
@@ -699,12 +716,8 @@ func (x *Execution) stateFailed(f *frame, st *State, fl *Failure, isEvent bool) 
 		x.addEvent(&f.hist, "ParallelStateFailed", nil, false)
 	case st.Type != typeMap || fl.Event == evExecutionFailed:
 	default:
-		if isEvent && fl.Event == "EvaluationFailed" && fl.errorName() == statesQueryEvalError {
-			x.addEvent(&f.hist, "EvaluationFailed", func(ev *sfnapi.HistoryEvent) {
-				ev.EvaluationFailedEventDetails = &sfnapi.EvaluationFailedEventDetails{
-					Error: fl.Name, Cause: fl.decorated(), Location: fl.Location, State: new(fl.state),
-				}
-			}, false)
+		if isEvent && fl.Event == evEvaluationFailed && !fl.recorded {
+			x.addEvent(&f.hist, fl.Event, fl.setEvent, false)
 		}
 
 		x.addEvent(&f.hist, "MapStateFailed", nil, false)
@@ -881,8 +894,16 @@ func branchFailure(tf *histCtx, branches []*frame, failed *frame, state string) 
 
 // customFailure is the failure of a Parallel branch or Map iteration that
 // failed with job's error, following the event source, LocalStack's
-// CustomErrorName: a name in the States family is itself an error.
+// CustomErrorName: a name in the States family is itself an error. An
+// expression's failure passes through as it is, as AWS has it: its cause names
+// the state inside.
 func customFailure(event string, job *frame, state string, source int64) error {
+	if job.errName != nil && *job.errName == statesQueryEvalError {
+		return &Failure{
+			Event: event, Name: job.errName, Cause: job.cause, States: true, state: state, source: source, verbatim: true,
+		}
+	}
+
 	if job.errName != nil && strings.HasPrefix(*job.errName, "States.") {
 		return valueError("Custom Error Names MUST NOT begin with the prefix 'States.', got '" + *job.errName + "'.")
 	}

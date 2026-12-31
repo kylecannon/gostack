@@ -144,6 +144,12 @@ type Execution struct {
 	cfg  Config
 	host Host
 
+	// queries is what the JSONata states of the program need, nil when it has
+	// none.
+	queries *queryRun
+
+	// mu guards every field below. A turn holds it, but for the time an
+	// expression of a JSONata state runs.
 	mu       sync.Mutex
 	queue    []func()
 	events   []*sfnapi.HistoryEvent
@@ -221,6 +227,10 @@ func newExecution(cfg Config) *Execution {
 		x.region = parts[arnRegion]
 	}
 
+	if cfg.Program.UsesJSONata {
+		x.queries = newQueryRun()
+	}
+
 	return x
 }
 
@@ -256,27 +266,56 @@ func (x *Execution) History() []*sfnapi.HistoryEvent {
 // Stop aborts a running execution with the error and cause given, and
 // reports whether it was running.
 func (x *Execution) Stop(errName, cause *string, at time.Time) bool {
-	stopped := false
+	req := &stopRequest{err: errName, cause: cause, at: at}
+	x.queries.interrupt(req)
+	x.turn(func() { x.applyStop(req) })
 
-	x.turn(func() {
-		if x.finished || x.halt != haltNone {
-			return
-		}
+	return req.applied
+}
 
-		stopped = true
-		x.halt = haltStopped
-		x.stopErr, x.stopWhy = errName, cause
-		x.stopDate = at
-		x.wakeAll()
-	})
+// stopRequest is a call of Stop. applied is whether it stopped the execution,
+// written in a turn before the one Stop waits for ends.
+type stopRequest struct {
+	err, cause *string
+	at         time.Time
+	applied    bool
+}
 
-	return stopped
+// applyStop halts a running execution as req asks.
+func (x *Execution) applyStop(req *stopRequest) {
+	if x.finished || x.halt != haltNone {
+		return
+	}
+
+	req.applied = true
+	x.halt = haltStopped
+	x.stopErr, x.stopWhy = req.err, req.cause
+	x.stopDate = req.at
+	x.wakeAll()
+}
+
+// lockTurn waits for the turn before to end. Without JSONata states mu alone
+// keeps turns apart; an expression gives mu up while it runs.
+func (x *Execution) lockTurn() {
+	if x.queries != nil {
+		x.queries.turn.Lock()
+	}
+
+	x.mu.Lock()
+}
+
+func (x *Execution) unlockTurn() {
+	x.mu.Unlock()
+
+	if x.queries != nil {
+		x.queries.turn.Unlock()
+	}
 }
 
 // turn runs fn and then the queued work under the lock, a budget of states
 // at a time, then delivers the events recorded.
 func (x *Execution) turn(fn func()) {
-	x.mu.Lock()
+	x.lockTurn()
 	x.steps = 0
 	x.contain(fn)
 
@@ -286,9 +325,9 @@ func (x *Execution) turn(fn func()) {
 		x.queue = x.queue[1:]
 
 		if x.steps >= stepBudget {
-			x.mu.Unlock()
+			x.unlockTurn()
 			x.deliver()
-			x.mu.Lock()
+			x.lockTurn()
 			x.steps = 0
 		}
 
@@ -298,7 +337,7 @@ func (x *Execution) turn(fn func()) {
 	// Work queued for frames of an execution that has ended never runs.
 	x.queue = nil
 	finished := x.finished
-	x.mu.Unlock()
+	x.unlockTurn()
 	x.deliver()
 
 	if finished {
@@ -452,16 +491,6 @@ func (x *Execution) begin() {
 		})
 	}
 
-	if cfg.Program.UsesJSONata {
-		f.fail(&Failure{
-			Event: evExecutionFailed, Name: new(statesRuntime),
-			Cause: new("JSONata state machines are not supported by this emulator."), States: true, runtime: true,
-		})
-		x.end()
-
-		return
-	}
-
 	x.resume(f)
 }
 
@@ -530,6 +559,10 @@ func (x *Execution) end() {
 
 	x.endMapRuns(now)
 	x.finished = true
+
+	if x.queries != nil {
+		x.queries.cancel()
+	}
 }
 
 // endMapRuns ends the map runs still running as the execution ends: a run
@@ -738,10 +771,16 @@ type varStore struct {
 	outer map[string]any
 	inner *Object
 	trace []string
+	// parent is the store outer was copied from. It does not change while v
+	// is in use: the frame it belongs to waits for v's.
+	parent *varStore
+	// queried are the variables of inner as the JSONata engine holds them,
+	// once an expression has read them.
+	queried map[string]any
 }
 
 func newVarStore(parent *varStore) *varStore {
-	v := &varStore{outer: map[string]any{}, inner: NewObject()}
+	v := &varStore{outer: map[string]any{}, inner: NewObject(), parent: parent}
 
 	if parent != nil {
 		maps.Copy(v.outer, parent.outer)
@@ -762,6 +801,30 @@ func (v *varStore) get(name string) (any, bool) {
 	x, ok := v.outer[name]
 
 	return x, ok
+}
+
+// query is get for the JSONata engine, in the form its values have.
+func (v *varStore) query(name string) (any, bool) {
+	x, ok := v.inner.Get(name)
+	if !ok {
+		if v.parent == nil {
+			return nil, false
+		}
+
+		return v.parent.query(name)
+	}
+
+	q, ok := v.queried[name]
+	if !ok {
+		if v.queried == nil {
+			v.queried = map[string]any{}
+		}
+
+		q = toQuery(x)
+		v.queried[name] = q
+	}
+
+	return q, true
 }
 
 // outerWriteError is an assignment to a variable of an enclosing scope.
@@ -786,6 +849,7 @@ func (v *varStore) set(bindings []binding) error {
 		}
 
 		v.inner.Set(b.name, b.value)
+		delete(v.queried, b.name)
 	}
 
 	return nil

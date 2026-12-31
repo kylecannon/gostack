@@ -79,6 +79,11 @@ type State struct {
 	Retry []*retrier
 	Catch []*catcher
 
+	// queries are the fields of a JSONata state that take expressions, nil
+	// for a JSONPath state. None of the fields above that a JSONPath state
+	// evaluates is set then.
+	queries *queryFields
+
 	// raw is the state as the definition wrote it.
 	raw *Object
 }
@@ -145,15 +150,23 @@ func ParseProgram(definition string) (*Program, error) {
 		return nil, errDefinition
 	}
 
-	return readProgram(o, JSONPath)
+	return readProgram(o, languageOf(o, JSONPath))
 }
 
-func readProgram(o *Object, language string) (*Program, error) {
+// languageOf is the QueryLanguage o names, or orElse when it names none.
+func languageOf(o *Object, orElse string) string {
 	if l, ok := str(o, "QueryLanguage"); ok {
-		language = l
+		return l
 	}
 
-	p := &Program{States: map[string]*State{}, UsesJSONata: language == JSONata}
+	return orElse
+}
+
+// readProgram reads a state machine body whose states default to the query
+// language top, that of the whole machine: a Parallel or Map state that names
+// one of its own does not pass it on.
+func readProgram(o *Object, top string) (*Program, error) {
+	p := &Program{States: map[string]*State{}}
 	p.StartAt, _ = str(o, "StartAt")
 	p.Timeout, _ = integer(o, "TimeoutSeconds")
 
@@ -170,7 +183,7 @@ func readProgram(o *Object, language string) (*Program, error) {
 			return nil, errDefinition
 		}
 
-		st, err := readState(name, so, language)
+		st, err := readState(name, so, top)
 		if err != nil {
 			return nil, err
 		}
@@ -264,26 +277,33 @@ const (
 	fieldBranches      = "Branches"
 )
 
-func readState(name string, o *Object, language string) (*State, error) {
-	st := &State{Name: name, Language: language, raw: o}
-	st.Type, _ = str(o, "Type")
-
-	if l, ok := str(o, "QueryLanguage"); ok {
-		st.Language = l
-	}
-
-	st.Next, _ = str(o, "Next")
-	end, _ := o.Get("End")
-	st.End, _ = end.(bool)
+// readPaths reads the fields every JSONPath state may have.
+func (st *State) readPaths(o *Object) {
 	st.InputPath = path(o, "InputPath")
 	st.OutputPath = path(o, "OutputPath")
 	st.ResultPath = path(o, "ResultPath")
 	st.Parameters, _ = o.Get("Parameters")
 	st.ResultSelector, _ = o.Get("ResultSelector")
-	st.Result, st.HasResult = o.Get("Result")
 
 	if a, ok := o.Get("Assign"); ok {
 		st.Assign, _ = a.(*Object)
+	}
+}
+
+// readState reads the state o called name of a machine whose query language
+// is top.
+func readState(name string, o *Object, top string) (*State, error) {
+	st := &State{Name: name, Language: languageOf(o, top), raw: o}
+	st.Type, _ = str(o, "Type")
+	st.Next, _ = str(o, "Next")
+	end, _ := o.Get("End")
+	st.End, _ = end.(bool)
+	st.Result, st.HasResult = o.Get("Result")
+
+	if st.Language == JSONata {
+		st.queries = readQueries(o)
+	} else {
+		st.readPaths(o)
 	}
 
 	var err error
@@ -297,9 +317,9 @@ func readState(name string, o *Object, language string) (*State, error) {
 		st.Error, st.ErrorPath = strPtr(o, "Error"), strPtr(o, "ErrorPath")
 		st.Cause, st.CausePath = strPtr(o, "Cause"), strPtr(o, "CausePath")
 	case typeParallel:
-		err = st.readParallel(o)
+		err = st.readParallel(o, top)
 	case typeMap:
-		err = st.readMap(o)
+		err = st.readMap(o, top)
 	case typeTask:
 		st.readTask(o)
 	default:
@@ -372,7 +392,7 @@ func (st *State) readChoice(o *Object) error {
 	return nil
 }
 
-func (st *State) readParallel(o *Object) error {
+func (st *State) readParallel(o *Object, top string) error {
 	branches, _ := o.Get("Branches")
 	list, _ := branches.([]any)
 
@@ -382,7 +402,7 @@ func (st *State) readParallel(o *Object) error {
 			return errDefinition
 		}
 
-		prog, err := readProgram(bo, st.Language)
+		prog, err := readProgram(bo, top)
 		if err != nil {
 			return err
 		}
@@ -393,7 +413,7 @@ func (st *State) readParallel(o *Object) error {
 	return nil
 }
 
-func (st *State) readMap(o *Object) error {
+func (st *State) readMap(o *Object, top string) error {
 	processor, ok := o.Get(fieldItemProcessor)
 	if !ok {
 		processor, _ = o.Get(fieldIterator)
@@ -404,7 +424,7 @@ func (st *State) readMap(o *Object) error {
 		return errDefinition
 	}
 
-	prog, err := readProgram(po, st.Language)
+	prog, err := readProgram(po, top)
 	if err != nil {
 		return err
 	}

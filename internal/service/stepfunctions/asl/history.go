@@ -236,6 +236,7 @@ func isNilTaskPointer(d any) bool {
 // History event types named more than once.
 const (
 	evExecutionFailed     = "ExecutionFailed"
+	evEvaluationFailed    = "EvaluationFailed"
 	evTaskFailed          = "TaskFailed"
 	evTaskScheduled       = "TaskScheduled"
 	evTaskStarted         = "TaskStarted"
@@ -273,6 +274,10 @@ type Failure struct { //nolint:errname // LocalStack's FailureEvent, by the name
 	// when they are null, as a SendTaskFailure without them does: a Catch
 	// hands them on as null rather than "".
 	nullable bool
+	// recorded marks a failure whose event is in the history already, and
+	// verbatim one whose Cause names its state and event already.
+	recorded bool
+	verbatim bool
 }
 
 // Error names of the States family.
@@ -325,9 +330,9 @@ func (fl *Failure) setEvent(ev *sfnapi.HistoryEvent) {
 		ev.TaskFailedEventDetails = &sfnapi.TaskFailedEventDetails{
 			Error: fl.Name, Cause: fl.Cause, Resource: fl.Resource, ResourceType: fl.ResourceType,
 		}
-	case "EvaluationFailed":
+	case evEvaluationFailed:
 		ev.EvaluationFailedEventDetails = &sfnapi.EvaluationFailedEventDetails{
-			Error: fl.Name, Cause: fl.Cause, Location: fl.Location,
+			Error: fl.Name, Cause: fl.decorated(), Location: fl.Location, State: new(fl.state),
 		}
 	case evTaskTimedOut:
 		ev.TaskTimedOutEventDetails = &sfnapi.TaskTimedOutEventDetails{
@@ -375,7 +380,7 @@ func (fl *Failure) decorated() *string {
 		return nil
 	}
 
-	if e := fl.errorName(); e == statesRuntime || e == statesQueryEvalError {
+	if e := fl.errorName(); !fl.verbatim && (e == statesRuntime || e == statesQueryEvalError) {
 		return new("An error occurred while executing the state '" + fl.state + "' (entered at the event id #" +
 			itoa(fl.source) + "). " + *fl.Cause)
 	}
