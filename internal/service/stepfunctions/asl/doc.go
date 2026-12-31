@@ -47,6 +47,12 @@
 // work, and end the run where the state hands over. mockshape checks a mocked
 // result against the output shape of the API its integration calls.
 //
+// Execution.Redrive goes on with an execution that failed, timed out or was
+// stopped, in a new Execution that takes over the history (redrive.go). For
+// that a run keeps, when it ends, a record of each frame that had not finished,
+// which names the events that hold its values as text. A distributed Map state
+// has none, so an execution that ended in one is refused.
+//
 // An execution runs in continuation style under its own lock, a bounded
 // number of steps per turn. One with JSONata states also holds a turn lock for
 // the whole turn, taken before its own. Where it has to wait, a Wait state, a retry

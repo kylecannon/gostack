@@ -20,9 +20,12 @@
 // still going, in a turn of its execution. A map run's child executions are
 // counted and not kept, so ListExecutions refuses a map run with a 501.
 // DescribeStateMachine and DescribeStateMachineForExecution answer the
-// variables each state reads. RedriveExecution answers 501 through the
-// generated Unimplemented. TestState runs one state on the same interpreter,
-// in a program of that state alone (asl.RunTestState).
+// variables each state reads. TestState runs one state on the same
+// interpreter, in a program of that state alone (asl.RunTestState).
+//
+// RedriveExecution goes on with a STANDARD execution that failed, timed out or
+// was stopped, in a new asl.Execution that takes the place of the one that ended
+// (redrive.go). An execution that ended in a distributed Map answers 501.
 //
 // A Task state calls Lambda's Invoke (arn:aws:states:::lambda:invoke or a
 // bare function ARN) or SQS's SendMessage through internal/inproc; each
