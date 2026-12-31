@@ -690,6 +690,45 @@ func TestRedriveExecutionWaitsForTheLog(t *testing.T) {
 	}
 }
 
+// TestRedriveExecutionAfterAnUpdate updates the machine of an execution that
+// failed. It is the same machine still, and the redrive goes on with the
+// definition the execution started with, whatever the execution was started by.
+func TestRedriveExecutionAfterAnUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLocal(t)
+		l.ok("CreateActivity", obj{kName: activityWork})
+
+		machine := l.machine("m", activityMachine, nil)
+		version := str(t, l.ok(opPublish, obj{kStateMachineArn: machine})[kStateMachineVersionArn])
+		alias := str(t, l.ok(opCreateAlias, obj{kName: "live", kRoutingConfiguration: []any{
+			obj{kStateMachineVersionArn: version, kWeight: 100},
+		}})[kStateMachineAliasArn])
+
+		starters := []string{machine, version, alias}
+		executions := make([]string, 0, len(starters))
+
+		for _, by := range starters {
+			executions = append(executions, l.start(by, `{}`, nil))
+
+			synctest.Wait()
+			l.answerTask(opSendFailure, obj{kError: "E1"})
+		}
+
+		l.ok(opUpdate, obj{kStateMachineArn: machine, kDefinition: waitHour})
+
+		for _, exec := range executions {
+			require.Equal(t, redrivable, l.describe(exec)[kRedriveStatus])
+			l.ok(opRedrive, obj{kExecutionArn: exec})
+			synctest.Wait()
+			l.answerTask(opSendSuccess, obj{kOutput: `{"out":1}`})
+
+			out := l.describe(exec)
+			require.Equal(t, statusDone, out[kStatus])
+			require.JSONEq(t, `{"out":1}`, str(t, out[kOutput]))
+		}
+	})
+}
+
 // TestRedriveExecutionOfASyncChild has .sync tasks wait for an execution. What
 // they hand on tells of redrives once the child had one: here a redrive between
 // two looks of the parent at it, which so never sees that the child failed.
