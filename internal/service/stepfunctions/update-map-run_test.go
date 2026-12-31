@@ -370,8 +370,8 @@ func TestUpdateMapRunEnded(t *testing.T) {
 		end  func(r *mapRun)
 		want string
 	}{
-		{"succeeded", func(r *mapRun) { r.end(2, opSendSuccess) }, statusDone},
-		{"failed", func(r *mapRun) { r.end(1, opSendFailure) }, statusFailed},
+		{"every item succeeded", func(r *mapRun) { r.end(2, opSendSuccess) }, statusDone},
+		{"an item failed", func(r *mapRun) { r.end(1, opSendFailure) }, statusFailed},
 		{"stopped", func(r *mapRun) { r.ok(opStop, obj{kExecutionArn: r.exec}) }, statusAborted},
 	}
 

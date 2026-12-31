@@ -4205,8 +4205,9 @@ express execution is dropped from the `State` when it ends, and
 `DescribeExecution` and `GetExecutionHistory` refuse an express ARN, as
 LocalStack does. An event's id is its place in the history, which only grows, so
 a page token of `GetExecutionHistory` holds the id its page starts at, the order
-and the execution's ARN, and nothing is kept for it. Executions are not
-persisted.
+and the execution's ARN, and nothing is kept for it. The items of a distributed
+Map are frames of its execution and no executions of their own, so
+`ListExecutions` answers 501 for a map run. Executions are not persisted.
 
 **JSONata.** `asl.ParseProgram` compiles each `{% %}` string of a field that
 takes one into a `query` (`asl/jsonata-compile.go`), and a machine that has any

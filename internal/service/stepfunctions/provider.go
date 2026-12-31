@@ -228,6 +228,12 @@ func checkPaging(maxResults *int32, nextToken *string) error {
 			"Member must have length less than or equal to "+strconv.Itoa(maxTokenLength))
 	}
 
+	return validationErrors(problems)
+}
+
+// validationErrors is the error that names every one of problems, in AWS's "N
+// validation errors detected" form, and nil when there is none.
+func validationErrors(problems []string) error {
 	switch len(problems) {
 	case 0:
 		return nil

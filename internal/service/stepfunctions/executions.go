@@ -606,24 +606,115 @@ func (p *Provider) StopExecution(
 	return &sfnapi.StopExecutionOutput{StopDate: &protocol.Time{Time: at}}, nil
 }
 
+// statusPendingRedrive is the status of a child execution that waits to be
+// redriven, which only a map run's executions have.
+const statusPendingRedrive = "PENDING_REDRIVE"
+
 // executionStatuses are the statuses ListExecutions filters by, in the order
-// its error lists them.
-var executionStatuses = []string{
-	asl.StatusSucceeded, asl.StatusTimedOut, "PENDING_REDRIVE", asl.StatusAborted, asl.StatusFailed,
-	asl.StatusRunning,
-}
+// its error lists them, and redriveFilters its other filter, in the order of
+// the model.
+var (
+	executionStatuses = []string{
+		asl.StatusSucceeded, asl.StatusTimedOut, statusPendingRedrive, asl.StatusAborted, asl.StatusFailed,
+		asl.StatusRunning,
+	}
+	redriveFilters = []string{"REDRIVEN", "NOT_REDRIVEN"}
+)
 
 // maxExecutionTokenLength is the longest page token ListExecutions takes.
 const maxExecutionTokenLength = 3096
 
+// checkExecutionParent refuses a request that names neither a machine nor a map
+// run, in LocalStack's words, and one that names both.
+func checkExecutionParent(in *sfnapi.ListExecutionsInput) error {
+	switch {
+	case in.StateMachineArn == nil && in.MapRunArn == nil:
+		return validationErrors([]string{"Must provide a StateMachine ARN or MapRun ARN"})
+	case in.StateMachineArn != nil && in.MapRunArn != nil:
+		return validationErrors([]string{"Must provide either a StateMachine ARN or a MapRun ARN, not both"})
+	default:
+		return nil
+	}
+}
+
+// checkExecutionFilters refuses a filter that is not one of the model's, and
+// those of redrives on the executions of a machine: AWS takes them with a map
+// run alone.
+func checkExecutionFilters(in *sfnapi.ListExecutionsInput) error {
+	var problems []string
+
+	oneOf := func(member, value string, values []string) string {
+		return "Value '" + value + "' at '" + member + "' failed to satisfy constraint: " +
+			"Member must satisfy enum value set: [" + strings.Join(values, ", ") + "]"
+	}
+
+	switch status := deref(in.StatusFilter); {
+	case status == "":
+	case !slices.Contains(executionStatuses, status):
+		problems = append(problems, oneOf("statusFilter", status, executionStatuses))
+	case status == statusPendingRedrive && in.MapRunArn == nil:
+		problems = append(problems, "statusFilter "+statusPendingRedrive+" can be used only with a mapRunArn")
+	default:
+	}
+
+	switch redrive := deref(in.RedriveFilter); {
+	case redrive == "":
+	case in.MapRunArn == nil:
+		problems = append(problems, "redriveFilter can be used only with a mapRunArn")
+	case !slices.Contains(redriveFilters, redrive):
+		problems = append(problems, oneOf("redriveFilter", redrive, redriveFilters))
+	default:
+	}
+
+	return validationErrors(problems)
+}
+
+// mapRunExecutions checks a ListExecutions of a map run and refuses it: the
+// items of a distributed Map are counted and not kept as executions, and an
+// empty list would say that the run started none.
+func (s *State) mapRunExecutions(in *sfnapi.ListExecutionsInput) error {
+	arn := deref(in.MapRunArn)
+
+	err := checkMapRunARN(arn)
+	if err != nil {
+		return err
+	}
+
+	err = checkExecutionPaging(in.MaxResults, in.NextToken)
+	if err != nil {
+		return err
+	}
+
+	err = checkExecutionFilters(in)
+	if err != nil {
+		return err
+	}
+
+	_, _, ok := s.mapRunOf(arn)
+	if !ok {
+		return errResourceMissing
+	}
+
+	return awserr.NotImplemented("stepfunctions", "ListExecutions with a mapRunArn")
+}
+
 // ListExecutions answers with the executions of a standard machine or
-// version, newest first, a page at a time.
+// version, newest first, a page at a time. Those of a map run are not kept.
 func (p *Provider) ListExecutions(
 	ctx context.Context, in *sfnapi.ListExecutionsInput,
 ) (*sfnapi.ListExecutionsOutput, error) {
 	c, err := p.callOf(ctx)
 	if err != nil {
 		return nil, err
+	}
+
+	err = checkExecutionParent(in)
+	if err != nil {
+		return nil, err
+	}
+
+	if in.MapRunArn != nil {
+		return nil, c.state.mapRunExecutions(in)
 	}
 
 	arn := deref(in.StateMachineArn)
@@ -647,13 +738,12 @@ func (p *Provider) ListExecutions(
 		return nil, errNotSupported
 	}
 
-	filter := deref(in.StatusFilter)
-	if filter != "" && !slices.Contains(executionStatuses, filter) {
-		return nil, sfnapi.NewValidationException("1 validation error detected: Value '" + filter +
-			"' at 'statusFilter' failed to satisfy constraint: Member must satisfy enum value set: [" +
-			strings.Join(executionStatuses, ", ") + "]")
+	err = checkExecutionFilters(in)
+	if err != nil {
+		return nil, err
 	}
 
+	filter := deref(in.StatusFilter)
 	items := make([]sfnapi.ExecutionListItem, 0, len(all))
 
 	for _, e := range all {

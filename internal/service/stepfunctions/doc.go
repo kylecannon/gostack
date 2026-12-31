@@ -17,10 +17,12 @@
 // heap. ListMapRuns and DescribeMapRun read the map runs of a distributed Map,
 // whose ItemReader and ResultWriter reach S3 through internal/inproc, and
 // UpdateMapRun changes the concurrency and tolerated failures of one that is
-// still going, in a turn of its execution. DescribeStateMachine and DescribeStateMachineForExecution
-// answer the variables each state reads. RedriveExecution answers 501 through
-// the generated Unimplemented. TestState runs one state on the same
-// interpreter, in a program of that state alone (asl.RunTestState).
+// still going, in a turn of its execution. A map run's child executions are
+// counted and not kept, so ListExecutions refuses a map run with a 501.
+// DescribeStateMachine and DescribeStateMachineForExecution answer the
+// variables each state reads. RedriveExecution answers 501 through the
+// generated Unimplemented. TestState runs one state on the same interpreter,
+// in a program of that state alone (asl.RunTestState).
 //
 // A Task state calls Lambda's Invoke (arn:aws:states:::lambda:invoke or a
 // bare function ARN) or SQS's SendMessage through internal/inproc; each
