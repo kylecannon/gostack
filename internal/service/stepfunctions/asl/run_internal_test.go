@@ -89,13 +89,16 @@ func startOn(t *testing.T, definition, input string, host Host) *Execution {
 	require.NoError(t, err)
 
 	return Start(Config{
-		Program: prog, Host: host, ARN: "arn:aws:states:us-east-1:000000000000:execution:m:e",
+		Program: prog, Host: host, ARN: testExecution,
 		Name: "e", MachineARN: testMachine, MachineName: "m",
 		Input: mustJSON(t, input), Start: time.Now(),
 	})
 }
 
-const testMachine = "arn:aws:states:us-east-1:000000000000:stateMachine:m"
+const (
+	testMachine   = "arn:aws:states:us-east-1:000000000000:stateMachine:m"
+	testExecution = "arn:aws:states:us-east-1:000000000000:execution:m:e"
+)
 
 // History is every event recorded so far.
 func (x *Execution) History() []*sfnapi.HistoryEvent {

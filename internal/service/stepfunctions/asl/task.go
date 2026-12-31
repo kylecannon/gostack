@@ -323,7 +323,7 @@ func (t *taskRun) finish(out any, err error) {
 
 	fl, ok := errors.AsType[*Failure](err)
 	if ok && fl.state == "" {
-		fl.state, fl.source = t.st.Name, t.tf.source
+		fl.state, fl.source = t.st.Name, t.f.follows(t.tf)
 	}
 
 	t.done(out, err)

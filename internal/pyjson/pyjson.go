@@ -103,9 +103,9 @@ var null any
 // errTrailing is the error for a document with more after its value.
 var errTrailing = errors.New("extra data after the JSON value")
 
-// maxDepth bounds the nesting a document may have, as Python's recursion limit
-// does.
-const maxDepth = 900
+// MaxDepth is how deeply the values of a document may nest for Parse to read
+// it, as Python's recursion limit bounds it.
+const MaxDepth = 900
 
 // Parse reads one JSON document into a value.
 func Parse(text string) (any, error) {
@@ -125,7 +125,7 @@ func Parse(text string) (any, error) {
 }
 
 func readValue(dec *jsontext.Decoder, depth int) (any, error) {
-	if depth > maxDepth {
+	if depth > MaxDepth {
 		return nil, errors.New("the JSON value is nested too deeply")
 	}
 

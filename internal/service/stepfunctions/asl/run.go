@@ -111,6 +111,9 @@ type Config struct {
 	OnEvents func([]*sfnapi.HistoryEvent)
 	// OnEnd runs once when the execution stops running, outside its lock.
 	OnEnd func()
+	// Redrivable is set for an execution that Redrive may go on with. One that
+	// fails, times out or is stopped then keeps what that takes.
+	Redrivable bool
 }
 
 // halt is why an execution stopped before its program did.
@@ -188,7 +191,20 @@ type Execution struct {
 	// closing is set while end records the event the execution ends with,
 	// the one event historyLimit leaves room for.
 	closing bool
-	done    chan struct{}
+	// distributed is set when the execution ended in a distributed Map state.
+	distributed bool
+	done        chan struct{}
+
+	// left is what a run that ended short of its program keeps for Redrive,
+	// and what the run Redrive makes of it starts from.
+	left *record
+	// redriven is the ExecutionRedriven event the run began with, 0 for the
+	// first run of an execution.
+	redriven int64
+	// redrives counts the redrives of the execution up to this run, and
+	// redriveDate is when the last was. Neither changes.
+	redrives    int
+	redriveDate time.Time
 
 	logMu   sync.Mutex
 	logged  int
@@ -252,6 +268,12 @@ type Result struct {
 	Error    *string
 	Cause    *string
 	StopDate time.Time
+	// Events is how many events the history has.
+	Events int
+	// Redrives is how many times the execution was redriven, and RedriveDate
+	// when it was last.
+	Redrives    int
+	RedriveDate time.Time
 }
 
 // Result returns the status of the execution and, once it has stopped, its
@@ -260,7 +282,10 @@ func (x *Execution) Result() Result {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 
-	return Result{Status: x.status, Output: x.output, Error: x.errName, Cause: x.cause, StopDate: x.stopDate}
+	return Result{
+		Status: x.status, Output: x.output, Error: x.errName, Cause: x.cause, StopDate: x.stopDate,
+		Events: len(x.events), Redrives: x.redrives, RedriveDate: x.redriveDate,
+	}
 }
 
 // Stop aborts a running execution with the error and cause given, and
@@ -443,14 +468,11 @@ func (x *Execution) wakeAll() {
 		x.wake(t)
 	}
 
-	if x.timeout != nil {
-		x.timeout()
-		x.timeout = nil
-	}
+	x.stopTimeout()
 }
 
-// begin records ExecutionStarted and runs the program.
-func (x *Execution) begin() {
+// open makes the root frame, at the start of the program.
+func (x *Execution) open() *frame {
 	cfg := x.cfg
 	f := &frame{
 		x:    x,
@@ -460,15 +482,30 @@ func (x *Execution) begin() {
 	}
 
 	f.input = clone(cfg.Input)
-	f.ctx = obj(
-		"Execution", obj(
-			"Id", cfg.ARN, "Input", clone(cfg.Input), "Name", cfg.Name, "RoleArn", cfg.RoleARN,
-			"StartTime", cfg.Start.UTC().Format("2006-01-02T15:04:05.000")+"Z",
-		),
-		"StateMachine", obj("Id", cfg.MachineARN, "Name", cfg.MachineName),
+	execution := obj(
+		"Id", cfg.ARN, "Input", clone(cfg.Input), "Name", cfg.Name, "RoleArn", cfg.RoleARN,
+		"StartTime", contextTime(cfg.Start),
 	)
+
+	if x.redrives > 0 {
+		execution.Set("RedriveCount", int64(x.redrives))
+		execution.Set("RedriveTime", contextTime(x.redriveDate))
+	}
+
+	f.ctx = obj("Execution", execution, "StateMachine", obj("Id", cfg.MachineARN, "Name", cfg.MachineName))
 	x.root = f
 	f.onDone = x.end
+
+	return f
+}
+
+// contextTime is t as the Execution member of the context object writes it.
+func contextTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000") + "Z" }
+
+// begin records ExecutionStarted and runs the program.
+func (x *Execution) begin() {
+	cfg := x.cfg
+	f := x.open()
 	x.ts.prepare(f)
 
 	x.addEvent(&f.hist, "ExecutionStarted", func(ev *sfnapi.HistoryEvent) {
@@ -477,21 +514,36 @@ func (x *Execution) begin() {
 		}
 	}, true)
 
-	if cfg.Program.Timeout > 0 {
-		x.timeout = x.host.After(secondsDuration(cfg.Program.Timeout), func() {
-			x.turn(func() {
-				if x.finished || x.halt != haltNone {
-					return
-				}
+	x.startTimeout()
+	x.resume(f)
+}
 
-				x.halt = haltTimedOut
-				x.timeout = nil
-				x.wakeAll()
-			})
-		})
+// stopTimeout stops the timer of TimeoutSeconds, when it runs.
+func (x *Execution) stopTimeout() {
+	if x.timeout != nil {
+		x.timeout()
+		x.timeout = nil
+	}
+}
+
+// startTimeout times the program out after its TimeoutSeconds.
+func (x *Execution) startTimeout() {
+	seconds := x.cfg.Program.Timeout
+	if seconds <= 0 {
+		return
 	}
 
-	x.resume(f)
+	x.timeout = x.host.After(secondsDuration(seconds), func() {
+		x.turn(func() {
+			if x.finished || x.halt != haltNone {
+				return
+			}
+
+			x.halt = haltTimedOut
+			x.timeout = nil
+			x.wakeAll()
+		})
+	})
 }
 
 // secondsDuration is n seconds, or the longest duration there is when n
@@ -508,10 +560,7 @@ func secondsDuration(n int64) time.Duration {
 func (x *Execution) end() {
 	f := x.root
 
-	if x.timeout != nil {
-		x.timeout()
-		x.timeout = nil
-	}
+	x.stopTimeout()
 
 	now := x.host.Now()
 	x.closing = true
@@ -559,6 +608,8 @@ func (x *Execution) end() {
 
 	x.endMapRuns(now)
 	x.finished = true
+
+	x.keep(f)
 
 	// The service keeps an execution that has ended to describe it: the frames
 	// go, with their variables and what the engine converted.
@@ -620,6 +671,17 @@ type frame struct {
 	// in a frame under this one, ended the program.
 	queryFailed bool
 
+	// resumed is set after a redrive while the frame is at a state the run
+	// before had entered, which is not entered again.
+	resumed bool
+	// at is the event that holds input as text: the entered event of the state
+	// the frame is in, or the exited event of the state it left. It is 0 before
+	// the first, and in a distributed Map item, whose events are left out.
+	at int64
+	// progress is how far the Parallel or inline Map state the frame is in has
+	// come, nil in any other state.
+	progress *progress
+
 	// parked is set once the frame has waited, so that its end is reported
 	// through onDone rather than to the caller that drove it.
 	parked    bool
@@ -669,6 +731,7 @@ func (f *frame) fail(fl *Failure) {
 	f.status = frameFailed
 	f.errName, f.cause = fl.executionDetails()
 	f.queryFailed = fl.verbatim
+	f.spoil(fl)
 }
 
 // child opens a frame for prog under f, starting from the history context h,
@@ -801,6 +864,8 @@ type varStore struct {
 	// of all variables of the execution, which its stores share.
 	sizes  map[string]int
 	stored *int
+	// saved are the variables a redrive gets, nil before the frame has any.
+	saved *savedVars
 }
 
 func newVarStore(parent *varStore) *varStore {

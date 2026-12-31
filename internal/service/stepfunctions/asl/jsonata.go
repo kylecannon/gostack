@@ -463,7 +463,7 @@ func (f *frame) queryFailure(h *histCtx, q *query, problem string) error {
 // one h is at, or what the entered event of the state follows, as AWS has it,
 // when the state has recorded nothing since.
 func (f *frame) failureFollows(h *histCtx) int64 {
-	if entered, before := f.x.enteredEvent(h.source, f.next); entered == h.source {
+	if entered, before := f.entered(h); entered == h.source {
 		return before
 	}
 
@@ -474,7 +474,7 @@ func (f *frame) failureFollows(h *histCtx) int64 {
 // f is at, "" for none, with its EvaluationFailed event recorded in h after
 // the event follows.
 func (f *frame) evaluationFailure(h *histCtx, follows int64, field, problem string) *Failure {
-	entered, _ := f.x.enteredEvent(h.source, f.next)
+	entered, _ := f.entered(h)
 
 	fl := &Failure{
 		Event: evEvaluationFailed, Name: new(statesQueryEvalError), Cause: new(problem), States: true,
@@ -499,25 +499,15 @@ func (f *frame) evaluationFailure(h *histCtx, follows int64, field, problem stri
 	return fl
 }
 
-// enteredEvent finds the entered event of the state called name that the
-// event id follows, and returns its id and the one it follows itself. It is
-// id for both when there is none, as in a distributed Map item, whose events
-// are left out.
-func (x *Execution) enteredEvent(id int64, name string) (entered, before int64) {
-	for at := id; at > 0 && at <= int64(len(x.events)); {
-		ev := x.events[at-1]
-		if d := ev.StateEnteredEventDetails; d != nil && *d.Name == name {
-			return at, *ev.PreviousEventId
-		}
-
-		if *ev.PreviousEventId >= at {
-			break
-		}
-
-		at = *ev.PreviousEventId
+// entered is the entered event of the state f is at and the one that follows
+// it, or what h follows for both in a distributed Map item, whose events are
+// left out.
+func (f *frame) entered(h *histCtx) (entered, before int64) {
+	if f.at == 0 {
+		return h.source, h.source
 	}
 
-	return id, id
+	return f.at, *f.x.events[f.at-1].PreviousEventId
 }
 
 // queryBody runs what a JSONata state does. The result it hands to k has the
