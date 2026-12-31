@@ -176,16 +176,22 @@ func (s *queryScope) states(want statesMembers) *jsonata.Object {
 	return o
 }
 
-// value is t with every expression evaluated. A failure is recorded in h.
+// value is t, the whole value of a field, with every expression evaluated. A
+// failure is recorded in h.
 func (s *queryScope) value(h *histCtx, t *queryTemplate) (any, error) {
+	return s.fill(h, t, &resultReader{left: maxResultBytes})
+}
+
+// fill is value for the part t of a field, whose results r reads.
+func (s *queryScope) fill(h *histCtx, t *queryTemplate, r *resultReader) (any, error) {
 	switch {
 	case t.query != nil:
-		return s.result(h, t.query)
+		return s.result(h, t.query, r)
 	case t.object:
 		o := NewObject()
 
 		for i, k := range t.keys {
-			v, err := s.value(h, t.parts[i])
+			v, err := s.fill(h, t.parts[i], r)
 			if err != nil {
 				return nil, err
 			}
@@ -198,7 +204,7 @@ func (s *queryScope) value(h *histCtx, t *queryTemplate) (any, error) {
 		items := make([]any, len(t.parts))
 
 		for i := range t.parts {
-			v, err := s.value(h, t.parts[i])
+			v, err := s.fill(h, t.parts[i], r)
 			if err != nil {
 				return nil, err
 			}
@@ -212,14 +218,19 @@ func (s *queryScope) value(h *histCtx, t *queryTemplate) (any, error) {
 	}
 }
 
-// result is the result of q. An expression that fails, finds nothing or gives
-// a value JSON has no form for fails the state with
-// States.QueryEvaluationError, recorded in h.
-func (s *queryScope) result(h *histCtx, q *query) (any, error) {
-	const threw = "threw an error during evaluation. "
+// How the cause of a failure goes on for an expression that failed, and AWS's
+// words for one that made too much.
+const (
+	queryThrew       = "threw an error during evaluation. "
+	queryMemoryLimit = "Expression evaluation memory limit exceeded"
+)
 
+// result is the result of q, which r reads. An expression that fails, finds
+// nothing, gives a value JSON has no form for or passes what r has left fails
+// the state with States.QueryEvaluationError, recorded in h.
+func (s *queryScope) result(h *histCtx, q *query, r *resultReader) (any, error) {
 	if q.err != nil {
-		return nil, s.f.queryFailure(h, q, threw+queryProblem(q.err))
+		return nil, s.f.queryFailure(h, q, queryThrew+queryProblem(q.err))
 	}
 
 	bindings := make(map[string]any, len(q.names)+1)
@@ -240,14 +251,14 @@ func (s *queryScope) result(h *histCtx, q *query) (any, error) {
 	case errors.Is(err, errStopped):
 		return nil, err
 	case err != nil:
-		return nil, s.f.queryFailure(h, q, threw+queryProblem(err))
+		return nil, s.f.queryFailure(h, q, queryThrew+queryProblem(err))
 	case v == nil:
 		return nil, s.f.queryFailure(h, q, "returned nothing (undefined).")
 	}
 
-	out, ok := fromQuery(v)
-	if !ok {
-		return nil, s.f.queryFailure(h, q, "returned an unsupported result type.")
+	out, problem := r.read(v)
+	if problem != "" {
+		return nil, s.f.queryFailure(h, q, problem)
 	}
 
 	return out, nil
@@ -267,7 +278,7 @@ func queryProblem(err error) string {
 	case "D1012":
 		return "Expression evaluation timeout"
 	case "D2015", "D2017":
-		return "Expression evaluation memory limit exceeded"
+		return queryMemoryLimit
 	default:
 		return e.Error()
 	}
