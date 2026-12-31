@@ -558,7 +558,7 @@ func (f *frame) parameters(h *histCtx, st *State, input, orElse any) (any, error
 			return orElse, nil
 		}
 
-		args, err := f.query.value(h, t)
+		args, err := f.query.payload(h, fieldArguments, t)
 		if err == nil {
 			f.x.ts.set("afterArguments", args)
 		}

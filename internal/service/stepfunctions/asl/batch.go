@@ -92,7 +92,7 @@ func (m *mapRun) batchInput() (*Object, error) {
 
 	switch t := b.queries[fieldBatchInput]; {
 	case t != nil:
-		v, err = m.f.query.value(m.tf, t)
+		v, err = m.f.query.payload(m.tf, fieldBatchInput, t)
 	case b.input != nil:
 		v, err = m.f.scope(m.input).template(b.input)
 	default:
@@ -197,7 +197,12 @@ func (b *batcher) add(v any) {
 // flush ends the batch being filled.
 func (b *batcher) flush() {
 	if len(b.batch) > 0 {
-		o, _ := clone(b.empty).(*Object)
+		// The batches share BatchInput: open copies the batch it runs.
+		o := NewObject()
+		for _, k := range b.empty.Keys() {
+			o.Set(k, b.empty.Value(k))
+		}
+
 		o.Set(fieldItems, b.batch)
 		b.batches, b.sizes = append(b.batches, o), append(b.sizes, int64(len(b.batch)))
 	}

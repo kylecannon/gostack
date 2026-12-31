@@ -834,7 +834,7 @@ func (f *frame) retry(st *State, fl *Failure) (time.Duration, bool) {
 // and calls done with its result.
 func (x *Execution) attempt(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
 	if t := st.queries[fieldArguments]; t != nil && st.Type == typeParallel {
-		v, err := f.query.value(tf, t)
+		v, err := f.query.payload(tf, fieldArguments, t)
 		if err != nil {
 			done(nil, err)
 

@@ -873,13 +873,13 @@ const (
 	maxStoredBytes = 10 * 1024 * 1024
 )
 
-// variableLimitError is an Assign over one of the limits: what is over it.
-type variableLimitError struct {
+// sizeLimitError is a value over one of AWS's limits: what is over it.
+type sizeLimitError struct {
 	what  string
 	limit int64
 }
 
-func (e *variableLimitError) Error() string {
+func (e *sizeLimitError) Error() string {
 	return "The size of " + e.what + " is over the maximum of " + itoa(e.limit) + " bytes."
 }
 
@@ -897,14 +897,14 @@ func (v *varStore) set(bindings []binding) error {
 
 		switch {
 		case sizes[i] > maxAssignBytes:
-			return &variableLimitError{what: "the variable '" + b.name + "'", limit: maxAssignBytes}
+			return &sizeLimitError{what: "the variable '" + b.name + "'", limit: maxAssignBytes}
 		case total > maxAssignBytes:
-			return &variableLimitError{what: "the variables of one Assign", limit: maxAssignBytes}
+			return &sizeLimitError{what: "the variables of one Assign", limit: maxAssignBytes}
 		}
 	}
 
 	if stored > maxStoredBytes {
-		return &variableLimitError{what: "all variables of the execution", limit: maxStoredBytes}
+		return &sizeLimitError{what: "all variables of the execution", limit: maxStoredBytes}
 	}
 
 	for i, b := range bindings {
@@ -961,7 +961,7 @@ func (v *varStore) assigned() map[string]string {
 // it is the error of an output over 256 KiB.
 func (f *frame) setVariables(bindings []binding) error {
 	err := f.vars.set(bindings)
-	if over, ok := errors.AsType[*variableLimitError](err); ok {
+	if over, ok := errors.AsType[*sizeLimitError](err); ok {
 		return f.newFailure(&f.hist, evTaskFailed, statesDataLimit, over.Error())
 	}
 

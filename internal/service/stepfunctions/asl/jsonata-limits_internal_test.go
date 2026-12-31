@@ -335,3 +335,56 @@ func Test_JSONata_shortEvaluationsCount(t *testing.T) {
 
 	require.Positive(t, x.steps)
 }
+
+// The input a task, the branches of a Parallel or an item of a Map takes from
+// expressions may be as large as a state's input, 256 KiB, and no larger.
+func Test_JSONata_inputSize(t *testing.T) {
+	const (
+		// Every program outputs 1, so that only the input is large.
+		program = `"StartAt":"X","States":{"X":{"Type":"Pass","Output":1,"End":true}}}`
+		inline  = `"Type":"Map","Items":[1,2],"Output":1,"ItemProcessor":{` + program
+		batches = `"Type":"Map","Items":[1,2],"Output":1,"ItemProcessor":{"ProcessorConfig":` +
+			`{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},` + program
+	)
+
+	one := func(*TaskCall) (any, *Failure) { return int64(1), nil }
+
+	tests := []struct {
+		name  string
+		field string
+		// give is the machine with the expression as its field at %s.
+		give string
+	}{
+		{"a Task", fieldArguments, taskState(`"Arguments":%s,"Output":1`)},
+		{
+			"a Parallel", fieldArguments,
+			queryState(`"Type":"Parallel","Arguments":%s,"Output":1,"Branches":[{` + program + `]`),
+		},
+		{"an inline Map", fieldItemSelector, queryState(inline + `,"ItemSelector":%s`)},
+		{
+			"a batched Map", fieldItemSelector,
+			queryState(batches + `,"ItemSelector":%s,"ItemBatcher":{"MaxItemsPerBatch":1}`),
+		},
+		{
+			"the input of batches", fieldBatchInput,
+			queryState(batches + `,"ItemBatcher":{"MaxItemsPerBatch":1,"BatchInput":%s}`),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			give := func(length int) *Execution {
+				return run(t, strings.Replace(tt.give, "%s", fmt.Sprintf(`"{%% $pad('', %d) %%}"`, length), 1), `{}`, one)
+			}
+
+			x := give(fullVariable)
+			<-x.Done()
+			require.Equal(t, StatusSucceeded, x.Result().Status, deref(x.Result().Cause))
+
+			x = give(fullVariable + 1)
+			requireFailure(t, x, statesDataLimit,
+				"The size of the field '"+tt.field+"' is over the maximum of 262144 bytes.")
+			requireSmallHistory(t, x)
+		})
+	}
+}

@@ -185,6 +185,26 @@ func (s *queryScope) value(h *histCtx, t *queryTemplate) (any, error) {
 	return s.fill(h, t, &resultReader{left: maxResultBytes})
 }
 
+// payload is value for the field t whose value a task, the branches of a
+// Parallel or an item of a Map takes as its input, which AWS holds to 256 KiB
+// as it does the output of a state. A Map makes one for each item and keeps it,
+// in the history or in a batch, so at the cap of value many items would hold
+// gigabytes.
+func (s *queryScope) payload(h *histCtx, field string, t *queryTemplate) (any, error) {
+	v, err := s.value(h, t)
+	if err != nil {
+		return nil, err
+	}
+
+	if spacedLen(Compact(v)) > maxStateBytes {
+		over := &sizeLimitError{what: "the field '" + field + "'", limit: maxStateBytes}
+
+		return nil, s.f.newFailure(h, evTaskFailed, statesDataLimit, over.Error())
+	}
+
+	return v, nil
+}
+
 // fill is value for the part t of a field, whose results r reads.
 func (s *queryScope) fill(h *histCtx, t *queryTemplate, r *resultReader) (any, error) {
 	switch {

@@ -320,7 +320,7 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 // failed expression is recorded in h.
 func (m *mapRun) itemInput(ctx *Object, h *histCtx, item any) (any, error) {
 	if t := m.st.queries[fieldItemSelector]; t != nil {
-		return m.f.query.within(ctx).value(h, t)
+		return m.f.query.within(ctx).payload(h, fieldItemSelector, t)
 	}
 
 	selector := m.st.ItemSelector
