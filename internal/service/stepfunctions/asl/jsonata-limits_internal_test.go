@@ -3,8 +3,10 @@ package asl
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 )
@@ -133,4 +135,181 @@ func Test_JSONata_wholeNumbers(t *testing.T) {
 			requireOutput(t, passOutput(`"{% $states.input %}"`), give, want)
 		})
 	}
+}
+
+const (
+	oneVariable    = "The size of the variable 'a' is over the maximum of 262144 bytes."
+	oneAssign      = "The size of the variables of one Assign is over the maximum of 262144 bytes."
+	storedVariable = "The size of all variables of the execution is over the maximum of 10485760 bytes."
+)
+
+// assignment is the fields of a Pass state in language that assigns to each of
+// names the member v of its input, and passes nothing on.
+func assignment(language string, names ...string) string {
+	fields := make([]string, len(names))
+
+	for i, name := range names {
+		fields[i] = `"` + name + `.$":"$.v"`
+		if language == JSONata {
+			fields[i] = `"` + name + `":"{% $states.input.v %}"`
+		}
+	}
+
+	return `"Type":"Pass","QueryLanguage":"` + language + `","Assign":{` + strings.Join(fields, ",") + `}`
+}
+
+// assignments is a machine that assigns the member v of its input to each of
+// names, one state after the other, and ends with the output 1.
+func assignments(language string, names []string) string {
+	states := make([]string, 0, len(names)+1)
+
+	for i, name := range names {
+		states = append(states, fmt.Sprintf(`"S%d":{%s,"Next":"S%d"}`, i, assignment(language, name), i+1))
+	}
+
+	states = append(states, fmt.Sprintf(`"S%d":{"Type":"Pass","Result":1,"End":true}`, len(names)))
+
+	return `{"StartAt":"S0","States":{` + strings.Join(states, ",") + `}}`
+}
+
+func variables(count int) []string {
+	names := make([]string, count)
+	for i := range names {
+		names[i] = fmt.Sprint("v", i)
+	}
+
+	return names
+}
+
+// valueOf is an input whose member v is a string of length bytes. It is under
+// 256 KiB with its member only when length is.
+func valueOf(length int) string { return `{"v":"` + strings.Repeat("x", length) + `"}` }
+
+func Test_variableLimits(t *testing.T) {
+	const half = 128*1024 - 2
+
+	// The states of a chain hand v on, which has to stay under the limit of a
+	// state's output: 41 variables of this length pass 10 MiB, 40 do not.
+	const chained = 256*1024 - 100
+
+	one := func(language string, names ...string) string {
+		output := `"OutputPath":null`
+		if language == JSONata {
+			output = `"Output":{}`
+		}
+
+		return `{"StartAt":"S","States":{"S":{` + assignment(language, names...) + `,` + output + `,"End":true}}}`
+	}
+
+	for _, language := range []string{JSONPath, JSONata} {
+		t.Run(language, func(t *testing.T) {
+			for _, tt := range []struct {
+				name       string
+				definition string
+				length     int
+				want       string
+			}{
+				{"one at the limit", one(language, "a"), fullVariable, ""},
+				{"one over it", one(language, "a"), fullVariable + 1, oneVariable},
+				{"two at the limit", one(language, "a", "b"), half, ""},
+				{"two over it", one(language, "a", "b"), half + 1, oneAssign},
+				{"all under the limit", assignments(language, variables(40)), chained, ""},
+				{"all over it", assignments(language, variables(41)), chained, storedVariable},
+				{"one replaced", assignments(language, slices.Repeat([]string{"a"}, 41)), chained, ""},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					x := run(t, tt.definition, valueOf(tt.length), nil)
+
+					if tt.want != "" {
+						requireFailure(t, x, statesDataLimit, tt.want)
+
+						return
+					}
+
+					<-x.Done()
+					require.Equal(t, StatusSucceeded, x.Result().Status, deref(x.Result().Cause))
+				})
+			}
+		})
+	}
+}
+
+// A state whose Assign is over a limit sets none of its variables.
+func Test_variableLimits_storeNothing(t *testing.T) {
+	requireTask(t, `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{`+testCall+`,"End":true,
+		"Assign":{"small":1,"large":"{% $pad('', 262143) %}"},
+		"Catch":[{"ErrorEquals":["States.DataLimitExceeded"],"Next":"C","Output":"{% $exists($small) %}"}]},
+		"C":{"Type":"Pass","End":true}}}`, `{}`, echo, `false`)
+}
+
+// fullItem is the states of a Map item or a branch that sets a variable of
+// 256 KiB and then runs the state W, whose fields are given.
+func fullItem(fields string) string {
+	return `{"StartAt":"V","States":{"V":{"Type":"Pass","Assign":{"a":"{% $pad('', 262142) %}"},"Output":1,"Next":"W"},
+		"W":{` + fields + `,"End":true}}}`
+}
+
+// The variables of an iteration or a branch count until it ends.
+func Test_variableLimits_freed(t *testing.T) {
+	const (
+		wait = `"Type":"Wait","Seconds":1`
+		pass = `"Type":"Pass"`
+		mode = `"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},`
+	)
+
+	items := func(processor, fields string) string {
+		return queryState(`"Type":"Map","Items":"{% [1..41] %}","Output":1,"ItemProcessor":{` + processor +
+			strings.TrimPrefix(fullItem(fields), `{`))
+	}
+
+	outcome := func(t *testing.T, definition string) Result {
+		t.Helper()
+
+		var r Result
+
+		synctest.Test(t, func(t *testing.T) {
+			x := run(t, definition, `{}`, nil)
+			<-x.Done()
+
+			r = x.Result()
+		})
+
+		return r
+	}
+
+	t.Run("one iteration after the other", func(t *testing.T) {
+		require.Equal(t, StatusSucceeded, outcome(t, items(``, pass)).Status)
+	})
+
+	t.Run("iterations at once", func(t *testing.T) {
+		r := outcome(t, items(``, wait))
+		require.Equal(t, StatusFailed, r.Status)
+		require.Contains(t, deref(r.Cause), "'States.DataLimitExceeded'")
+	})
+
+	// An item of a distributed Map is an execution of its own.
+	t.Run("distributed items at once", func(t *testing.T) {
+		require.Equal(t, StatusSucceeded, outcome(t, items(mode, wait)).Status)
+	})
+
+	// The failure cancels the first branch, which has ended: what it held is
+	// not taken off twice, which would leave room for the 41st item.
+	t.Run("a branch that ended before its sibling failed", func(t *testing.T) {
+		r := outcome(t, `{"QueryLanguage":"JSONata","StartAt":"P","States":{"P":{"Type":"Parallel","Next":"M",
+			"Branches":[`+fullItem(pass)+`,{"StartAt":"F","States":{"F":{"Type":"Fail","Error":"E"}}}],
+			"Catch":[{"ErrorEquals":["E"],"Next":"M"}]},
+			"M":{"Type":"Map","Items":"{% [1..41] %}","ItemProcessor":`+fullItem(wait)+`,"Output":1,"End":true}}}`)
+		require.Equal(t, StatusFailed, r.Status)
+		require.Contains(t, deref(r.Cause), "'States.DataLimitExceeded'")
+	})
+
+	t.Run("a cancelled branch", func(t *testing.T) {
+		r := outcome(t, `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Parallel","End":true,
+			"Branches":[`+fullItem(wait)+`,{"StartAt":"F","States":{"F":{"Type":"Fail","Error":"E"}}}],
+			"Retry":[{"ErrorEquals":["E"],"IntervalSeconds":2,"BackoffRate":1,"MaxAttempts":45}],
+			"Catch":[{"ErrorEquals":["States.ALL"],"Next":"C","Output":"{% $states.errorOutput.Error %}"}]},
+			"C":{"Type":"Pass","End":true}}}`)
+		require.Equal(t, StatusSucceeded, r.Status, deref(r.Cause))
+		require.Equal(t, `"E"`, Compact(r.Output))
+	})
 }

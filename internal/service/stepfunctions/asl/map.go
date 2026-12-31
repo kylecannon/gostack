@@ -284,8 +284,11 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	m.jobs[job] = struct{}{}
 	m.x.opened++
 
+	// An item of a distributed Map is an execution of its own: its events and
+	// its variables have their own limits.
 	if m.rec != nil {
 		job.hist.budget = &eventBudget{}
+		job.vars.stored = new(int)
 	}
 
 	m.x.addEvent(&job.hist, "MapIterationStarted", mapIterationDetails("MapIterationStarted", m.st.Name, idx), false)

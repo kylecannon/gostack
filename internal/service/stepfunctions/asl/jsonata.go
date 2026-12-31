@@ -405,7 +405,7 @@ func (s *queryScope) finish(h *histCtx, q queryFields, orElse any) (any, error) 
 		out = v
 	}
 
-	return out, s.f.vars.set(bindings)
+	return out, s.f.setVariables(bindings)
 }
 
 // queryFailure is the failure of q, which problem describes, recorded in h.

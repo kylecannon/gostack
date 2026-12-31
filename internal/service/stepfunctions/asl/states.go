@@ -329,7 +329,7 @@ func (f *frame) assign(a *Object, input any) error {
 		return err
 	}
 
-	return f.vars.set(bindings)
+	return f.setVariables(bindings)
 }
 
 func (f *frame) pass(st *State, input any) (any, error) {

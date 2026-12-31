@@ -686,6 +686,7 @@ func (f *frame) child(prog *Program, h *histCtx, input any) *frame {
 func (f *frame) cancel() {
 	f.cancelled = true
 	f.onDone = nil
+	f.vars.release()
 
 	if f.onCancel != nil {
 		f.onCancel()
@@ -759,8 +760,11 @@ func (x *Execution) run(f *frame, done func()) {
 	}
 }
 
-// detach removes f from its parent's frames once it has ended.
+// detach removes f from its parent's frames once it has ended, and its
+// variables with it.
 func (f *frame) detach() {
+	f.vars.release()
+
 	if p := f.parent; p != nil {
 		if i := slices.Index(p.children, f); i >= 0 {
 			p.children = slices.Delete(p.children, i, i+1)
@@ -773,19 +777,26 @@ func (f *frame) detach() {
 type varStore struct {
 	outer map[string]any
 	inner *Object
-	trace []string
+	// trace are the variables the state assigned, as JSON text.
+	trace map[string]string
 	// parent is the store outer was copied from. It does not change while v
 	// is in use: the frame it belongs to waits for v's.
 	parent *varStore
 	// queried are the variables of inner as the JSONata engine holds them,
 	// once an expression has read them.
 	queried map[string]any
+	// sizes are the bytes each variable of inner counts in stored, the bytes
+	// of all variables of the execution, which its stores share.
+	sizes  map[string]int
+	stored *int
 }
 
 func newVarStore(parent *varStore) *varStore {
-	v := &varStore{outer: map[string]any{}, inner: NewObject(), parent: parent}
+	v := &varStore{outer: map[string]any{}, inner: NewObject(), parent: parent, stored: new(int)}
 
 	if parent != nil {
+		v.stored = parent.stored
+
 		maps.Copy(v.outer, parent.outer)
 
 		for _, k := range parent.inner.Keys() {
@@ -841,40 +852,106 @@ func (e *outerWriteError) Error() string {
 		"' as it belongs to an outer scope."
 }
 
+// The most bytes one variable and the variables of one Assign come to, and all
+// variables of an execution together, as AWS documents them.
+const (
+	maxAssignBytes = 256 * 1024
+	maxStoredBytes = 10 * 1024 * 1024
+)
+
+// variableLimitError is an Assign over one of the limits: what is over it.
+type variableLimitError struct {
+	what  string
+	limit int64
+}
+
+func (e *variableLimitError) Error() string {
+	return "The size of " + e.what + " is over the maximum of " + itoa(e.limit) + " bytes."
+}
+
+// set assigns bindings, or none of them when they pass a limit. A variable is
+// measured as the output of a state is.
 func (v *varStore) set(bindings []binding) error {
-	for _, b := range bindings {
+	texts, sizes := make([]string, len(bindings)), make([]int, len(bindings))
+	total, stored := 0, *v.stored
+
+	for i, b := range bindings {
+		texts[i] = Compact(b.value)
+		sizes[i] = spacedLen(texts[i])
+		total += sizes[i]
+		stored += sizes[i] - v.sizes[b.name]
+
+		switch {
+		case sizes[i] > maxAssignBytes:
+			return &variableLimitError{what: "the variable '" + b.name + "'", limit: maxAssignBytes}
+		case total > maxAssignBytes:
+			return &variableLimitError{what: "the variables of one Assign", limit: maxAssignBytes}
+		}
+	}
+
+	if stored > maxStoredBytes {
+		return &variableLimitError{what: "all variables of the execution", limit: maxStoredBytes}
+	}
+
+	for i, b := range bindings {
 		if _, ok := v.outer[b.name]; ok {
 			return &outerWriteError{name: b.name, value: b.value}
 		}
 
-		if !slices.Contains(v.trace, b.name) {
-			v.trace = append(v.trace, b.name)
-		}
-
-		v.inner.Set(b.name, b.value)
-		delete(v.queried, b.name)
+		v.store(b, texts[i], sizes[i])
 	}
 
 	return nil
 }
 
+// store sets the variable b, whose JSON text and size are given.
+func (v *varStore) store(b binding, text string, size int) {
+	if v.trace == nil {
+		v.trace = map[string]string{}
+	}
+
+	if v.sizes == nil {
+		v.sizes = map[string]int{}
+	}
+
+	*v.stored += size - v.sizes[b.name]
+	v.sizes[b.name] = size
+	v.trace[b.name] = text
+
+	v.inner.Set(b.name, b.value)
+	delete(v.queried, b.name)
+}
+
+// release takes the variables of v out of the bytes the execution stores: the
+// frame they belong to has ended. A frame can end and be cancelled after, so
+// the second time does nothing.
+func (v *varStore) release() {
+	for _, size := range v.sizes {
+		*v.stored -= size
+	}
+
+	v.sizes = nil
+}
+
 // assigned is the variables the state assigned, as its exited event shows
 // them, and resets the trace.
 func (v *varStore) assigned() map[string]string {
-	if len(v.trace) == 0 {
-		return nil
-	}
-
-	out := make(map[string]string, len(v.trace))
-
-	for _, name := range v.trace {
-		x, _ := v.get(name)
-		out[name] = Compact(x)
-	}
-
+	out := v.trace
 	v.trace = nil
 
 	return out
+}
+
+// setVariables sets the variables that the state f is at assigns. AWS
+// documents the limits on them and not the error of an Assign that passes one:
+// it is the error of an output over 256 KiB.
+func (f *frame) setVariables(bindings []binding) error {
+	err := f.vars.set(bindings)
+	if over, ok := errors.AsType[*variableLimitError](err); ok {
+		return f.newFailure(&f.hist, evTaskFailed, statesDataLimit, over.Error())
+	}
+
+	return err
 }
 
 // pyException is the Python exception an error stands for: its type name and
