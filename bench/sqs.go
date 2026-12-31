@@ -490,8 +490,9 @@ func (s *samples) settleWarmup(later int, warm map[string][]time.Duration) {
 	s.send, s.receive, s.del, s.untimed = kept[opSend], kept[opReceive], kept[opDelete], untimed
 }
 
-// run is the worker's loop: cycles until end, or until the cell has enough
-// timings (minOps) or the worker fails too often. The first cycle is not timed
+// run is the worker's loop: unless ctx is done, one cycle at least, then cycles
+// until end, or until the cell has enough timings (minOps) or the worker fails
+// too often. The first cycle's timings are dropped once another completes
 // (warmupSettled).
 func (w *worker) run(ctx context.Context, end time.Time, minOps int) {
 	var (
@@ -501,7 +502,7 @@ func (w *worker) run(ctx context.Context, end time.Time, minOps int) {
 
 	defer func() { w.out.settleWarmup(later, warm) }()
 
-	for time.Now().Before(end) && ctx.Err() == nil {
+	for (started == 0 || time.Now().Before(end)) && ctx.Err() == nil {
 		if w.out.failed[0]+w.out.failed[1]+w.out.failed[2] > maxWorkerErrors ||
 			enoughOps(w.out.timings(), minOps) {
 			return
