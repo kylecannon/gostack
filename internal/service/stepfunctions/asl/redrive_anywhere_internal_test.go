@@ -76,9 +76,35 @@ func nestInput() string {
 	return `{"items":[` + strings.Join(items, ",") + `]}`
 }
 
+// dice are the random draws of one test, of a generator of its own, so that a
+// failure can be told from the seed. Goroutines share them.
+type dice struct {
+	mu   sync.Mutex
+	rand *rand.Rand
+}
+
+func newDice(t *testing.T) *dice {
+	t.Helper()
+
+	seed := rand.Uint64()
+	t.Logf("the seed of the draws is %d", seed)
+
+	return &dice{rand: rand.New(rand.NewPCG(seed, 0))}
+}
+
+// intN is a draw from 0 up to n, n left out.
+func (d *dice) intN(n int) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.rand.IntN(n)
+}
+
 // cutter stops the run of an execution that is current at random: between two
 // turns of it, at a random time, and before its first turn.
 type cutter struct {
+	*dice
+
 	mu   sync.Mutex
 	run  *Execution
 	cuts int
@@ -89,7 +115,7 @@ type cutter struct {
 func (c *cutter) betweenTurns([]*sfnapi.HistoryEvent) {
 	c.mu.Lock()
 	x := c.run
-	cut := c.cuts < maxCuts && rand.IntN(12) == 0
+	cut := c.cuts < maxCuts && c.intN(12) == 0
 
 	if cut {
 		c.cuts++
@@ -185,10 +211,10 @@ func (tt anywhere) test(t *testing.T) {
 	})
 
 	synctest.Test(t, func(t *testing.T) {
-		h, c := newWorkHost(), &cutter{}
+		h, c := newWorkHost(), &cutter{dice: newDice(t)}
 		if tt.failing {
 			h.answer = func(n int, params *Object) (any, *Failure) {
-				if rand.IntN(5) == 0 {
+				if c.intN(5) == 0 {
 					return failCall(n)(n, params)
 				}
 
@@ -201,11 +227,11 @@ func (tt anywhere) test(t *testing.T) {
 		x := c.next(func() *Execution { return Start(cfg) })
 
 		for {
-			switch rand.IntN(4) {
+			switch c.intN(4) {
 			case 0:
 				x.Stop(nil, nil, time.Now())
 			case 1:
-				time.Sleep(time.Duration(rand.IntN(400)) * time.Millisecond)
+				time.Sleep(time.Duration(c.intN(400)) * time.Millisecond)
 				// Not as a task ends, whose answer the stop may be faster than.
 				time.Sleep(time.Millisecond / 2)
 				synctest.Wait()
