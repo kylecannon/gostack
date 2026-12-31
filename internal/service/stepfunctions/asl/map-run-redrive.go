@@ -30,15 +30,16 @@ type childProgress struct {
 	// left are the records of the children of type STANDARD that ended short of
 	// their program, by their place.
 	left map[int]*record
-	// whole is set once every child has ended with no more failures than the
+	// complete is set once every child has ended with no more failures than the
 	// state tolerates, after which none runs again, and unwritten when the
 	// ResultWriter failed then.
-	whole, unwritten bool
+	complete, unwritten bool
 
 	// The rest is what run knows, kept once the execution has ended: the place
-	// of the map run among those of the execution, its threshold, the number of
-	// items in its dataset and in each batch, and the results.
-	place     int
+	// of the map run among those of the execution, its concurrency and threshold,
+	// the number of items in its dataset and in each batch, and the results.
+	index     int
+	limit     int64
 	tolerated toleranceDecl
 	total     int64
 	sizes     []int64
@@ -130,7 +131,7 @@ func (c *childProgress) ended(i int, job *frame, s partState) {
 
 	c.states[i] = s
 
-	if s != partFailed && s != partAborted || !job.kept() || job.place == placeStart {
+	if !s.redrivable() || !job.kept() || job.place == placeStart {
 		return
 	}
 
@@ -143,15 +144,15 @@ func (c *childProgress) ended(i int, job *frame, s partState) {
 	c.left[i] = r
 }
 
-// over notes the end of the map run, which err made fail.
-func (c *childProgress) over(err error) {
+// noteEnd notes the end of the map run, which err made fail.
+func (c *childProgress) noteEnd(err error) {
 	if c != nil {
-		c.whole = err == nil
+		c.complete = err == nil
 	}
 }
 
-// written notes the end of the ResultWriter, which err made fail.
-func (c *childProgress) written(err error) {
+// noteWritten notes the end of the ResultWriter, which err made fail.
+func (c *childProgress) noteWritten(err error) {
 	if c != nil {
 		c.unwritten = err != nil
 	}
@@ -166,10 +167,14 @@ func (c *childProgress) save() {
 
 	m := c.run
 	c.run = nil
-	c.place, c.tolerated, c.total = m.rec.place, m.tolerated, m.total
+	c.index, c.limit, c.tolerated, c.total = m.rec.index, m.limit, m.tolerated, m.total
 
 	if c.states == nil {
 		return
+	}
+
+	if c.left == nil && !m.st.Express {
+		c.left = make(map[int]*record, len(m.jobs))
 	}
 
 	for job, i := range m.jobs {
@@ -178,7 +183,7 @@ func (c *childProgress) save() {
 
 	c.sizes, c.results = m.sizes, saveList(m.results)
 
-	if m.st.ItemReader == nil || c.whole {
+	if m.st.ItemReader == nil || c.complete {
 		return
 	}
 
@@ -259,7 +264,7 @@ func (m *mapRun) goOn() {
 	c := m.progress.children
 	c.unwritten = false
 
-	if m.st.ItemBatcher == nil || m.st.ItemReader != nil || c.states == nil || c.whole {
+	if m.st.ItemBatcher == nil || m.st.ItemReader != nil || c.states == nil || c.complete {
 		m.redrive()
 
 		return
@@ -290,7 +295,7 @@ func (m *mapRun) goOn() {
 // threshold it had.
 func (m *mapRun) redrive() {
 	x, c := m.x, m.progress.children
-	rec := x.mapRuns[c.place]
+	rec := x.mapRuns[c.index]
 
 	if rec.Redrives >= maxMapRunRedrives {
 		m.finish(m.f.newFailure(m.tf, evExecutionFailed, statesRuntime, "The Map Run '"+rec.ARN+
@@ -303,8 +308,8 @@ func (m *mapRun) redrive() {
 	rec.RedriveDate, rec.Status, rec.Stop = x.redrive.date, MapRunRunning, time.Time{}
 
 	c.run = m
-	m.rec, m.limit, m.tolerated, m.total = rec, rec.MaxConcurrency, c.tolerated, c.total
-	m.going()
+	m.rec, m.limit, m.tolerated, m.total = rec, c.limit, c.tolerated, c.total
+	m.register()
 
 	x.addEvent(m.tf, "MapRunRedriven", func(ev *sfnapi.HistoryEvent) {
 		ev.MapRunRedrivenEventDetails = &sfnapi.MapRunRedrivenEventDetails{
@@ -320,7 +325,7 @@ func (m *mapRun) redrive() {
 		m.gather()
 
 		return
-	case c.whole:
+	case c.complete:
 		m.results, err = c.results.restore()
 		m.finish(err)
 
@@ -340,13 +345,6 @@ func (m *mapRun) redrive() {
 	rec.Items.redriven()
 	rec.Executions.redriven()
 	m.start()
-}
-
-// redriven counts what did not succeed as waiting to run again, but for what
-// cannot.
-func (c *MapRunCounts) redriven() {
-	c.PendingRedrive = c.Failed - c.FailuresNotRedrivable + c.Aborted
-	c.Failed, c.Aborted = c.FailuresNotRedrivable, 0
 }
 
 // openChild counts the child execution idx, which job runs, and returns what the
@@ -373,38 +371,4 @@ func (f *frame) failedAs() partState {
 	}
 
 	return partFailed
-}
-
-// settle counts the children of m's map run, which has ended: those that run as
-// aborted, and those that were to run again as what they were. The latter have
-// not been opened since.
-func (m *mapRun) settle() {
-	items, executions := &m.rec.Items, &m.rec.Executions
-
-	for _, c := range []*MapRunCounts{items, executions} {
-		c.Aborted += c.Running
-		c.Running = 0
-	}
-
-	if executions.PendingRedrive == 0 {
-		return
-	}
-
-	states := m.progress.children.states
-
-	for i := m.next; i < len(states); i++ {
-		n := m.itemsIn(i)
-
-		switch states[i] {
-		case partFailed:
-			items.Failed += n
-			executions.Failed++
-		case partAborted:
-			items.Aborted += n
-			executions.Aborted++
-		default:
-		}
-	}
-
-	items.PendingRedrive, executions.PendingRedrive = 0, 0
 }

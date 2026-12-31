@@ -4286,7 +4286,8 @@ the children that succeeded become one JSON array, and so do the items an
 `ItemReader` read that are still to run. A record of a child holds its input and
 the output of each part inside it as text, where that of any other frame names an
 event. An EXPRESS child starts again, so nothing is kept of it. An execution that
-succeeds makes none of this text.
+succeeds makes no other text than the records of the STANDARD children whose
+failure it tolerated.
 
 The redriven run finds its map run by its place among those of the execution and
 takes it over with the concurrency, threshold and counts it had. The `MapRun`

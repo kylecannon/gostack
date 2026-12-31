@@ -183,7 +183,8 @@ func (m *mapRun) skip() {
 // are items to open.
 func (m *mapRun) fill() {
 	for range min(workerCount(len(m.items), m.limit)-m.workers, len(m.items)-m.next) {
-		if m.over {
+		// After a redrive, the first worker may take the last item there is.
+		if m.over || m.next >= len(m.items) {
 			break
 		}
 
@@ -536,11 +537,11 @@ func (m *mapRun) finish(err error) {
 		// The jobs just cancelled never end.
 		m.settle()
 		m.runEnded(err)
-		m.progress.ofChildren().over(err)
+		m.progress.ofChildren().noteEnd(err)
 
 		if err == nil && m.st.ResultWriter != nil {
 			out, err = m.writeResults()
-			m.progress.ofChildren().written(err)
+			m.progress.ofChildren().noteWritten(err)
 		}
 	}
 

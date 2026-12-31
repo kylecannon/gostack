@@ -335,4 +335,5 @@ func Test_sizeClasses(t *testing.T) {
 	require.LessOrEqual(t, unsafe.Sizeof(Execution{}), uintptr(512))
 	require.LessOrEqual(t, unsafe.Sizeof(frame{}), uintptr(208))
 	require.LessOrEqual(t, unsafe.Sizeof(mapRun{}), uintptr(256))
+	require.LessOrEqual(t, unsafe.Sizeof(part{}), uintptr(40), "an inline Map has one for each item")
 }

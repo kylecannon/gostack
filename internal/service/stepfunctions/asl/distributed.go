@@ -96,8 +96,8 @@ type MapRun struct {
 	// was last.
 	Redrives    int32
 	RedriveDate time.Time
-	// place is where the run is among those of its execution.
-	place int
+	// index is where the run is among those of its execution.
+	index int
 }
 
 // MapRunCounts counts the items or the child executions of a map run.
@@ -120,10 +120,8 @@ func (c *MapRunCounts) opened(n int64, was partState) {
 	c.Running += n
 }
 
-// ended counts n that ran and have ended in the state s.
+// ended counts n that have ended in the state s.
 func (c *MapRunCounts) ended(n int64, s partState) {
-	c.Running -= n
-
 	switch s {
 	case partSucceeded:
 		c.Succeeded += n
@@ -133,9 +131,45 @@ func (c *MapRunCounts) ended(n int64, s partState) {
 	case partLost:
 		c.Failed += n
 		c.FailuresNotRedrivable += n
-	default:
+	case partFailed:
 		c.Failed += n
+	default:
+		// One that waits or runs has not ended.
 	}
+}
+
+// redriven counts what did not succeed as waiting to run again, but for what
+// cannot.
+func (c *MapRunCounts) redriven() {
+	c.PendingRedrive = c.Failed - c.FailuresNotRedrivable + c.Aborted
+	c.Failed, c.Aborted = c.FailuresNotRedrivable, 0
+}
+
+// settle counts the children of m's map run, which has ended: those that run as
+// aborted, and those that were to run again as what they were. The latter have
+// not been opened since.
+func (m *mapRun) settle() {
+	items, executions := &m.rec.Items, &m.rec.Executions
+
+	for _, c := range []*MapRunCounts{items, executions} {
+		c.Aborted += c.Running
+		c.Running = 0
+	}
+
+	if executions.PendingRedrive == 0 {
+		return
+	}
+
+	states := m.progress.children.states
+
+	for i := m.next; i < len(states); i++ {
+		if states[i].redrivable() {
+			items.ended(m.itemsIn(i), states[i])
+			executions.ended(1, states[i])
+		}
+	}
+
+	items.PendingRedrive, executions.PendingRedrive = 0, 0
 }
 
 // stopped ends m's map run as cut short with status.
@@ -362,7 +396,7 @@ func (x *Execution) newMapRun(label string, maxConcurrency, count int64, percent
 		ARN:        strings.ReplaceAll(machine, ":stateMachine:", ":mapRun:") + "/" + part + ":" + NewUUID(),
 		MachineARN: machine + "/" + part, ExecutionARN: x.cfg.ARN, Status: MapRunRunning, Start: x.host.Now(),
 		MaxConcurrency: maxConcurrency, ToleratedFailureCount: count, ToleratedFailurePercentage: percentage,
-		place: len(x.mapRuns),
+		index: len(x.mapRuns),
 	}
 	x.mapRuns = append(x.mapRuns, r)
 
@@ -375,7 +409,7 @@ func (x *Execution) newMapRun(label string, maxConcurrency, count int64, percent
 func (m *mapRun) distribute() {
 	x := m.x
 	m.rec = x.newMapRun(m.st.Label, m.limit, m.tolerated.count, m.tolerated.percentage)
-	m.going()
+	m.register()
 
 	if m.f.kept() {
 		m.progress = &progress{size: len(m.items), children: &childProgress{run: m}}
@@ -389,9 +423,9 @@ func (m *mapRun) distribute() {
 	m.gather()
 }
 
-// going makes m the one that runs its map run, which UpdateMapRun, the end of
+// register makes m the one that runs its map run, which UpdateMapRun, the end of
 // the execution and a cancel of the frame find it by.
-func (m *mapRun) going() {
+func (m *mapRun) register() {
 	m.f.onCancel = m.cancelled
 
 	if m.x.going == nil {
@@ -502,7 +536,10 @@ func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
 		s = job.failedAs()
 	}
 
-	m.rec.Items.ended(m.itemsIn(idx), s)
+	n := m.itemsIn(idx)
+	m.rec.Items.Running -= n
+	m.rec.Executions.Running--
+	m.rec.Items.ended(n, s)
 	m.rec.Executions.ended(1, s)
 	m.progress.ofChildren().ended(idx, job, s)
 

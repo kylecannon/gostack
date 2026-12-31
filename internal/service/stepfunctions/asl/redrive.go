@@ -153,20 +153,24 @@ const (
 // settled reports whether a redrive leaves a part in state s as it is.
 func (s partState) settled() bool { return s == partSucceeded || s == partLost }
 
+// redrivable reports whether a child in state s has ended and runs again after a
+// redrive.
+func (s partState) redrivable() bool { return s == partFailed || s == partAborted }
+
 // part is a branch of a Parallel state or an item of an inline Map state.
 type part struct {
 	state partState
-	// frame runs a part that is open.
-	frame *frame
-	// left is what the run before a redrive left of an open part, nil once a
-	// frame goes on with it.
-	left *record
 	// output is the exited event that holds the output of a part that has
 	// succeeded, 0 when value is the output: no event shows it, or its text does
 	// not read back as it. Once the execution has ended value is as saved makes
 	// it.
-	output int64
-	value  any
+	output int32
+	// frame runs a part that is open.
+	frame *frame
+	// left is what the run before a redrive left of an open part, nil once a
+	// frame goes on with it.
+	left  *record
+	value any
 }
 
 // kept reports whether f keeps what a redrive needs.
@@ -223,7 +227,8 @@ func (p *progress) ended(i int, c *frame) {
 
 	p.parts[i] = part{state: partSucceeded, value: c.input}
 	if c.at != 0 && c.x.events[c.at-1].StateExitedEventDetails != nil && pyjson.ReadsBack(c.input) {
-		p.parts[i].output, p.parts[i].value = c.at, nil
+		//nolint:gosec // G115: a history has at most 25,000 events.
+		p.parts[i].output, p.parts[i].value = int32(c.at), nil
 	}
 }
 
