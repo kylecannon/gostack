@@ -1,7 +1,7 @@
 ---
 paths:
   - "internal/service/stepfunctions/**"
-verified-at: 8494e944cd4e02683e106d418ebb65c14cab70fa
+verified-at: 9ff6fb107c141fc1f279d04321f75f0cb011def7
 ---
 # Step Functions
 State machine definitions, versions, aliases, tags, executions (JSONPath and JSONata), Task integrations, task tokens, activities, TestState.
@@ -12,8 +12,8 @@ State machine definitions, versions, aliases, tags, executions (JSONPath and JSO
   - JSONata: expressions compile with the program, kept in `body.refs`; a `queryScope` binds `$states` and variables for `internal/jsonata`, 1 s each.
   - Task: `asl.parseResource`, then a `serviceTasks` entry (asl): lambda, sqs, dynamodb, sns, states (`.sync` polls every 500 ms), aws-sdk. The provider calls lambda and sqs by `serviceCalls`, the rest by `sdk/` through `internal/protocol/client`. Calls run through `internal/inproc` on a goroutine, re-entering by `turn`. `.waitForTaskToken` and activity tasks wait on an `asl.Callback` that SendTask* find by token.
   - GetActivityTask long-polls 60 s. SFN_MOCK_CONFIG (`mock.go`) answers states for `<machine ARN>#<test case>`.
-  - Distributed Map reads and writes S3 via `Host.S3`, with a `MapRun`. Express runs are dropped when they end.
-  - TestState: `asl.RunTestState` runs one state alone; `tsState` hooks record stages, answer mocks and end the run at the handover. `mockshape` checks mocks.
+  - Distributed Map uses S3 via `Host.S3`, with a `MapRun`. Express runs are dropped when they end.
+  - TestState: `asl.RunTestState` runs one state alone; `tsState` hooks (nil elsewhere) record stages, answer mocks and end the run at the handover. `mockshape` checks mocks.
 - Touches: wire (`internal/api/stepfunctions`, `internal/protocol/client`, `internal/pyjson`), logs, and through inproc lambda, sqs, sns, dynamodb, s3 and any aws-sdk service, config (`SFN_MOCK_CONFIG`), state (`snapshot.go`: activities, not executions).
 - Watch out:
   - Values are JSON as Python writes it: key order, `ensure_ascii`, float repr.
