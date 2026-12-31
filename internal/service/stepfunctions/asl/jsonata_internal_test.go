@@ -2,7 +2,9 @@ package asl
 
 import (
 	"fmt"
+	"runtime/pprof"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -374,4 +376,41 @@ func Test_JSONata_stopWhileEvaluating(t *testing.T) {
 			require.False(t, x.Stop(nil, nil, time.Now()), "a stopped execution stops once")
 		})
 	}
+}
+
+// Executions stopped at any point of an evaluation end, with their readers
+// let through, and leave no goroutine behind.
+func Test_JSONata_stopLeavesNothingRunning(t *testing.T) {
+	const evaluating = "asl.(*Execution)"
+
+	running := func() bool {
+		var b strings.Builder
+
+		err := pprof.Lookup("goroutine").WriteTo(&b, 1)
+
+		return err != nil || strings.Contains(b.String(), evaluating)
+	}
+
+	x := run(t, runawayBody, `{}`, nil)
+
+	require.Eventually(t, running, 900*time.Millisecond, time.Millisecond)
+	require.True(t, x.Stop(nil, nil, time.Now()))
+
+	var wg sync.WaitGroup
+
+	for i := range 32 {
+		wg.Go(func() {
+			x := run(t, `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[`+
+				runawayBody+`,`+runawayBody+`]}}}`, `{}`, nil)
+
+			wg.Go(func() { _ = x.History() })
+			time.Sleep(time.Duration(i) * 100 * time.Microsecond)
+			assert.True(t, x.Stop(nil, nil, time.Now()))
+			<-x.Done()
+			assert.Equal(t, StatusAborted, x.Result().Status)
+		})
+	}
+
+	wg.Wait()
+	require.Eventually(t, func() bool { return !running() }, time.Second, time.Millisecond)
 }
