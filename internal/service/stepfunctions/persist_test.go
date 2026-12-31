@@ -143,8 +143,8 @@ func TestSnapshotIsStable(t *testing.T) {
 
 // TestEveryMutatingOperationMarksDirty checks the persistence rule covers the
 // operations that change state and nothing else the provider implements. The
-// operations on executions and the task callbacks change nothing persisted: a
-// run does not outlive the process.
+// operations on executions and their map runs and the task callbacks change
+// nothing persisted: a run does not outlive the process.
 func TestEveryMutatingOperationMarksDirty(t *testing.T) {
 	reg := stepfunctions.New(nil).Registration()
 
@@ -154,7 +154,7 @@ func TestEveryMutatingOperationMarksDirty(t *testing.T) {
 	for _, operation := range implemented {
 		read := strings.HasPrefix(operation, "Describe") || strings.HasPrefix(operation, "List") ||
 			strings.HasPrefix(operation, "Get") || strings.HasSuffix(operation, "Execution") ||
-			strings.HasPrefix(operation, "SendTask") ||
+			strings.HasPrefix(operation, "SendTask") || operation == opUpdateMapRun ||
 			operation == "ValidateStateMachineDefinition" || operation == "TestState"
 		require.Equal(t, !read, reg.Mutating(operation), operation)
 	}

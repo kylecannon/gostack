@@ -4152,9 +4152,9 @@ delete of state machines, versions, aliases, tags and
 query language or both:
 `StartExecution`, `StartSyncExecution`, `DescribeExecution`,
 `GetExecutionHistory`, `StopExecution` and `ListExecutions`, and the map runs
-of a distributed Map: `ListMapRuns` and `DescribeMapRun`, activities, and the
-task token callbacks. `UpdateMapRun` and `RedriveExecution` answer 501 through the generated
-`Unimplemented`. `TestState` runs one state on the
+of a distributed Map: `ListMapRuns`, `DescribeMapRun` and `UpdateMapRun`,
+activities, and the task token callbacks. `RedriveExecution` answers 501 through
+the generated `Unimplemented`. `TestState` runs one state on the
 same interpreter, in a program of that state alone, and stops where the state
 hands over: its next state, a Catch that took an error, or a Retry that would
 run it again. `DescribeStateMachine` and `DescribeStateMachineForExecution`
@@ -4203,7 +4203,11 @@ caller that goes away stops its run.
 `StartSyncExecution` runs an express machine to its end and answers; an
 express execution is dropped from the `State` when it ends, and
 `DescribeExecution` and `GetExecutionHistory` refuse an express ARN, as
-LocalStack does. History is not paged and executions are not persisted.
+LocalStack does. An event's id is its place in the history, which only grows, so
+a page token of `GetExecutionHistory` holds the id its page starts at, the order
+and the execution's ARN, and nothing is kept for it. The items of a distributed
+Map are frames of its execution and no executions of their own, so
+`ListExecutions` answers 501 for a map run. Executions are not persisted.
 
 **JSONata.** `asl.ParseProgram` compiles each `{% %}` string of a field that
 takes one into a `query` (`asl/jsonata-compile.go`), and a machine that has any
@@ -4225,6 +4229,28 @@ meanwhile, and keeps the lock of its turn (`queryRun.turn`), so that no other
 branch or timer of it moves. The lock order is the `State`'s lock, the turn's,
 the execution's, then `taskMu`. Only a machine with a JSONata state has a turn
 lock.
+
+**Updating a map run.** `UpdateMapRun` changes an execution from outside it, so
+it goes through a turn, as a timer or a task's answer does. It collects the
+executions under the `State`'s lock and releases it, finds the run by reading
+each execution under that execution's lock alone, and then takes one turn of the
+owner (the turn's lock, then the execution's), in which nothing else of the
+execution moves. No lock is held between these steps, so the turn looks again
+for the run and refuses it when it has ended meanwhile. The `State`'s lock is
+not held for the turn because a turn waits for the one before, up to a second
+for an expression, and every other call on that `State` would wait with it. The
+turn has a goroutine of its own: a turn goes on with the work the execution has
+queued, and may end the execution, which for an express one takes the `State`'s
+lock to drop it. The caller waits only for the change. An execution keeps its
+map runs that have not ended by ARN (`Execution.going`), and forgets each when
+it ends.
+
+A Map state hands its items to workers, each of which takes the next item when
+its last one ends. A higher `MaxConcurrency` starts the workers that are
+missing. A lower one stops none: a worker leaves when it would take an item and
+there are more workers than the limit. The limit is read when the items are
+handed out, so an update that comes while an `ItemBatcher` still makes the
+batches holds too.
 
 **Tasks.** `asl.parseResource` reads a Task state's `Resource` as LocalStack's
 `ResourceARN` does: an `arn:aws:states:::<service>:<action>[.<pattern>]`

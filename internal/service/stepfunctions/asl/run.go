@@ -167,6 +167,9 @@ type Execution struct {
 	timers   map[*timer]struct{}
 	timeout  func()
 	mapRuns  []*MapRun
+	// going are the distributed Map states whose map run has not ended, by the
+	// run's ARN, nil before the first.
+	going map[string]*mapRun
 	// mockCalls counts the calls of each state Mock answered.
 	mockCalls map[string]int
 	// region is the execution's region, which a Task resource that names
@@ -258,14 +261,6 @@ func (x *Execution) Result() Result {
 	defer x.mu.Unlock()
 
 	return Result{Status: x.status, Output: x.output, Error: x.errName, Cause: x.cause, StopDate: x.stopDate}
-}
-
-// History returns the events recorded so far.
-func (x *Execution) History() []*sfnapi.HistoryEvent {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-
-	return slices.Clone(x.events)
 }
 
 // Stop aborts a running execution with the error and cause given, and
@@ -576,8 +571,11 @@ func (x *Execution) end() {
 }
 
 // endMapRuns ends the map runs still running as the execution ends: a run
-// whose Map state was cancelled never ends itself.
+// whose Map state was cancelled never ends itself. Their Map states go, as the
+// frames do.
 func (x *Execution) endMapRuns(now time.Time) {
+	x.going = nil
+
 	for _, r := range x.mapRuns {
 		if r.Status != MapRunRunning {
 			continue

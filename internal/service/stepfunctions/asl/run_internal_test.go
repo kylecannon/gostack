@@ -7,6 +7,7 @@ import (
 	"time"
 	"unsafe"
 
+	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
 	"github.com/stretchr/testify/require"
 )
 
@@ -95,6 +96,13 @@ func startOn(t *testing.T, definition, input string, host Host) *Execution {
 }
 
 const testMachine = "arn:aws:states:us-east-1:000000000000:stateMachine:m"
+
+// History is every event recorded so far.
+func (x *Execution) History() []*sfnapi.HistoryEvent {
+	events, _, _ := x.Events(HistoryPage{})
+
+	return events
+}
 
 func eventTypes(x *Execution) []string {
 	history := x.History()

@@ -28,6 +28,8 @@
 // which its Retry and Catch see. A distributed Map reads its items through
 // Host.S3, keeps a MapRun with LocalStack's counts, records no events for its
 // items and writes its ResultWriter manifest through Host.S3.
+// Execution.UpdateMapRun changes the concurrency and the tolerated failures of
+// a map run that is still going, in a turn of its execution.
 // VariableReferences is the static analysis DescribeStateMachine answers.
 //
 // The fields of a JSONata state that take an expression are compiled into

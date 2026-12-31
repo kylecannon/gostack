@@ -25,6 +25,15 @@ type mapRun struct {
 	over    bool
 	rec     *MapRun
 	done    func(any, error)
+	// limit is the MaxConcurrency, 0 for none. UpdateMapRun changes it.
+	limit int64
+	// started is set once the items are handed out: before that an ItemBatcher
+	// may still be making them.
+	started bool
+	// workers is how many workers hand out items, one that waits for its turn
+	// and holds no item included. It is right while an item is left to open:
+	// after that no worker is started or sent away, and nothing reads it.
+	workers int
 	// tolerated is the failure threshold of a distributed Map state, its
 	// paths read, and total how many items its dataset has.
 	tolerated toleranceDecl
@@ -75,22 +84,23 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 
 	m := &mapRun{
 		x: x, f: f, st: st, tf: tf, input: input, items: items, jobs: map[*frame]struct{}{}, done: done,
-		tolerated: st.tolerance,
+		tolerated: st.tolerance, limit: maxConcurrency,
 	}
 	m.tolerated.count, m.tolerated.percentage = count, percentage
 
 	switch {
 	case st.Distributed:
-		m.distribute(maxConcurrency, count, percentage)
+		m.distribute()
 	case st.ItemReader != nil:
 		done(nil, typeError("object of type 'NoneType' has no len()"))
 	default:
-		m.start(maxConcurrency)
+		m.start()
 	}
 }
 
 // start hands m's items out to its workers.
-func (m *mapRun) start(maxConcurrency int64) {
+func (m *mapRun) start() {
+	m.started = true
 	m.results = make([]any, len(m.items))
 
 	if len(m.items) == 0 {
@@ -99,7 +109,13 @@ func (m *mapRun) start(maxConcurrency int64) {
 		return
 	}
 
-	for range workerCount(len(m.items), maxConcurrency) {
+	m.fill()
+}
+
+// fill starts the workers m's limit has room for, no more of them than there
+// are items to open.
+func (m *mapRun) fill() {
+	for range min(workerCount(len(m.items), m.limit)-m.workers, len(m.items)-m.next) {
 		if m.over {
 			break
 		}
@@ -109,6 +125,8 @@ func (m *mapRun) start(maxConcurrency int64) {
 		if m.rec != nil {
 			w.hist.mute = true
 		}
+
+		m.workers++
 		m.work(w)
 	}
 }
@@ -203,18 +221,13 @@ func asInteger(v any) (int64, bool) {
 	}
 }
 
-// work runs items on worker w until none is left, the run has failed or a
-// job parks; a parked job carries on when it ends.
+// work runs items on worker w until none is left, the run has failed, more
+// workers than m's limit are there or a job parks; a parked job carries on when
+// it ends.
 func (m *mapRun) work(w *mapWorker) {
 	x := m.x
 
-	for m.live() {
-		if m.next >= len(m.items) {
-			m.tf.integrate(w.hist)
-
-			return
-		}
-
+	for m.live() && m.keeps(w) {
 		if x.steps >= stepBudget {
 			x.schedule(func() { m.work(w) })
 
@@ -267,6 +280,25 @@ func (m *mapRun) work(w *mapWorker) {
 		if !m.end(w, job, idx, nil) {
 			return
 		}
+	}
+}
+
+// keeps reports whether worker w opens another item of m. It is done when none
+// is left, and when UpdateMapRun lowered the limit under the workers there are:
+// as many as the limit allows stay, and those open the items that are left.
+func (m *mapRun) keeps(w *mapWorker) bool {
+	switch {
+	case m.next >= len(m.items):
+		m.tf.integrate(w.hist)
+
+		return false
+	case m.limit > 0 && int64(m.workers) > m.limit:
+		// Only a distributed Map gets here, whose workers record no events.
+		m.workers--
+
+		return false
+	default:
+		return true
 	}
 }
 
@@ -417,6 +449,8 @@ func (m *mapRun) finish(err error) {
 	m.f.onCancel = nil
 
 	if r := m.rec; r != nil {
+		delete(m.x.going, r.ARN)
+
 		// The jobs just cancelled never end: their items count as aborted.
 		r.Items.Aborted += r.Items.Running
 		r.Items.Running = 0
