@@ -529,7 +529,7 @@ func (f *frame) role(h *histCtx, st *State, input any) (*string, error) {
 	)
 
 	if t := st.queries[fieldCredentials]; t != nil {
-		v, err = f.query.value(h, t)
+		v, err = f.query.payload(h, fieldCredentials, t)
 	} else {
 		v, err = f.scope(input).template(st.Credentials)
 	}

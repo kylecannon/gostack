@@ -104,7 +104,8 @@ func Test_itemBatcher_halted(t *testing.T) {
 
 // A sibling branch that fails while a Map state batches its items cancels it:
 // the state the failure is caught in runs on, no batch is opened, and the
-// ItemSelector, which fails on the last item, is not evaluated any more.
+// ItemSelector, which in the JSONata machine fails on the last item, is not
+// evaluated any more.
 func Test_itemBatcher_siblingFails(t *testing.T) {
 	for _, language := range []string{JSONPath, JSONata} {
 		t.Run(language, func(t *testing.T) {

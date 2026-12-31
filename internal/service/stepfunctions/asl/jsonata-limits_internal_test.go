@@ -315,25 +315,63 @@ func Test_variableLimits_freed(t *testing.T) {
 	})
 }
 
-// Evaluations too short to count alone add up to the steps of a turn. They run
-// on the real clock, which has to move while an expression runs, and for long
-// enough that some steps are certain.
+// Evaluations too short to count alone add up to the steps of a turn: one more
+// passes the millisecond that those before it left a nanosecond short.
 func Test_JSONata_shortEvaluationsCount(t *testing.T) {
 	prog, err := ParseProgram(passOutput(`"{% 1 %}"`))
 	require.NoError(t, err)
 
 	x := newExecution(Config{Program: prog, Host: fakeHost{}})
-	q := prog.States["S"].queries[fieldOutput].query
 
 	x.lockTurn()
 	defer x.unlockTurn()
 
-	for start := time.Now(); time.Since(start) < 50*time.Millisecond; {
-		_, err := x.evaluate(q, nil)
-		require.NoError(t, err)
+	x.evaluated = time.Millisecond - 1
+
+	_, err = x.evaluate(prog.States["S"].queries[fieldOutput].query, nil)
+	require.NoError(t, err)
+	require.Positive(t, x.steps)
+	require.Less(t, x.evaluated, time.Millisecond)
+}
+
+// A field of one value is held to 256 KiB too, and what the cause of a failure
+// quotes of a value is cut there: a failure caught in a loop is kept each time.
+func Test_JSONata_singleValueSize(t *testing.T) {
+	const (
+		large  = `"{% $pad('', 1000000) %}"`
+		object = `{ 'a': $pad('', 1000000) }`
+	)
+
+	for _, tt := range []struct{ name, give, field string }{
+		{"a number", taskState(`"TimeoutSeconds":` + large), fieldTimeoutSeconds},
+		{"a timestamp", queryState(`"Type":"Wait","Timestamp":` + large), fieldTimestamp},
+		{
+			"the cause of a Fail",
+			`{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Fail","Cause":` + large + `}}}`, fieldCause,
+		},
+		{"a role", taskState(`"Credentials":{"RoleArn":` + large + `}`), fieldCredentials},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			x := run(t, tt.give, `{}`, echo)
+			requireFailure(t, x, statesDataLimit,
+				"The size of the field '"+tt.field+"' is over the maximum of 262144 bytes.")
+			requireSmallHistory(t, x)
+		})
 	}
 
-	require.Positive(t, x.steps)
+	for _, tt := range []struct{ name, give string }{
+		{"items that are none", queryState(`"Type":"Map","Items":"{% ` + object + ` %}",` + distributed)},
+		{"an object for a number", taskState(`"TimeoutSeconds":{"a":` + large + `}`)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			x := run(t, tt.give, `{}`, echo)
+			<-x.Done()
+
+			require.Equal(t, StatusFailed, x.Result().Status)
+			require.Contains(t, deref(x.Result().Cause), "...")
+			require.Less(t, len(deref(x.Result().Cause)), maxStateBytes+1000)
+		})
+	}
 }
 
 // The input a task, the branches of a Parallel or an item of a Map takes from

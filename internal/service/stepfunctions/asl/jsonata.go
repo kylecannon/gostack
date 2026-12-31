@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -317,7 +318,18 @@ const (
 
 // typed is the value of the field t, which must be of the type want.
 func (s *queryScope) typed(h *histCtx, t *queryTemplate, want string) (any, error) {
-	v, err := s.value(h, t)
+	var (
+		v   any
+		err error
+	)
+
+	// A single value goes into an event whole. The items of a Map do not.
+	if t.query != nil && want != queryArray {
+		v, err = s.payload(h, t.query.field, t)
+	} else {
+		v, err = s.value(h, t)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -328,11 +340,21 @@ func (s *queryScope) typed(h *histCtx, t *queryTemplate, want string) (any, erro
 	case got == want:
 		return v, nil
 	case t.query == nil:
-		return nil, valueError("Expected a value of type '" + want + "', got '" + pyStr(v) + "' instead.")
+		return nil, valueError("Expected a value of type '" + want + "', got '" + quote(pyStr(v)) + "' instead.")
 	default:
 		return nil, s.f.queryFailure(h, t.query, "returned an unexpected result type. Expected '"+want+"', but was '"+
-			got+"' for value: "+Compact(v))
+			got+"' for value: "+quote(Compact(v)))
 	}
+}
+
+// quote is text as the cause of a failure quotes it: cut at the size of a
+// state's output, so that a failure caught in a loop does not fill the history.
+func quote(text string) string {
+	if len(text) <= maxStateBytes {
+		return text
+	}
+
+	return strings.ToValidUTF8(text[:maxStateBytes], "") + "..."
 }
 
 // number is the value of the field t, which must be a number from low to high.
