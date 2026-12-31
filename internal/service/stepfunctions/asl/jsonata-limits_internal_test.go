@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -312,4 +313,25 @@ func Test_variableLimits_freed(t *testing.T) {
 		require.Equal(t, StatusSucceeded, r.Status, deref(r.Cause))
 		require.Equal(t, `"E"`, Compact(r.Output))
 	})
+}
+
+// Evaluations too short to count alone add up to the steps of a turn. They run
+// on the real clock, which has to move while an expression runs, and for long
+// enough that some steps are certain.
+func Test_JSONata_shortEvaluationsCount(t *testing.T) {
+	prog, err := ParseProgram(passOutput(`"{% 1 %}"`))
+	require.NoError(t, err)
+
+	x := newExecution(Config{Program: prog, Host: fakeHost{}})
+	q := prog.States["S"].queries[fieldOutput].query
+
+	x.lockTurn()
+	defer x.unlockTurn()
+
+	for start := time.Now(); time.Since(start) < 50*time.Millisecond; {
+		_, err := x.evaluate(q, nil)
+		require.NoError(t, err)
+	}
+
+	require.Positive(t, x.steps)
 }

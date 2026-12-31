@@ -109,63 +109,100 @@ func (m *mapRun) batchInput() (*Object, error) {
 	return o, nil
 }
 
-// batch puts the items of m, each as the state's ItemSelector makes it, into
-// batches, which become the items m runs. A batch holds at least one item,
-// however large that is.
-func (m *mapRun) batch() error {
+// batcher is how far a Map state has put its items into batches.
+type batcher struct {
+	maxItems, maxBytes int64
+	// empty is a batch without items, and overhead its size.
+	empty    *Object
+	overhead int64
+	// batch is the one being filled, size its size, batches those before it
+	// and sizes how many items each of them has.
+	batch   []any
+	size    int64
+	batches []any
+	sizes   []int64
+}
+
+func (m *mapRun) newBatcher() (*batcher, error) {
 	maxItems, maxBytes, err := m.batchLimits()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	empty, err := m.batchInput()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	var (
-		overhead = int64(len(Compact(empty)))
-		batches  []any
-		batch    []any
-		size     int64
-	)
+	overhead := int64(len(Compact(empty)))
 
-	flush := func() {
-		if len(batch) > 0 {
-			b, _ := clone(empty).(*Object)
-			b.Set(fieldItems, batch)
-			batches, m.sizes = append(batches, b), append(m.sizes, int64(len(batch)))
+	return &batcher{maxItems: maxItems, maxBytes: maxBytes, empty: empty, overhead: overhead, size: overhead}, nil
+}
+
+// batch puts the items of m from next on, each as the state's ItemSelector
+// makes it, into batches, which become the items m runs, and calls start. It
+// lets others in between two items as work does, and a halt of the execution
+// ends m before a batch is opened.
+func (m *mapRun) batch(b *batcher, next int, start func()) {
+	x := m.x
+
+	for ; m.live() && next < len(m.items); next++ {
+		if x.halt != haltNone {
+			m.finish(m.aborted())
+
+			return
 		}
 
-		batch, size = nil, overhead
-	}
+		if x.steps >= stepBudget {
+			x.schedule(func() { m.batch(b, next, start) })
 
-	flush()
+			return
+		}
 
-	for i, item := range m.items {
-		v, err := m.itemInput(itemContext(m.f.ctx, i, item), m.tf, item)
+		x.steps++
+
+		v, err := m.itemInput(itemContext(m.f.ctx, next, m.items[next]), m.tf, m.items[next])
 		if err != nil {
-			return err
+			m.finish(err)
+
+			return
 		}
 
-		// Every item but the first of a batch has a comma before it.
-		n := int64(len(Compact(v)))
-		if len(batch) > 0 && (int64(len(batch)) >= maxItems || size+1+n > maxBytes) {
-			flush()
-		}
-
-		if len(batch) > 0 {
-			n++
-		}
-
-		batch, size = append(batch, v), size+n
+		b.add(v)
 	}
 
-	flush()
+	if m.live() {
+		b.flush()
+		m.items, m.sizes = b.batches, b.sizes
+		start()
+	}
+}
 
-	m.items = batches
+// add puts v into the batch being filled, or into the next one when it has no
+// room for v. A batch holds at least one item, however large that is.
+func (b *batcher) add(v any) {
+	// Every item but the first of a batch has a comma before it.
+	n := int64(len(Compact(v)))
+	if len(b.batch) > 0 && (int64(len(b.batch)) >= b.maxItems || b.size+1+n > b.maxBytes) {
+		b.flush()
+	}
 
-	return nil
+	if len(b.batch) > 0 {
+		n++
+	}
+
+	b.batch, b.size = append(b.batch, v), b.size+n
+}
+
+// flush ends the batch being filled.
+func (b *batcher) flush() {
+	if len(b.batch) > 0 {
+		o, _ := clone(b.empty).(*Object)
+		o.Set(fieldItems, b.batch)
+		b.batches, b.sizes = append(b.batches, o), append(b.sizes, int64(len(b.batch)))
+	}
+
+	b.batch, b.size = nil, b.overhead
 }
 
 // itemsIn is how many items of the dataset the item idx of m stands for.

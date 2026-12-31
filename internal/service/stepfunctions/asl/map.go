@@ -396,7 +396,7 @@ func (m *mapRun) failureOf(job *frame, err error) error {
 	case job.status == frameFailed:
 		return customFailure(evMapIterationFailed, job, m.st.Name, job.hist.source)
 	case m.x.halt != haltNone:
-		return &Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name}
+		return m.aborted()
 	default:
 		return nil
 	}

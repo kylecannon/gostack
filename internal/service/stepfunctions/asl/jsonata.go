@@ -75,7 +75,7 @@ var errStopped = errors.New("the execution was stopped")
 
 // evaluate runs q with bindings in the turn x is in. It gives up x.mu
 // meanwhile, so that x can be read, and keeps the turn, so that nothing else
-// of x runs. An expression that ran long uses up the turn's budget of states,
+// of x runs. The time expressions take uses up the turn's budget of states,
 // which lets a waiting turn in after this state.
 func (x *Execution) evaluate(q *query, bindings map[string]any) (any, error) {
 	start := time.Now()
@@ -87,7 +87,10 @@ func (x *Execution) evaluate(q *query, bindings map[string]any) (any, error) {
 		return q.compiled.Evaluate(x.queries.ctx, nil, bindings)
 	}()
 
-	x.steps += int(time.Since(start) / time.Millisecond)
+	// A step for each millisecond of all evaluations: most take less.
+	x.evaluated += time.Since(start)
+	x.steps += int(x.evaluated / time.Millisecond)
+	x.evaluated %= time.Millisecond
 
 	if req := x.queries.stop.Load(); req != nil {
 		x.applyStop(req)

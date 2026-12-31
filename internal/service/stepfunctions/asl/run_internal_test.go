@@ -88,10 +88,12 @@ func startOn(t *testing.T, definition, input string, host Host) *Execution {
 
 	return Start(Config{
 		Program: prog, Host: host, ARN: "arn:aws:states:us-east-1:000000000000:execution:m:e",
-		Name: "e", MachineARN: "arn:aws:states:us-east-1:000000000000:stateMachine:m", MachineName: "m",
+		Name: "e", MachineARN: testMachine, MachineName: "m",
 		Input: mustJSON(t, input), Start: time.Now(),
 	})
 }
+
+const testMachine = "arn:aws:states:us-east-1:000000000000:stateMachine:m"
 
 func eventTypes(x *Execution) []string {
 	history := x.History()

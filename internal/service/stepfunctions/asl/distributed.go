@@ -344,16 +344,25 @@ func (m *mapRun) distribute(maxConcurrency, count int64, percentage float64) {
 
 	m.total = int64(len(m.items))
 
-	if m.st.ItemBatcher != nil {
-		err := m.batch()
-		if err != nil {
-			m.finish(err)
+	if m.st.ItemBatcher == nil {
+		m.start(maxConcurrency)
 
-			return
-		}
+		return
 	}
 
-	m.start(maxConcurrency)
+	b, err := m.newBatcher()
+	if err != nil {
+		m.finish(err)
+
+		return
+	}
+
+	m.batch(b, 0, func() { m.start(maxConcurrency) })
+}
+
+// aborted is the failure of m when the execution halts.
+func (m *mapRun) aborted() *Failure {
+	return &Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name}
 }
 
 // cancelled ends m's map run when the frame of its Map state is cancelled,
@@ -417,7 +426,7 @@ func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
 	case x.halt != haltNone:
 		rec.Items.Aborted += items
 		rec.Executions.Aborted++
-		m.finish(&Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name})
+		m.finish(m.aborted())
 
 		return false
 	case err != nil || job.status == frameFailed:

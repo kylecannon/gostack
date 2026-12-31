@@ -150,10 +150,14 @@ type Execution struct {
 
 	// mu guards every field below. A turn holds it, but for the time an
 	// expression of a JSONata state runs.
-	mu       sync.Mutex
-	queue    []func()
-	events   []*sfnapi.HistoryEvent
-	steps    int
+	mu     sync.Mutex
+	queue  []func()
+	events []*sfnapi.HistoryEvent
+	steps  int
+	// evaluated is the time expressions ran that steps does not count yet,
+	// under a millisecond.
+	evaluated time.Duration
+
 	root     *frame
 	halt     halt
 	stopErr  *string
