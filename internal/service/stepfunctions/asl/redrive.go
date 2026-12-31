@@ -3,9 +3,7 @@ package asl
 import (
 	"errors"
 	"maps"
-	"math"
 	"time"
-	"unicode/utf8"
 
 	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
 	"github.com/kylecannon/gostack/internal/pyjson"
@@ -160,7 +158,7 @@ func (p *progress) ended(i int, c *frame) {
 	}
 
 	p.parts[i] = part{output: c.at}
-	if !readsBack(c.input) {
+	if !pyjson.ReadsBack(c.input) {
 		p.parts[i].value = c.input
 	}
 }
@@ -217,7 +215,7 @@ func (v *varStore) save(assigned map[string]string) {
 
 	for name := range assigned {
 		value := v.inner.Value(name)
-		if readsBack(value) {
+		if pyjson.ReadsBack(value) {
 			delete(v.saved.values, name)
 
 			continue
@@ -259,42 +257,6 @@ func (v *varStore) restore(s *savedVars) error {
 	return nil
 }
 
-// maxReadDepth is how deeply a value may nest for ParseJSON to read its text.
-const maxReadDepth = pyjson.MaxDepth
-
-// readsBack reports whether ParseJSON makes v again of the text Compact makes
-// of it. It does of all but a float with no JSON form, a string that is not
-// UTF-8 and a value nested too deeply, all of which a state can make.
-func readsBack(v any) bool { return readsBackFrom(v, 0) }
-
-func readsBackFrom(v any, depth int) bool {
-	if depth > maxReadDepth {
-		return false
-	}
-
-	switch t := v.(type) {
-	case float64:
-		return !math.IsInf(t, 0) && !math.IsNaN(t)
-	case string:
-		return utf8.ValidString(t)
-	case []any:
-		for _, item := range t {
-			if !readsBackFrom(item, depth+1) {
-				return false
-			}
-		}
-	case *Object:
-		for _, k := range t.Keys() {
-			if !utf8.ValidString(k) || !readsBackFrom(t.Value(k), depth+1) {
-				return false
-			}
-		}
-	default:
-	}
-
-	return true
-}
-
 // keep keeps what a redrive needs of x, which has ended with the root frame f.
 // The frame has no program when the engine failed before it made one.
 func (x *Execution) keep(f *frame) {
@@ -315,7 +277,7 @@ func (f *frame) record() *record {
 	r := &record{state: f.next, at: f.at, vars: f.vars.saved, progress: f.progress}
 
 	if f.at != 0 {
-		if !readsBack(f.input) {
+		if !pyjson.ReadsBack(f.input) {
 			r.input = f.input
 		}
 

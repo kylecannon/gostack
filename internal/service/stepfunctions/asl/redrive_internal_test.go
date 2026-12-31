@@ -907,67 +907,6 @@ func Test_redriveCountsVariables(t *testing.T) {
 	})
 }
 
-// What an execution keeps of its values is the text its history holds, or the
-// value where the text does not read back as it.
-func Test_readsBack(t *testing.T) {
-	deep := func(n int) any {
-		var v any = int64(1)
-		for range n {
-			v = []any{v}
-		}
-
-		return v
-	}
-
-	long := NewObject()
-	for i := range 40 {
-		long.Set(strings.Repeat("k", 40-i), int64(i))
-	}
-
-	for name, tt := range map[string]struct {
-		v    any
-		want bool
-	}{
-		"nothing":                   {nil, true},
-		"a bool":                    {true, true},
-		"the largest integer":       {int64(math.MaxInt64), true},
-		"the smallest integer":      {int64(math.MinInt64), true},
-		"an integer past 2^53":      {int64(1<<53 + 1), true},
-		"a float that is whole":     {1.0, true},
-		"a large whole float":       {1e22, true},
-		"a float at the turn to e":  {1e16, true},
-		"a small float":             {5e-324, true},
-		"the largest float":         {math.MaxFloat64, true},
-		"a float of many digits":    {0.1 + 0.2, true},
-		"negative zero":             {math.Copysign(0, -1), true},
-		"infinity":                  {math.Inf(1), false},
-		"negative infinity":         {math.Inf(-1), false},
-		"not a number":              {math.NaN(), false},
-		"escapes":                   {"\"\\/\b\f\n\r\t\x00\x7f é \U0001f600 \ufffd </>", true},
-		"JSON in a string":          {`{"a":"{\"b\":\"\\u00e9\\n\"}"}`, true},
-		"a string not UTF-8":        {"a\xffb", false},
-		"a name not UTF-8":          {obj("a\xffb", nil), false},
-		"the order of names":        {long, true},
-		"an empty object and array": {obj("o", NewObject(), "a", []any{}), true},
-		"one infinity inside":       {obj("a", []any{int64(1), obj("b", math.Inf(1))}), false},
-		"as deep as may be":         {deep(maxReadDepth), true},
-		"too deep":                  {deep(maxReadDepth + 1), false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.Equal(t, tt.want, readsBack(tt.v))
-
-			got, err := ParseJSON(Compact(tt.v))
-			if tt.want {
-				require.NoError(t, err)
-				require.Equal(t, tt.v, got)
-				require.Equal(t, Compact(tt.v), Compact(got), "a negative zero keeps its sign")
-			} else if err == nil {
-				require.NotEqual(t, tt.v, got)
-			}
-		})
-	}
-}
-
 // Values whose text does not read back are kept as they are: as the input of
 // the state, as a variable and as the output of a branch and an item.
 func Test_redriveKeepsValues(t *testing.T) {
