@@ -7,46 +7,55 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+// The loop tests that end by the clock run on synctest's, which moves only when
+// every worker sleeps: a loaded machine cannot use up their window.
+
 func Test_loop_does_not_time_a_workers_first_cycle(t *testing.T) {
-	const workers = 3
+	synctest.Test(t, func(t *testing.T) {
+		const workers = 3
 
-	var (
-		calls atomic.Int64
-		mu    sync.Mutex
-		seen  = map[int]bool{}
-	)
+		var (
+			calls atomic.Int64
+			mu    sync.Mutex
+			seen  = map[int]bool{}
+		)
 
-	l := loop{workers: workers, duration: 60 * time.Millisecond, ops: []string{"op"}}
+		l := loop{workers: workers, duration: 60 * time.Millisecond, ops: []string{"op"}}
 
-	run, err := l.run(t.Context(), func(_ context.Context, worker int, rec *recorder) {
-		calls.Add(1)
+		run, err := l.run(t.Context(), func(_ context.Context, worker int, rec *recorder) {
+			calls.Add(1)
 
-		mu.Lock()
-		cold := !seen[worker]
-		seen[worker] = true
-		mu.Unlock()
+			mu.Lock()
+			cold := !seen[worker]
+			seen[worker] = true
+			mu.Unlock()
 
-		rec.measure("op", func() error {
-			if cold {
-				time.Sleep(20 * time.Millisecond)
-			}
+			rec.measure("op", func() error {
+				took := time.Millisecond
+				if cold {
+					took = 20 * time.Millisecond
+				}
 
-			return nil
+				time.Sleep(took)
+
+				return nil
+			})
+			rec.cycles++
 		})
-		rec.cycles++
-	})
-	require.NoError(t, err)
+		require.NoError(t, err)
 
-	// Every cycle ran and counted; the first of each worker is not in the timings.
-	assert.Equal(t, int(calls.Load()), run.Cycles)
-	assert.Equal(t, run.Cycles-workers, run.Ops["op"].Count)
-	assert.Less(t, run.Ops["op"].P99us, int64(10_000), "the cold cycle sleeps 20 ms")
+		// Every cycle ran and counted; the first of each worker is not in the timings.
+		assert.Equal(t, int(calls.Load()), run.Cycles)
+		assert.Equal(t, run.Cycles-workers, run.Ops["op"].Count)
+		assert.Less(t, run.Ops["op"].P99us, int64(10_000), "the cold cycle sleeps 20 ms")
+	})
 }
 
 // assertTimed checks that a short run timed an operation. A worker that ran more
@@ -84,32 +93,36 @@ func Test_loop_ends_a_one_worker_cell_at_1000_timings_of_its_slowest_operation(t
 }
 
 func Test_loop_ends_a_one_worker_cell_at_its_longest_duration(t *testing.T) {
-	ctx := withLoadLimit(t.Context(), loadLimit{minOps: c1MinOps, maxDuration: 100 * time.Millisecond})
-	l := loop{workers: 1, duration: 5 * time.Second, ops: []string{"op"}}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := withLoadLimit(t.Context(), loadLimit{minOps: c1MinOps, maxDuration: 100 * time.Millisecond})
+		l := loop{workers: 1, duration: 5 * time.Second, ops: []string{"op"}}
 
-	run, err := l.run(ctx, func(_ context.Context, _ int, rec *recorder) {
-		rec.measure("op", func() error {
-			time.Sleep(5 * time.Millisecond)
+		run, err := l.run(ctx, func(_ context.Context, _ int, rec *recorder) {
+			rec.measure("op", func() error {
+				time.Sleep(5 * time.Millisecond)
 
-			return nil
+				return nil
+			})
+			rec.cycles++
 		})
-		rec.cycles++
-	})
-	require.NoError(t, err)
+		require.NoError(t, err)
 
-	assert.Less(t, run.Ops["op"].Count, c1MinOps)
-	assert.InDelta(t, 0.1, run.Seconds, 0.1)
+		assert.Less(t, run.Ops["op"].Count, c1MinOps)
+		assert.InDelta(t, 0.1, run.Seconds, 0.1)
+	})
 }
 
 func Test_loop_ignores_the_limit_with_more_than_one_worker(t *testing.T) {
-	ctx := withLoadLimit(t.Context(), loadLimit{minOps: 1, maxDuration: time.Hour})
-	l := loop{workers: 2, duration: 50 * time.Millisecond, ops: []string{"fast", "slow"}}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := withLoadLimit(t.Context(), loadLimit{minOps: 1, maxDuration: time.Hour})
+		l := loop{workers: 2, duration: 50 * time.Millisecond, ops: []string{"fast", "slow"}}
 
-	run, err := l.run(ctx, slowCycle)
-	require.NoError(t, err)
+		run, err := l.run(ctx, slowCycle)
+		require.NoError(t, err)
 
-	assert.Greater(t, run.Ops["slow"].Count, 2)
-	assert.InDelta(t, 0.05, run.Seconds, 0.05)
+		assert.Greater(t, run.Ops["slow"].Count, 2)
+		assert.InDelta(t, 0.05, run.Seconds, 0.05)
+	})
 }
 
 func Test_a_c1_cell_runs_by_timings_and_the_rest_by_time(t *testing.T) {
@@ -360,6 +373,21 @@ func Test_loop_runs_one_cycle_a_worker_when_the_window_is_over_before_it_starts(
 
 	_, err = l.run(ctx, cycle)
 	require.ErrorIs(t, err, errNoCycle, "a cancelled run starts no cycle")
+}
+
+// A run of no length is a mistake in the flags. It must not answer with the one
+// cycle every worker runs.
+func Test_a_run_of_no_length_is_refused(t *testing.T) {
+	for _, length := range []string{"0s", "-1s"} {
+		_, err := parseOptions([]string{"-duration=" + length})
+		require.ErrorContains(t, err, "-duration "+length)
+
+		_, err = parseCell([]string{"-duration=" + length})
+		require.ErrorContains(t, err, "-duration "+length)
+
+		_, err = parseCell([]string{"-min-ops=1", "-max-duration=" + length})
+		require.ErrorContains(t, err, "-max-duration "+length)
+	}
 }
 
 // oneMessage is a driver whose every receive takes one message.

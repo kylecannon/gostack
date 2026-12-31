@@ -504,6 +504,10 @@ func (o *options) check() error {
 		return errors.New("-reps, -startup-runs, -idle-runs and -soak-segments must be at least 1")
 	}
 
+	if o.duration <= 0 {
+		return fmt.Errorf("-duration %s: want a length above zero", o.duration)
+	}
+
 	if o.soakSegment <= 0 {
 		return fmt.Errorf("-soak-segment %s: want a length above zero", o.soakSegment)
 	}

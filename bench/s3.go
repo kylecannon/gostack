@@ -281,11 +281,12 @@ type loop struct {
 	ops      []string
 }
 
-// run runs cycle on every worker until the deadline, and at least once: a
-// worker first scheduled past the deadline still runs one cycle. A cycle in
-// flight at the deadline finishes and counts. A worker's first cycle runs and counts as a
-// cycle, but its timings are dropped when the worker completes another (see
-// warmupSettled); a worker that completed no other keeps them. A one-worker cell with a
+// run runs cycle on every worker until the deadline, and at least once unless
+// ctx is done: a worker first scheduled past the deadline still runs one cycle.
+// A cycle in flight at the deadline finishes and counts. A worker's first cycle
+// runs and counts as a cycle, but its timings are dropped when the worker
+// completes another (see warmupSettled); a worker that completed no other keeps
+// them. A one-worker cell with a
 // loadLimit in ctx ends when the cell's slowest timed operation has the limit's
 // operations, or at the limit's duration.
 func (l loop) run(ctx context.Context, cycle func(ctx context.Context, worker int, rec *recorder)) (runResult, error) {
