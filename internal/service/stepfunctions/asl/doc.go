@@ -1,13 +1,14 @@
 // Package asl reads an Amazon States Language definition, checks it the way
 // CreateStateMachine and ValidateStateMachineDefinition do before a state
-// machine is stored, and runs a JSONPath one.
+// machine is stored, and runs it, in JSONPath, in JSONata or in both.
 //
 // Validate checks shape only: the fields a state needs, the targets its
 // transitions name, the query language each state is written in, the
 // JSONPath and intrinsic function values of a JSONPath state's templates,
 // RFC 3339 timestamps, task credentials, the optimized integrations AWS
 // recognizes, and what an EXPRESS machine may not use. A JSONata state's
-// expressions are kept as written and never evaluated.
+// expressions are not read: one that does not parse fails the state that
+// evaluates it.
 //
 // The diagnostics carry AWS's codes, texts and locations where a recorded
 // AWS snapshot shows them (LocalStack's tests under
@@ -26,20 +27,27 @@
 // event ids. A Task state calls no integration: it fails with States.Runtime,
 // which its Retry and Catch see. A distributed Map reads its items through
 // Host.S3, keeps a MapRun with LocalStack's counts, records no events for its
-// items and writes its ResultWriter manifest through Host.S3. A program with
-// a JSONata state fails at its start. VariableReferences is the static
-// analysis DescribeStateMachine answers.
+// items and writes its ResultWriter manifest through Host.S3.
+// VariableReferences is the static analysis DescribeStateMachine answers.
+//
+// The fields of a JSONata state that take an expression are compiled into
+// queryTemplates with the program (jsonata-compile.go) and evaluated by a
+// queryScope (jsonata.go), which hands $states and the variables an
+// expression names to internal/jsonata as bindings. An expression runs for at
+// most a second, without the execution's lock and with the execution's
+// context, which a stop cancels. One that fails, or gives a value its field
+// cannot take, fails the state with States.QueryEvaluationError and an
+// EvaluationFailed event.
 //
 // RunTestState runs one state of a program on the same interpreter, as
 // TestState does: a program of that state alone, with hooks (teststate.go)
 // that record what each stage produced, answer a mock in place of the state's
-// work, and end the run where the state hands over. A JSONata state that holds
-// no expression runs there, taking its Arguments and Output as written.
-// mockshape checks a mocked result against the output shape of the API its
-// integration calls.
+// work, and end the run where the state hands over. mockshape checks a mocked
+// result against the output shape of the API its integration calls.
 //
 // An execution runs in continuation style under its own lock, a bounded
-// number of steps per turn. Where it has to wait, a Wait state, a retry
+// number of steps per turn. One with JSONata states also holds a turn lock for
+// the whole turn, taken before its own. Where it has to wait, a Wait state, a retry
 // interval or a timeout, it registers with Host.After and returns, and the
 // host's timer resumes it. Stop wakes every parked branch. A panic inside a
 // step fails the execution with States.Runtime rather than the process.

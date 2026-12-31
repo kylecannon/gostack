@@ -4148,20 +4148,18 @@ LocalStack's Step Functions is its own provider with an ANTLR parser of the
 Amazon States Language (`services/stepfunctions/provider.py` and `asl/` at
 8b9a79f). gostack builds the definitions: create, describe, list, update and
 delete of state machines, versions, aliases, tags and
-`ValidateStateMachineDefinition`, and the executions of a JSONPath machine:
+`ValidateStateMachineDefinition`, and the executions of a machine in either
+query language or both:
 `StartExecution`, `StartSyncExecution`, `DescribeExecution`,
 `GetExecutionHistory`, `StopExecution` and `ListExecutions`, and the map runs
 of a distributed Map: `ListMapRuns` and `DescribeMapRun`, activities, and the
 task token callbacks. `UpdateMapRun` and `RedriveExecution` answer 501 through the generated
-`Unimplemented`. `TestState` runs one state of a JSONPath definition on the
+`Unimplemented`. `TestState` runs one state on the
 same interpreter, in a program of that state alone, and stops where the state
 hands over: its next state, a Catch that took an error, or a Retry that would
-run it again. A JSONata machine is
-stored, and its executions fail at their start; `TestState` runs a JSONata
-state that holds no `{% %}` expression, with its `Arguments` and `Output` as
-written. `DescribeStateMachine` and `DescribeStateMachineForExecution`
-answer `variableReferences`, the variables each state reads, sorted as
-LocalStack's test sorts them.
+run it again. `DescribeStateMachine` and `DescribeStateMachineForExecution`
+answer `variableReferences`, the variables each JSONPath state reads, sorted as
+LocalStack's test sorts them; AWS lists none for a JSONata state.
 
 **State.** A `State` per account and region in a `store.Bundle` holds the
 machines, versions and aliases by ARN under one lock, which every operation
@@ -4179,9 +4177,8 @@ has them: invalid JSON in Jackson's words with its location, required fields,
 JSONPath and intrinsic-function templates, Wait timestamps, Task resources and
 credentials, and what an EXPRESS machine may not run. A Map `Label` fault,
 which LocalStack raises as a Python `ValueError`, is reported only when nothing
-else is, in that exception's `Error=ValueError Args=[...]` text. A JSONata definition is
-checked for shape only and stored as written. Unknown fields and unreachable
-states are not checked.
+else is, in that exception's `Error=ValueError Args=[...]` text. A JSONata
+state's expressions, unknown fields and unreachable states are not checked.
 
 **Executions.** `asl.ParseProgram` compiles the definition and `asl.Start`
 runs it: Pass, Task, Choice, Wait, Succeed, Fail, Parallel and Map,
@@ -4207,6 +4204,27 @@ caller that goes away stops its run.
 express execution is dropped from the `State` when it ends, and
 `DescribeExecution` and `GetExecutionHistory` refuse an express ARN, as
 LocalStack does. History is not paged and executions are not persisted.
+
+**JSONata.** `asl.ParseProgram` compiles each `{% %}` string of a field that
+takes one into a `query` (`asl/jsonata-compile.go`), and a machine that has any
+keeps its program with its definition, so an expression is compiled once per
+revision; a program with none is read at each start. A
+`queryScope` (`asl/jsonata.go`) evaluates them. It gives `internal/jsonata`
+the members of `$states` and the workflow variables that the expression names
+as bindings, where LocalStack writes them into the expression's text as
+declarations. Values cross between the interpreter's JSON and the engine's in
+`asl/jsonata-values.go`, and `asl/jsonata-functions.go` holds `$partition`,
+`$range`, `$hash`, `$random`, `$uuid` and `$parse`. A failure is
+`States.QueryEvaluationError` with an `EvaluationFailed` event, in the words of
+AWS's snapshots where one has them.
+
+An expression runs for at most 1 second, with a context that the end of the
+execution cancels. The execution gives up its own lock while one runs, so
+`DescribeExecution`, `GetExecutionHistory` and `StopExecution` answer
+meanwhile, and keeps the lock of its turn (`queryRun.turn`), so that no other
+branch or timer of it moves. The lock order is the `State`'s lock, the turn's,
+the execution's, then `taskMu`. Only a machine with a JSONata state has a turn
+lock.
 
 **Tasks.** `asl.parseResource` reads a Task state's `Resource` as LocalStack's
 `ResourceARN` does: an `arn:aws:states:::<service>:<action>[.<pattern>]`

@@ -1,10 +1,11 @@
 // Package stepfunctions implements AWS Step Functions: state machines
 // created, described, listed, updated and deleted, their published versions,
 // the aliases that route to those versions, and tags, and the executions of
-// a JSONPath machine. Every definition is checked by package asl before it is
-// stored, the way CreateStateMachine and ValidateStateMachineDefinition
-// answer. A definition in QueryLanguage JSONata is checked for shape and
-// stored as written; an execution of it fails at its start.
+// a machine in JSONPath or JSONata. Every definition is checked by package asl
+// before it is stored, the way CreateStateMachine and
+// ValidateStateMachineDefinition answer. The program of a machine with JSONata
+// states is kept with its definition, so that its expressions are compiled
+// once.
 //
 // StartExecution, StartSyncExecution, DescribeExecution, GetExecutionHistory,
 // StopExecution and ListExecutions run on asl's interpreter. A Wait state or a
