@@ -19,18 +19,21 @@
 // with an error wrapping context.Canceled.
 //
 // The evaluator counts its work in ticks and looks at the clock and the
-// context each time the count passes a multiple of 256. A loop ticks for
-// each item it works through and for each 4 KiB of string. The tests in
-// ticks_internal_test.go run every builtin in the function table, and the
-// operators and path stages listed there, on large input, and check that
-// each looks at the clock in proportion to its input.
+// context each time the count passes a multiple of 256. The tests in
+// ticks_internal_test.go run every builtin whose work grows with its input,
+// and the operators and path stages listed there, on large input, and check
+// that each counts ticks in proportion to its input: one for each item or
+// each 4 KiB of string, to within a factor of four. All but the single-pass
+// cases, which chargedOnce names there, must also look at the clock at least
+// once for every 1024 of those units, counted over the whole call. A
+// single-pass case may look once.
 //
 // The timeout is a guard against an expression that runs away, not a hard
 // limit. An evaluation can run past it in these ways:
 //
 //   - Work that is a single pass, such as a copy, a byte search, a sum or a
 //     conversion the standard library makes, is not stopped part way.
-//   - The tests count looks at the clock over a whole call. They do not
+//   - The tests count ticks and looks over a whole call. They do not
 //     measure the longest stretch between two looks, nor check a second pass
 //     in the same call on its own, so a loop on input of an unusual shape,
 //     such as very long strings, may still run long between looks.

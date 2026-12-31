@@ -196,6 +196,16 @@ func parseCell(args []string) (cellRequest, error) {
 		return cellRequest{}, fmt.Errorf("parse flags: %w", err)
 	}
 
+	// Every worker runs one cycle whatever the time, so a run of no length would
+	// answer with a cycle a worker rather than fail.
+	if req.duration <= 0 {
+		return cellRequest{}, fmt.Errorf("-duration %s: want a length above zero", req.duration)
+	}
+
+	if req.maxDuration <= 0 {
+		return cellRequest{}, fmt.Errorf("-max-duration %s: want a length above zero", req.maxDuration)
+	}
+
 	spec.Options = options
 
 	return req, nil
