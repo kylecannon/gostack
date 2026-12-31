@@ -490,8 +490,10 @@ func (p *Provider) DescribeExecution(
 		return nil, err
 	}
 
-	c.state.mu.Lock()
+	// Before the lock: a run in the middle of a turn answers once it is through.
 	r := e.run.Load().Result()
+
+	c.state.mu.Lock()
 	reason := c.state.notRedrivable(e, r, p.now().UTC())
 	c.state.mu.Unlock()
 

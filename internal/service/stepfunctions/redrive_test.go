@@ -429,6 +429,45 @@ func TestRedriveExecutionDistributedMap(t *testing.T) {
 	})
 }
 
+// TestRedriveExecutionMapRuns: the map run of a distributed Map that succeeded
+// before a redrive is the execution's after it, and is not run again. A redrive
+// leaves an execution where it was in the list.
+func TestRedriveExecutionMapRuns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLocal(t)
+		machine := l.machine("m", `{"StartAt":"D","States":{"D":{"Type":"Map","ItemProcessor":{
+			"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},"StartAt":"P","States":{
+			"P":{"Type":"Pass","End":true}}},"Next":"F"},"F":{"Type":"Fail"}}}`, nil)
+		exec := l.start(machine, `[1,2]`, nil)
+
+		time.Sleep(time.Second)
+
+		later := l.start(machine, `[]`, nil)
+
+		synctest.Wait()
+
+		runs := func() []map[string]any { return list(t, l.ok(opListMapRuns, obj{kExecutionArn: exec}), kMapRuns) }
+		before := runs()
+		require.Len(t, before, 1)
+
+		described := l.ok(opDescribeMapRun, obj{kMapRunArn: before[0][kMapRunArn]})
+		require.Equal(t, statusDone, described[kStatus])
+
+		l.ok(opRedrive, obj{kExecutionArn: exec})
+		synctest.Wait()
+
+		require.Equal(t, statusFailed, l.describe(exec)[kStatus])
+		require.InDelta(t, 1, l.describe(exec)[kRedriveCount], 0)
+		require.Equal(t, before, runs())
+		require.Equal(t, described, l.ok(opDescribeMapRun, obj{kMapRunArn: before[0][kMapRunArn]}))
+
+		listed := list(t, l.ok(opListExec, obj{kStateMachineArn: machine}), kExecutions)
+		require.Len(t, listed, 2)
+		require.Equal(t, later, listed[0][kExecutionArn])
+		require.Equal(t, exec, listed[1][kExecutionArn])
+	})
+}
+
 // TestRedriveExecutionHistoryToken goes on with a page token from before a
 // redrive after it, in both orders.
 func TestRedriveExecutionHistoryToken(t *testing.T) {

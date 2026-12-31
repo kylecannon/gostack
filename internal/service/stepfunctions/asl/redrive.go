@@ -111,13 +111,13 @@ type part struct {
 func (f *frame) kept() bool { return f.x.cfg.Redrivable && !f.hist.mute }
 
 // newProgress is the progress of an attempt of size branches or items that
-// starts now, with room for the parts given.
+// starts now, the first of which are parts already.
 func (f *frame) newProgress(size, parts int) *progress {
 	if !f.kept() {
 		return nil
 	}
 
-	return &progress{size: size, parts: make([]part, parts)}
+	return &progress{size: size, parts: make([]part, parts, size)}
 }
 
 // goesOn reports whether the attempt of size branches or items that starts now
@@ -340,7 +340,8 @@ func (f *frame) record() *record {
 
 // Redrive starts a run that goes on with x, whose Done is closed and which
 // ended short of its program, at the time given. It fails with
-// ErrDistributedMap when x ended in a distributed Map state.
+// ErrDistributedMap when x ended in a distributed Map state, and for a run that
+// has not ended or was redriven.
 //
 // The new run has the history of x, which stays as it is for whoever still
 // reads it: x adds nothing to it, so the two can share it. The caller may hold
@@ -350,7 +351,7 @@ func (x *Execution) Redrive(at time.Time) (*Execution, error) {
 	defer x.mu.Unlock()
 
 	switch {
-	case x.redrive == nil || x.redrive.left == nil:
+	case !x.finished || x.redrive == nil || x.redrive.left == nil:
 		return nil, errNothingLeft
 	case x.redrive.distributed:
 		return nil, ErrDistributedMap

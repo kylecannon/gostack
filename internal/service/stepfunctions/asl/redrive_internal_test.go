@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -672,6 +673,9 @@ func Test_redriveBeforeTheFirstState(t *testing.T) {
 		// The same as Redrive, but for the goroutine.
 		again := newExecution(failed.cfg)
 		again.events, again.redrive = failed.events, &redriveState{count: 2, left: failed.redrive.left}
+
+		_, err := again.Redrive(time.Now())
+		require.ErrorIs(t, err, errNothingLeft, "a run that has not begun is not over")
 		require.True(t, again.Stop(nil, nil, time.Now()))
 		again.turn(again.goOn)
 		require.Equal(t, StatusAborted, again.Result().Status)
@@ -1316,7 +1320,9 @@ func Test_redriveSharesTheTexts(t *testing.T) {
 		<-x.Done()
 
 		require.True(t, x.redrive.left.vars.shared)
-		require.Equal(t, x.History()[2].StateExitedEventDetails.AssignedVariables, x.redrive.left.vars.texts)
+
+		shown := x.History()[2].StateExitedEventDetails.AssignedVariables
+		require.Equal(t, reflect.ValueOf(shown).Pointer(), reflect.ValueOf(x.redrive.left.vars.texts).Pointer())
 		require.Nil(t, x.redrive.left.vars.values)
 		require.Nil(t, x.redrive.left.input)
 	})
