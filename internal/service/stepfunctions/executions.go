@@ -659,10 +659,10 @@ func checkExecutionFilters(in *sfnapi.ListExecutionsInput) error {
 
 	switch redrive := deref(in.RedriveFilter); {
 	case redrive == "":
-	case in.MapRunArn == nil:
-		problems = append(problems, "redriveFilter can be used only with a mapRunArn")
 	case !slices.Contains(redriveFilters, redrive):
 		problems = append(problems, oneOf("redriveFilter", redrive, redriveFilters))
+	case in.MapRunArn == nil:
+		problems = append(problems, "redriveFilter can be used only with a mapRunArn")
 	default:
 	}
 

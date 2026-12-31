@@ -155,6 +155,66 @@ func Test_UpdateMapRun_leavesTheQueue(t *testing.T) {
 	})
 }
 
+// peakHost is a gateHost that keeps the most calls it had at a time.
+type peakHost struct {
+	gateHost
+
+	calls, peak *atomic.Int64
+}
+
+func (h peakHost) Call(ctx context.Context, call *ServiceCall) (any, error) {
+	n := h.calls.Add(1)
+	defer h.calls.Add(-1)
+
+	for {
+		peak := h.peak.Load()
+		if n <= peak || h.peak.CompareAndSwap(peak, n) {
+			break
+		}
+	}
+
+	return h.gateHost.Call(ctx, call)
+}
+
+// A limit that changes while workers wait for the next turn, their budget of
+// states spent and items left, holds for them: those over it leave without
+// opening an item, and those that stay open every one that is left.
+func Test_UpdateMapRun_queuedWorkers(t *testing.T) {
+	const input = `{"items":[1,2,3,4,5,6]}`
+
+	for language, machine := range updateMachines(`"MaxConcurrency":1,`) {
+		// The limit after the update, by how many items then run at a time.
+		for running, limit := range map[int64]int64{1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 0} {
+			t.Run(fmt.Sprintf("%s/%d", language, limit), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					h := peakHost{
+						release: make(chan struct{}), calls: &atomic.Int64{}, peak: &atomic.Int64{},
+					}
+					x := startOn(t, machine, input, h)
+					synctest.Wait()
+
+					arn := x.MapRuns()[0].ARN
+
+					x.turn(func() {
+						x.steps = stepBudget
+						assert.True(t, x.changeMapRun(arn, MapRunUpdate{MaxConcurrency: new(int64(4))}))
+						assert.Len(t, x.queue, 3, "the workers the higher limit adds wait for the next turn")
+						assert.True(t, x.changeMapRun(arn, MapRunUpdate{MaxConcurrency: &limit}))
+					})
+					synctest.Wait()
+
+					require.Equal(t, running, x.MapRuns()[0].Items.Running)
+
+					close(h.release)
+					<-x.Done()
+					require.Equal(t, `[1,2,3,4,5,6]`, Compact(x.Result().Output))
+					require.Equal(t, running, h.peak.Load(), "items at a time")
+				})
+			})
+		}
+	}
+}
+
 // An update waits for the turn before it, though an expression gives up the
 // execution's lock and DescribeMapRun reads the run meanwhile. Applied without
 // the turn's lock it could finish the run in the middle of an item's opening.

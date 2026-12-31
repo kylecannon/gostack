@@ -68,6 +68,11 @@ func TestListExecutionsFilters(t *testing.T) {
 				http.StatusBadRequest, codeValidation, one + onlyRedrive,
 			},
 			{
+				"a redrive filter of a machine that there is not",
+				obj{kStateMachineArn: machine, kRedriveFilter: "NOR"},
+				http.StatusBadRequest, codeValidation, one + "Value 'NOR" + redrive,
+			},
+			{
 				"a pending redrive of a machine",
 				obj{kStateMachineArn: machine, kStatusFilter: pendingRedrive},
 				http.StatusBadRequest, codeValidation, one + onlyPending,

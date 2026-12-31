@@ -138,6 +138,7 @@ func TestGetExecutionHistoryPageSize(t *testing.T) {
 			{"none named", obj{}, ids(1, events), false},
 			{"none named, reversed", obj{kReverseOrder: true}, ids(events, 1), false},
 			{"0", obj{kMaxResults: 0}, ids(1, 100), true},
+			{"below 0", obj{kMaxResults: -1}, ids(1, 100), true},
 			{"0, reversed", obj{kMaxResults: 0, kReverseOrder: true}, ids(events, events-99), true},
 			{"the largest", obj{kMaxResults: 1000}, ids(1, 1000), true},
 		}

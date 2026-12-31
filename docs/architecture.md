@@ -4241,8 +4241,9 @@ not held for the turn because a turn waits for the one before, up to a second
 for an expression, and every other call on that `State` would wait with it. The
 turn has a goroutine of its own: a turn goes on with the work the execution has
 queued, and may end the execution, which for an express one takes the `State`'s
-lock to drop it. The caller waits only for the change. An execution keeps its map runs that have not ended by ARN
-(`Execution.going`), and forgets each when it ends.
+lock to drop it. The caller waits only for the change. An execution keeps its
+map runs that have not ended by ARN (`Execution.going`), and forgets each when
+it ends.
 
 A Map state hands its items to workers, each of which takes the next item when
 its last one ends. A higher `MaxConcurrency` starts the workers that are
