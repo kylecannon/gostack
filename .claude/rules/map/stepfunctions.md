@@ -1,11 +1,11 @@
 ---
 paths:
   - "internal/service/stepfunctions/**"
-verified-at: 0efce35965f16873f24e4c560cb63c94c2057015
+verified-at: 697cbfa2ce2ef2011086a226ef26f0f24ff731e7
 ---
 # Step Functions
 State machine definitions, versions, aliases, tags, executions (JSONPath and JSONata), Task integrations, task tokens, activities, TestState.
-- Entry points: `{doc,provider,state,machines,versions,aliases,tags,logging,snapshot,executions,tasks,activities,mock,teststate,maprun,timers}.go`; `asl/{validate,retry-parse,program,run,states,task,integrations,map,distributed,map-run-update,batch}.go`, `asl/{references,history,expr,jsonpath,choice,value,teststate}.go`, `asl/jsonata*.go`, `asl/mockshape*`.
+- Entry points: `{doc,provider,state,machines,versions,aliases,tags,logging,snapshot,executions,tasks,activities,mock,teststate,maprun,timers}.go`; `asl/{validate,retry-parse,program,run,states,task,integrations,map,distributed,map-run-update,batch}.go`, `asl/{references,history,events,expr,jsonpath,choice,value,teststate}.go`, `asl/jsonata*.go`, `asl/mockshape*`.
 - How it works:
   - A State per account and region holds machines, versions, aliases and executions under `mu`; task tokens and activities under `taskMu`. RedriveExecution answers 501.
   - `asl.Start` runs an execution in continuation style under its own lock, 64 steps a turn. Wait, retry and timeouts park on `timers.go`. A panic or the 25,000th event is States.Runtime.

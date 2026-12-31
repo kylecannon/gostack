@@ -4203,7 +4203,10 @@ caller that goes away stops its run.
 `StartSyncExecution` runs an express machine to its end and answers; an
 express execution is dropped from the `State` when it ends, and
 `DescribeExecution` and `GetExecutionHistory` refuse an express ARN, as
-LocalStack does. History is not paged and executions are not persisted.
+LocalStack does. An event's id is its place in the history, which only grows, so
+a page token of `GetExecutionHistory` holds the id its page starts at, the order
+and the execution's ARN, and nothing is kept for it. Executions are not
+persisted.
 
 **JSONata.** `asl.ParseProgram` compiles each `{% %}` string of a field that
 takes one into a `query` (`asl/jsonata-compile.go`), and a machine that has any

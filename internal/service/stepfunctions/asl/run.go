@@ -263,14 +263,6 @@ func (x *Execution) Result() Result {
 	return Result{Status: x.status, Output: x.output, Error: x.errName, Cause: x.cause, StopDate: x.stopDate}
 }
 
-// History returns the events recorded so far.
-func (x *Execution) History() []*sfnapi.HistoryEvent {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-
-	return slices.Clone(x.events)
-}
-
 // Stop aborts a running execution with the error and cause given, and
 // reports whether it was running.
 func (x *Execution) Stop(errName, cause *string, at time.Time) bool {

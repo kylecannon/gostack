@@ -3,6 +3,7 @@ package stepfunctions
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"math/rand/v2"
 	"regexp"
@@ -503,12 +504,18 @@ func (p *Provider) DescribeExecution(
 	return out, nil
 }
 
-// GetExecutionHistory answers with every event of a standard execution, in
-// one page.
+// GetExecutionHistory answers with the events of a standard execution: every
+// one that is left when the request names no page size, as LocalStack's callers
+// expect, where AWS stops at 100, and a page at a time when it does.
 func (p *Provider) GetExecutionHistory(
 	ctx context.Context, in *sfnapi.GetExecutionHistoryInput,
 ) (*sfnapi.GetExecutionHistoryOutput, error) {
 	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkPaging(in.MaxResults, in.NextToken)
 	if err != nil {
 		return nil, err
 	}
@@ -518,18 +525,64 @@ func (p *Provider) GetExecutionHistory(
 		return nil, err
 	}
 
-	history := e.run.History()
-	events := make([]sfnapi.HistoryEvent, len(history))
+	page := asl.HistoryPage{Reverse: in.ReverseOrder != nil && *in.ReverseOrder}
+	if in.MaxResults != nil {
+		page.Size = pageSize(in.MaxResults)
+	}
 
+	if in.NextToken != nil {
+		page.From = historyStart(*in.NextToken, e.arn, page)
+	}
+
+	history, next, ok := e.run.Events(page)
+	if !ok {
+		return nil, sfnapi.NewInvalidToken("Invalid Token: 'Invalid token'")
+	}
+
+	out := &sfnapi.GetExecutionHistoryOutput{Events: make([]sfnapi.HistoryEvent, len(history))}
 	for i, ev := range history {
-		events[i] = *ev
+		out.Events[i] = *ev
 	}
 
-	if in.ReverseOrder != nil && *in.ReverseOrder {
-		slices.Reverse(events)
+	if next != 0 {
+		page.From = next
+		out.NextToken = new(historyToken(e.arn, page))
 	}
 
-	return &sfnapi.GetExecutionHistoryOutput{Events: events}, nil
+	return out, nil
+}
+
+// historyToken is the token of a page of arn's history: the event it starts at,
+// and the order too, so that a walk cannot turn round.
+func historyToken(arn string, page asl.HistoryPage) string {
+	order := "forward:"
+	if page.Reverse {
+		order = "reverse:"
+	}
+
+	return tokenOf(order + strconv.FormatInt(page.From, 10) + ":" + arn)
+}
+
+// historyStart is the id of the event token starts page of arn's history at, or
+// -1, which no event has, when historyToken did not make token for arn and the
+// order of page.
+func historyStart(token, arn string, page asl.HistoryPage) int64 {
+	const none = -1
+
+	text, err := base64.StdEncoding.DecodeString(token)
+	if err != nil {
+		return none
+	}
+
+	_, rest, _ := strings.Cut(string(text), ":")
+	number, _, _ := strings.Cut(rest, ":")
+
+	page.From, err = strconv.ParseInt(number, 10, 64)
+	if err != nil || page.From <= 0 || token != historyToken(arn, page) {
+		return none
+	}
+
+	return page.From
 }
 
 // StopExecution aborts a standard execution. One that has ended already is

@@ -11,12 +11,13 @@
 // StopExecution and ListExecutions run on asl's interpreter. A Wait state or a
 // retry interval parks the execution on the provider's timer heap, armed on
 // demand, so a waiting execution holds no goroutine. An express execution is
-// forgotten once it ends, as nothing reads one back. Close aborts every
-// running execution and stops the timer heap. ListMapRuns and
-// DescribeMapRun read the map runs of a distributed Map, whose ItemReader and
-// ResultWriter reach S3 through internal/inproc, and UpdateMapRun changes the
-// concurrency and tolerated failures of one that is still going, in a turn of
-// its execution. DescribeStateMachine and DescribeStateMachineForExecution
+// forgotten once it ends, as nothing reads one back. GetExecutionHistory pages
+// when a request names a page size, and answers every event when it names none,
+// as LocalStack does. Close aborts every running execution and stops the timer
+// heap. ListMapRuns and DescribeMapRun read the map runs of a distributed Map,
+// whose ItemReader and ResultWriter reach S3 through internal/inproc, and
+// UpdateMapRun changes the concurrency and tolerated failures of one that is
+// still going, in a turn of its execution. DescribeStateMachine and DescribeStateMachineForExecution
 // answer the variables each state reads. RedriveExecution answers 501 through
 // the generated Unimplemented. TestState runs one state on the same
 // interpreter, in a program of that state alone (asl.RunTestState).
