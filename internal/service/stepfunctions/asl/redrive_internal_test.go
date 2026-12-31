@@ -951,6 +951,31 @@ func Test_redriveKeepsValues(t *testing.T) {
 	})
 }
 
+// The output of a part whose last event does not show it, or that has none, is
+// kept as it is, null too.
+func Test_redriveKeepsOutputsWithoutAnEvent(t *testing.T) {
+	x := newExecution(redrivable(t, `{"StartAt":"S","States":{"S":{"Type":"Succeed"}}}`, `{}`, newWorkHost()))
+	f := x.open()
+	x.addEvent(&f.hist, "SucceedStateEntered", enteredDetails("S", nil), false)
+
+	for _, at := range []int64{0, 1} {
+		p := f.newProgress(2, 2)
+
+		for i, output := range []any{nil, obj("a", int64(1))} {
+			p.open(i, f)
+			require.False(t, p.has(i))
+
+			f.at, f.input, f.status = at, output, frameEnded
+			p.ended(i, f)
+			require.True(t, p.has(i))
+
+			got, err := x.outputOf(p, i)
+			require.NoError(t, err)
+			require.Equal(t, output, got)
+		}
+	}
+}
+
 // A state whose output is too large keeps its input, not that output.
 func Test_redriveKeepsTheInput(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

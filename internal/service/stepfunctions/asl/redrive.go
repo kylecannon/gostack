@@ -124,7 +124,8 @@ type part struct {
 	// frame goes on with it.
 	left *record
 	// output is the exited event that holds the output of a part that has
-	// succeeded, and value the output when the text does not read back as it.
+	// succeeded, 0 when value is the output: no event shows it, or its text does
+	// not read back as it.
 	output int64
 	value  any
 }
@@ -181,9 +182,9 @@ func (p *progress) ended(i int, c *frame) {
 		return
 	}
 
-	p.parts[i] = part{state: partSucceeded, output: c.at}
-	if !pyjson.ReadsBack(c.input) {
-		p.parts[i].value = c.input
+	p.parts[i] = part{state: partSucceeded, value: c.input}
+	if c.at != 0 && c.x.events[c.at-1].StateExitedEventDetails != nil && pyjson.ReadsBack(c.input) {
+		p.parts[i].output, p.parts[i].value = c.at, nil
 	}
 }
 
@@ -195,7 +196,7 @@ func (p *progress) has(i int) bool {
 // outputOf is what the part i of p, which has succeeded, came to.
 func (x *Execution) outputOf(p *progress, i int) (any, error) {
 	q := &p.parts[i]
-	if q.value != nil {
+	if q.output == 0 {
 		return clone(q.value), nil
 	}
 
