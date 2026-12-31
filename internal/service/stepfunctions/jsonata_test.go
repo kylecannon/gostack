@@ -1,6 +1,7 @@
 package stepfunctions_test
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -43,6 +44,43 @@ func TestJSONata_assignAndOutput(t *testing.T) {
 		require.Equal(t, statusDone, out[kStatus], "%v", out)
 		require.JSONEq(t, `{"name":"product1","available":true,"total":31.5}`, str(t, out[kOutput]))
 	})
+}
+
+// outputOf is a JSONata machine that ends with the result of expr.
+func outputOf(expr string) string {
+	return `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Pass","Output":"{% ` + expr +
+		` %}","End":true}}}`
+}
+
+// An execution runs the definition its machine has when it starts, and never
+// the program compiled for an earlier one.
+func TestJSONata_updatedDefinition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLocal(t)
+		machine := l.machine("updated", outputOf("$states.input.n + 1"), nil)
+		require.Equal(t, `2`, l.awaitEnd(l.start(machine, `{"n":1}`, nil))[kOutput])
+
+		l.ok(opUpdate, obj{kStateMachineArn: machine, kDefinition: outputOf("$states.input.n * 10")})
+		require.Equal(t, `10`, l.awaitEnd(l.start(machine, `{"n":1}`, nil))[kOutput])
+	})
+}
+
+// A machine that a snapshot brought back is compiled at its first start.
+func TestJSONata_restoredMachine(t *testing.T) {
+	p := stepfunctions.New(nil)
+	saving := &local{t: t, h: handlerFor(t, p, nil)}
+	machine := saving.machine("restored", outputOf("$states.input.n + 1"), obj{kType: express})
+	call := obj{kStateMachineArn: machine, kInput: `{"n":4}`}
+	require.Equal(t, `5`, saving.ok(opStartSync, call)[kOutput])
+
+	var saved bytes.Buffer
+	require.NoError(t, p.Snapshot(&saved))
+
+	restored := stepfunctions.New(nil)
+	require.NoError(t, restored.Restore(bytes.NewReader(saved.Bytes())))
+
+	l := &local{t: t, h: handlerFor(t, restored, nil)}
+	require.Equal(t, `5`, l.ok(opStartSync, call)[kOutput])
 }
 
 // Executions of one definition share its compiled expressions.

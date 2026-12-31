@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -457,18 +458,23 @@ func Test_JSONata_mapStop(t *testing.T) {
 		fieldItemSelector: `"Items":[1,2],"ItemSelector":"{% ` + runaway + ` %}"`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			x := run(t, queryMap(fields), `{}`, nil)
+			synctest.Test(t, func(t *testing.T) {
+				last := "MapStateEntered"
+				if name == fieldItemSelector {
+					last = "MapIterationStarted"
+				}
 
-			require.Eventually(t, func() bool { return len(eventTypes(x)) > 1 }, 900*time.Millisecond, time.Millisecond)
+				x := run(t, queryMap(fields), `{}`, nil)
+				awaitEvent(x, last)
+				require.True(t, x.Stop(new("E"), new("c"), time.Now()))
+				<-x.Done()
 
-			require.True(t, x.Stop(new("E"), new("c"), time.Now()))
-			<-x.Done()
+				require.Equal(t, StatusAborted, x.Result().Status)
 
-			require.Equal(t, StatusAborted, x.Result().Status)
-
-			types := eventTypes(x)
-			require.Equal(t, "ExecutionAborted", types[len(types)-1])
-			require.NotContains(t, types, evEvaluationFailed)
+				types := eventTypes(x)
+				require.Equal(t, "ExecutionAborted", types[len(types)-1])
+				require.NotContains(t, types, evEvaluationFailed)
+			})
 		})
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -389,23 +388,66 @@ func (h ctxHost) Call(ctx context.Context, _ *ServiceCall) (any, error) {
 	return nil, context.Cause(ctx) //nolint:wrapcheck // the test does not look at it.
 }
 
-// A stop during an expression ends the calls of the other branches too.
+// A stop during an expression ends the calls of the other branches too: the
+// bubble would not end with one that waits.
 func Test_JSONata_stopEndsCalls(t *testing.T) {
-	h := ctxHost{ended: make(chan struct{})}
-	x := startOn(t, `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[
-		{"StartAt":"T","States":{"T":{`+testCall+`,"End":true}}},`+runawayBody+`]}}}`, `{}`, h)
+	synctest.Test(t, func(t *testing.T) {
+		h := ctxHost{ended: make(chan struct{})}
+		x := startOn(t, `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[
+			{"StartAt":"T","States":{"T":{`+testCall+`,"End":true}}},`+runawayBody+`]}}}`, `{}`, h)
 
-	require.Eventually(t, func() bool {
-		types := eventTypes(x)
+		awaitEvent(x, evPassEnter)
+		require.True(t, x.Stop(nil, nil, time.Now()))
+		<-x.Done()
+		<-h.ended
+	})
+}
 
-		return len(types) > 0 && types[len(types)-1] == evPassEnter
-	}, 900*time.Millisecond, time.Millisecond)
-	require.True(t, x.Stop(nil, nil, time.Now()))
-	<-x.Done()
+// Output reads the variables as they were when the state was entered, as
+// AWS's guide says, and the state's own Assign is seen by the next one.
+func Test_JSONata_outputReadsEntryVariables(t *testing.T) {
+	const assignAndOutput = `"Assign":{"x":2},"Output":{"x":"{% $x %}"}`
 
-	select {
-	case <-h.ended:
-	case <-time.After(5 * time.Second):
-		assert.Fail(t, "the call outlived its execution")
+	for name, state := range map[string]string{
+		"Pass":     `"Type":"Pass","Next":"C",` + assignAndOutput,
+		"Wait":     `"Type":"Wait","Seconds":0,"Next":"C",` + assignAndOutput,
+		"Task":     testCall + `,"Next":"C",` + assignAndOutput,
+		"Parallel": `"Type":"Parallel","Next":"C",` + twoBranches + `,` + assignAndOutput,
+		"Map":      `"Type":"Map","Items":[1],"Next":"C",` + inline + `,` + assignAndOutput,
+		"a Choice rule": `"Type":"Choice","Choices":[{"Condition":true,"Next":"C",` + assignAndOutput +
+			`}]`,
+		"a Catch": testCall + `,"Arguments":"{% $nope %}","Next":"C","Catch":[{"ErrorEquals":["States.ALL"],"Next":"C",` +
+			assignAndOutput + `}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireTask(t, `{"QueryLanguage":"JSONata","StartAt":"A","States":{
+				"A":{"Type":"Pass","Assign":{"x":1},"Next":"S"},"S":{`+state+`},
+				"C":{"Type":"Pass","Output":"{% [$states.input.x, $x] %}","End":true}}}`, aOne, echo, `[1,2]`)
+		})
+	}
+}
+
+// An Output that fails after the state's work succeeded goes to its Retry,
+// which does the work again, and to its Catch.
+func Test_JSONata_outputRetriedAndCaught(t *testing.T) {
+	const (
+		output = `"Output":"{% $states.context.State.RetryCount = 1 ? 'again' : $nope %}"`
+		retry  = `"Retry":[{"ErrorEquals":["States.QueryEvaluationError"],"IntervalSeconds":1,"MaxAttempts":1}]`
+		caught = `"Catch":[{"ErrorEquals":["States.QueryEvaluationError"],"Next":"C","Output":"caught"}]`
+	)
+
+	for name, state := range map[string]string{
+		"Task":     testCall,
+		"Parallel": `"Type":"Parallel",` + twoBranches,
+		"Map":      `"Type":"Map","Items":[1],` + inline,
+	} {
+		for handler, want := range map[string]string{retry: `"again"`, caught: `"caught"`} {
+			t.Run(name+" "+want, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					requireTask(t, `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{`+state+`,`+output+`,`+handler+
+						`,"End":true},"C":{"Type":"Pass","End":true}}}`, aOne, echo, want)
+				})
+			})
+		}
 	}
 }

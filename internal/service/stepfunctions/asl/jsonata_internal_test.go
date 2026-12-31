@@ -2,10 +2,11 @@ package asl
 
 import (
 	"fmt"
-	"runtime/pprof"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
@@ -348,69 +349,73 @@ func Test_JSONata_stopWhileEvaluating(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			x := run(t, tt.giveDefinition, `[1]`, nil)
+			synctest.Test(t, func(t *testing.T) {
+				x := run(t, tt.giveDefinition, `[1]`, nil)
 
-			// The history is read while the expression runs, which no lock
-			// held over the evaluation would let through.
-			require.Eventually(t, func() bool {
+				// The history is read while the expression runs, which no lock
+				// held over the evaluation would let through.
+				awaitEvent(x, evPassEnter)
+				require.Equal(t, StatusRunning, x.Result().Status)
+
+				require.True(t, x.Stop(new("Err"), new("why"), time.Now()))
+				<-x.Done()
+
+				r := x.Result()
+				require.Equal(t, StatusAborted, r.Status)
+				require.Equal(t, "Err", *r.Error)
+				require.Empty(t, evaluationFailed(x))
+
 				types := eventTypes(x)
-
-				return len(types) > 0 && types[len(types)-1] == evPassEnter
-			}, 900*time.Millisecond, time.Millisecond)
-			require.Equal(t, StatusRunning, x.Result().Status)
-
-			start := time.Now()
-
-			require.True(t, x.Stop(new("Err"), new("why"), time.Now()))
-			<-x.Done()
-			require.Less(t, time.Since(start), 500*time.Millisecond, "the stop waited for the expression")
-
-			r := x.Result()
-			require.Equal(t, StatusAborted, r.Status)
-			require.Equal(t, "Err", *r.Error)
-			require.Empty(t, evaluationFailed(x))
-
-			types := eventTypes(x)
-			require.Equal(t, "ExecutionAborted", types[len(types)-1])
-			require.NotContains(t, types, evExecutionFailed)
-			require.False(t, x.Stop(nil, nil, time.Now()), "a stopped execution stops once")
+				require.Equal(t, "ExecutionAborted", types[len(types)-1])
+				require.NotContains(t, types, evExecutionFailed)
+				require.False(t, x.Stop(nil, nil, time.Now()), "a stopped execution stops once")
+			})
 		})
 	}
 }
 
+// awaitEvent waits until the last event of x is typ. An execution whose
+// expression is running lets its history be read, so x is evaluating when the
+// event comes just before an expression.
+//
+// The tests that stop runaway call it in a synctest bubble. The clock there
+// stands still while an expression runs, so runaway never reaches its time
+// limit, and a stop that waits for it hangs the test.
+func awaitEvent(x *Execution, typ string) {
+	for {
+		types := eventTypes(x)
+		if len(types) > 0 && types[len(types)-1] == typ {
+			return
+		}
+
+		runtime.Gosched()
+	}
+}
+
 // Executions stopped at any point of an evaluation end, with their readers
-// let through, and leave no goroutine behind.
+// let through, and leave no goroutine behind: the bubble would not end with
+// one.
 func Test_JSONata_stopLeavesNothingRunning(t *testing.T) {
-	const evaluating = "asl.(*Execution)"
+	synctest.Test(t, func(t *testing.T) {
+		var wg sync.WaitGroup
 
-	running := func() bool {
-		var b strings.Builder
+		for i := range 32 {
+			wg.Go(func() {
+				x := run(t, `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[`+
+					runawayBody+`,`+runawayBody+`]}}}`, `{}`, nil)
 
-		err := pprof.Lookup("goroutine").WriteTo(&b, 1)
+				wg.Go(func() { _ = x.History() })
 
-		return err != nil || strings.Contains(b.String(), evaluating)
-	}
+				for range i * 20 {
+					runtime.Gosched()
+				}
 
-	x := run(t, runawayBody, `{}`, nil)
+				assert.True(t, x.Stop(nil, nil, time.Now()))
+				<-x.Done()
+				assert.Equal(t, StatusAborted, x.Result().Status)
+			})
+		}
 
-	require.Eventually(t, running, 900*time.Millisecond, time.Millisecond)
-	require.True(t, x.Stop(nil, nil, time.Now()))
-
-	var wg sync.WaitGroup
-
-	for i := range 32 {
-		wg.Go(func() {
-			x := run(t, `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[`+
-				runawayBody+`,`+runawayBody+`]}}}`, `{}`, nil)
-
-			wg.Go(func() { _ = x.History() })
-			time.Sleep(time.Duration(i) * 100 * time.Microsecond)
-			assert.True(t, x.Stop(nil, nil, time.Now()))
-			<-x.Done()
-			assert.Equal(t, StatusAborted, x.Result().Status)
-		})
-	}
-
-	wg.Wait()
-	require.Eventually(t, func() bool { return !running() }, time.Second, time.Millisecond)
+		wg.Wait()
+	})
 }
