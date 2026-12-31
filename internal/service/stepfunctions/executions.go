@@ -282,14 +282,6 @@ func (p *Provider) StartExecution(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Close closes stopping before it takes the lock of any State, and stops
-	// the runs it finds: one that starts after would run on.
-	select {
-	case <-p.stopping:
-		return nil, errStopping
-	default:
-	}
-
 	if old := s.executions[e.arn]; old != nil {
 		if in.Name != nil && old.name == e.name && asl.Equal(old.input, e.input) && !old.express() &&
 			old.run.Load().Result().Status == asl.StatusRunning {
@@ -297,6 +289,14 @@ func (p *Provider) StartExecution(
 		}
 
 		return nil, sfnapi.NewExecutionAlreadyExists("Execution Already Exists: '" + old.arn + "'")
+	}
+
+	// None starts once Shutdown was called. Close calls it before it takes the
+	// lock of any State to stop the runs there are: a later one would run on.
+	select {
+	case <-p.stopping:
+		return nil, errStopping
+	default:
 	}
 
 	s.add(e)
