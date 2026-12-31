@@ -242,9 +242,10 @@ func (s *State) reset() {
 	s.clear()
 	s.mu.Unlock()
 
-	// A run still going stops here rather than running on unreachable.
+	// A run still going stops here rather than running on unreachable. No
+	// redrive replaces it from here on: none finds its execution.
 	for _, e := range runs {
-		e.run.Stop(nil, nil, time.Now())
+		e.run.Load().Stop(nil, nil, time.Now())
 	}
 }
 

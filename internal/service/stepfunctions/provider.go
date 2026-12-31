@@ -20,9 +20,8 @@ import (
 	"github.com/kylecannon/gostack/internal/store"
 )
 
-// Provider implements state machines, their versions and aliases, tags, and
-// executions of JSONPath machines. Every other operation answers 501, because
-// it embeds sfnapi.Unimplemented.
+// Provider implements every operation of Step Functions. One that a later model
+// of the API adds answers 501, because Provider embeds sfnapi.Unimplemented.
 type Provider struct {
 	sfnapi.Unimplemented
 

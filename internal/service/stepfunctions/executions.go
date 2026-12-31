@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
@@ -18,8 +19,8 @@ import (
 	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
 )
 
-// execution is one run of a state machine, with the machine as it was when
-// the run started. The State's lock guards the map that holds it; the run
+// execution is one execution of a state machine, with the machine as it was
+// when it started. The State's lock guards the map that holds it; the run
 // guards itself.
 type execution struct {
 	arn  string
@@ -33,6 +34,9 @@ type execution struct {
 	// instanceARN is the ARN of what ran: the version's for a version.
 	instanceARN string
 	machineName string
+	// machine is the machine as the State held it, nil when there was none: what
+	// tells it from one made later under the same ARN.
+	machine *machine
 	// mock is the SFN_MOCK_CONFIG test case the run uses, nil for none.
 	mock        *asl.MockCase
 	created     time.Time
@@ -40,7 +44,14 @@ type execution struct {
 	input       any
 	traceHeader *string
 	start       time.Time
-	run         *asl.Execution
+	// run is the run of the execution that goes on, or the last that did. It is
+	// set, and replaced by a redrive, under the State's lock and read without:
+	// whoever finds the execution in the State finds a run. One that is replaced
+	// has ended.
+	run atomic.Pointer[asl.Execution]
+	// redrives are the last redrives that a client token asked for, oldest
+	// first, under the State's lock.
+	redrives []tokenRedrive
 }
 
 func (e *execution) express() bool { return e.body.Type == typeExpress }
@@ -139,6 +150,7 @@ type target struct {
 	machineARN, versionARN, aliasARN, instanceARN, name string
 	created                                             time.Time
 	body                                                body
+	machine                                             *machine
 }
 
 // targetOf looks up what arn runs. An alias picks one of its versions by
@@ -155,6 +167,7 @@ func (s *State) targetOf(arn string, aliases bool) (target, bool) {
 
 	if m := s.machines[arn]; m != nil {
 		t.machineARN, t.instanceARN, t.name, t.created, t.body = m.ARN, m.ARN, m.Name, m.Created, m.clone()
+		t.machine = m
 
 		return t, true
 	}
@@ -162,6 +175,7 @@ func (s *State) targetOf(arn string, aliases bool) (target, bool) {
 	if v := s.versions[arn]; v != nil {
 		t.machineARN, t.versionARN, t.instanceARN = v.MachineARN, v.ARN, v.ARN
 		t.name, t.created, t.body = v.Name, v.Created, v.clone()
+		t.machine = s.machines[v.MachineARN]
 
 		return t, true
 	}
@@ -270,7 +284,7 @@ func (p *Provider) StartExecution(
 
 	if old := s.executions[e.arn]; old != nil {
 		if in.Name != nil && old.name == e.name && asl.Equal(old.input, e.input) && !old.express() &&
-			old.run.Result().Status == asl.StatusRunning {
+			old.run.Load().Result().Status == asl.StatusRunning {
 			return &sfnapi.StartExecutionOutput{ExecutionArn: new(old.arn), StartDate: &protocol.Time{Time: old.start}}, nil
 		}
 
@@ -278,7 +292,7 @@ func (p *Provider) StartExecution(
 	}
 
 	s.add(e)
-	e.run = asl.Start(p.config(s, e, prog))
+	e.run.Store(asl.Start(p.config(s, e, prog)))
 
 	return &sfnapi.StartExecutionOutput{ExecutionArn: new(e.arn), StartDate: &protocol.Time{Time: e.start}}, nil
 }
@@ -302,7 +316,7 @@ func (p *Provider) newExecution(t target, arn string, name, input, traceHeader *
 	e := &execution{
 		arn: executionARN(t.machineARN, n, t.body.Type), name: n, machineARN: t.machineARN, versionARN: t.versionARN,
 		aliasARN: t.aliasARN, instanceARN: t.instanceARN, machineName: t.name, created: t.created, body: t.body,
-		input: in, traceHeader: traceHeader, start: p.now().UTC(),
+		machine: t.machine, input: in, traceHeader: traceHeader, start: p.now().UTC(),
 	}
 
 	if _, testCase, mocked := strings.Cut(arn, "#"); mocked {
@@ -325,6 +339,7 @@ func (p *Provider) config(s *State, e *execution, prog *asl.Program) asl.Config 
 	cfg := asl.Config{
 		Program: prog, Host: newHost(p, e.arn), ARN: e.arn, Name: e.name, RoleARN: e.body.RoleARN,
 		MachineARN: e.instanceARN, MachineName: e.machineName, Input: e.input, Start: e.start, Mock: e.mock,
+		Redrivable: !e.express(),
 	}
 
 	if l, ok := p.executionLog(e); ok {
@@ -402,21 +417,23 @@ func (p *Provider) StartSyncExecution(
 	}
 
 	s.add(e)
-	e.run = asl.Start(p.config(s, e, prog))
+	e.run.Store(asl.Start(p.config(s, e, prog)))
 	s.mu.Unlock()
+
+	run := e.run.Load()
 
 	// A caller that gives up, or a gateway shutting down, stops the run: no
 	// one could read an express run's outcome afterwards.
 	select {
-	case <-e.run.Done():
+	case <-run.Done():
 	case <-ctx.Done():
-		e.run.Stop(nil, nil, p.now().UTC())
+		run.Stop(nil, nil, p.now().UTC())
 
 		return nil, fmt.Errorf("wait for the execution: %w", ctx.Err())
 	case <-p.stopping:
-		e.run.Stop(nil, nil, p.now().UTC())
+		run.Stop(nil, nil, p.now().UTC())
 
-		return nil, awserr.Internal("the service is shutting down")
+		return nil, errStopping
 	}
 
 	return e.syncOutput(), nil
@@ -430,7 +447,7 @@ const (
 )
 
 func (e *execution) syncOutput() *sfnapi.StartSyncExecutionOutput {
-	r := e.run.Result()
+	r := e.run.Load().Result()
 	out := &sfnapi.StartSyncExecutionOutput{
 		ExecutionArn: new(e.arn), StateMachineArn: new(e.instanceARN), Name: new(e.name),
 		StartDate: &protocol.Time{Time: e.start}, StopDate: &protocol.Time{Time: r.StopDate},
@@ -473,11 +490,25 @@ func (p *Provider) DescribeExecution(
 		return nil, err
 	}
 
-	r := e.run.Result()
+	c.state.mu.Lock()
+	r := e.run.Load().Result()
+	reason := c.state.notRedrivable(e, r, p.now().UTC())
+	c.state.mu.Unlock()
+
 	out := &sfnapi.DescribeExecutionOutput{
 		ExecutionArn: new(e.arn), StateMachineArn: new(e.machineARN), Name: new(e.name), Status: new(r.Status),
 		StartDate: &protocol.Time{Time: e.start}, Input: new(asl.Compact(e.input)), InputDetails: included(),
-		TraceHeader: e.traceHeader,
+		TraceHeader: e.traceHeader, RedriveStatus: new(statusRedrivable),
+		//nolint:gosec // G115: a history has room for fewer than 25,000 redrives.
+		RedriveCount: new(int32(r.Redrives)),
+	}
+
+	if reason != "" {
+		out.RedriveStatus, out.RedriveStatusReason = new(statusNotRedrivable), new(reason)
+	}
+
+	if r.Redrives > 0 {
+		out.RedriveDate = &protocol.Time{Time: r.RedriveDate}
 	}
 
 	if r.Status != asl.StatusRunning {
@@ -534,7 +565,7 @@ func (p *Provider) GetExecutionHistory(
 		page.From = historyStart(*in.NextToken, e.arn, page)
 	}
 
-	history, next, ok := e.run.Events(page)
+	history, next, ok := e.run.Load().Events(page)
 	if !ok {
 		return nil, sfnapi.NewInvalidToken("Invalid Token: 'Invalid token'")
 	}
@@ -601,7 +632,7 @@ func (p *Provider) StopExecution(
 	}
 
 	at := p.now().UTC()
-	e.run.Stop(in.Error, in.Cause, at)
+	e.run.Load().Stop(in.Error, in.Cause, at)
 
 	return &sfnapi.StopExecutionOutput{StopDate: &protocol.Time{Time: at}}, nil
 }
@@ -784,7 +815,7 @@ func (s *State) executionsOf(arn string) (target, bool, []*execution) {
 
 // listItem is e as ListExecutions lists it.
 func (e *execution) listItem() sfnapi.ExecutionListItem {
-	r := e.run.Result()
+	r := e.run.Load().Result()
 	item := sfnapi.ExecutionListItem{
 		ExecutionArn: new(e.arn), StateMachineArn: new(e.machineARN), Name: new(e.name), Status: new(r.Status),
 		StartDate: &protocol.Time{Time: e.start},
@@ -792,6 +823,13 @@ func (e *execution) listItem() sfnapi.ExecutionListItem {
 
 	if r.Status != asl.StatusRunning {
 		item.StopDate = &protocol.Time{Time: r.StopDate}
+	}
+
+	// Only here: an execution that was never redriven has neither on AWS.
+	if r.Redrives > 0 {
+		//nolint:gosec // G115: a history has room for fewer than 25,000 redrives.
+		item.RedriveCount = new(int32(r.Redrives))
+		item.RedriveDate = &protocol.Time{Time: r.RedriveDate}
 	}
 
 	if e.versionARN != "" {

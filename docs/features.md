@@ -74,7 +74,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [17](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
-| [stepfunctions](#stepfunctions) | Parity done | 36 of 37 | 36 | 36 of 36 | [39](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
+| [stepfunctions](#stepfunctions) | Complete | 37 of 37 | 36 | 36 of 36 | [39](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
 | [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [0](parity.md#sts) | [row](parity.md#sts) |  |
 | [support](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [swf](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -618,7 +618,7 @@ Other headings of compat.md with a table row under them that names ssm: [Gateway
 
 ### stepfunctions
 
-Status: Parity done. Operations implemented: 36 of 37.
+Status: Complete. Operations implemented: 37 of 37.
 
 LocalStack implements 36 of the 37 operations; gostack implements 36 of those.
 
@@ -630,7 +630,7 @@ Headings of [compat.md](compat.md) that name stepfunctions: [Step Functions vari
 
 Other headings of compat.md with a table row under them that names stepfunctions: [CloudWatch Logs](compat.md#cloudwatch-logs).
 
-**Implemented (36)**
+**Implemented (37)**
 
 - Create (3): `CreateActivity`†, `CreateStateMachine`†, `CreateStateMachineAlias`†
 - Delete (4): `DeleteActivity`†, `DeleteStateMachine`†, `DeleteStateMachineAlias`†, `DeleteStateMachineVersion`†
@@ -638,6 +638,7 @@ Other headings of compat.md with a table row under them that names stepfunctions
 - Get (2): `GetActivityTask`†, `GetExecutionHistory`†
 - List (7): `ListActivities`†, `ListExecutions`†, `ListMapRuns`†, `ListStateMachineAliases`†, `ListStateMachineVersions`†, `ListStateMachines`†, `ListTagsForResource`†
 - Publish (1): `PublishStateMachineVersion`†
+- Redrive (1): `RedriveExecution`
 - Send (3): `SendTaskFailure`†, `SendTaskHeartbeat`†, `SendTaskSuccess`†
 - Start (2): `StartExecution`†, `StartSyncExecution`†
 - Stop (1): `StopExecution`†
@@ -647,9 +648,9 @@ Other headings of compat.md with a table row under them that names stepfunctions
 - Update (3): `UpdateMapRun`†, `UpdateStateMachine`†, `UpdateStateMachineAlias`†
 - Validate (1): `ValidateStateMachineDefinition`†
 
-**Not implemented, answered 501 (1)**
+**Not implemented, answered 501 (0)**
 
-- Redrive (1): `RedriveExecution`
+None.
 
 ### sts
 

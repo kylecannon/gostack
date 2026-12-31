@@ -158,8 +158,6 @@ func TestEveryMutatingOperationMarksDirty(t *testing.T) {
 			operation == "ValidateStateMachineDefinition" || operation == "TestState"
 		require.Equal(t, !read, reg.Mutating(operation), operation)
 	}
-
-	require.False(t, reg.Mutating("RedriveExecution"), "a 501 changes nothing")
 }
 
 // TestRestoreRefusesABrokenSnapshot leaves Step Functions empty for a snapshot

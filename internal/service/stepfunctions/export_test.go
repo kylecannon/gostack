@@ -10,7 +10,7 @@ func AwaitExecution(p *Provider, account, region, arn string) {
 	s.mu.Unlock()
 
 	if e != nil {
-		<-e.run.Done()
+		<-e.run.Load().Done()
 	}
 }
 
