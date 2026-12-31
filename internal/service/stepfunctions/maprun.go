@@ -5,13 +5,16 @@ import (
 	"encoding/xml"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	sfnapi "github.com/kylecannon/gostack/internal/api/stepfunctions"
 	"github.com/kylecannon/gostack/internal/inproc"
 	"github.com/kylecannon/gostack/internal/protocol"
+	"github.com/kylecannon/gostack/internal/protocol/constraint"
 	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
 )
 
@@ -56,42 +59,153 @@ func (p *Provider) DescribeMapRun(
 		return nil, err
 	}
 
-	arn := deref(in.MapRunArn)
+	_, r, ok := c.state.mapRunOf(deref(in.MapRunArn))
+	if !ok {
+		return nil, errResourceMissing
+	}
 
-	s := c.state
+	//nolint:gosec // G115: a MaxConcurrency comes from a definition under 1 MiB and LocalStack keeps it an int.
+	out := &sfnapi.DescribeMapRunOutput{
+		MapRunArn: new(r.ARN), ExecutionArn: new(r.ExecutionARN), Status: new(r.Status),
+		StartDate: &protocol.Time{Time: r.Start}, MaxConcurrency: new(int32(r.MaxConcurrency)),
+		ToleratedFailurePercentage: new(r.ToleratedFailurePercentage),
+		ToleratedFailureCount:      new(r.ToleratedFailureCount),
+		ItemCounts:                 itemCounts(r.Items), ExecutionCounts: executionCounts(r.Executions),
+	}
+	if !r.Stop.IsZero() {
+		out.StopDate = &protocol.Time{Time: r.Stop}
+	}
+
+	return out, nil
+}
+
+// mapRunOf finds the map run arn names and the execution it belongs to. It
+// takes the State's lock and then, once that is released, the lock of one
+// execution at a time.
+func (s *State) mapRunOf(arn string) (*asl.Execution, asl.MapRun, bool) {
 	s.mu.Lock()
-	runs := make([]*asl.Execution, 0, len(s.executions))
+	executions := make([]*asl.Execution, 0, len(s.executions))
 
 	for _, e := range s.executions {
 		if e.run != nil {
-			runs = append(runs, e.run)
+			executions = append(executions, e.run)
 		}
 	}
 	s.mu.Unlock()
 
-	for _, x := range runs {
-		i := slices.IndexFunc(x.MapRuns(), func(r asl.MapRun) bool { return r.ARN == arn })
-		if i < 0 {
-			continue
+	for _, x := range executions {
+		runs := x.MapRuns()
+		if i := slices.IndexFunc(runs, func(r asl.MapRun) bool { return r.ARN == arn }); i >= 0 {
+			return x, runs[i], true
 		}
-
-		r := x.MapRuns()[i]
-		//nolint:gosec // G115: a MaxConcurrency comes from a definition under 1 MiB and LocalStack keeps it an int.
-		out := &sfnapi.DescribeMapRunOutput{
-			MapRunArn: new(r.ARN), ExecutionArn: new(r.ExecutionARN), Status: new(r.Status),
-			StartDate: &protocol.Time{Time: r.Start}, MaxConcurrency: new(int32(r.MaxConcurrency)),
-			ToleratedFailurePercentage: new(r.ToleratedFailurePercentage),
-			ToleratedFailureCount:      new(r.ToleratedFailureCount),
-			ItemCounts:                 itemCounts(r.Items), ExecutionCounts: executionCounts(r.Executions),
-		}
-		if !r.Stop.IsZero() {
-			out.StopDate = &protocol.Time{Time: r.Stop}
-		}
-
-		return out, nil
 	}
 
-	return nil, errResourceMissing
+	return nil, asl.MapRun{}, false
+}
+
+// mapRunARNPattern is the form of the ARNs a distributed Map state gives its
+// runs: the machine or version, a slash, the state's Label, which may hold any
+// character but a colon, or a UUID in its place, and a UUID.
+var mapRunARNPattern = regexp.MustCompile(`^arn:` + partitions +
+	`:states:[a-z0-9-]+:[0-9]{12}:mapRun:[a-zA-Z0-9-_.]+(:\d+)?/[^:]+:[a-zA-Z0-9-]+$`)
+
+// checkMapRunARN refuses an ARN that is not a map run's.
+func checkMapRunARN(arn string) error {
+	if !mapRunARNPattern.MatchString(arn) {
+		return invalidARN(arn)
+	}
+
+	return nil
+}
+
+// maxMapRunARNLength and maxPercentage are the largest values UpdateMapRun
+// takes, from its model.
+const (
+	maxMapRunARNLength = 2000
+	maxPercentage      = 100
+)
+
+// checkMapRunUpdate refuses a request with a value out of the range the model
+// gives it, naming every one.
+func checkMapRunUpdate(in *sfnapi.UpdateMapRunInput) error {
+	const (
+		low  = "Member must have value greater than or equal to 0"
+		high = "Member must have value less than or equal to 100"
+	)
+
+	var r constraint.Report
+
+	if arn := deref(in.MapRunArn); constraint.Length(arn) > maxMapRunARNLength {
+		r.Value(nil, "mapRunArn", arn, "Member must have length less than or equal to "+strconv.Itoa(maxMapRunARNLength))
+	}
+
+	if n := in.MaxConcurrency; n != nil && *n < 0 {
+		r.Value(nil, "maxConcurrency", constraint.Number(*n), low)
+	}
+
+	if n := in.ToleratedFailureCount; n != nil && *n < 0 {
+		r.Value(nil, "toleratedFailureCount", constraint.Number(*n), low)
+	}
+
+	switch n := in.ToleratedFailurePercentage; {
+	case n == nil:
+	case *n < 0:
+		r.Value(nil, "toleratedFailurePercentage", constraint.Number(*n), low)
+	case !(*n <= maxPercentage):
+		r.Value(nil, "toleratedFailurePercentage", constraint.Number(*n), high)
+	default:
+	}
+
+	if r.Failed() {
+		return sfnapi.NewValidationException(r.Message())
+	}
+
+	return nil
+}
+
+// UpdateMapRun changes the concurrency and the tolerated failures of a map run
+// that is still going, which obeys them from then on; a member the request
+// leaves out stays as it is. No lock is held between finding the run and
+// changing it, so a run that ends meanwhile is refused as one that had ended.
+func (p *Provider) UpdateMapRun(
+	ctx context.Context, in *sfnapi.UpdateMapRunInput,
+) (*sfnapi.UpdateMapRunOutput, error) {
+	c, err := p.callOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	err = checkMapRunUpdate(in)
+	if err != nil {
+		return nil, err
+	}
+
+	arn := deref(in.MapRunArn)
+
+	err = checkMapRunARN(arn)
+	if err != nil {
+		return nil, err
+	}
+
+	x, _, ok := c.state.mapRunOf(arn)
+	if !ok {
+		return nil, errResourceMissing
+	}
+
+	u := asl.MapRunUpdate{
+		ToleratedFailureCount: in.ToleratedFailureCount, ToleratedFailurePercentage: in.ToleratedFailurePercentage,
+	}
+	if n := in.MaxConcurrency; n != nil {
+		u.MaxConcurrency = new(int64(*n))
+	}
+
+	//nolint:contextcheck // a call the run makes gets the context of its execution, which outlives this request.
+	if !x.UpdateMapRun(arn, u) {
+		return nil, (&sfnapi.ValidationException{Reason: new("CANNOT_UPDATE_COMPLETED_MAP_RUN")}).Err(
+			"The Map Run has completed and cannot be updated: '" + arn + "'")
+	}
+
+	return &sfnapi.UpdateMapRunOutput{}, nil
 }
 
 func itemCounts(n asl.MapRunCounts) *sfnapi.MapRunItemCounts {

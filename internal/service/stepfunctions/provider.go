@@ -85,8 +85,9 @@ func (p *Provider) Registration() service.Registration {
 	}
 }
 
-// mutatingOperations are the operations that change state. Every other one,
-// the reads and the 501s, leaves it as it was.
+// mutatingOperations are the operations that change what a snapshot saves.
+// Every other one leaves that as it was, the changes of an execution and of
+// its map runs included.
 var mutatingOperations = map[string]bool{
 	"CreateStateMachine":         true,
 	"UpdateStateMachine":         true,

@@ -322,10 +322,16 @@ func (x *Execution) newMapRun(label string, maxConcurrency, count int64, percent
 // distribute runs the items of m as a map run: started and ended in the
 // execution's history, its items read by the ItemReader when there is one,
 // and each item's events left out of the history.
-func (m *mapRun) distribute(maxConcurrency, count int64, percentage float64) {
+func (m *mapRun) distribute() {
 	x := m.x
-	m.rec = x.newMapRun(m.st.Label, maxConcurrency, count, percentage)
+	m.rec = x.newMapRun(m.st.Label, m.limit, m.tolerated.count, m.tolerated.percentage)
 	m.f.onCancel = m.cancelled
+
+	if x.going == nil {
+		x.going = map[string]*mapRun{}
+	}
+
+	x.going[m.rec.ARN] = m
 
 	x.addEvent(m.tf, "MapRunStarted", func(ev *sfnapi.HistoryEvent) {
 		ev.MapRunStartedEventDetails = &sfnapi.MapRunStartedEventDetails{MapRunArn: new(m.rec.ARN)}
@@ -345,7 +351,7 @@ func (m *mapRun) distribute(maxConcurrency, count int64, percentage float64) {
 	m.total = int64(len(m.items))
 
 	if m.st.ItemBatcher == nil {
-		m.start(maxConcurrency)
+		m.start()
 
 		return
 	}
@@ -357,7 +363,7 @@ func (m *mapRun) distribute(maxConcurrency, count int64, percentage float64) {
 		return
 	}
 
-	m.batch(b, 0, func() { m.start(maxConcurrency) })
+	m.batch(b, 0, m.start)
 }
 
 // aborted is the failure of m when the execution halts.
@@ -374,6 +380,7 @@ func (m *mapRun) cancelled() {
 	}
 
 	m.over = true
+	delete(m.x.going, m.rec.ARN)
 	m.rec.stopped(MapRunAborted, m.x.host.Now())
 }
 
@@ -434,10 +441,7 @@ func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
 		rec.Executions.Failed++
 
 		if m.intolerable() {
-			m.finish(&Failure{
-				Event: "MapRunFailed", Name: new(statesExceedTolerance), Cause: new(exceedToleranceCause), States: true,
-				state: m.st.Name, source: m.tf.source,
-			})
+			m.finish(m.exceeded())
 
 			return false
 		}
@@ -479,6 +483,14 @@ func (m *mapRun) intolerable() bool {
 		return float64(failed)*100/float64(m.total) > t.percentage
 	default:
 		return false
+	}
+}
+
+// exceeded is the failure of m when intolerable holds.
+func (m *mapRun) exceeded() *Failure {
+	return &Failure{
+		Event: "MapRunFailed", Name: new(statesExceedTolerance), Cause: new(exceedToleranceCause), States: true,
+		state: m.st.Name, source: m.tf.source,
 	}
 }
 

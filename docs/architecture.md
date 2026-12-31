@@ -4152,9 +4152,9 @@ delete of state machines, versions, aliases, tags and
 query language or both:
 `StartExecution`, `StartSyncExecution`, `DescribeExecution`,
 `GetExecutionHistory`, `StopExecution` and `ListExecutions`, and the map runs
-of a distributed Map: `ListMapRuns` and `DescribeMapRun`, activities, and the
-task token callbacks. `UpdateMapRun` and `RedriveExecution` answer 501 through the generated
-`Unimplemented`. `TestState` runs one state on the
+of a distributed Map: `ListMapRuns`, `DescribeMapRun` and `UpdateMapRun`,
+activities, and the task token callbacks. `RedriveExecution` answers 501 through
+the generated `Unimplemented`. `TestState` runs one state on the
 same interpreter, in a program of that state alone, and stops where the state
 hands over: its next state, a Catch that took an error, or a Retry that would
 run it again. `DescribeStateMachine` and `DescribeStateMachineForExecution`
@@ -4225,6 +4225,26 @@ meanwhile, and keeps the lock of its turn (`queryRun.turn`), so that no other
 branch or timer of it moves. The lock order is the `State`'s lock, the turn's,
 the execution's, then `taskMu`. Only a machine with a JSONata state has a turn
 lock.
+
+**Updating a map run.** `UpdateMapRun` changes an execution from outside it, so
+it goes through a turn, as a timer or a task's answer does. It collects the
+executions under the `State`'s lock and releases it, finds the run by reading
+each execution under that execution's lock alone, and then takes one turn of the
+owner (the turn's lock, then the execution's), in which nothing else of the
+execution moves. No lock is held between these steps, so the turn looks again
+for the run and refuses it when it has ended meanwhile. It cannot hold the
+`State`'s lock: the turn may end the execution, and an express execution's end
+takes that lock to drop it. The turn has a goroutine of its own, because a turn
+goes on with the work the execution has queued, and the caller waits only for
+the change. An execution keeps its map runs that have not ended by ARN
+(`Execution.going`), and forgets each when it ends.
+
+A Map state hands its items to workers, each of which takes the next item when
+its last one ends. A higher `MaxConcurrency` starts the workers that are
+missing. A lower one stops none: a worker leaves when it would take an item and
+there are more workers than the limit. The limit is read when the items are
+handed out, so an update that comes while an `ItemBatcher` still makes the
+batches holds too.
 
 **Tasks.** `asl.parseResource` reads a Task state's `Resource` as LocalStack's
 `ResourceARN` does: an `arn:aws:states:::<service>:<action>[.<pattern>]`

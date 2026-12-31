@@ -3,6 +3,7 @@ package stepfunctions_test
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/http"
 	"strconv"
 	"sync"
@@ -103,12 +104,13 @@ func TestConcurrentChanges(t *testing.T) {
 
 // TestConcurrentExecutions starts, stops and reads STANDARD and EXPRESS
 // executions, among them a distributed Map, a retry and a Parallel state a
-// stop finds mid-run, while Reset empties the State and snapshots read it. The lock
-// order is the State's lock, then an execution's own: StartExecution reads a
-// run's status under the State's lock, and a run never takes the State's lock
-// while it holds its own, since an EXPRESS run's drop goes through OnEnd once
-// the run has released it. Reset collects the runs under the State's lock and
-// stops them after releasing it. Run it under -race with -count.
+// stop finds mid-run, and updates the map runs of the distributed one, while
+// Reset empties the State and snapshots read it. The lock order is the State's
+// lock, then an execution's own: StartExecution reads a run's status under the
+// State's lock, and a run never takes the State's lock while it holds its own,
+// since an EXPRESS run's drop goes through OnEnd once the run has released it.
+// Reset and UpdateMapRun collect the runs under the State's lock and stop or
+// change them after releasing it. Run it under -race with -count.
 //
 // synctest.Test returning is the leak and shutdown proof: it fails while a
 // goroutine of the bubble is still blocked, so no run, timer or Wait outlives
@@ -180,7 +182,7 @@ func TestConcurrentExecutions(t *testing.T) {
 
 						answered(opDescribeExec, obj{kExecutionArn: exec})
 						answered(opHistory, obj{kExecutionArn: exec})
-						answered("ListMapRuns", obj{kExecutionArn: exec})
+						updateMapRuns(answered, exec, obj{kMaxConcurrency: (w + r) % 4, kToleratedCount: r})
 					}
 
 					answered(opListExec, obj{kStateMachineArn: standard})
@@ -201,6 +203,19 @@ func TestConcurrentExecutions(t *testing.T) {
 		wg.Wait()
 		p.Reset("", "")
 	})
+}
+
+// updateMapRuns updates every map run ListMapRuns answers for exec with
+// settings, through call.
+func updateMapRuns(call func(op string, body obj) map[string]any, exec string, settings obj) {
+	runs, _ := call(opListMapRuns, obj{kExecutionArn: exec})[kMapRuns].([]any)
+	for _, run := range runs {
+		item, _ := run.(map[string]any)
+
+		body := maps.Clone(settings)
+		body[kMapRunArn] = item[kMapRunArn]
+		call(opUpdateMapRun, body)
+	}
 }
 
 // TestConcurrentUpdateAndRecreate updates one machine to a definition only a

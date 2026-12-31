@@ -14,11 +14,12 @@
 // forgotten once it ends, as nothing reads one back. Close aborts every
 // running execution and stops the timer heap. ListMapRuns and
 // DescribeMapRun read the map runs of a distributed Map, whose ItemReader and
-// ResultWriter reach S3 through internal/inproc. DescribeStateMachine and
-// DescribeStateMachineForExecution answer the variables each state reads.
-// UpdateMapRun and RedriveExecution answer 501 through the generated
-// Unimplemented. TestState runs one state on the same interpreter, in a
-// program of that state alone (asl.RunTestState).
+// ResultWriter reach S3 through internal/inproc, and UpdateMapRun changes the
+// concurrency and tolerated failures of one that is still going, in a turn of
+// its execution. DescribeStateMachine and DescribeStateMachineForExecution
+// answer the variables each state reads. RedriveExecution answers 501 through
+// the generated Unimplemented. TestState runs one state on the same
+// interpreter, in a program of that state alone (asl.RunTestState).
 //
 // A Task state calls Lambda's Invoke (arn:aws:states:::lambda:invoke or a
 // bare function ARN) or SQS's SendMessage through internal/inproc; each
