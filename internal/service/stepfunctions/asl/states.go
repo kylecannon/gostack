@@ -34,9 +34,7 @@ func (x *Execution) evalState(f *frame) bool {
 	x.steps++
 	f.retries = nil
 
-	entered, _ := stateEvents(st.Type)
-	x.addEvent(&f.hist, entered, enteredDetails(st.Name, f.input), false)
-	f.ctx.Set("State", obj("EnteredTime", isoNow(x.host.Now()), "Name", st.Name))
+	x.enter(f, st)
 
 	input, err := f.stateInput(st)
 	if err != nil {
@@ -73,6 +71,25 @@ func (x *Execution) evalState(f *frame) bool {
 	x.endState(f, st, res)
 
 	return false
+}
+
+// enter records that f enters st. A state the run before a redrive had entered
+// is in the history already.
+func (x *Execution) enter(f *frame, st *State) {
+	if f.resumed {
+		f.resumed = false
+		f.ctx.Set("State", obj("EnteredTime", isoNow(x.events[f.at-1].Timestamp.UTC()), "Name", st.Name))
+
+		return
+	}
+
+	entered, _ := stateEvents(st.Type)
+	x.addEvent(&f.hist, entered, enteredDetails(st.Name, f.input), false)
+	f.ctx.Set("State", obj("EnteredTime", isoNow(x.host.Now()), "Name", st.Name))
+
+	if !f.hist.mute {
+		f.at = f.hist.last
+	}
 }
 
 func isoNow(t time.Time) string {
@@ -196,7 +213,6 @@ func (x *Execution) endState(f *frame, st *State, r stateResult) {
 		return
 	}
 
-	f.input = output
 	text := Compact(output)
 
 	if spacedLen(text) >= maxStateBytes {
@@ -209,6 +225,9 @@ func (x *Execution) endState(f *frame, st *State, r stateResult) {
 		return
 	}
 
+	// Not before: a state that fails keeps its input, which a redrive needs.
+	f.input = output
+
 	switch {
 	case st.Type == typeChoice || r.caught:
 		f.next = r.next
@@ -219,7 +238,9 @@ func (x *Execution) endState(f *frame, st *State, r stateResult) {
 	}
 
 	if _, exited := stateEvents(st.Type); exited != "" {
-		x.addEvent(&f.hist, exited, exitedDetails(st.Name, text, f.vars.assigned()), false)
+		assigned := f.vars.assigned()
+		x.addEvent(&f.hist, exited, exitedDetails(st.Name, text, assigned), false)
+		f.exited(assigned)
 	}
 
 	x.ts.capture(f, st, r)
@@ -230,7 +251,7 @@ func (x *Execution) endState(f *frame, st *State, r stateResult) {
 func (f *frame) newFailure(h *histCtx, event, errName, cause string) *Failure {
 	return &Failure{
 		Event: event, Name: new(errName), Cause: new(cause), States: strings.HasPrefix(errName, "States."),
-		state: f.next, source: h.source,
+		state: f.next, source: f.follows(h),
 	}
 }
 
@@ -680,6 +701,8 @@ func (x *Execution) handleFailure(f *frame, st *State, err error, retryCount *in
 	}
 
 	fl, isEvent := f.retryFailure(&f.hist, err)
+	// Here too, as a stop may find the state waiting to try again.
+	f.spoil(fl)
 
 	if st.Type == typeParallel && !isEvent {
 		k(stateResult{err: err})
@@ -862,20 +885,29 @@ func (x *Execution) attempt(f *frame, st *State, tf *histCtx, input any, done fu
 }
 
 func (x *Execution) parallel(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
-	x.addEvent(tf, "ParallelStateStarted", nil, false)
+	branches, results, err := f.branches(st, tf, input)
+	if err != nil {
+		done(nil, err)
 
-	branches := make([]*frame, len(st.Branches))
-	for i, b := range st.Branches {
-		branches[i] = f.child(b, tf, clone(input))
+		return
 	}
 
-	pending := len(branches)
+	p, pending := f.progress, 0
+
+	for _, b := range branches {
+		if b != nil {
+			pending++
+		}
+	}
+
 	failed := false
 
-	onEnd := func(b *frame) {
+	onEnd := func(i int, b *frame) {
 		if failed {
 			return
 		}
+
+		p.ended(i, b)
 
 		if b.status == frameFailed {
 			failed = true
@@ -887,33 +919,71 @@ func (x *Execution) parallel(f *frame, st *State, tf *histCtx, input any, done f
 
 		pending--
 		if pending == 0 {
-			done(x.branchResults(tf, branches), nil)
+			done(x.branchResults(tf, branches, results), nil)
 		}
 	}
 
-	if len(branches) == 0 {
-		done(x.branchResults(tf, branches), nil)
+	if pending == 0 {
+		done(x.branchResults(tf, branches, results), nil)
 
 		return
 	}
 
-	for _, b := range branches {
+	for i, b := range branches {
 		if failed {
 			break
 		}
 
-		x.run(b, func() { onEnd(b) })
+		if b == nil {
+			continue
+		}
+
+		if left := p.open(i, b); left != nil {
+			b.restore(left)
+		}
+
+		x.run(b, func() { onEnd(i, b) })
 	}
 }
 
-// branchResults takes back the history of every branch of a Parallel state
-// that succeeded, records ParallelStateSucceeded and returns their outputs.
-func (x *Execution) branchResults(tf *histCtx, branches []*frame) []any {
-	results := make([]any, len(branches))
+// branches starts an attempt of a Parallel state, or goes on with the one from
+// before a redrive. It returns a frame for each branch that has to run, nil for
+// one that has succeeded, and the outputs of those.
+func (f *frame) branches(st *State, tf *histCtx, input any) (branches []*frame, results []any, err error) {
+	n := len(st.Branches)
 
+	if !f.goesOn(n) {
+		f.x.addEvent(tf, "ParallelStateStarted", nil, false)
+		f.progress = f.newProgress(n, n)
+	}
+
+	branches, results = make([]*frame, n), make([]any, n)
+
+	for i, b := range st.Branches {
+		if !f.progress.has(i) {
+			branches[i] = f.child(b, tf, clone(input))
+
+			continue
+		}
+
+		results[i], err = f.x.outputOf(f.progress, i)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	return branches, results, nil
+}
+
+// branchResults takes back the history of every branch of a Parallel state
+// that succeeded, records ParallelStateSucceeded and returns results with their
+// outputs added to those it has.
+func (x *Execution) branchResults(tf *histCtx, branches []*frame, results []any) []any {
 	for i, b := range branches {
-		tf.integrate(b.hist)
-		results[i] = b.input
+		if b != nil {
+			tf.integrate(b.hist)
+			results[i] = b.input
+		}
 	}
 
 	x.addEvent(tf, "ParallelStateSucceeded", nil, true)
@@ -925,6 +995,10 @@ func (x *Execution) branchResults(tf *histCtx, branches []*frame) []any {
 // leaves running and is the state's failure.
 func branchFailure(tf *histCtx, branches []*frame, failed *frame, state string) error {
 	for _, o := range branches {
+		if o == nil {
+			continue
+		}
+
 		if o != failed {
 			o.cancel()
 		}

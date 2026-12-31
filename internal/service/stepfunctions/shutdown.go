@@ -25,7 +25,9 @@ func (p *Provider) Close(context.Context) {
 
 // stopRuns stops every execution of every State. Each State's runs are
 // collected under its lock and stopped after it is released: an express run
-// ending takes the lock to drop itself.
+// ending takes the lock to drop itself. The run to stop is the one an execution
+// has by then: a redrive that got in after its State was read stored one, and
+// none gets in later, as Shutdown was called first.
 func stopRuns(states *store.Bundle[State]) {
 	var runs []*execution
 
@@ -40,6 +42,6 @@ func stopRuns(states *store.Bundle[State]) {
 	})
 
 	for _, e := range runs {
-		e.run.Stop(nil, nil, time.Now())
+		e.run.Load().Stop(nil, nil, time.Now())
 	}
 }

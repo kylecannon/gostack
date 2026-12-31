@@ -154,7 +154,7 @@ func DetailsOf(ev *sfnapi.HistoryEvent) any {
 		ev.LambdaFunctionScheduledEventDetails, ev.LambdaFunctionSucceededEventDetails,
 		ev.LambdaFunctionFailedEventDetails, ev.LambdaFunctionTimedOutEventDetails, ev.ActivityScheduledEventDetails,
 		ev.ActivityStartedEventDetails, ev.ActivitySucceededEventDetails, ev.ActivityFailedEventDetails,
-		ev.ActivityTimedOutEventDetails,
+		ev.ActivityTimedOutEventDetails, ev.ExecutionRedrivenEventDetails,
 	} {
 		if !isNilPointer(d) {
 			return d
@@ -175,6 +175,8 @@ func isNilPointer(d any) bool {
 	case *sfnapi.ExecutionAbortedEventDetails:
 		return t == nil
 	case *sfnapi.ExecutionTimedOutEventDetails:
+		return t == nil
+	case *sfnapi.ExecutionRedrivenEventDetails:
 		return t == nil
 	case *sfnapi.StateEnteredEventDetails:
 		return t == nil

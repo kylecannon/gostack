@@ -22,14 +22,13 @@ type mapRun struct {
 	next    int
 	closed  int
 	jobs    map[*frame]struct{}
-	over    bool
 	rec     *MapRun
 	done    func(any, error)
 	// limit is the MaxConcurrency, 0 for none. UpdateMapRun changes it.
 	limit int64
 	// started is set once the items are handed out: before that an ItemBatcher
-	// may still be making them.
-	started bool
+	// may still be making them. over is set once the run has ended.
+	started, over bool
 	// workers is how many workers hand out items, one that waits for its turn
 	// and holds no item included. It is right while an item is left to open:
 	// after that no worker is started or sent away, and nothing reads it.
@@ -41,6 +40,9 @@ type mapRun struct {
 	// sizes are the numbers of items in the batches an ItemBatcher made of
 	// them, nil without one.
 	sizes []int64
+	// progress is how far the attempt has come, nil when nothing keeps it. The
+	// items that succeeded before a redrive are not opened again.
+	progress *progress
 }
 
 type mapWorker struct {
@@ -70,10 +72,17 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 		}
 	}
 
-	x.addEvent(tf, "MapStateStarted", func(ev *sfnapi.HistoryEvent) {
-		//nolint:gosec // G115: the items came from a state input under 256 KiB.
-		ev.MapStateStartedEventDetails = &sfnapi.MapStateStartedEventDetails{Length: new(int32(len(items)))}
-	}, false)
+	if !f.goesOn(len(items)) {
+		x.addEvent(tf, "MapStateStarted", func(ev *sfnapi.HistoryEvent) {
+			//nolint:gosec // G115: the items came from a state input under 256 KiB.
+			ev.MapStateStartedEventDetails = &sfnapi.MapStateStartedEventDetails{Length: new(int32(len(items)))}
+		}, false)
+
+		f.progress = nil
+		if !st.Distributed {
+			f.progress = f.newProgress(len(items), 0)
+		}
+	}
 
 	count, percentage, err := f.tolerance(st, &tol, input)
 	if err != nil {
@@ -84,7 +93,7 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 
 	m := &mapRun{
 		x: x, f: f, st: st, tf: tf, input: input, items: items, jobs: map[*frame]struct{}{}, done: done,
-		tolerated: st.tolerance, limit: maxConcurrency,
+		tolerated: st.tolerance, limit: maxConcurrency, progress: f.progress,
 	}
 	m.tolerated.count, m.tolerated.percentage = count, percentage
 
@@ -103,13 +112,37 @@ func (m *mapRun) start() {
 	m.started = true
 	m.results = make([]any, len(m.items))
 
-	if len(m.items) == 0 {
+	for i := range m.items {
+		if !m.progress.has(i) {
+			continue
+		}
+
+		out, err := m.x.outputOf(m.progress, i)
+		if err != nil {
+			m.finish(err)
+
+			return
+		}
+
+		m.results[i] = out
+		m.closed++
+	}
+
+	if m.closed == len(m.items) {
 		m.finish(nil)
 
 		return
 	}
 
+	m.skip()
 	m.fill()
+}
+
+// skip moves on to the next item that has not succeeded.
+func (m *mapRun) skip() {
+	for m.progress.has(m.next) {
+		m.next++
+	}
 }
 
 // fill starts the workers m's limit has room for, no more of them than there
@@ -240,6 +273,7 @@ func (m *mapRun) work(w *mapWorker) {
 
 		idx := m.next
 		m.next++
+		m.skip()
 
 		job, err := m.open(w, idx)
 		if err != nil {
@@ -323,7 +357,10 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 		job.vars.stored = new(int)
 	}
 
-	m.x.addEvent(&job.hist, "MapIterationStarted", mapIterationDetails("MapIterationStarted", m.st.Name, idx), false)
+	left := m.progress.open(idx, job)
+	if left == nil {
+		m.x.addEvent(&job.hist, "MapIterationStarted", mapIterationDetails("MapIterationStarted", m.st.Name, idx), false)
+	}
 
 	if r := m.rec; r != nil {
 		r.Items.Total += m.itemsIn(idx)
@@ -333,6 +370,14 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	}
 
 	job.ctx.Set("Map", mapContext(idx, item))
+
+	// An item that had entered a state has its input in the history. The
+	// ItemSelector failed on one that had not, or it was about to begin.
+	if left != nil && left.at != 0 {
+		job.restore(left)
+
+		return job, nil
+	}
 
 	// The ItemSelector has been over the items of a batch already.
 	if m.sizes == nil {
@@ -380,6 +425,7 @@ func (m *mapRun) end(w *mapWorker, job *frame, idx int, err error) bool {
 		return m.itemEnded(job, idx, err)
 	}
 
+	m.progress.ended(idx, job)
 	failure := m.failureOf(job, err)
 
 	typ := "MapIterationSucceeded"

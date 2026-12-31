@@ -11,9 +11,8 @@ import (
 
 // Test_implemented holds what GET /_gostack/services reports for Step
 // Functions: the 17 operations on state machines, versions, aliases, tags and
-// definitions, the 7 on executions, the 3 on map runs, the 5 on activities and
-// the 3 task callbacks; RedriveExecution answers 501 through the generated
-// Unimplemented.
+// definitions, the 8 on executions, the 3 on map runs, the 5 on activities and
+// the 3 task callbacks.
 func Test_implemented(t *testing.T) {
 	reg := stepfunctions.New(nil).Registration()
 
@@ -26,10 +25,8 @@ func Test_implemented(t *testing.T) {
 		"TagResource", "UntagResource", "UpdateStateMachine", "UpdateStateMachineAlias",
 		"ValidateStateMachineDefinition", "StartExecution", "StartSyncExecution", "DescribeExecution",
 		"GetExecutionHistory", "StopExecution", "ListExecutions", "DescribeStateMachineForExecution", "ListMapRuns",
+		"RedriveExecution",
 		"DescribeMapRun", "UpdateMapRun", "TestState", "CreateActivity", "DeleteActivity", "DescribeActivity",
 		"ListActivities", "GetActivityTask", "SendTaskSuccess", "SendTaskFailure", "SendTaskHeartbeat",
 	}, implemented)
-
-	require.Contains(t, sfnapi.Operations, "RedriveExecution")
-	require.NotContains(t, implemented, "RedriveExecution")
 }

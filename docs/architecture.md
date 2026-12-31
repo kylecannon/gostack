@@ -4153,8 +4153,8 @@ query language or both:
 `StartExecution`, `StartSyncExecution`, `DescribeExecution`,
 `GetExecutionHistory`, `StopExecution` and `ListExecutions`, and the map runs
 of a distributed Map: `ListMapRuns`, `DescribeMapRun` and `UpdateMapRun`,
-activities, and the task token callbacks. `RedriveExecution` answers 501 through
-the generated `Unimplemented`. `TestState` runs one state on the
+activities, and the task token callbacks. `RedriveExecution` goes on with an
+execution that failed, timed out or was stopped. `TestState` runs one state on the
 same interpreter, in a program of that state alone, and stops where the state
 hands over: its next state, a Catch that took an error, or a Retry that would
 run it again. `DescribeStateMachine` and `DescribeStateMachineForExecution`
@@ -4251,6 +4251,39 @@ missing. A lower one stops none: a worker leaves when it would take an item and
 there are more workers than the limit. The limit is read when the items are
 handed out, so an update that comes while an `ItemBatcher` still makes the
 batches holds too.
+
+**Redriving.** An `asl.Execution` that has ended stays ended. A redrive makes a
+new one of the same ARN, which takes over the history, the map runs, the mocked
+responses used and what the old one kept (`asl/redrive.go`). A token, timer or
+answer of the old run still reaches the old run, where it does nothing.
+
+A STANDARD run that ends without succeeding keeps a record of each frame whose
+program had not finished: its state's name, the id of the event that holds the
+state's input, and its variables. For a Parallel or inline Map state it also
+keeps what became of each branch or item: the id of the event that holds its
+output, a record of its own, or nothing when it had not started. The history has
+all of these values as text, so the record holds ids and shares the strings of
+the exited events. It holds a value itself where the text does not read back as
+it: an infinite float, a string that is not UTF-8, or nesting past 900 levels.
+What the record is made of is kept up as states are entered and exited and as
+parts start and end, since a frame that ends is detached from its parent and a
+Parallel or Map state that fails cancels its other parts.
+
+The new run records `ExecutionRedriven` after the last event, puts the frames
+back and goes on. A state that had been entered is not entered again in the
+history, except a Fail state. The first attempt of a Parallel or inline Map state
+after the redrive opens only the parts that did not succeed; a retry after it is a
+whole new attempt, and so is the first one when the state had failed with
+`States.DataLimitExceeded` or a Map's items come to another number. The causes of
+failures name the event a state was entered at by the id its frame holds.
+
+`execution.run` is an atomic pointer that is written under the `State`'s lock and
+read without it. `RedriveExecution` checks the execution under that lock, waits
+for the old run's `Done` holding none, because a run hands its last events to the
+log before it closes `Done`, and then checks again and stores the new run under
+the lock. So of two redrives one wins, a reset leaves nothing to redrive, and
+`Close`, which closes `stopping` before it reads any `State`, stops the new run or
+prevents it.
 
 **Tasks.** `asl.parseResource` reads a Task state's `Resource` as LocalStack's
 `ResourceARN` does: an `arn:aws:states:::<service>:<action>[.<pattern>]`

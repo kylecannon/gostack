@@ -3,6 +3,7 @@ package stepfunctions
 import (
 	"context"
 	"encoding/xml"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -31,7 +32,7 @@ func (p *Provider) ListMapRuns(ctx context.Context, in *sfnapi.ListMapRunsInput)
 		return nil, err
 	}
 
-	runs := e.run.MapRuns()
+	runs := e.run.Load().MapRuns()
 	out := &sfnapi.ListMapRunsOutput{MapRuns: make([]sfnapi.MapRunListItem, 0, len(runs))}
 
 	for _, r := range runs {
@@ -84,16 +85,12 @@ func (p *Provider) DescribeMapRun(
 // execution at a time.
 func (s *State) mapRunOf(arn string) (*asl.Execution, asl.MapRun, bool) {
 	s.mu.Lock()
-	executions := make([]*asl.Execution, 0, len(s.executions))
-
-	for _, e := range s.executions {
-		if e.run != nil {
-			executions = append(executions, e.run)
-		}
-	}
+	executions := slices.Collect(maps.Values(s.executions))
 	s.mu.Unlock()
 
-	for _, x := range executions {
+	for _, e := range executions {
+		x := e.run.Load()
+
 		runs := x.MapRuns()
 		if i := slices.IndexFunc(runs, func(r asl.MapRun) bool { return r.ARN == arn }); i >= 0 {
 			return x, runs[i], true

@@ -76,7 +76,7 @@ func TestStartSyncExecutionStops(t *testing.T) {
 
 				records := l.records(machine)
 				require.NotEmpty(t, records)
-				require.Equal(t, "ExecutionAborted", records[len(records)-1].Type)
+				require.Equal(t, evExecAborted, records[len(records)-1].Type)
 			})
 		})
 	}
