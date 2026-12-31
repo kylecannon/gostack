@@ -468,6 +468,50 @@ func TestRedriveExecutionMapRuns(t *testing.T) {
 	})
 }
 
+// TestConcurrentMapRunsAndRedrives reads and updates the map run of an
+// execution while redrives replace the run that made it.
+func TestConcurrentMapRunsAndRedrives(t *testing.T) {
+	l := newLocal(t)
+	exec := l.start(l.machine("m", `{"StartAt":"D","States":{"D":{"Type":"Map","ItemProcessor":{
+		"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},"StartAt":"P","States":{
+		"P":{"Type":"Pass","End":true}}},"Next":"F"},"F":{"Type":"Fail"}}}`, nil), `[1,2]`, nil)
+
+	var arn any
+
+	require.Eventually(t, func() bool {
+		if l.describe(exec)[kStatus] != statusFailed {
+			return false
+		}
+
+		arn = list(t, l.ok(opListMapRuns, obj{kExecutionArn: exec}), kMapRuns)[0][kMapRunArn]
+
+		return true
+	}, 10*time.Second, time.Millisecond)
+
+	want := l.ok(opDescribeMapRun, obj{kMapRunArn: arn})
+
+	var wg sync.WaitGroup
+
+	for range 4 {
+		wg.Go(func() {
+			for range 50 {
+				l.call(targetSFN, opRedrive, obj{kExecutionArn: exec})
+				l.call(targetSFN, opUpdateMapRun, obj{kMapRunArn: arn, kMaxConcurrency: 7})
+
+				status, out := l.call(targetSFN, opListMapRuns, obj{kExecutionArn: exec})
+				if status != http.StatusOK || len(list(t, out, kMapRuns)) != 1 {
+					t.Errorf("ListMapRuns answered %d: %v", status, out)
+				}
+			}
+		})
+	}
+
+	wg.Wait()
+
+	require.Equal(t, want[kStatus], l.ok(opDescribeMapRun, obj{kMapRunArn: arn})[kStatus])
+	require.Positive(t, l.describe(exec)[kRedriveCount])
+}
+
 // TestRedriveExecutionHistoryToken goes on with a page token from before a
 // redrive after it, in both orders.
 func TestRedriveExecutionHistoryToken(t *testing.T) {

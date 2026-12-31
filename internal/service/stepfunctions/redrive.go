@@ -176,16 +176,22 @@ var errStopping = awserr.Internal("the service is shutting down")
 
 // answerRedrive is earlierRedrive for a caller that does not hold the lock.
 func (p *Provider) answerRedrive(s *State, e *execution, run *asl.Execution, token string) (time.Time, error) {
+	// Before the lock: a run in the middle of a turn answers once it is through.
+	r := run.Result()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.earlierRedrive(e, run, token, p.now().UTC())
+	return s.earlierRedrive(e, run, r, token, p.now().UTC())
 }
 
 // earlierRedrive is when token redrove e, the zero time when it did not and e
 // can be redriven, and otherwise the error a redrive of it gets. run is the run
-// of e that is to be redriven. The caller holds the lock.
-func (s *State) earlierRedrive(e *execution, run *asl.Execution, token string, now time.Time) (time.Time, error) {
+// of e that is to be redriven, and r what it has come to. The caller holds the
+// lock.
+func (s *State) earlierRedrive(
+	e *execution, run *asl.Execution, r asl.Result, token string, now time.Time,
+) (time.Time, error) {
 	if s.executions[e.arn] != e {
 		return time.Time{}, executionMissing(e.arn)
 	}
@@ -194,7 +200,6 @@ func (s *State) earlierRedrive(e *execution, run *asl.Execution, token string, n
 		return at, nil
 	}
 
-	r := run.Result()
 	// Another redrive was faster, whatever has become of it by now.
 	if e.run.Load() != run {
 		r = asl.Result{Status: asl.StatusRunning}
@@ -210,12 +215,14 @@ func (s *State) earlierRedrive(e *execution, run *asl.Execution, token string, n
 // redrive starts a run that goes on with run, which has ended, and stores it
 // as that of e. It returns when it did, or when token had already.
 func (p *Provider) redrive(s *State, e *execution, run *asl.Execution, token string) (time.Time, error) {
+	r := run.Result()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	now := p.now().UTC()
 
-	at, err := s.earlierRedrive(e, run, token, now)
+	at, err := s.earlierRedrive(e, run, r, token, now)
 	if err != nil || !at.IsZero() {
 		return at, err
 	}
