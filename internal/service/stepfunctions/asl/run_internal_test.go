@@ -196,6 +196,55 @@ func Test_timeout(t *testing.T) {
 	})
 }
 
+// The error name of a failed expression is a custom name like any other in a
+// machine without JSONata: one that States raises, so a Parallel or a Map
+// refuses to hand it on.
+func Test_queryErrorNameInJSONPath(t *testing.T) {
+	const (
+		notArray = `{"StartAt":"M","States":{"M":{"Type":"Map","End":true,"ItemProcessor":{"StartAt":"I","States":{
+			"I":{"Type":"Pass","End":true}}}}}}`
+		failState = `{"StartAt":"F","States":{"F":{"Type":"Fail","Error":"States.QueryEvaluationError","Cause":"why"}}}`
+	)
+
+	parallel := func(branch string) string {
+		return `{"StartAt":"S","States":{"S":{"Type":"Parallel","End":true,"Branches":[` + branch + `]}}}`
+	}
+
+	iterated := func(processor string) string {
+		return `{"StartAt":"S","States":{"S":{"Type":"Map","ItemsPath":"$.items","End":true,"ItemProcessor":` +
+			processor + `}}}`
+	}
+
+	for name, definition := range map[string]string{
+		"a Map in a branch whose input is no array": parallel(notArray),
+		"a Map in a Map whose input is no array":    iterated(notArray),
+		"a Fail state in a branch":                  parallel(failState),
+		"a Fail state in a Map":                     iterated(failState),
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := run(t, definition, `{"items":[{}]}`, nil)
+			<-x.Done()
+
+			r := x.Result()
+			require.Equal(t, statesRuntime, *r.Error)
+			require.Contains(t, *r.Cause,
+				"Custom Error Names MUST NOT begin with the prefix 'States.', got 'States.QueryEvaluationError'.")
+		})
+	}
+}
+
+// A state of a type there is none of ends the execution in both languages.
+func Test_unknownStateType(t *testing.T) {
+	for _, language := range []string{JSONPath, JSONata} {
+		t.Run(language, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				x := run(t, `{"StartAt":"S","States":{"S":{"Type":"Nope","QueryLanguage":"`+language+`","End":true}}}`, `{}`, nil)
+				requireFailure(t, x, statesRuntime, "ValueError(Unknown state type 'Nope'.)")
+			})
+		})
+	}
+}
+
 // Finished executions are kept for DescribeExecution, without what only a
 // running one needs.
 func Test_endDropsTheFrames(t *testing.T) {

@@ -618,6 +618,9 @@ type frame struct {
 
 	errName *string
 	cause   *string
+	// queryFailed is set when a failed expression of a JSONata state, here or
+	// in a frame under this one, ended the program.
+	queryFailed bool
 
 	// parked is set once the frame has waited, so that its end is reported
 	// through onDone rather than to the caller that drove it.
@@ -667,6 +670,7 @@ func (f *frame) historyFull() bool {
 func (f *frame) fail(fl *Failure) {
 	f.status = frameFailed
 	f.errName, f.cause = fl.executionDetails()
+	f.queryFailed = fl.verbatim
 }
 
 // child opens a frame for prog under f, starting from the history context h,

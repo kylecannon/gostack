@@ -473,6 +473,16 @@ func Test_JSONata_mapStop(t *testing.T) {
 	}
 }
 
+// The failure of an expression passes through every Parallel and Map around
+// its state, whatever their language.
+func Test_JSONata_failureTwoLevelsDown(t *testing.T) {
+	x := run(t, `{"StartAt":"P","States":{"P":{"Type":"Parallel","End":true,"Branches":[{"StartAt":"M","States":{
+		"M":{"Type":"Map","End":true,"ItemProcessor":{"StartAt":"I","States":{
+			"I":{"Type":"Pass","QueryLanguage":"JSONata","Output":"{% $nope %}","End":true}}}}}}]}}}`, `[1]`, nil)
+	requireFailure(t, x, statesQueryEvalError, "An error occurred while executing the state 'I' (entered at the event id "+
+		"#7). The JSONata expression '$nope' specified for the field 'Output' "+nothing)
+}
+
 // An item of a distributed Map leaves no event of its failed expression in
 // the history.
 func Test_JSONata_mutedItem(t *testing.T) {

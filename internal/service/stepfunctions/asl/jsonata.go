@@ -499,8 +499,10 @@ func (x *Execution) queryBody(f *frame, st *State, input any, k func(stateResult
 		k(s.choice(st))
 	case typeWait:
 		x.wait(f, st, input, k)
-	default:
+	case typeTask, typeParallel, typeMap:
 		x.execution(f, st, input, k)
+	default:
+		k(stateResult{err: unknownType(st)})
 	}
 }
 

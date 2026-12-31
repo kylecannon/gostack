@@ -143,9 +143,11 @@ func (x *Execution) body(f *frame, st *State, input any, k func(stateResult)) {
 	case typeTask, typeParallel, typeMap:
 		x.execution(f, st, input, k)
 	default:
-		k(stateResult{err: valueError("Unknown state type '" + st.Type + "'.")})
+		k(stateResult{err: unknownType(st)})
 	}
 }
+
+func unknownType(st *State) error { return valueError("Unknown state type '" + st.Type + "'.") }
 
 // stateOutput applies OutputPath to r, which a Catch's output passes by.
 func (f *frame) stateOutput(st *State, r stateResult) (any, error) {
@@ -935,11 +937,11 @@ func branchFailure(tf *histCtx, branches []*frame, failed *frame, state string) 
 
 // customFailure is the failure of a Parallel branch or Map iteration that
 // failed with job's error, following the event source, LocalStack's
-// CustomErrorName: a name in the States family is itself an error. An
-// expression's failure passes through as it is, as AWS has it: its cause names
-// the state inside.
+// CustomErrorName: a name in the States family is itself an error. The failure
+// of an expression in a JSONata state passes through as it is, as AWS has it:
+// its cause names the state inside.
 func customFailure(event string, job *frame, state string, source int64) error {
-	if job.errName != nil && *job.errName == statesQueryEvalError {
+	if job.queryFailed {
 		return &Failure{
 			Event: event, Name: job.errName, Cause: job.cause, States: true, state: state, source: source, verbatim: true,
 		}

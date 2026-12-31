@@ -275,7 +275,8 @@ type Failure struct { //nolint:errname // LocalStack's FailureEvent, by the name
 	// hands them on as null rather than "".
 	nullable bool
 	// recorded marks a failure whose event is in the history already, and
-	// verbatim one whose Cause names its state and event already.
+	// verbatim that of an expression in a JSONata state, whose Cause names its
+	// state and event already.
 	recorded bool
 	verbatim bool
 }
