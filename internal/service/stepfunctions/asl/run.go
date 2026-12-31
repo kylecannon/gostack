@@ -676,7 +676,9 @@ type frame struct {
 	// come, nil in any other state.
 	progress *progress
 
-	status    frameStatus
+	status frameStatus
+	// place is where the frame is as to the state next names.
+	place     place
 	cancelled bool
 	// queryFailed is set when a failed expression of a JSONata state, here or
 	// in a frame under this one, ended the program.

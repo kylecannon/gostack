@@ -76,6 +76,8 @@ func (x *Execution) evalState(f *frame) bool {
 // enter records that f enters st. A state the run before a redrive had entered
 // is in the history already.
 func (x *Execution) enter(f *frame, st *State) {
+	f.place = placeEntered
+
 	if f.resumed {
 		f.resumed = false
 		f.ctx.Set("State", obj("EnteredTime", isoNow(x.events[f.at-1].Timestamp.UTC()), "Name", st.Name))

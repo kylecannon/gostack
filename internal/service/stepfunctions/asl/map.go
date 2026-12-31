@@ -373,7 +373,7 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 
 	// An item that had entered a state has its input in the history. The
 	// ItemSelector failed on one that had not, or it was about to begin.
-	if left != nil && left.at != 0 {
+	if left != nil && left.place != placeStart {
 		job.restore(left)
 
 		return job, nil

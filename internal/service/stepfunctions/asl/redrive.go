@@ -51,8 +51,9 @@ type redriveState struct {
 // record is what an execution that ended short of its program keeps of a frame
 // whose program had not finished.
 type record struct {
-	// state is the state the frame was at.
+	// state is the state the frame was at, and place where it was as to it.
 	state string
+	place place
 	// at is the event that holds the input of state as text: its entered
 	// event, or the exited event of the state before when it was not entered
 	// yet. It is 0 for a program that had not begun.
@@ -79,6 +80,18 @@ type savedVars struct {
 	values map[string]any
 }
 
+// place is where a frame is as to the state its next names.
+type place uint8
+
+const (
+	// placeStart is before the first state: the program has not begun.
+	placeStart place = iota
+	// placeEntered is in the state, and placeLeft between it and the one before,
+	// which the frame has left.
+	placeEntered
+	placeLeft
+)
+
 // progress is how far one attempt of a Parallel or an inline Map state has
 // come. Its methods do nothing on a nil progress, which is that of an
 // execution that cannot be redriven.
@@ -91,15 +104,26 @@ type progress struct {
 	resumed bool
 }
 
-// part is a branch of a Parallel state or an item of an inline Map state. One
-// that is all zero has not started.
+// partState is what has become of a part.
+type partState uint8
+
+const (
+	// partWaiting has not started.
+	partWaiting partState = iota
+	// partOpen runs, or did when its run ended short of its program.
+	partOpen
+	partSucceeded
+)
+
+// part is a branch of a Parallel state or an item of an inline Map state.
 type part struct {
-	// frame runs the part, nil before it starts and once it has succeeded.
+	state partState
+	// frame runs a part that is open.
 	frame *frame
-	// left is what the run before a redrive left of the part, nil once a frame
-	// goes on with it.
+	// left is what the run before a redrive left of an open part, nil once a
+	// frame goes on with it.
 	left *record
-	// output is the exited event that holds the part's output, 0 until it has
+	// output is the exited event that holds the output of a part that has
 	// succeeded, and value the output when the text does not read back as it.
 	output int64
 	value  any
@@ -140,12 +164,12 @@ func (p *progress) open(i int, c *frame) *record {
 	}
 
 	if i == len(p.parts) {
-		p.parts = append(p.parts, part{})
+		p.parts = append(p.parts, part{state: partWaiting})
 	}
 
 	q := &p.parts[i]
 	left := q.left
-	q.frame, q.left = c, nil
+	q.state, q.frame, q.left = partOpen, c, nil
 
 	return left
 }
@@ -157,7 +181,7 @@ func (p *progress) ended(i int, c *frame) {
 		return
 	}
 
-	p.parts[i] = part{output: c.at}
+	p.parts[i] = part{state: partSucceeded, output: c.at}
 	if !pyjson.ReadsBack(c.input) {
 		p.parts[i].value = c.input
 	}
@@ -165,7 +189,7 @@ func (p *progress) ended(i int, c *frame) {
 
 // has reports whether the part i has succeeded.
 func (p *progress) has(i int) bool {
-	return p != nil && i < len(p.parts) && p.parts[i].output != 0
+	return p != nil && i < len(p.parts) && p.parts[i].state == partSucceeded
 }
 
 // outputOf is what the part i of p, which has succeeded, came to.
@@ -194,7 +218,7 @@ func (f *frame) exited(assigned map[string]string) {
 		return
 	}
 
-	f.at, f.progress = f.hist.last, nil
+	f.place, f.at, f.progress = placeLeft, f.hist.last, nil
 
 	if len(assigned) > 0 && f.kept() {
 		f.vars.save(assigned)
@@ -274,15 +298,15 @@ func (x *Execution) keep(f *frame) {
 // record is what a redrive needs of f, whose program has not finished, and of
 // the frames under it. It notes a distributed Map state among them.
 func (f *frame) record() *record {
-	r := &record{state: f.next, at: f.at, vars: f.vars.saved, progress: f.progress}
+	r := &record{state: f.next, place: f.place, at: f.at, vars: f.vars.saved, progress: f.progress}
 
-	if f.at != 0 {
+	if f.place != placeStart {
 		if !pyjson.ReadsBack(f.input) {
 			r.input = f.input
 		}
 
 		st := f.prog.States[f.next]
-		if st != nil && st.Distributed && f.x.events[f.at-1].StateEnteredEventDetails != nil {
+		if st != nil && st.Distributed && f.place == placeEntered {
 			f.x.redrive.distributed = true
 		}
 	}
@@ -355,10 +379,10 @@ func (x *Execution) goOn() {
 // restore puts f where r says a frame of its program was. The input stays that
 // f was opened with when the program had not begun.
 func (f *frame) restore(r *record) {
-	f.next, f.at, f.progress = r.state, r.at, r.progress
+	f.next, f.place, f.at, f.progress = r.state, r.place, r.at, r.progress
 
 	err := f.vars.restore(r.vars)
-	if err == nil && r.at != 0 {
+	if err == nil && r.place != placeStart {
 		err = f.restoreInput(r)
 	}
 
@@ -371,8 +395,8 @@ func (f *frame) restoreInput(r *record) error {
 	var text string
 
 	ev := f.x.events[r.at-1]
-	if d := ev.StateEnteredEventDetails; d != nil {
-		text = *d.Input
+	if r.place == placeEntered {
+		text = *ev.StateEnteredEventDetails.Input
 		// AWS: "Reenters the Fail state and fails again."
 		f.resumed = f.prog.States[r.state].Type != typeFail
 	} else {

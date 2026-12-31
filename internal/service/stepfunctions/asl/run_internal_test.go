@@ -301,3 +301,12 @@ func Test_panicFailsTheExecution(t *testing.T) {
 		require.Contains(t, *r.Cause, "boom")
 	})
 }
+
+// An execution, a frame and a map run fill allocation size classes, and in the
+// next ones 16 small executions side by side took 8% longer. What few of them
+// have goes behind redriveState or progress.
+func Test_sizeClasses(t *testing.T) {
+	require.LessOrEqual(t, unsafe.Sizeof(Execution{}), uintptr(512))
+	require.LessOrEqual(t, unsafe.Sizeof(frame{}), uintptr(208))
+	require.LessOrEqual(t, unsafe.Sizeof(mapRun{}), uintptr(256))
+}
