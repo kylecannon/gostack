@@ -1,6 +1,7 @@
 package jsonata
 
 import (
+	"cmp"
 	"maps"
 	"math"
 	"slices"
@@ -68,6 +69,41 @@ func (o *Object) Set(key string, value any) {
 	})
 	o.keys = slices.Insert(o.keys, at, key)
 	o.indexes++
+}
+
+// orderedObject is an object of vals, whose keys are given in insertion
+// order, each once. The object takes both over. It puts the keys that are array indices in order with one sort,
+// where a Set for each key would move every later index each time. It ticks
+// st, and aborts when st stops the evaluation.
+func orderedObject(st *evalState, keys []string, vals map[string]any) *Object {
+	must(st.work(len(keys)))
+	type indexKey struct {
+		index uint64
+		key   string
+	}
+	var indexes []indexKey
+	for _, k := range keys {
+		if i, ok := arrayIndex(k); ok {
+			indexes = append(indexes, indexKey{i, k})
+		}
+	}
+	if len(indexes) == 0 {
+		return &Object{keys: keys, vals: vals}
+	}
+	slices.SortFunc(indexes, func(a, b indexKey) int {
+		st.mustTick()
+		return cmp.Compare(a.index, b.index)
+	})
+	ordered := make([]string, 0, len(keys))
+	for _, i := range indexes {
+		ordered = append(ordered, i.key)
+	}
+	for _, k := range keys {
+		if _, ok := arrayIndex(k); !ok {
+			ordered = append(ordered, k)
+		}
+	}
+	return &Object{keys: ordered, vals: vals, indexes: len(indexes)}
 }
 
 // Delete removes key.
@@ -321,6 +357,10 @@ func settle(v any, st *evalState) error {
 				}
 				top.size += n
 			default:
+				err := st.tick()
+				if err != nil {
+					return err
+				}
 				top.size++
 			}
 			if top.size > st.maxLength {

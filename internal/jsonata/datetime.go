@@ -137,12 +137,48 @@ func wordTables() (map[string]float64, map[rune][]string) {
 	return values, byInitial
 }
 
-var wordSplit = regexp.MustCompile(`,\s|\sand\s|[\s\\-]`)
+// wordSeparator is the length of the separator that starts at s[i], or 0:
+// the first of ,\s and \sand\s and [\s\\-] that matches there, \s being
+// RE2's [\t\n\f\r ].
+func wordSeparator(s string, i int) int {
+	space := func(j int) bool {
+		if j >= len(s) {
+			return false
+		}
+		switch s[j] {
+		case '\t', '\n', '\f', '\r', ' ':
+			return true
+		}
+		return false
+	}
+	switch {
+	case s[i] == ',' && space(i+1):
+		return 2
+	case space(i) && strings.HasPrefix(s[i+1:], "and") && space(i+4):
+		return 5
+	case space(i) || s[i] == '\\' || s[i] == '-':
+		return 1
+	}
+	return 0
+}
 
-func wordsToNumber(text string) float64 {
-	parts := wordSplit.Split(text, -1)
+// wordsToNumber reads text as English number words, split where
+// ,\s|\sand\s|[\s\\-] matches as jsonata-js splits it. It ticks st for each
+// word.
+func wordsToNumber(st *evalState, text string) float64 {
 	segs := []float64{0}
-	for _, part := range parts {
+	start := 0
+	for i := 0; ; {
+		sep := 0
+		if i < len(text) {
+			sep = wordSeparator(text, i)
+			if sep == 0 {
+				i++
+				continue
+			}
+		}
+		st.mustTick()
+		part := text[start:i]
 		value, ok := wordValues[part]
 		if !ok {
 			value = math.NaN()
@@ -158,6 +194,11 @@ func wordsToNumber(text string) float64 {
 		} else {
 			segs[len(segs)-1] *= value
 		}
+		if i == len(text) {
+			break
+		}
+		i += sep
+		start = i
 	}
 	result := 0.0
 	for _, s := range segs {
@@ -455,13 +496,13 @@ func analyseIntegerPicture(st *evalState, picture string) (*integerFormat, error
 		zeroCode := rune(-1)
 		mandatory, optional, position := 0, 0, 0
 		var separators []groupingSeparator
-		err := st.work(len(primaryFormat))
-		if err != nil {
-			return nil, err
-		}
 		codepoints := []rune(primaryFormat)
 		slices.Reverse(codepoints)
 		for _, cp := range codepoints {
+			err := st.tick()
+			if err != nil {
+				return nil, err
+			}
 			digit := false
 			for _, group := range decimalGroups {
 				if cp >= group && cp <= group+9 {
@@ -1283,7 +1324,7 @@ type matcher struct {
 	width     int
 	ordinal   bool
 	words     bool
-	parse     func(string) any
+	parse     func(*evalState, string) any
 	hasParse  bool
 	isInteger bool
 }
@@ -1298,10 +1339,10 @@ func generateIntegerMatcher(format *integerFormat) (*matcher, error) {
 		if isUpper {
 			a = 'A'
 		}
-		m.parse = func(v string) any { return lettersToDecimal(v, a) }
+		m.parse = func(_ *evalState, v string) any { return lettersToDecimal(v, a) }
 	case fmtRoman:
 		m.chars = romanChars
-		m.parse = func(v string) any {
+		m.parse = func(_ *evalState, v string) any {
 			if !isUpper {
 				v = strings.ToUpper(v)
 			}
@@ -1309,12 +1350,12 @@ func generateIntegerMatcher(format *integerFormat) (*matcher, error) {
 		}
 	case fmtWords:
 		m.words = true
-		m.parse = func(v string) any { return wordsToNumber(strings.ToLower(v)) }
+		m.parse = func(st *evalState, v string) any { return wordsToNumber(st, strings.ToLower(v)) }
 	case fmtDecimal:
 		m.chars = digitChars
 		m.width = format.parseWidth
 		m.ordinal = format.ordinal
-		m.parse = func(v string) any {
+		m.parse = func(_ *evalState, v string) any {
 			digits := []rune(v)
 			if format.ordinal {
 				digits = digits[:max(len(digits)-2, 0)]
@@ -1393,7 +1434,7 @@ func generateDateMatchers(st *evalState, spec []*datePart) ([]*matcher, error) {
 				}
 			}
 			component := part.component
-			res.parse = func(value string) any {
+			res.parse = func(_ *evalState, value string) any {
 				v := []rune(value)
 				if component == 'z' {
 					v = v[min(3, len(v)):]
@@ -1436,7 +1477,7 @@ func generateDateMatchers(st *evalState, spec []*datePart) ([]*matcher, error) {
 					res.width = int(ff.minDigits)
 				}
 			}
-			res.parse = func(value string) any {
+			res.parse = func(_ *evalState, value string) any {
 				return parseJSFloat("0."+runeSub(value, 0, 3)) * 1000
 			}
 		case part.integerFormat != nil:
@@ -1472,7 +1513,7 @@ func generateDateMatchers(st *evalState, spec []*datePart) ([]*matcher, error) {
 			default:
 				return nil, &Error{Code: "D3133", Value: string(part.component)}
 			}
-			res.parse = func(value string) any {
+			res.parse = func(_ *evalState, value string) any {
 				if v, ok := lookup[value]; ok {
 					return v
 				}
@@ -1837,7 +1878,7 @@ func fnParseInteger(c *callCtx, args []any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return m.parse(value), nil
+	return m.parse(st, value), nil
 }
 
 // jsTruthyNumber is a component's truthiness in the date masks.
@@ -1875,7 +1916,7 @@ func parseDateTime(st *evalState, timestamp, picture string, now time.Time) (any
 	components := map[rune]any{}
 	for i, s := range info {
 		if parts[i].hasParse {
-			components[parts[i].component] = parts[i].parse(s)
+			components[parts[i].component] = parts[i].parse(st, s)
 		}
 	}
 	if len(components) == 0 {
@@ -1981,6 +2022,33 @@ func parseDateTime(st *evalState, timestamp, picture string, now time.Time) (any
 var iso8601 = regexp.MustCompile(`^(\d{4})(-[01]\d)?(-[0-3]\d)?` +
 	`(T([0-2]\d):([0-5]\d):([0-5]\d))?(\.\d+)?([+-][0-2]\d:?[0-5]\d|Z)?$`)
 
+// shortenFraction cuts a run of more than three digits after the first '.'
+// in s to its first three. The fraction is the only part of iso8601 with
+// no bound on its length and the milliseconds read only three digits of
+// it, so s matches the pattern exactly when the result does, and parses to
+// the same time. It ticks st for each 4 KiB of digits it reads; what is
+// left for the pattern is bounded but for text it fails on at once.
+func shortenFraction(st *evalState, s string) (string, error) {
+	dot := strings.IndexByte(s, '.')
+	if dot < 0 {
+		return s, nil
+	}
+	end := dot + 1
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+		if (end-dot)&4095 == 0 {
+			err := st.tick()
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	if end-dot-1 <= 3 {
+		return s, nil
+	}
+	return s[:dot+4] + s[end:], nil
+}
+
 // parseISO8601 is Date.parse for the strings the iso8601 pattern accepts.
 // A timestamp without an offset is read as UTC.
 func parseISO8601(s string) float64 {
@@ -2040,10 +2108,14 @@ func fnToMillis(c *callCtx, args []any) (any, error) {
 	}
 	picture, hasPicture := strArg(args, 1)
 	if !hasPicture {
-		if !iso8601.MatchString(timestamp) {
+		short, err := shortenFraction(c.env.state, timestamp)
+		if err != nil {
+			return nil, err
+		}
+		if !iso8601.MatchString(short) {
 			return nil, &Error{Code: "D3110", Value: timestamp}
 		}
-		return parseISO8601(timestamp), nil
+		return parseISO8601(short), nil
 	}
 	return parseDateTime(c.env.state, timestamp, picture, c.env.state.timestamp)
 }

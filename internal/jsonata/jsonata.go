@@ -12,20 +12,39 @@
 // grouping separators than that, given to $formatInteger, $formatNumber or
 // $fromMillis).
 //
-// An evaluation's time is bounded by Options.Timeout and the context, which
-// the evaluator checks as it runs, and each value it builds by MaxLength.
-// The loops over input-sized data that this package's hostile tests
-// (hostile_internal_test.go) exercise check the timeout. These do not yet:
-// the index stage of a path step that binds tuples, the parse inside $eval,
-// the word split in $parseInteger, the fixed regexes of $trim and $number,
-// and a registered function (see RegisterFunction). A context that ends
-// stops the evaluation with an error wrapping ctx.Err(), not D1012.
+// An evaluation's time is bounded by Options.Timeout and the context, and
+// each value it builds by MaxLength. The timeout and the context's deadline
+// fail the evaluation with D1012, which unwraps to
+// context.DeadlineExceeded for the deadline; a cancelled context fails it
+// with an error wrapping context.Canceled.
+//
+// The evaluator counts its work in ticks and looks at the clock and the
+// context each time the count passes a multiple of 256. The tests in
+// ticks_internal_test.go run every builtin whose work grows with its input,
+// and the operators and path stages listed there, on large input, and check
+// that each counts ticks in proportion to its input: one for each item or
+// each 4 KiB of string, to within a factor of four. All but the single-pass
+// cases, which chargedOnce names there, must also look at the clock at least
+// once for every 1024 of those units, counted over the whole call. A
+// single-pass case may look once.
+//
+// The timeout is a guard against an expression that runs away, not a hard
+// limit. An evaluation can run past it in these ways:
+//
+//   - Work that is a single pass, such as a copy, a byte search, a sum or a
+//     conversion the standard library makes, is not stopped part way.
+//   - The tests count ticks and looks over a whole call. They do not
+//     measure the longest stretch between two looks, nor check a second pass
+//     in the same call on its own, so a loop on input of an unusual shape,
+//     such as very long strings, may still run long between looks.
+//   - A registered function is not stopped while it runs; see
+//     RegisterFunction.
 //
 // The total memory an evaluation holds is not capped: many values, each
 // within MaxLength, can together take as much as the time allows. A caller
 // that evaluates expressions it does not trust must set a Timeout or pass a
-// context with a deadline; without one an expression can run, and allocate,
-// without end.
+// context with a deadline, and needs a limit outside this package, such as
+// a process it can end, where running past the timeout would matter.
 package jsonata
 
 import (
@@ -42,10 +61,10 @@ const DefaultMaxDepth = 10000
 // Options are the guardrails of an evaluation, jsonata-js's timeout and
 // stack options.
 type Options struct {
-	// Timeout fails the evaluation with D1012 once it has run this long.
-	// Zero means no timeout, which leaves an evaluation that the context
-	// cannot stop free to run forever: set it for an expression you do not
-	// trust.
+	// Timeout fails the evaluation with D1012 once it has run this long, as
+	// a deadline on the context does. Zero means no timeout, which leaves an
+	// evaluation that the context cannot stop free to run forever: set it
+	// for an expression you do not trust.
 	Timeout time.Duration
 	// MaxDepth fails the evaluation with D1011 once expressions nest this
 	// deep. Zero means DefaultMaxDepth.
@@ -106,11 +125,17 @@ func (e *Expression) Assign(name string, value any) {
 // RegisterFunction binds a Go function as $name. The signature uses
 // JSONata's signature syntax, such as "<s-n?:s>", and may be empty.
 //
-// fn is given no context, and the evaluation checks neither the timeout
-// nor the context while fn runs or as it returns: fn must bound its own
-// time. What it returns is held to MaxLength as a builtin's result is, a
-// string failing D2017 and an array D2015 when it is too long.
-func (e *Expression) RegisterFunction(name, sig string, fn func(args []any) (any, error)) error {
+// fn is given a context that is done when the evaluation's time is up: it
+// carries the context passed to Evaluate, and Options.Timeout as a
+// deadline. The evaluation cannot stop fn while it runs, so fn owes its
+// own bound: it must return once ctx is done, and any loop of its over
+// input-sized data must look at ctx as it goes. When fn returns, the
+// evaluation checks the timeout and the context at once, so a call that
+// ran out the time fails D1012 (or with the context's error when it was
+// cancelled) whatever fn returned. What it returns is held to MaxLength as
+// a builtin's result is, a string failing D2017 and an array D2015 when it
+// is too long.
+func (e *Expression) RegisterFunction(name, sig string, fn func(ctx context.Context, args []any) (any, error)) error {
 	var parsed *signature
 	arity := 0
 	if sig != "" {
@@ -127,7 +152,20 @@ func (e *Expression) RegisterFunction(name, sig string, fn func(args []any) (any
 		arity:  arity,
 		params: []string{"...args"},
 		sig:    parsed,
-		fn:     func(_ *callCtx, args []any) (any, error) { return fn(args) },
+		fn: func(c *callCtx, args []any) (any, error) {
+			st := c.env.state
+			result, err := fn(st.hostContext(), args)
+			// The time first, so that fn returning ctx.Err() reads as the
+			// evaluation's timeout.
+			late := st.check()
+			if late != nil {
+				return nil, late
+			}
+			if err != nil {
+				return nil, err
+			}
+			return result, nil
+		},
 	}
 	return nil
 }
@@ -161,18 +199,7 @@ func (e *internalError) Error() string {
 	return fmt.Sprintf("jsonata: internal error: %v", e.value)
 }
 
-func (e *Expression) run(ctx context.Context, input any, bindings map[string]any) (result any, err error) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-		if a, ok := r.(abort); ok {
-			result, err = nil, a.err
-			return
-		}
-		result, err = nil, &internalError{value: r, stack: debug.Stack()}
-	}()
+func (e *Expression) run(ctx context.Context, input any, bindings map[string]any) (any, error) {
 	maxDepth := e.options.MaxDepth
 	if maxDepth <= 0 {
 		maxDepth = DefaultMaxDepth
@@ -186,6 +213,26 @@ func (e *Expression) run(ctx context.Context, input any, bindings map[string]any
 		ctx: ctx, maxDepth: maxDepth, maxLength: maxLength,
 		start: now, timeout: e.options.Timeout, timestamp: now,
 	}
+	return e.runIn(state, input, bindings)
+}
+
+// runIn is run in the state given, which the tests make themselves to read
+// what the evaluation counted.
+func (e *Expression) runIn(state *evalState, input any, bindings map[string]any) (result any, err error) {
+	defer func() {
+		if state.hostCancel != nil {
+			state.hostCancel()
+		}
+		r := recover()
+		if r == nil {
+			return
+		}
+		if a, ok := r.(abort); ok {
+			result, err = nil, a.err
+			return
+		}
+		result, err = nil, &internalError{value: r, stack: debug.Stack()}
+	}()
 	root := &frame{state: state, global: builtins}
 	env := newFrame(root)
 	for k, v := range e.bindings {

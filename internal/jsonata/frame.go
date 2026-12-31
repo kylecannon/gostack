@@ -2,6 +2,7 @@ package jsonata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -72,8 +73,35 @@ type evalState struct {
 	timeout   time.Duration
 	timestamp time.Time
 	ticks     int
+	checks    int // how many times work looked at the clock and the context
+	// stopAt, when positive, fails the evaluation with D1012 at that many
+	// checks, as if the timeout had passed: the tests stop an evaluation
+	// by its work rather than by the clock.
+	stopAt    int
 	sites     map[any]*callSite
 	maxLength int
+	// hostCtx is the context a registered function gets, made on the first
+	// call; runIn calls hostCancel when the evaluation ends.
+	hostCtx    context.Context //nolint:containedctx // lives as long as ctx above
+	hostCancel context.CancelFunc
+}
+
+// hostContext is the context for a registered function: ctx, or
+// context.Background() when there is none, ending at the timeout too when
+// one is set.
+func (s *evalState) hostContext() context.Context {
+	if s.hostCtx != nil {
+		return s.hostCtx
+	}
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s.timeout > 0 {
+		ctx, s.hostCancel = context.WithDeadline(ctx, s.start.Add(s.timeout))
+	}
+	s.hostCtx = ctx
+	return ctx
 }
 
 // guard runs on every evaluate, as environment.base.guardrails does.
@@ -103,16 +131,33 @@ func (s *evalState) work(n int) error {
 	if before>>8 == s.ticks>>8 {
 		return nil
 	}
-	if s.timeout > 0 && time.Since(s.start) > s.timeout {
+	return s.check()
+}
+
+// check looks at the clock and the context now: D1012 once the timeout or
+// the context's deadline has passed, and an error wrapping ctx.Err() once
+// the context is cancelled.
+func (s *evalState) check() error {
+	s.checks++
+	// At the timeout and not only past it: hostContext ends at that instant.
+	if s.timeout > 0 && time.Since(s.start) >= s.timeout || s.stopAt > 0 && s.checks >= s.stopAt {
 		return &Error{Code: "D1012", Value: float64(s.timeout.Milliseconds())}
 	}
-	if s.ctx != nil {
-		err := s.ctx.Err()
-		if err != nil {
-			return fmt.Errorf("evaluate: %w", err)
-		}
+	if s.ctx == nil {
+		return nil
 	}
-	return nil
+	err := s.ctx.Err()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		var ms float64
+		if deadline, ok := s.ctx.Deadline(); ok {
+			ms = float64(max(0, deadline.Sub(s.start).Milliseconds()))
+		}
+		return &Error{Code: "D1012", Value: ms, cause: err}
+	}
+	return fmt.Errorf("evaluate: %w", err)
 }
 
 // stoppable reports whether anything can stop the evaluation: a timeout,

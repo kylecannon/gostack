@@ -2,7 +2,9 @@ package jsonata
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -69,7 +71,7 @@ func Test_Expression_AssignAndRegisterFunction(t *testing.T) {
 	e, err := Compile("$double($base)", Options{})
 	require.NoError(t, err)
 	e.Assign("base", 21.0)
-	require.NoError(t, e.RegisterFunction("double", "<n:n>", func(args []any) (any, error) {
+	require.NoError(t, e.RegisterFunction("double", "<n:n>", func(_ context.Context, args []any) (any, error) {
 		n, _ := args[0].(float64)
 		return n * 2, nil
 	}))
@@ -81,6 +83,74 @@ func Test_Expression_AssignAndRegisterFunction(t *testing.T) {
 	requireCode(t, err, "T0410")
 
 	requireCode(t, e.RegisterFunction("bad", "<(s<n>)>", nil), "S0402")
+}
+
+// Test_RegisterFunction_context holds a registered function to a context
+// that ends with the evaluation, and the evaluation to checking the time
+// as the function returns.
+func Test_RegisterFunction_context(t *testing.T) {
+	e, err := Compile("$host()", Options{Timeout: time.Hour})
+	require.NoError(t, err)
+	var deadline time.Time
+	var hasDeadline bool
+	var ctxErr func() error
+	require.NoError(t, e.RegisterFunction("host", "", func(ctx context.Context, _ []any) (any, error) {
+		deadline, hasDeadline = ctx.Deadline()
+		ctxErr = ctx.Err
+		return "ok", nil
+	}))
+	quits, err := Compile("$quit()", Options{})
+	require.NoError(t, err)
+	require.NoError(t, quits.RegisterFunction("quit", "", func(ctx context.Context, _ []any) (any, error) {
+		return nil, ctx.Err()
+	}))
+
+	before := time.Now()
+	v, err := e.Evaluate(context.Background(), nil, nil)
+	after := time.Now()
+	require.NoError(t, err)
+	require.Equal(t, "ok", v)
+	require.True(t, hasDeadline, "the timeout is the function's deadline")
+	require.False(t, deadline.Before(before.Add(time.Hour)) || deadline.After(after.Add(time.Hour)))
+	require.ErrorIs(t, ctxErr(), context.Canceled, "the context ends with the evaluation")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = e.Evaluate(ctx, nil, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, ctxErr(), context.Canceled)
+
+	// The time ran out while the function ran: its result is dropped.
+	_, err = e.runIn(loopState(0), nil, nil)
+	requireCode(t, err, "D1012")
+	require.ErrorIs(t, ctxErr(), context.DeadlineExceeded)
+
+	// A function that stops on its context's end is the timeout too.
+	_, err = quits.runIn(loopState(0), nil, nil)
+	requireCode(t, err, "D1012")
+}
+
+// Test_RegisterFunction_atTheDeadline has a registered function return at
+// the instant its context ends, which only a fake clock can do: that is the
+// timeout, whatever the function returned.
+func Test_RegisterFunction_atTheDeadline(t *testing.T) {
+	for name, fn := range map[string]func(ctx context.Context) (any, error){
+		"a value":           func(context.Context) (any, error) { return "ok", nil },
+		"the context's end": func(ctx context.Context) (any, error) { return nil, ctx.Err() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e, err := Compile("$host()", Options{Timeout: time.Second})
+				require.NoError(t, err)
+				require.NoError(t, e.RegisterFunction("host", "", func(ctx context.Context, _ []any) (any, error) {
+					<-ctx.Done()
+					return fn(ctx)
+				}))
+				_, err = e.Evaluate(t.Context(), nil, nil)
+				requireCode(t, err, "D1012")
+			})
+		})
+	}
 }
 
 func Test_Expression_guardrails(t *testing.T) {
@@ -106,6 +176,40 @@ func Test_Expression_guardrails(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.Evaluate(ctx, nil, nil)
 	require.ErrorIs(t, err, context.Canceled)
+	var je *Error
+	require.NotErrorAs(t, err, &je, "a cancelled context is not a timeout")
+}
+
+// Test_eval_timeout holds a timeout inside $eval, in the parse or the
+// evaluation, to D1012 rather than the error of an expression $eval ran.
+func Test_eval_timeout(t *testing.T) {
+	for name, src := range map[string]string{
+		// Under 1 MiB, so $eval's up-front charge for the scan does not
+		// look at the clock, and false and [...] has nothing to evaluate.
+		"parse":    "false and [" + strings.Repeat("1,", 1<<18) + "1]",
+		"evaluate": "($f := function($n){ $f($n + 1) }; $f(0))",
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, err := Compile("$eval($src)", Options{})
+			require.NoError(t, err)
+			_, err = e.runIn(loopState(0), nil, map[string]any{"src": src})
+			requireCode(t, err, "D1012")
+		})
+	}
+}
+
+// Test_Expression_contextDeadline holds a context's deadline to the
+// timeout's error, D1012, which still reads as the context's.
+func Test_Expression_contextDeadline(t *testing.T) {
+	spin := "($f := function($n){ $f($n + 1) }; $f(0))"
+	e, err := Compile(spin, Options{})
+	require.NoError(t, err)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err = e.Evaluate(ctx, nil, nil)
+	requireCode(t, err, "D1012")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.InDelta(t, 0.0, asError(err).Value, 0, "a deadline before the start has no time")
 }
 
 func Test_now_isFixedPerEvaluation(t *testing.T) {
@@ -128,7 +232,7 @@ func Test_loneSurrogate(t *testing.T) {
 	require.InDelta(t, 3.0, got, 0)
 
 	v := mustDecode(t, `"\ud800x"`)
-	s, err := stringify(v, false, DefaultMaxLength)
+	s, err := stringify(v, DefaultMaxLength)
 	require.NoError(t, err)
 	require.Equal(t, `"\ud800x"`, s)
 }

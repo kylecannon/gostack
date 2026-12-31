@@ -6,6 +6,7 @@ import "strconv"
 // of steps, attaches predicates and stages, and resolves the parent
 // operator's slots.
 func (p *parser) processAST(expr *node) *node {
+	p.st.mustTick()
 	p.treeDepth++
 	if p.treeDepth > maxTreeDepth {
 		panic(syntaxError("D1011", expr.position, nil))

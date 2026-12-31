@@ -355,6 +355,10 @@ func evaluateStages(stages []*stage, input any, env *frame) (any, error) {
 			}
 		case "index":
 			for ee, t := range items(result) {
+				err = env.state.tick()
+				if err != nil {
+					return nil, err
+				}
 				if tp, ok := t.(tuple); ok {
 					tp[st.value] = float64(ee)
 				}
@@ -1003,11 +1007,19 @@ func evaluateIncludesExpression(st *evalState, lhs, rhs any) (any, error) {
 			return nil, err
 		}
 		for _, it := range a.Items {
+			err = st.work(stringWork(it, lhs))
+			if err != nil {
+				return nil, err
+			}
 			if strictEqual(it, lhs) {
 				return true, nil
 			}
 		}
 		return false, nil
+	}
+	err := st.work(stringWork(rhs, lhs))
+	if err != nil {
+		return nil, err
 	}
 	return strictEqual(rhs, lhs), nil
 }
@@ -1062,6 +1074,11 @@ func evaluateStringConcat(st *evalState, lhs, rhs any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The copy below is one pass over both strings, charged before it.
+	err = st.work((len(l) + len(r)) >> 12)
+	if err != nil {
+		return nil, err
+	}
 	return l + r, nil
 }
 
@@ -1080,6 +1097,10 @@ func evaluateTemplate(expr *node, input any, env *frame) (any, error) {
 	var b strings.Builder
 	for _, part := range expr.parts {
 		if part.expr == nil {
+			err := env.state.work(len(part.text) >> 12)
+			if err != nil {
+				return nil, err
+			}
 			b.WriteString(part.text)
 			continue
 		}
@@ -1097,6 +1118,9 @@ func evaluateTemplate(expr *node, input any, env *frame) (any, error) {
 			return nil, err
 		}
 		err = env.state.checkString(b.Len() + len(s))
+		if err == nil {
+			err = env.state.work(len(s) >> 12)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1115,7 +1139,6 @@ type groupEntry struct {
 
 func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *frame) (any, error) {
 	st := env.state
-	result := NewObject()
 	var groupKeys []string
 	groups := map[string]*groupEntry{}
 	in, isArr := input.(*Array)
@@ -1190,11 +1213,11 @@ func evaluateGroupExpression(pairs [][2]*node, position int, input any, env *fra
 		}
 	}
 
-	order := NewObject()
-	for _, k := range groupKeys {
-		order.Set(k, nil)
-	}
-	for _, k := range order.keys {
+	// The groups' values are evaluated in the order the object keeps its keys.
+	// Only the order is wanted here: a value that is undefined gets no key.
+	order := orderedObject(st, groupKeys, nil).keys
+	result := NewObject()
+	for _, k := range order {
 		entry := groups[k]
 		context := entry.data
 		genv := env

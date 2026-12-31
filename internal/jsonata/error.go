@@ -24,7 +24,12 @@ type Error struct {
 
 	hasPosition bool
 	text        string // D3137, D3141: the message argument
+	cause       error  // D1012 that a context's deadline raised: context.DeadlineExceeded
 }
+
+// Unwrap is the context error behind a D1012 that a context's deadline
+// raised, so that errors.Is(err, context.DeadlineExceeded) holds for it.
+func (e *Error) Unwrap() error { return e.cause }
 
 func (e *Error) Error() string {
 	if e.Message == "" {
@@ -106,7 +111,7 @@ func rawString(v any) string {
 	case Null:
 		return "null"
 	}
-	s, _ := stringify(v, false, bytesFor(DefaultMaxLength))
+	s, _ := stringify(v, bytesFor(DefaultMaxLength))
 	return s
 }
 
@@ -137,7 +142,7 @@ func quotedString(v any) string {
 	default:
 	}
 	var b strings.Builder
-	err := writeJSON(&b, v, false, 0, maxMessageValue)
+	err := writeJSON(&b, nil, v, false, 0, maxMessageValue)
 	if err == nil && b.Len() <= maxMessageValue {
 		return b.String()
 	}

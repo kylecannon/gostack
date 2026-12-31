@@ -191,10 +191,21 @@ type parser struct {
 	ancestorLabel int
 	ancestorIndex int
 	ancestry      []*node
+
+	// st, when set, is the evaluation a $eval parses in: each token and each
+	// node processed ticks it, so a long expression stops on its timeout.
+	st *evalState
 }
 
 // parse parses source into the processed tree.
-func parse(source string) (ast *node, err error) {
+func parse(source string) (*node, error) {
+	return parseIn(nil, source)
+}
+
+// parseIn is parse in an evaluation, for $eval: it ticks st for each token
+// it reads and each node it processes, and a timeout aborts the evaluation
+// as any other loop of its does.
+func parseIn(st *evalState, source string) (ast *node, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			e, ok := r.(*Error)
@@ -205,7 +216,7 @@ func parse(source string) (ast *node, err error) {
 			ast, err = nil, e
 		}
 	}()
-	p := &parser{src: source, lex: newLexer(source), cloneBudget: maxClonedNodes}
+	p := &parser{src: source, lex: newLexer(source), cloneBudget: maxClonedNodes, st: st}
 	p.length = len(p.lex.src)
 	p.advance("", false)
 	expr := p.expression(0)
@@ -233,6 +244,7 @@ func (p *parser) advance(id string, infix bool) *node {
 		e.Value = id
 		panic(e)
 	}
+	p.st.mustTick()
 	tok := p.lex.next(infix)
 	if tok == nil {
 		p.node = &node{id: "(end)", value: "(end)", position: p.length}
