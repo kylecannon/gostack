@@ -63,6 +63,7 @@ type State struct {
 	MaxConcurrency     int64
 	MaxConcurrencyPath string
 	ItemReader         *itemReader
+	ItemBatcher        *itemBatcher
 	ResultWriter       *resourceCall
 	Label              string
 	tolerance          toleranceDecl
@@ -445,24 +446,40 @@ func (st *State) readMap(o *Object, top string) error {
 		st.Distributed = mode == "DISTRIBUTED"
 	}
 
-	st.ItemsPath = path(o, "ItemsPath")
-	st.ItemSelector, _ = o.Get("ItemSelector")
-	st.MaxConcurrency, _ = integer(o, "MaxConcurrency")
-	st.MaxConcurrencyPath, _ = str(o, "MaxConcurrencyPath")
 	st.Label, _ = str(o, "Label")
 	st.tolerance = readTolerance(o)
 
-	if r, ok := o.Get("ItemReader"); ok {
-		ro, _ := r.(*Object)
-		st.ItemReader = readItemReader(ro)
+	if st.queries == nil {
+		st.ItemsPath = path(o, "ItemsPath")
+		st.ItemSelector, _ = o.Get(fieldItemSelector)
+		st.MaxConcurrency, _ = integer(o, fieldMaxConcurrency)
+		st.MaxConcurrencyPath, _ = str(o, "MaxConcurrencyPath")
 	}
 
-	if w, ok := o.Get("ResultWriter"); ok {
-		wo, _ := w.(*Object)
-		st.ResultWriter = readResourceCall(wo)
-	}
+	st.readDataset(o)
 
 	return nil
+}
+
+// readDataset reads the fields that say where the items of a distributed Map
+// come from, how they are grouped and where their results go.
+func (st *State) readDataset(o *Object) {
+	const reader, writer, batcher = "ItemReader", "ResultWriter", "ItemBatcher"
+
+	if r, ok := o.Get(reader); ok {
+		ro, _ := r.(*Object)
+		st.ItemReader = st.readItemReader(ro, reader)
+	}
+
+	if w, ok := o.Get(writer); ok {
+		wo, _ := w.(*Object)
+		st.ResultWriter = st.readResourceCall(wo, writer)
+	}
+
+	if b, ok := o.Get(batcher); ok {
+		bo, _ := b.(*Object)
+		st.ItemBatcher = st.readItemBatcher(bo, batcher)
+	}
 }
 
 func errorNames(o *Object) []string {

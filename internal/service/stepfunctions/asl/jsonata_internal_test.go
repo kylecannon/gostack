@@ -301,7 +301,7 @@ func Test_JSONata_failureInsideMap(t *testing.T) {
 	<-x.Done()
 
 	require.Equal(t, []string{
-		linkStarted, "2<-0 MapStateEntered", "3<-2 MapStateStarted", "4<-3 MapIterationStarted",
+		linkStarted, linkMapEnter, linkMapStarted, "4<-3 MapIterationStarted",
 		"5<-4 PassStateEntered", "6<-4 EvaluationFailed", "7<-6 MapIterationFailed", "8<-6 MapStateFailed",
 		"9<-8 ExecutionFailed",
 	}, links(x))

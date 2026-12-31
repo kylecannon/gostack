@@ -831,14 +831,19 @@ func (f *frame) retry(st *State, fl *Failure) (time.Duration, bool) {
 // attempt runs one attempt of an execution state in the frame history tf,
 // and calls done with its result.
 func (x *Execution) attempt(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
-	if x.ts.mocks(st) {
-		done(x.ts.mocked(f, st, input))
+	if t := st.queries[fieldArguments]; t != nil && st.Type == typeParallel {
+		v, err := f.query.value(tf, t)
+		if err != nil {
+			done(nil, err)
 
-		return
+			return
+		}
+
+		input = v
 	}
 
-	if st.queries != nil && st.Type != typeTask {
-		done(nil, f.taskFailure(tf, "JSONata "+st.Type+" states are not supported by this emulator."))
+	if x.ts.mocks(st) {
+		done(x.ts.mocked(f, st, input))
 
 		return
 	}

@@ -194,15 +194,28 @@ const (
 	fieldTimestamp        = "Timestamp"
 	fieldErrorName        = "Error"
 	fieldCause            = "Cause"
+
+	// Those of a Map state, its ReaderConfig and its ItemBatcher.
+	fieldItems               = "Items"
+	fieldItemSelector        = "ItemSelector"
+	fieldMaxConcurrency      = "MaxConcurrency"
+	fieldToleratedCount      = "ToleratedFailureCount"
+	fieldToleratedPercentage = "ToleratedFailurePercentage"
+	fieldMaxItems            = "MaxItems"
+	fieldMaxItemsPerBatch    = "MaxItemsPerBatch"
+	fieldMaxBytesPerBatch    = "MaxInputBytesPerBatch"
+	fieldBatchInput          = "BatchInput"
 )
 
 var queryFieldNames = []string{
 	fieldAssign, fieldOutput, fieldArguments, fieldCredentials, fieldTimeoutSeconds, fieldHeartbeatSeconds,
-	fieldCondition, fieldSeconds, fieldTimestamp, fieldErrorName, fieldCause,
+	fieldCondition, fieldSeconds, fieldTimestamp, fieldErrorName, fieldCause, fieldItems, fieldItemSelector,
+	fieldMaxConcurrency, fieldToleratedCount, fieldToleratedPercentage, fieldMaxItems, fieldMaxItemsPerBatch,
+	fieldMaxBytesPerBatch, fieldBatchInput,
 }
 
-// queryFields are those of the fields a state, a catcher or a choice rule
-// has, compiled, by name.
+// queryFields are those of the fields a state, or a part of one such as a
+// catcher, a choice rule or an ItemReader, has, compiled, by name.
 type queryFields map[string]*queryTemplate
 
 // readQueries compiles the fields of o, found at the prefix at.

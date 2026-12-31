@@ -3,6 +3,7 @@ package asl
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -102,6 +103,8 @@ func (x *Execution) evaluate(q *query, bindings map[string]any) (any, error) {
 // expression names them, and kept for the next one that does.
 type queryScope struct {
 	f *frame
+	// ctx is the context object, that of f outside a Map state's items.
+	ctx *Object
 	// members are the values $states has at this point, and converted those
 	// the engine has seen.
 	members   map[statesMembers]any
@@ -110,7 +113,18 @@ type queryScope struct {
 
 // newQueryScope is the scope of a state entered with input.
 func newQueryScope(f *frame, input any) *queryScope {
-	return &queryScope{f: f, members: map[statesMembers]any{statesInput: input}, converted: map[statesMembers]any{}}
+	return &queryScope{
+		f: f, ctx: f.ctx, members: map[statesMembers]any{statesInput: input}, converted: map[statesMembers]any{},
+	}
+}
+
+// within is s with ctx as the context object. The values the engine has seen
+// are those of s, so that the items of a Map share the input.
+func (s *queryScope) within(ctx *Object) *queryScope {
+	c := *s
+	c.ctx = ctx
+
+	return &c
 }
 
 // input is the input of the state.
@@ -140,7 +154,7 @@ func (s *queryScope) states(want statesMembers) *jsonata.Object {
 
 		if m.member == statesContext {
 			// The context object changes as the state goes on.
-			o.Set(m.name, s.f.x.queries.context(s.f.ctx))
+			o.Set(m.name, s.f.x.queries.context(s.ctx))
 
 			continue
 		}
@@ -264,6 +278,7 @@ const (
 	queryBoolean = "boolean"
 	queryNumber  = "number"
 	queryString  = "string"
+	queryArray   = "array"
 )
 
 // typed is the value of the field t, which must be of the type want.
@@ -286,8 +301,9 @@ func (s *queryScope) typed(h *histCtx, t *queryTemplate, want string) (any, erro
 	}
 }
 
-// whole is the value of the field t, a number, without its fraction.
-func (s *queryScope) whole(h *histCtx, t *queryTemplate) (int64, error) {
+// number is the value of the field t, which must be a number from low to high.
+// want is what the field takes, as a failure names it.
+func (s *queryScope) number(h *histCtx, t *queryTemplate, low, high float64, want string) (float64, error) {
 	v, err := s.typed(h, t, queryNumber)
 	if err != nil {
 		return 0, err
@@ -295,7 +311,40 @@ func (s *queryScope) whole(h *histCtx, t *queryTemplate) (int64, error) {
 
 	n, _ := toFloat(v)
 
-	return int64(max(-maxExact, min(n, maxExact))), nil
+	switch {
+	case n >= low && n <= high:
+		return n, nil
+	case t.query == nil:
+		return 0, valueError("Expected " + want + ", got '" + pyStr(v) + "' instead.")
+	default:
+		// AWS documents the error, and no snapshot shows its words.
+		return 0, s.f.queryFailure(h, t.query, "returned a value that is out of range. Expected "+want+", but was: "+
+			Compact(v))
+	}
+}
+
+// count is the value of the field t, a number from 0 up without its fraction,
+// or 0 when the state does not have the field.
+func (s *queryScope) count(h *histCtx, t *queryTemplate) (int64, error) {
+	if t == nil {
+		return 0, nil
+	}
+
+	n, err := s.number(h, t, 0, math.MaxFloat64, "a non-negative integer")
+
+	return int64(min(n, maxExact)), err
+}
+
+// positive is the value of the field t, a number from 1 up without its
+// fraction, or 0 when the state does not have the field.
+func (s *queryScope) positive(h *histCtx, t *queryTemplate) (int64, error) {
+	if t == nil {
+		return 0, nil
+	}
+
+	n, err := s.number(h, t, 1, math.MaxFloat64, "a positive integer")
+
+	return int64(min(n, maxExact)), err
 }
 
 // optionalText is the string the field t gives, nil when the state does not
@@ -349,16 +398,20 @@ func (s *queryScope) finish(h *histCtx, q queryFields, orElse any) (any, error) 
 }
 
 // queryFailure is the failure of q, which problem describes, recorded in h.
-// AWS links the event of a state that has recorded nothing yet to what its
-// entered event follows.
 func (f *frame) queryFailure(h *histCtx, q *query, problem string) error {
-	follows := h.source
+	return f.evaluationFailure(h, f.failureFollows(h), q.field, "The JSONata expression '"+q.text+
+		"' specified for the field '"+q.field+"' "+problem)
+}
+
+// failureFollows is the event that the failure of an expression follows: the
+// one h is at, or what the entered event of the state follows, as AWS has it,
+// when the state has recorded nothing since.
+func (f *frame) failureFollows(h *histCtx) int64 {
 	if entered, before := f.x.enteredEvent(h.source, f.next); entered == h.source {
-		follows = before
+		return before
 	}
 
-	return f.evaluationFailure(h, follows, q.field, "The JSONata expression '"+q.text+"' specified for the field '"+
-		q.field+"' "+problem)
+	return h.source
 }
 
 // evaluationFailure is a States.QueryEvaluationError of the field of the state
@@ -496,7 +549,7 @@ func (s *queryScope) waitSeconds(st *State) (int64, error) {
 	h := &s.f.hist
 
 	if t := st.queries[fieldSeconds]; t != nil {
-		return s.whole(h, t)
+		return s.count(h, t)
 	}
 
 	text, err := s.optionalText(h, st.queries[fieldTimestamp])
@@ -523,27 +576,58 @@ func (s *queryScope) timeouts(h *histCtx, st *State) (taskTimeouts, error) {
 
 	switch {
 	case timeout != nil:
-		to.timeout, err = s.positive(h, timeout, fieldTimeoutSeconds)
+		to.timeout, err = s.positive(h, timeout)
 		to.shown = timeout.query != nil || to.timeout != defaultTaskTimeout
 	case heartbeat != nil:
 		to.timeout = heartbeatTimeout
 	default:
 	}
 
-	if err == nil && heartbeat != nil {
-		to.heartbeat, err = s.positive(h, heartbeat, fieldHeartbeatSeconds)
+	if err == nil {
+		to.heartbeat, err = s.positive(h, heartbeat)
 	}
 
 	return to, err
 }
 
-// positive is the value of the field t, called name, as a number of seconds
-// above 0.
-func (s *queryScope) positive(h *histCtx, t *queryTemplate, name string) (int64, error) {
-	n, err := s.whole(h, t)
-	if err == nil && n <= 0 {
-		err = valueError("Expected non-negative integer for " + name + ", got '" + itoa(n) + "' instead.")
+// items is the array the Map state st iterates: its Items, or its input when
+// it has none.
+func (s *queryScope) items(h *histCtx, st *State) ([]any, error) {
+	v := s.input()
+
+	if t := st.queries[fieldItems]; t != nil {
+		var err error
+
+		v, err = s.typed(h, t, queryArray)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	return n, err
+	items, ok := v.([]any)
+	if !ok {
+		return nil, s.f.evaluationFailure(h, s.f.failureFollows(h), "",
+			"Map state input must be an array but was: "+Compact(v))
+	}
+
+	return items, nil
+}
+
+// tolerance is the tolerated failure count and percentage of the Map state st.
+func (s *queryScope) tolerance(h *histCtx, st *State) (int64, float64, error) {
+	const all = 100
+
+	count, err := s.count(h, st.queries[fieldToleratedCount])
+	if err != nil {
+		return 0, 0, err
+	}
+
+	t := st.queries[fieldToleratedPercentage]
+	if t == nil {
+		return count, 0, nil
+	}
+
+	percentage, err := s.number(h, t, 0, all, "a number between 0 and 100")
+
+	return count, percentage, err
 }

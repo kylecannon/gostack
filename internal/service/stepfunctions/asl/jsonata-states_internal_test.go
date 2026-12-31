@@ -108,7 +108,7 @@ func Test_JSONata_catch(t *testing.T) {
 	}{
 		{"no Output is the error", caught + `}]`, `{"Error":"E","Cause":"attempt failed"}`},
 		{
-			"Output", caught + `,"Output":{"e":"{% $states.errorOutput.Error %}","in":"{% $states.input %}"}}]`,
+			fieldOutput, caught + `,"Output":{"e":"{% $states.errorOutput.Error %}","in":"{% $states.input %}"}}]`,
 			`{"e":"E","in":{"a":1}}`,
 		},
 		{
@@ -212,6 +212,12 @@ func Test_JSONata_taskTimeouts(t *testing.T) {
 		x := run(t, taskState(`"TimeoutSeconds":"{% 'x' %}"`), `{}`, echo)
 		requireFailure(t, x, statesQueryEvalError, queryCause(`'x'`, "TimeoutSeconds", wrongType("number", "string", `"x"`)))
 	})
+
+	t.Run("out of range", func(t *testing.T) {
+		x := run(t, taskState(`"HeartbeatSeconds":"{% 0 %}"`), `{}`, echo)
+		requireFailure(t, x, statesQueryEvalError,
+			queryCause(`0`, "HeartbeatSeconds", outOfRange("a positive integer", "0")))
+	})
 }
 
 func Test_JSONata_credentials(t *testing.T) {
@@ -293,7 +299,7 @@ func Test_JSONata_wait(t *testing.T) {
 	}{
 		{"Seconds", `"Seconds":"{% $states.input.n * 10 %}"`, 30 * time.Second},
 		{"literal Seconds", `"Seconds":4`, 4 * time.Second},
-		{"no time", `"Seconds":"{% 0 - $states.input.n %}"`, 0},
+		{"no time", `"Seconds":"{% $states.input.n - 3 %}"`, 0},
 		// A synctest bubble starts at midnight of 2000-01-01.
 		{"Timestamp", `"Timestamp":"{% '2000-01-01T00:00:' & $string($states.input.n * 10) & 'Z' %}"`, 30 * time.Second},
 		{"literal Timestamp", `"Timestamp":"2000-01-01T00:01:00Z"`, time.Minute},
@@ -329,6 +335,9 @@ func Test_JSONata_waitFails(t *testing.T) {
 
 	x = run(t, queryState(`"Type":"Wait","Seconds":"{% $nope %}"`), `{}`, nil)
 	requireFailure(t, x, statesQueryEvalError, queryCause(nopeExpr, "Seconds", nothing))
+
+	x = run(t, queryState(`"Type":"Wait","Seconds":"{% -1 %}"`), `{}`, nil)
+	requireFailure(t, x, statesQueryEvalError, queryCause(`-1`, "Seconds", outOfRange("a non-negative integer", "-1")))
 
 	x = run(t, queryState(`"Type":"Wait","Timestamp":"{% 1 %}"`), `{}`, nil)
 	requireFailure(t, x, statesQueryEvalError, queryCause(`1`, "Timestamp", wrongType("string", "number", "1")))
