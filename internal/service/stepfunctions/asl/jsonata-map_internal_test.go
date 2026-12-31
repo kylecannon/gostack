@@ -263,6 +263,27 @@ func Test_JSONata_itemReader(t *testing.T) {
 		queryCause(`-1`, "ItemReader/ReaderConfig/MaxItems", outOfRange("a non-negative integer", "-1")))
 }
 
+// The members of ReaderConfig that take no expression say so, and nothing is
+// read.
+func Test_JSONata_readerConfigTakesNoExpression(t *testing.T) {
+	for field, member := range map[string]string{
+		"InputType":         `"InputType":"{% 'CSV' %}"`,
+		"CSVHeaderLocation": `"InputType":"CSV","CSVHeaderLocation":"{% 'GIVEN' %}"`,
+		"CSVHeaders":        `"InputType":"CSV","CSVHeaderLocation":"GIVEN","CSVHeaders":["a","{% 'b' %}"]`,
+	} {
+		t.Run(field, func(t *testing.T) {
+			files := &s3Files{bodies: map[string]string{"k": "1,2\n3,4\n"}}
+
+			x := runWith(t, distributedQuery(`"ItemReader":{"Resource":"arn:aws:states:::s3:getObject",`+
+				`"ReaderConfig":{`+member+`},"Arguments":{"Bucket":"b","Key":"k"}}`), `{}`, files.call)
+			require.Equal(t, StatusFailed, x.Result().Status)
+			require.Contains(t, *x.Result().Cause,
+				"The field 'ItemReader/ReaderConfig/"+field+"' does not take a JSONata expression.")
+			require.Empty(t, files.calls)
+		})
+	}
+}
+
 func Test_JSONata_resultWriter(t *testing.T) {
 	const writer = `"ResultWriter":{"Resource":"arn:aws:states:::s3:putObject","Arguments":{"Bucket":"b",` +
 		`"Prefix":"{% $states.input.prefix %}"}}`

@@ -37,6 +37,9 @@ type readerConfig struct {
 	maxItemsPath   string
 	// queries are the fields of a JSONata state's ReaderConfig.
 	queries queryFields
+	// refused is a field that holds an expression and takes none, "" for no
+	// such field. Read as text it would give the wrong items.
+	refused string
 }
 
 // toleranceDecl is a Map state's ToleratedFailureCount and
@@ -169,7 +172,14 @@ func (st *State) readItemReader(o *Object, at string) *itemReader {
 	}
 
 	if st.queries != nil {
-		c.queries = readQueries(co, at+"/ReaderConfig/")
+		at += "/ReaderConfig/"
+		c.queries = readQueries(co, at)
+
+		for _, name := range []string{"InputType", "CSVHeaderLocation", "CSVHeaders"} {
+			if c.refused == "" && !compileTemplate(co.Value(name), name).isLiteral() {
+				c.refused = at + name
+			}
+		}
 	} else {
 		c.maxItems, _ = integer(co, fieldMaxItems)
 		c.maxItemsPath, _ = str(co, "MaxItemsPath")
@@ -495,6 +505,10 @@ func (f *frame) readItems(st *State, h *histCtx, input any) ([]any, error) {
 	maxItems := int64(maxItemsLimit)
 
 	if r.config != nil {
+		if r.config.refused != "" {
+			return nil, valueError("The field '" + r.config.refused + "' does not take a JSONata expression.")
+		}
+
 		n, err := f.maxItems(r.config, h, input)
 		if err != nil {
 			return nil, err
