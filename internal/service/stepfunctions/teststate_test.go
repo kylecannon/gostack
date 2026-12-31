@@ -22,6 +22,9 @@ const (
 	levelTrace   = "TRACE"
 	levelInfo    = "INFO"
 	kContext     = "context"
+	kVariables   = "variables"
+	kAfterArgs   = "afterArguments"
+	kCatchIndex  = "catchIndex"
 	kRetryIndex  = "retryIndex"
 	payloadX     = `{"Payload":"x"}`
 	passEnd      = `{"Type":"Pass","End":true}`
@@ -152,7 +155,7 @@ func TestTestState_MockedTaskAndCatch(t *testing.T) {
 	require.Equal(t, "CAUGHT_ERROR", out[kStatus])
 	require.Equal(t, "Handle", out[kNextState])
 	require.Equal(t, boom, out[kError])
-	require.Equal(t, obj{"catchIndex": 0.0}, member(t, inspected(t, out), "errorDetails"))
+	require.Equal(t, obj{kCatchIndex: 0.0}, member(t, inspected(t, out), "errorDetails"))
 }
 
 func TestTestState_RetryAndValidation(t *testing.T) {
@@ -212,13 +215,49 @@ func TestTestState_JSONataStateWithoutExpressions(t *testing.T) {
 	})
 	require.Equal(t, "FAILED", out[kStatus])
 	require.Equal(t,
-		obj{kInput: obj{}, "afterArguments": obj{"FunctionName": "f"}, "errorDetails": obj{kRetryIndex: 0.0}},
+		obj{kInput: obj{}, kAfterArgs: obj{"FunctionName": "f"}, "errorDetails": obj{kRetryIndex: 0.0}},
 		inspected(t, out))
+}
 
-	expr := `{"QueryLanguage":"JSONata","Type":"Pass","Output":"{% $states.input %}","End":true}`
-	out = l.ok(opTestState, obj{kDefinitn: expr, kInput: `{}`})
+func TestTestState_JSONataExpressions(t *testing.T) {
+	l := newTestStateLocal(t)
+
+	pass := `{"QueryLanguage":"JSONata","Type":"Pass","End":true,"Output":{"v":"{% $states.input.v + $x %}"}}`
+	out := l.ok(opTestState, obj{
+		kDefinitn: pass, kInput: inputV1, kInspLevel: levelTrace, kVariables: `{"x":2}`,
+	})
+	require.Equal(t, statusOK, out[kStatus])
+	require.JSONEq(t, `{"v":3}`, str(t, out[kOutput]))
+	require.Equal(t, obj{kInput: obj{"v": 1.0}, kVariables: obj{"x": 2.0}}, inspected(t, out))
+
+	task := `{"QueryLanguage":"JSONata","Type":"Task","Resource":"arn:aws:states:::lambda:invoke","End":true,` +
+		`"Arguments":{"FunctionName":"f","Payload":"{% $states.context.Execution.Name & $states.input.v %}"},` +
+		`"Output":"{% $states.result.Payload %}",` +
+		`"Catch":[{"ErrorEquals":["States.ALL"],"Output":"{% $states.errorOutput.Cause %}","Next":"C"}]}`
+	arguments := obj{"FunctionName": "f", "Payload": "given1"}
+	request := func(mock obj) obj {
+		return obj{
+			kDefinitn: task, kInput: inputV1, kInspLevel: levelTrace, kMock: mock,
+			kContext: `{"Execution":{"Name":"given"}}`,
+		}
+	}
+
+	out = l.ok(opTestState, request(obj{kResult: payloadX}))
+	require.Equal(t, statusOK, out[kStatus])
+	require.JSONEq(t, `"x"`, str(t, out[kOutput]))
+	require.Equal(t, obj{kInput: obj{"v": 1.0}, kAfterArgs: arguments, kResult: obj{"Payload": "x"}}, inspected(t, out))
+
+	out = l.ok(opTestState, request(obj{kErrorOutput: obj{kError: boom, kCause: "c"}}))
+	require.Equal(t, "CAUGHT_ERROR", out[kStatus])
+	require.JSONEq(t, `"c"`, str(t, out[kOutput]))
+	require.Equal(t, obj{
+		kInput: obj{"v": 1.0}, kAfterArgs: arguments, "errorDetails": obj{kCatchIndex: 0.0},
+	}, inspected(t, out))
+
+	fails := `{"QueryLanguage":"JSONata","Type":"Pass","Output":"{% $nope %}","End":true}`
+	out = l.ok(opTestState, obj{kDefinitn: fails, kInput: `{}`})
 	require.Equal(t, "FAILED", out[kStatus])
-	require.Equal(t, "States.Runtime", out[kError])
+	require.Equal(t, "States.QueryEvaluationError", out[kError])
 }
 
 func TestTestState_FindsAStateInsideAParallelBranch(t *testing.T) {

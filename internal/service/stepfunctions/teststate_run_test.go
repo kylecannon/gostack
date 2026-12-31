@@ -68,7 +68,7 @@ func TestTestState_MapIterationFailureCount(t *testing.T) {
 	require.Equal(t, "H", out[kNextState])
 	require.Equal(t, "States.ExceedToleratedFailureThreshold", out[kError])
 	require.Equal(t, "The specified tolerated failure threshold was exceeded", out[kCause])
-	require.Equal(t, obj{"catchIndex": 0.0}, member(t, inspected(t, out), "errorDetails"))
+	require.Equal(t, obj{kCatchIndex: 0.0}, member(t, inspected(t, out), "errorDetails"))
 
 	out = l.ok(opTestState, req(2))
 	require.Equal(t, statusOK, out[kStatus])

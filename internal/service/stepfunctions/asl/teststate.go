@@ -97,39 +97,8 @@ type tsState struct {
 // jsonataState reports whether the state is written in JSONata.
 func jsonataState(st *State) bool { return st.Language == JSONata }
 
-// hasExpression reports whether a JSONata state holds an expression, a string
-// of the form {% ... %}.
-func hasExpression(v any) bool {
-	switch x := v.(type) {
-	case string:
-		return strings.HasPrefix(x, "{%") && strings.HasSuffix(strings.TrimSpace(x), "%}")
-	case []any:
-		return slices.ContainsFunc(x, hasExpression)
-	case *Object:
-		for _, k := range x.Keys() {
-			// The states of a Map's processor or a Parallel's branches are
-			// tested by name, not with the state that holds them.
-			if slices.Contains(nestedPrograms, k) {
-				continue
-			}
-
-			c, _ := x.Get(k)
-			if hasExpression(c) {
-				return true
-			}
-		}
-	default:
-	}
-
-	return false
-}
-
-// nestedPrograms are the fields of a state that hold the states of other
-// programs.
-var nestedPrograms = []string{fieldBranches, fieldItemProcessor, fieldIterator}
-
 // ParseState reads a state written alone, as TestState takes it without a
-// state machine around it.
+// state machine around it. Its query language is that of the states in it.
 func ParseState(definition string) (*Program, error) {
 	v, err := ParseJSON(definition)
 	if err != nil {
@@ -141,7 +110,7 @@ func ParseState(definition string) (*Program, error) {
 		return nil, errDefinition
 	}
 
-	st, err := readState(testStateName, o, JSONPath)
+	st, err := readState(testStateName, o, languageOf(o, JSONPath))
 	if err != nil {
 		return nil, err
 	}
@@ -204,14 +173,7 @@ func RunTestState(ctx context.Context, cfg *TestStateConfig) *TestStateResult {
 
 	ts := &tsState{cfg: cfg, data: NewObject()}
 
-	prog := &Program{StartAt: st.Name, States: map[string]*State{st.Name: st}}
-
-	if jsonataState(st) && hasExpression(st.raw) {
-		return &TestStateResult{
-			Status: TestFailed, Error: new(statesRuntime), Data: NewObject(),
-			Cause: new("JSONata expressions are not supported by this emulator."),
-		}
-	}
+	prog := &Program{StartAt: st.Name, States: map[string]*State{st.Name: st}, UsesJSONata: jsonataState(st)}
 
 	ec := Config{
 		Program: prog, Host: cfg.Host, ARN: cfg.ARN, Name: cfg.Name, RoleARN: cfg.RoleARN,
@@ -622,20 +584,6 @@ func (t *tsState) givesState() bool {
 	_, ok := t.cfg.Context.Get("State")
 
 	return ok
-}
-
-// literalOutput is r with the Output of a JSONata state as the state's output:
-// a literal here, as RunTestState refuses one that holds an expression.
-func (t *tsState) literalOutput(st *State, r stateResult) stateResult {
-	if t == nil || r.caught || st.Language != JSONata {
-		return r
-	}
-
-	if out, ok := st.raw.Get("Output"); ok {
-		r.out = clone(out)
-	}
-
-	return r
 }
 
 // mapInspection records what a mocked Map state read: its items, its

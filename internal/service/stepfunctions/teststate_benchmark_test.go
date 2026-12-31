@@ -97,7 +97,7 @@ func testStateCells() []testStateCell {
 		{name: "validation=PRESENT", status: statusOK, request: validated("PRESENT")},
 		{name: "validation=NONE", status: statusOK, request: validated("NONE")},
 		{name: "task-context-variables", status: statusOK, request: obj{
-			kDefinitn: mockedInvoke, kMock: obj{kResult: payloadX}, "variables": `{"a":1,"b":[1,2]}`,
+			kDefinitn: mockedInvoke, kMock: obj{kResult: payloadX}, kVariables: `{"a":1,"b":[1,2]}`,
 			kContext: `{"Execution":{"Id":"i","Name":"n"},"State":{"Name":"s","RetryCount":0}}`,
 		}},
 		{name: "nested-state", status: statusOK, request: obj{kDefinitn: nestedMachine, kStateName: "Inner"}},

@@ -122,8 +122,8 @@ func (f *frame) scope(input any) *scope {
 
 // body runs what a state of the given type does.
 func (x *Execution) body(f *frame, st *State, input any, k func(stateResult)) {
-	if st.queries != nil && x.ts == nil {
-		f.queryBody(st, input, k)
+	if st.queries != nil {
+		x.queryBody(f, st, input, k)
 
 		return
 	}
@@ -186,8 +186,6 @@ func (x *Execution) endState(f *frame, st *State, r stateResult) {
 	if !f.running() {
 		return
 	}
-
-	r = x.ts.literalOutput(st, r)
 
 	output, err := f.stateOutput(st, r)
 	if err != nil {
@@ -436,8 +434,7 @@ func (f *frame) choice(st *State, input any, k func(stateResult)) {
 	}
 
 	if st.Default == "" {
-		k(stateResult{err: &pyError{kind: "RuntimeError", msg: "('No branching option reached in state %s', '" +
-			st.Name + "')"}})
+		k(stateResult{err: noChoiceError(st)})
 
 		return
 	}
@@ -446,10 +443,26 @@ func (f *frame) choice(st *State, input any, k func(stateResult)) {
 	k(stateResult{out: input, next: st.Default, err: err})
 }
 
+// noChoiceError is the error of a Choice state without a Default when none of
+// its rules holds.
+func noChoiceError(st *State) error {
+	return &pyError{kind: "RuntimeError", msg: "('No branching option reached in state %s', '" + st.Name + "')"}
+}
+
 var waitTimestamp = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$`)
 
 func (x *Execution) wait(f *frame, st *State, input any, k func(stateResult)) {
-	seconds, err := x.waitSeconds(f, st, input)
+	var (
+		seconds int64
+		err     error
+	)
+
+	if st.queries != nil {
+		seconds, err = f.query.waitSeconds(st)
+	} else {
+		seconds, err = x.waitSeconds(f, st, input)
+	}
+
 	if err != nil {
 		k(stateResult{err: err})
 
@@ -459,6 +472,13 @@ func (x *Execution) wait(f *frame, st *State, input any, k func(stateResult)) {
 	after := func() {
 		if !f.running() {
 			k(stateResult{out: input})
+
+			return
+		}
+
+		if st.queries != nil {
+			out, err := f.query.finish(&f.hist, st.queries, input)
+			k(stateResult{out: out, err: err})
 
 			return
 		}
@@ -601,8 +621,8 @@ func (x *Execution) execution(f *frame, st *State, input any, k func(stateResult
 
 			if err == nil {
 				out, aerr := f.afterExecution(st, result)
-				if aerr == nil {
-					k(stateResult{out: out})
+				if aerr == nil || errors.Is(aerr, errStopped) {
+					k(stateResult{out: out, err: aerr})
 
 					return
 				}
@@ -618,10 +638,14 @@ func (x *Execution) execution(f *frame, st *State, input any, k func(stateResult
 }
 
 // afterExecution applies Assign, ResultSelector and ResultPath to the result
-// of an attempt.
+// of an attempt, or the Assign and Output of a JSONata state.
 func (f *frame) afterExecution(st *State, result any) (any, error) {
 	if st.Type == typeTask {
 		f.x.ts.set("result", result)
+	}
+
+	if st.queries != nil {
+		return f.query.with(statesResult, result).finish(&f.hist, st.queries, result)
 	}
 
 	err := f.assign(st.Assign, result)
@@ -735,6 +759,12 @@ func (f *frame) catch(st *State, fl *Failure) stateResult {
 		errOut := fl.errorOutput()
 		f.x.ts.caught(int64(i), errOut)
 
+		if st.queries != nil {
+			out, err := f.query.with(statesErrorOutput, errOut).finish(&f.hist, c.queries, errOut)
+
+			return stateResult{out: out, caught: true, next: c.next, err: err}
+		}
+
 		err := f.assign(c.assign, errOut)
 		if err != nil {
 			return stateResult{err: err}
@@ -803,6 +833,12 @@ func (f *frame) retry(st *State, fl *Failure) (time.Duration, bool) {
 func (x *Execution) attempt(f *frame, st *State, tf *histCtx, input any, done func(any, error)) {
 	if x.ts.mocks(st) {
 		done(x.ts.mocked(f, st, input))
+
+		return
+	}
+
+	if st.queries != nil && st.Type != typeTask {
+		done(nil, f.taskFailure(tf, "JSONata "+st.Type+" states are not supported by this emulator."))
 
 		return
 	}

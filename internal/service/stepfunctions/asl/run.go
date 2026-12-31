@@ -623,6 +623,9 @@ type frame struct {
 	// state waits for none.
 	task *Callback
 
+	// query is what the expressions of the JSONata state the frame is in read.
+	query *queryScope
+
 	// retries counts the attempts and keeps the backoff of each retrier of
 	// the state the frame is in.
 	retries map[*retrier]*retryState

@@ -2,6 +2,7 @@ package asl
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -82,10 +83,7 @@ type State struct {
 	// queries are the fields of a JSONata state that take expressions, nil
 	// for a JSONPath state. None of the fields above that a JSONPath state
 	// evaluates is set then.
-	queries *queryFields
-
-	// raw is the state as the definition wrote it.
-	raw *Object
+	queries queryFields
 }
 
 // pathField is an InputPath, OutputPath, ResultPath or ItemsPath: unset, set
@@ -116,6 +114,8 @@ type choiceRule struct {
 	value    any
 	rules    []*choiceRule
 	assign   *Object
+	// queries are the fields of a JSONata state's rule.
+	queries queryFields
 }
 
 type retrier struct {
@@ -132,6 +132,8 @@ type catcher struct {
 	next       string
 	resultPath pathField
 	assign     *Object
+	// queries are the fields of a JSONata state's catcher.
+	queries queryFields
 }
 
 // errDefinition is a definition that cannot run.
@@ -293,7 +295,7 @@ func (st *State) readPaths(o *Object) {
 // readState reads the state o called name of a machine whose query language
 // is top.
 func readState(name string, o *Object, top string) (*State, error) {
-	st := &State{Name: name, Language: languageOf(o, top), raw: o}
+	st := &State{Name: name, Language: languageOf(o, top)}
 	st.Type, _ = str(o, "Type")
 	st.Next, _ = str(o, "Next")
 	end, _ := o.Get("End")
@@ -301,7 +303,7 @@ func readState(name string, o *Object, top string) (*State, error) {
 	st.Result, st.HasResult = o.Get("Result")
 
 	if st.Language == JSONata {
-		st.queries = readQueries(o)
+		st.queries = readQueries(o, "")
 	} else {
 		st.readPaths(o)
 	}
@@ -330,21 +332,22 @@ func readState(name string, o *Object, top string) (*State, error) {
 	}
 
 	st.Retry = readList(o, "Retry", readRetrier)
-	st.Catch = readList(o, "Catch", readCatcher)
+	st.Catch = readList(o, "Catch", st.readCatcher)
 
 	return st, nil
 }
 
-// readList reads each object of the list o's field name holds with read.
-func readList[T any](o *Object, name string, read func(*Object) T) []T {
+// readList reads each object of the list o's field name holds with read,
+// which gets its place too.
+func readList[T any](o *Object, name string, read func(i int, o *Object) T) []T {
 	v, _ := o.Get(name)
 	list, _ := v.([]any)
 
 	var out []T
 
-	for _, x := range list {
+	for i, x := range list {
 		if xo, ok := x.(*Object); ok {
-			out = append(out, read(xo))
+			out = append(out, read(i, xo))
 		}
 	}
 
@@ -380,13 +383,18 @@ func (st *State) readChoice(o *Object) error {
 	choices, _ := o.Get("Choices")
 	list, _ := choices.([]any)
 
-	for _, c := range list {
+	for i, c := range list {
 		co, ok := c.(*Object)
 		if !ok {
 			return errDefinition
 		}
 
-		st.Choices = append(st.Choices, readRule(co))
+		rule := readRule(co)
+		if st.queries != nil {
+			rule.queries = readQueries(co, "Choices["+strconv.Itoa(i)+"]/")
+		}
+
+		st.Choices = append(st.Choices, rule)
 	}
 
 	return nil
@@ -478,7 +486,7 @@ const (
 	defaultBackoff     = 2.0
 )
 
-func readRetrier(o *Object) *retrier {
+func readRetrier(_ int, o *Object) *retrier {
 	r := &retrier{
 		errors: errorNames(o), interval: defaultInterval, maxAttempts: defaultMaxAttempts, backoff: defaultBackoff,
 		maxDelay: maxDelaySeconds,
@@ -511,9 +519,18 @@ func readRetrier(o *Object) *retrier {
 // maxDelaySeconds is MaxDelaySeconds when a retrier sets none.
 const maxDelaySeconds = 31622401
 
-func readCatcher(o *Object) *catcher {
-	c := &catcher{errors: errorNames(o), resultPath: path(o, "ResultPath")}
+// readCatcher reads the catcher o, the one at i of st's Catch.
+func (st *State) readCatcher(i int, o *Object) *catcher {
+	c := &catcher{errors: errorNames(o)}
 	c.next, _ = str(o, "Next")
+
+	if st.queries != nil {
+		c.queries = readQueries(o, "Catch["+strconv.Itoa(i)+"]/")
+
+		return c
+	}
+
+	c.resultPath = path(o, "ResultPath")
 
 	if a, ok := o.Get("Assign"); ok {
 		c.assign, _ = a.(*Object)

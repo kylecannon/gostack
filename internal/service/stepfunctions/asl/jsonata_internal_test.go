@@ -14,6 +14,9 @@ import (
 const (
 	// linkStarted is the first event of every execution, as links has it.
 	linkStarted = "1<-0 ExecutionStarted"
+	// linkFailed is the event of an expression that failed in the first state
+	// before the state recorded anything.
+	linkFailed  = "3<-0 EvaluationFailed"
 	evPassEnter = "PassStateEntered"
 	// How the cause of a failed expression goes on.
 	nothing     = "returned nothing (undefined)."
@@ -54,6 +57,13 @@ func links(x *Execution) []string {
 	}
 
 	return out
+}
+
+// failedEarly are the links of an execution whose first state, entered with
+// the event given, fails on an expression before it records anything: the
+// failure's event follows event 0, as the entered event does.
+func failedEarly(entered string) []string {
+	return []string{linkStarted, "2<-0 " + entered, linkFailed, "4<-3 ExecutionFailed"}
 }
 
 // evaluationFailed are the details of the EvaluationFailed events of x.
@@ -236,11 +246,7 @@ func Test_JSONata_failures(t *testing.T) {
 			require.Equal(t, StatusFailed, r.Status)
 			require.Equal(t, statesQueryEvalError, *r.Error)
 			require.True(t, strings.HasPrefix(*r.Cause, queryCause(tt.giveExpr, fieldOutput, tt.wantProblem)), *r.Cause)
-
-			// The first state's event follows event 0, as its entered event does.
-			require.Equal(t, []string{
-				linkStarted, "2<-0 PassStateEntered", "3<-0 EvaluationFailed", "4<-3 ExecutionFailed",
-			}, links(x))
+			require.Equal(t, failedEarly(evPassEnter), links(x))
 
 			details := evaluationFailed(x)
 			require.Len(t, details, 1)

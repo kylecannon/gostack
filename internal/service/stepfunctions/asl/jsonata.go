@@ -3,219 +3,12 @@ package asl
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/kylecannon/gostack/internal/jsonata"
 )
-
-// JSONata states. A string "{% ... %}" anywhere in a field that takes an
-// expression is one. They are compiled with the definition and read $states
-// and the workflow variables as bindings of the evaluation.
-
-// The bounds of one expression.
-const (
-	// queryTimeout is how long an expression may run, the time AWS documents.
-	queryTimeout = time.Second
-	// queryMaxLength is the most items of an array, and characters of a
-	// string, an expression may build.
-	queryMaxLength = 1 << 20
-)
-
-// query is one compiled expression. It is never written once made, so
-// executions share it.
-type query struct {
-	// text is the expression without its marks and the spaces around it, as
-	// failures quote it, and field is where the state has it, "Output/a[0]".
-	text  string
-	field string
-	// compiled is nil when text does not parse, and err is why: the state
-	// that evaluates it fails, not the definition.
-	compiled *jsonata.Expression
-	err      error
-	// names are the variables text may read, and states the members of
-	// $states it may read.
-	names  []string
-	states statesMembers
-}
-
-// statesMembers is a set of the members of $states.
-type statesMembers int
-
-const (
-	statesInput statesMembers = 1 << iota
-	statesContext
-	statesResult
-	statesErrorOutput
-
-	allStates = statesInput | statesContext | statesResult | statesErrorOutput
-)
-
-// statesNames are the members of $states by name, in the order the variable
-// holds them.
-var statesNames = []struct {
-	name   string
-	member statesMembers
-}{
-	{"input", statesInput}, {"context", statesContext}, {"result", statesResult}, {"errorOutput", statesErrorOutput},
-}
-
-// compileQuery compiles value, an expression with its marks, found at field.
-func compileQuery(value, field string) *query {
-	q := &query{text: strings.TrimSpace(value[len("{%") : len(value)-len("%}")]), field: field}
-
-	compiled, err := jsonata.Compile(q.text, jsonata.Options{Timeout: queryTimeout, MaxLength: queryMaxLength})
-	if err == nil {
-		err = bindFunctions(compiled, q.text)
-	}
-
-	if err != nil {
-		q.err = err
-
-		return q
-	}
-
-	q.compiled = compiled
-	q.findNames()
-
-	return q
-}
-
-// findNames lists every $name in q's text, one inside a string or a comment
-// too: a name too many costs a binding nothing reads.
-func (q *query) findNames() {
-	for i := 0; i < len(q.text); i++ {
-		if q.text[i] != '$' {
-			continue
-		}
-
-		start := i + 1
-
-		end := start
-		for end < len(q.text) && isQueryNameByte(q.text[end]) {
-			end++
-		}
-
-		name := q.text[start:end]
-		i = end - 1
-
-		switch {
-		case name == "" || name == "$":
-			// $ and $$, the context an expression has none of here.
-			i = max(i, start-1)
-		case name == "states":
-			q.states |= statesMemberOf(q.text[end:])
-		case !slices.Contains(q.names, name):
-			q.names = append(q.names, name)
-		default:
-		}
-	}
-}
-
-func isQueryNameByte(c byte) bool {
-	return isVariableByte(c) || c == '$' || c >= 0x80
-}
-
-// statesMemberOf is the member of $states that rest, the text after the
-// variable, reads: all of them when it does not name one.
-func statesMemberOf(rest string) statesMembers {
-	const space = " \t\r\n"
-
-	rest, dot := strings.CutPrefix(strings.TrimLeft(rest, space), ".")
-	if !dot {
-		return allStates
-	}
-
-	rest = strings.TrimLeft(rest, space)
-
-	end := 0
-	for end < len(rest) && isQueryNameByte(rest[end]) {
-		end++
-	}
-
-	for _, s := range statesNames {
-		if s.name == rest[:end] {
-			return s.member
-		}
-	}
-
-	return allStates
-}
-
-// queryTemplate is the value of a field of a JSONata state: any JSON, in
-// which every expression, at any depth, gives way to its result. A part that
-// holds none is one literal.
-type queryTemplate struct {
-	query   *query
-	literal any
-	// keys and parts are the members of an object, and parts alone the items
-	// of an array.
-	keys   []string
-	parts  []*queryTemplate
-	object bool
-}
-
-// compileTemplate compiles v, found at field.
-func compileTemplate(v any, field string) *queryTemplate {
-	t := &queryTemplate{}
-
-	switch x := v.(type) {
-	case string:
-		if isJSONataExpression(x) {
-			t.query = compileQuery(x, field)
-
-			return t
-		}
-	case []any:
-		for i := range x {
-			t.parts = append(t.parts, compileTemplate(x[i], field+"["+itoa(int64(i))+"]"))
-		}
-	case *Object:
-		t.object, t.keys = true, x.Keys()
-		for _, k := range t.keys {
-			t.parts = append(t.parts, compileTemplate(x.Value(k), field+"/"+k))
-		}
-	default:
-	}
-
-	if !slices.ContainsFunc(t.parts, func(p *queryTemplate) bool { return !p.isLiteral() }) {
-		return &queryTemplate{literal: v}
-	}
-
-	return t
-}
-
-// isLiteral reports whether t holds no expression.
-func (t *queryTemplate) isLiteral() bool { return t.query == nil && t.parts == nil }
-
-// queryFields are the fields of a JSONata state, compiled, each nil when the
-// state does not have it.
-type queryFields struct {
-	assign, output *queryTemplate
-}
-
-// queryField compiles the field name of o, nil when o has none.
-func queryField(o *Object, name string) *queryTemplate {
-	v, ok := o.Get(name)
-	if !ok {
-		return nil
-	}
-
-	return compileTemplate(v, name)
-}
-
-// Fields a JSONata state and its catchers and choice rules have.
-const (
-	fieldAssign = "Assign"
-	fieldOutput = "Output"
-)
-
-func readQueries(o *Object) *queryFields {
-	return &queryFields{assign: queryField(o, fieldAssign), output: queryField(o, fieldOutput)}
-}
 
 // queryRun is what an execution of a machine with JSONata states has for its
 // expressions.
@@ -275,26 +68,6 @@ func (r *queryRun) context(ctx *Object) *jsonata.Object {
 	return o
 }
 
-// queryBody runs what a JSONata state does. The result it hands to k has the
-// state's Output, which nothing is applied to after it.
-func (f *frame) queryBody(st *State, input any, k func(stateResult)) {
-	s := newQueryScope(f, input)
-
-	switch st.Type {
-	case typePass, typeSucceed:
-		result := input
-		if st.HasResult {
-			result = clone(st.Result)
-		}
-
-		out, err := s.finish(&f.hist, st.queries.assign, st.queries.output, result)
-		k(stateResult{out: out, err: err})
-	default:
-		k(stateResult{err: f.newFailure(&f.hist, evExecutionFailed, statesRuntime,
-			"JSONata "+st.Type+" states are not supported by this emulator.")})
-	}
-}
-
 // errStopped is what an evaluation cut short by a stop returns. The execution
 // has halted by then, so nothing takes it for a failure.
 var errStopped = errors.New("the execution was stopped")
@@ -338,6 +111,22 @@ type queryScope struct {
 // newQueryScope is the scope of a state entered with input.
 func newQueryScope(f *frame, input any) *queryScope {
 	return &queryScope{f: f, members: map[statesMembers]any{statesInput: input}, converted: map[statesMembers]any{}}
+}
+
+// input is the input of the state.
+func (s *queryScope) input() any { return s.members[statesInput] }
+
+// with is s with v as the member m of $states, which it has besides the input
+// and the context object.
+func (s *queryScope) with(m statesMembers, v any) *queryScope {
+	c := newQueryScope(s.f, s.input())
+	c.members[m] = v
+
+	if input, ok := s.converted[statesInput]; ok {
+		c.converted[statesInput] = input
+	}
+
+	return c
 }
 
 // states is $states with the members want names that the state has here.
@@ -470,14 +259,70 @@ func queryProblem(err error) string {
 	}
 }
 
-// finish evaluates the assign and output templates, sets the variables and
-// returns the output, orElse when output is nil. Both read the variables as
-// they were when the state was entered.
-func (s *queryScope) finish(h *histCtx, assign, output *queryTemplate, orElse any) (any, error) {
+// The JSON types a field's value may have to be, as typeName names them.
+const (
+	queryBoolean = "boolean"
+	queryNumber  = "number"
+	queryString  = "string"
+)
+
+// typed is the value of the field t, which must be of the type want.
+func (s *queryScope) typed(h *histCtx, t *queryTemplate, want string) (any, error) {
+	v, err := s.value(h, t)
+	if err != nil {
+		return nil, err
+	}
+
+	got := typeName(v)
+
+	switch {
+	case got == want:
+		return v, nil
+	case t.query == nil:
+		return nil, valueError("Expected a value of type '" + want + "', got '" + pyStr(v) + "' instead.")
+	default:
+		return nil, s.f.queryFailure(h, t.query, "returned an unexpected result type. Expected '"+want+"', but was '"+
+			got+"' for value: "+Compact(v))
+	}
+}
+
+// whole is the value of the field t, a number, without its fraction.
+func (s *queryScope) whole(h *histCtx, t *queryTemplate) (int64, error) {
+	v, err := s.typed(h, t, queryNumber)
+	if err != nil {
+		return 0, err
+	}
+
+	n, _ := toFloat(v)
+
+	return int64(max(-maxExact, min(n, maxExact))), nil
+}
+
+// optionalText is the string the field t gives, nil when the state does not
+// have it.
+func (s *queryScope) optionalText(h *histCtx, t *queryTemplate) (*string, error) {
+	if t == nil {
+		return nil, nil //nolint:nilnil // no such field, and that is not an error
+	}
+
+	v, err := s.typed(h, t, queryString)
+	if err != nil {
+		return nil, err
+	}
+
+	text, _ := v.(string)
+
+	return &text, nil
+}
+
+// finish evaluates the Assign and Output of q, sets the variables and returns
+// the output, orElse when q has no Output. Both read the variables as they
+// were when the state was entered.
+func (s *queryScope) finish(h *histCtx, q queryFields, orElse any) (any, error) {
 	var bindings []binding
 
-	if assign != nil {
-		v, err := s.value(h, assign)
+	if t := q[fieldAssign]; t != nil {
+		v, err := s.value(h, t)
 		if err != nil {
 			return nil, err
 		}
@@ -491,8 +336,8 @@ func (s *queryScope) finish(h *histCtx, assign, output *queryTemplate, orElse an
 
 	out := orElse
 
-	if output != nil {
-		v, err := s.value(h, output)
+	if t := q[fieldOutput]; t != nil {
+		v, err := s.value(h, t)
 		if err != nil {
 			return nil, err
 		}
@@ -504,15 +349,23 @@ func (s *queryScope) finish(h *histCtx, assign, output *queryTemplate, orElse an
 }
 
 // queryFailure is the failure of q, which problem describes, recorded in h.
+// AWS links the event of a state that has recorded nothing yet to what its
+// entered event follows.
 func (f *frame) queryFailure(h *histCtx, q *query, problem string) error {
-	return f.evaluationFailure(h, q.field, "The JSONata expression '"+q.text+"' specified for the field '"+q.field+
-		"' "+problem)
+	follows := h.source
+	if entered, before := f.x.enteredEvent(h.source, f.next); entered == h.source {
+		follows = before
+	}
+
+	return f.evaluationFailure(h, follows, q.field, "The JSONata expression '"+q.text+"' specified for the field '"+
+		q.field+"' "+problem)
 }
 
 // evaluationFailure is a States.QueryEvaluationError of the field of the state
-// f is at, "" for none, with its EvaluationFailed event recorded in h.
-func (f *frame) evaluationFailure(h *histCtx, field, problem string) *Failure {
-	entered, before := f.x.enteredEvent(h.source, f.next)
+// f is at, "" for none, with its EvaluationFailed event recorded in h after
+// the event follows.
+func (f *frame) evaluationFailure(h *histCtx, follows int64, field, problem string) *Failure {
+	entered, _ := f.x.enteredEvent(h.source, f.next)
 
 	fl := &Failure{
 		Event: evEvaluationFailed, Name: new(statesQueryEvalError), Cause: new(problem), States: true,
@@ -525,17 +378,13 @@ func (f *frame) evaluationFailure(h *histCtx, field, problem string) *Failure {
 	// The cause names the state and its event wherever it goes from here.
 	fl.Cause, fl.verbatim = fl.decorated(), true
 
-	// AWS links the event of a state that has recorded nothing yet to what its
-	// entered event follows.
-	source := h.source
-	if source == entered {
-		h.source = before
-	}
+	at := *h
+	at.source = follows
+	f.x.addEvent(&at, evEvaluationFailed, fl.setEvent, false)
 
-	f.x.addEvent(h, evEvaluationFailed, fl.setEvent, false)
-
-	if h.source == before {
-		h.source = source
+	// An event that was left out changes nothing.
+	if at.last != h.last {
+		*h = at
 	}
 
 	return fl
@@ -560,4 +409,141 @@ func (x *Execution) enteredEvent(id int64, name string) (entered, before int64) 
 	}
 
 	return id, id
+}
+
+// queryBody runs what a JSONata state does. The result it hands to k has the
+// state's Output, which nothing is applied to after it.
+func (x *Execution) queryBody(f *frame, st *State, input any, k func(stateResult)) {
+	s := newQueryScope(f, input)
+	f.query = s
+
+	switch st.Type {
+	case typePass, typeSucceed:
+		result := input
+		if st.HasResult {
+			result = clone(st.Result)
+		}
+
+		out, err := s.finish(&f.hist, st.queries, result)
+		k(stateResult{out: out, err: err})
+	case typeFail:
+		k(stateResult{err: s.fail(st)})
+	case typeChoice:
+		k(s.choice(st))
+	case typeWait:
+		x.wait(f, st, input, k)
+	default:
+		x.execution(f, st, input, k)
+	}
+}
+
+// fail is the failure a Fail state raises.
+func (s *queryScope) fail(st *State) error {
+	h := &s.f.hist
+
+	name, err := s.optionalText(h, st.queries[fieldErrorName])
+	if err != nil {
+		return err
+	}
+
+	cause, err := s.optionalText(h, st.queries[fieldCause])
+	if err != nil {
+		return err
+	}
+
+	fl := &Failure{Event: evTaskFailed, Name: name, Cause: cause, state: s.f.next, source: h.source}
+	if name != nil && *name == "" {
+		fl.Name = nil
+	}
+
+	return fl
+}
+
+// choice is the outcome of the first rule of a Choice state whose Condition
+// holds, or of its Default.
+func (s *queryScope) choice(st *State) stateResult {
+	h := &s.f.hist
+
+	for _, rule := range st.Choices {
+		condition := rule.queries[fieldCondition]
+		if condition == nil {
+			return stateResult{err: valueError("A choice rule of state '" + st.Name + "' has no Condition.")}
+		}
+
+		v, err := s.typed(h, condition, queryBoolean)
+		if err != nil {
+			return stateResult{err: err}
+		}
+
+		if holds, _ := v.(bool); holds {
+			out, err := s.finish(h, rule.queries, s.input())
+
+			return stateResult{out: out, next: rule.next, err: err}
+		}
+	}
+
+	if st.Default == "" {
+		return stateResult{err: noChoiceError(st)}
+	}
+
+	out, err := s.finish(h, st.queries, s.input())
+
+	return stateResult{out: out, next: st.Default, err: err}
+}
+
+// waitSeconds is how long the Wait state st waits.
+func (s *queryScope) waitSeconds(st *State) (int64, error) {
+	h := &s.f.hist
+
+	if t := st.queries[fieldSeconds]; t != nil {
+		return s.whole(h, t)
+	}
+
+	text, err := s.optionalText(h, st.queries[fieldTimestamp])
+	if err != nil || text == nil {
+		return 0, err
+	}
+
+	at, ok := waitUntil(*text)
+	if !ok {
+		return 0, s.f.evaluationFailure(h, h.source, fieldTimestamp,
+			"The Timestamp field cannot be parsed as an ISO-8601 extended offset date-time format string: "+*text)
+	}
+
+	return int64(at.Sub(s.f.x.host.Now()) / time.Second), nil
+}
+
+// timeouts are the timeout and heartbeat of one attempt of the Task state st,
+// evaluated after the event h is at.
+func (s *queryScope) timeouts(h *histCtx, st *State) (taskTimeouts, error) {
+	timeout, heartbeat := st.queries[fieldTimeoutSeconds], st.queries[fieldHeartbeatSeconds]
+	to := taskTimeouts{timeout: defaultTaskTimeout}
+
+	var err error
+
+	switch {
+	case timeout != nil:
+		to.timeout, err = s.positive(h, timeout, fieldTimeoutSeconds)
+		to.shown = timeout.query != nil || to.timeout != defaultTaskTimeout
+	case heartbeat != nil:
+		to.timeout = heartbeatTimeout
+	default:
+	}
+
+	if err == nil && heartbeat != nil {
+		to.heartbeat, err = s.positive(h, heartbeat, fieldHeartbeatSeconds)
+	}
+
+	return to, err
+}
+
+// positive is the value of the field t, called name, as a number of seconds
+// above 0.
+func (s *queryScope) positive(h *histCtx, t *queryTemplate, name string) (int64, error) {
+	n, err := s.whole(h, t)
+	if err == nil && n <= 0 {
+		err = valueError("Expected non-negative integer for " + name + ", got '" + itoa(n) + "' instead.")
+	}
+
+	return n, err
 }

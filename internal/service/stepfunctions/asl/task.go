@@ -143,6 +143,10 @@ type taskTimeouts struct {
 // taskTimeouts evaluates the timeout and heartbeat of st against the state's
 // input, following the event h is at.
 func (f *frame) taskTimeouts(h *histCtx, st *State, input any) (taskTimeouts, error) {
+	if st.queries != nil {
+		return f.query.timeouts(h, st)
+	}
+
 	to := taskTimeouts{timeout: defaultTaskTimeout}
 
 	var err error
@@ -259,7 +263,7 @@ func (x *Execution) task(f *frame, st *State, tf *histCtx, input any, done func(
 
 	if t.res.kind == resourceUnsupported && x.ts.hasMock() {
 		// As LocalStack's StateTaskService, the Parameters come first.
-		_, err := f.parameters(st, input, NewObject())
+		_, err := f.parameters(tf, st, input, NewObject())
 		if err != nil {
 			t.finish(nil, err)
 
@@ -283,7 +287,8 @@ func (x *Execution) task(f *frame, st *State, tf *histCtx, input any, done func(
 
 	to, err := f.taskTimeouts(tf, st, input)
 	if err != nil {
-		if fl, ok := errors.AsType[*Failure](err); ok && t.res.kind == resourceActivity {
+		fl, ok := errors.AsType[*Failure](err)
+		if ok && t.res.kind == resourceActivity && !fl.recorded {
 			err = &uncaughtError{fl: fl}
 		}
 
@@ -511,13 +516,24 @@ func (t *taskRun) failure(err error) error {
 	}
 }
 
-// role is the role ARN of the state's Credentials, nil when it has none.
-func (f *frame) role(st *State, input any) (*string, error) {
+// role is the role ARN of the state's Credentials, nil when it has none. A
+// failed expression is recorded in h.
+func (f *frame) role(h *histCtx, st *State, input any) (*string, error) {
 	if st.Credentials == nil {
 		return nil, nil //nolint:nilnil // no Credentials, and that is not an error
 	}
 
-	v, err := f.scope(input).template(st.Credentials)
+	var (
+		v   any
+		err error
+	)
+
+	if t := st.queries[fieldCredentials]; t != nil {
+		v, err = f.query.value(h, t)
+	} else {
+		v, err = f.scope(input).template(st.Credentials)
+	}
+
 	if err != nil {
 		return nil, err
 	}
@@ -532,21 +548,22 @@ func (f *frame) role(st *State, input any) (*string, error) {
 	return new(pyStr(arn)), nil
 }
 
-// parameters is the Parameters of st evaluated against input, or orElse when
-// the state has none.
-func (f *frame) parameters(st *State, input, orElse any) (any, error) {
-	if st.Language == JSONata && st.raw != nil && f.x.ts != nil {
-		// Arguments are taken as written: a JSONata state with an
-		// expression in them does not run (RunTestState).
-		args, ok := st.raw.Get("Arguments")
-		if !ok {
+// parameters is the Parameters of st evaluated against input, or the
+// Arguments of a JSONata state, orElse when it has none. A failed expression
+// is recorded in h.
+func (f *frame) parameters(h *histCtx, st *State, input, orElse any) (any, error) {
+	if st.queries != nil {
+		t := st.queries[fieldArguments]
+		if t == nil {
 			return orElse, nil
 		}
 
-		args = clone(args)
-		f.x.ts.set("afterArguments", args)
+		args, err := f.query.value(h, t)
+		if err == nil {
+			f.x.ts.set("afterArguments", args)
+		}
 
-		return args, nil
+		return args, err
 	}
 
 	if st.Parameters == nil {
@@ -590,14 +607,14 @@ func taskScheduled(r taskResource, region string, raw any, role *string, to task
 func (x *Execution) serviceTask(t *taskRun, input any, to taskTimeouts) {
 	f, st, r := t.f, t.st, t.res
 
-	params, err := f.parameters(st, input, NewObject())
+	params, err := f.parameters(t.tf, st, input, NewObject())
 	if err != nil {
 		t.finish(nil, err)
 
 		return
 	}
 
-	role, err := f.role(st, input)
+	role, err := f.role(t.tf, st, input)
 	if err != nil {
 		t.finish(nil, err)
 
@@ -830,14 +847,14 @@ func (x *Execution) serviceSucceeded(t *taskRun, out any) {
 func (x *Execution) lambdaTask(t *taskRun, input any, to taskTimeouts) {
 	f, st, r := t.f, t.st, t.res
 
-	payload, err := f.parameters(st, input, input)
+	payload, err := f.parameters(t.tf, st, input, input)
 	if err != nil {
 		t.finish(nil, err)
 
 		return
 	}
 
-	role, err := f.role(st, input)
+	role, err := f.role(t.tf, st, input)
 	if err != nil {
 		t.finish(nil, err)
 
@@ -931,7 +948,7 @@ func (x *Execution) lambdaAnswered(t *taskRun, out any, err error) {
 func (x *Execution) activityTask(t *taskRun, input any, to taskTimeouts) {
 	f, st, r := t.f, t.st, t.res
 
-	in, err := f.parameters(st, input, input)
+	in, err := f.parameters(t.tf, st, input, input)
 	if err != nil {
 		t.finish(nil, err)
 
