@@ -750,6 +750,7 @@ func (x *Execution) syncPoll(t *taskRun, describe *ServiceCall) {
 		out = x.host.Normalize(describe, out)
 		o, _ := out.(*Object)
 		status := getOrNone(o, "Status")
+		dropRedrive(o)
 
 		switch status {
 		case StatusRunning:
@@ -762,6 +763,19 @@ func (x *Execution) syncPoll(t *taskRun, describe *ServiceCall) {
 			t.finish(nil, fl)
 		}
 	})
+}
+
+// dropRedrive takes what tells of redrives out of the description o of an
+// execution that never had one. AWS has it there now, but LocalStack's tests
+// compare .sync tasks with recordings from before there were redrives.
+func dropRedrive(o *Object) {
+	if !Equal(getOrNone(o, "RedriveCount"), int64(0)) {
+		return
+	}
+
+	for _, m := range []string{"RedriveCount", "RedriveStatus", "RedriveStatusReason"} {
+		o.Delete(m)
+	}
 }
 
 // jsonMembers replaces each of the members of out that is a string with the

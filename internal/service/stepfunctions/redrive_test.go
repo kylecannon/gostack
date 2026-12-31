@@ -690,6 +690,57 @@ func TestRedriveExecutionWaitsForTheLog(t *testing.T) {
 	}
 }
 
+// TestRedriveExecutionOfASyncChild has .sync tasks wait for an execution. What
+// they hand on tells of redrives once the child had one: here a redrive between
+// two looks of the parent at it, which so never sees that the child failed.
+func TestRedriveExecutionOfASyncChild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := stepfunctions.New(nil)
+		l := &local{t: t, h: handlerFor(t, p, nil)}
+		l.ok("CreateActivity", obj{kName: activityWork})
+
+		child := l.machine("child", activityMachine, nil)
+		parent := l.machine("parent", oneTask("arn:aws:states:::states:startExecution.sync",
+			`{"StateMachineArn":"`+child+`","Name.$":"$.name","Input":{}}`), nil)
+
+		exec := l.start(parent, `{"name":"fails"}`, nil)
+
+		time.Sleep(100 * time.Millisecond)
+		l.answerTask(opSendFailure, obj{kError: "E1"})
+		time.Sleep(time.Second)
+
+		out := l.describe(exec)
+		require.Equal(t, statusFailed, out[kStatus])
+
+		cause := decode(t, str(t, out[kCause]))
+		require.Equal(t, statusFailed, cause["Status"])
+
+		for _, name := range []string{"RedriveCount", "RedriveStatus", "RedriveStatusReason", "RedriveDate"} {
+			require.NotContains(t, cause, name)
+		}
+
+		exec = l.start(parent, `{"name":"redriven"}`, nil)
+
+		time.Sleep(100 * time.Millisecond)
+		l.answerTask(opSendFailure, obj{kError: "E1"})
+		l.ok(opRedrive, obj{kExecutionArn: execPrefix + "child:redriven"})
+		synctest.Wait()
+		l.answerTask(opSendSuccess, obj{kOutput: `1`})
+		time.Sleep(time.Second)
+
+		out = l.describe(exec)
+		require.Equal(t, statusDone, out[kStatus], "%v", out)
+
+		output := decode(t, str(t, out[kOutput]))
+		require.InDelta(t, 1, output["RedriveCount"], 0)
+		require.Equal(t, notRedrivable, output["RedriveStatus"])
+		require.Equal(t, reasonSucceeded, output["RedriveStatusReason"])
+		require.Contains(t, output, "RedriveDate")
+
+		p.Close(t.Context())
+	})
+}
+
 // TestRedriveExecutionOnce has many callers wait to redrive an execution whose
 // last events are on their way to the log. One gets to, whatever has become of
 // its run by the time the others look again, and with one client token among
