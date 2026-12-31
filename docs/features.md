@@ -74,7 +74,7 @@ The LocalStack columns, and the † after an operation in a service's lists, say
 | [sns](#sns) | In progress | 36 of 42 | 36 | 36 of 36 | [17](parity.md#sns) | [row](parity.md#sns) |  |
 | [sqs](#sqs) | Complete | 23 of 23 | 23 | 23 of 23 | [46](parity.md#sqs) | [row](parity.md#sqs) |  |
 | [ssm](#ssm) | Parity done | 17 of 146 | 41 | 17 of 41 | [3](parity.md#ssm) | [row](parity.md#ssm) |  |
-| [stepfunctions](#stepfunctions) | In progress | 35 of 37 | 36 | 35 of 36 | [39](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
+| [stepfunctions](#stepfunctions) | Parity done | 35 of 37 | 36 | 35 of 36 | [39](parity.md#stepfunctions) | [row](parity.md#stepfunctions) |  |
 | [sts](#sts) | Parity done | 7 of 11 | 6 | 6 of 6 | [0](parity.md#sts) | [row](parity.md#sts) |  |
 | [support](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
 | [swf](#services-with-no-code) | Not started | n/a | n/a | n/a | n/a | no ledger |  |
@@ -618,11 +618,9 @@ Other headings of compat.md with a table row under them that names ssm: [Gateway
 
 ### stepfunctions
 
-Status: In progress. Operations implemented: 35 of 37.
+Status: Parity done. Operations implemented: 35 of 37.
 
 LocalStack implements 36 of the 37 operations; gostack implements 35 of those.
-
-In progress because 131 of the 878 tests LocalStack passes do not pass on gostack.
 
 Parity: [stepfunctions in parity.md](parity.md#stepfunctions), which counts its excluded tests.
 

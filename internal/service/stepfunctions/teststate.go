@@ -33,7 +33,7 @@ func (p *Provider) TestState(ctx context.Context, in *sfnapi.TestStateInput) (*s
 		return nil, err
 	}
 
-	cfg, err := p.testStateConfig(c, in)
+	cfg, err := p.testStateConfig(c, in) //nolint:contextcheck // a function gets the context of its evaluation.
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +99,9 @@ func (p *Provider) testStateConfig(c call, in *sfnapi.TestStateInput) (*asl.Test
 
 	machine := "TestState-" + strings.ReplaceAll(asl.NewUUID(), "-", "")[:8]
 	machineARN := c.machineARN(machine)
+	// The ARN has no part after the execution's name, unlike an EXPRESS one's.
 	exec := asl.NewUUID()
-	execARN := executionARN(machineARN, exec, typeExpress)
+	execARN := strings.Replace(machineARN, ":stateMachine:", ":express:", 1) + ":" + exec
 
 	roleARN := deref(in.RoleArn)
 	if in.RoleArn == nil {

@@ -20,10 +20,12 @@ type itemReader struct {
 }
 
 // resourceCall is the resource of an ItemReader or a ResultWriter: an S3 API
-// action, such as getObject, and the Parameters template it is called with.
+// action, such as getObject, and the Parameters template it is called with,
+// or the Arguments of a JSONata state.
 type resourceCall struct {
 	action     string
 	parameters any
+	arguments  *queryTemplate
 }
 
 // readerConfig is an ItemReader's ReaderConfig.
@@ -33,6 +35,11 @@ type readerConfig struct {
 	headers        []string
 	maxItems       int64
 	maxItemsPath   string
+	// queries are the fields of a JSONata state's ReaderConfig.
+	queries queryFields
+	// refused is a field that holds an expression and takes none, "" for no
+	// such field. Read as text it would give the wrong items.
+	refused string
 }
 
 // toleranceDecl is a Map state's ToleratedFailureCount and
@@ -116,7 +123,8 @@ func (x *Execution) MapRuns() []MapRun {
 	return out
 }
 
-func readResourceCall(o *Object) *resourceCall {
+// readResourceCall reads the resource o, the value of the field at of st.
+func (st *State) readResourceCall(o *Object, at string) *resourceCall {
 	c := &resourceCall{}
 	if o == nil {
 		return c
@@ -124,13 +132,19 @@ func readResourceCall(o *Object) *resourceCall {
 
 	resource, _ := str(o, "Resource")
 	c.action = resource[strings.LastIndexByte(resource, ':')+1:]
-	c.parameters, _ = o.Get("Parameters")
+
+	if st.queries != nil {
+		c.arguments = readQueries(o, at+"/")[fieldArguments]
+	} else {
+		c.parameters, _ = o.Get("Parameters")
+	}
 
 	return c
 }
 
-func readItemReader(o *Object) *itemReader {
-	r := &itemReader{call: readResourceCall(o)}
+// readItemReader reads the ItemReader o, the value of the field at of st.
+func (st *State) readItemReader(o *Object, at string) *itemReader {
+	r := &itemReader{call: st.readResourceCall(o, at)}
 	if o == nil {
 		return r
 	}
@@ -157,8 +171,20 @@ func readItemReader(o *Object) *itemReader {
 		c.headers = append(c.headers, s)
 	}
 
-	c.maxItems, _ = integer(co, "MaxItems")
-	c.maxItemsPath, _ = str(co, "MaxItemsPath")
+	if st.queries != nil {
+		at += "/ReaderConfig/"
+		c.queries = readQueries(co, at)
+
+		for _, name := range []string{"InputType", "CSVHeaderLocation", "CSVHeaders"} {
+			if c.refused == "" && !compileTemplate(co.Value(name), name).isLiteral() {
+				c.refused = at + name
+			}
+		}
+	} else {
+		c.maxItems, _ = integer(co, fieldMaxItems)
+		c.maxItemsPath, _ = str(co, "MaxItemsPath")
+	}
+
 	r.config = c
 
 	return r
@@ -167,16 +193,16 @@ func readItemReader(o *Object) *itemReader {
 func readTolerance(o *Object) toleranceDecl {
 	var t toleranceDecl
 
-	t.count, _ = integer(o, "ToleratedFailureCount")
+	t.count, _ = integer(o, fieldToleratedCount)
 	t.countPath, _ = str(o, "ToleratedFailureCountPath")
 	t.percentagePath, _ = str(o, "ToleratedFailurePercentagePath")
 
-	_, count := o.Get("ToleratedFailureCount")
-	_, percentage := o.Get("ToleratedFailurePercentage")
+	_, count := o.Get(fieldToleratedCount)
+	_, percentage := o.Get(fieldToleratedPercentage)
 	t.hasCount = count || t.countPath != ""
 	t.hasPercentage = percentage || t.percentagePath != ""
 
-	switch v, _ := o.Get("ToleratedFailurePercentage"); n := v.(type) {
+	switch v, _ := o.Get(fieldToleratedPercentage); n := v.(type) {
 	case int64:
 		t.percentage = float64(n)
 	case float64:
@@ -221,6 +247,10 @@ func pathValueText(v any) string {
 // tolerance reads the tolerated failure count and percentage of a Map state.
 // A failure follows h, the context of the frame LocalStack reads them in.
 func (f *frame) tolerance(st *State, h *histCtx, input any) (int64, float64, error) {
+	if st.queries != nil {
+		return f.query.tolerance(h, st)
+	}
+
 	t := st.tolerance
 	count, percentage := t.count, t.percentage
 
@@ -312,7 +342,27 @@ func (m *mapRun) distribute(maxConcurrency, count int64, percentage float64) {
 		m.items = items
 	}
 
-	m.start(maxConcurrency)
+	m.total = int64(len(m.items))
+
+	if m.st.ItemBatcher == nil {
+		m.start(maxConcurrency)
+
+		return
+	}
+
+	b, err := m.newBatcher()
+	if err != nil {
+		m.finish(err)
+
+		return
+	}
+
+	m.batch(b, 0, func() { m.start(maxConcurrency) })
+}
+
+// aborted is the failure of m when the execution halts.
+func (m *mapRun) aborted() *Failure {
+	return &Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name}
 }
 
 // cancelled ends m's map run when the frame of its Map state is cancelled,
@@ -368,19 +418,19 @@ func (m *mapRun) runEnded(err error) {
 // null result and the run goes on.
 func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
 	x := m.x
-	rec := m.rec
-	rec.Items.Running--
+	rec, items := m.rec, m.itemsIn(idx)
+	rec.Items.Running -= items
 	rec.Executions.Running--
 
 	switch {
 	case x.halt != haltNone:
-		rec.Items.Aborted++
+		rec.Items.Aborted += items
 		rec.Executions.Aborted++
-		m.finish(&Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name})
+		m.finish(m.aborted())
 
 		return false
 	case err != nil || job.status == frameFailed:
-		rec.Items.Failed++
+		rec.Items.Failed += items
 		rec.Executions.Failed++
 
 		if m.intolerable() {
@@ -392,8 +442,8 @@ func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
 			return false
 		}
 	default:
-		rec.Items.Succeeded++
-		rec.Items.ResultsWritten++
+		rec.Items.Succeeded += items
+		rec.Items.ResultsWritten += items
 		rec.Executions.Succeeded++
 		rec.Executions.ResultsWritten++
 		m.results[idx] = job.input
@@ -425,25 +475,32 @@ func (m *mapRun) intolerable() bool {
 		return failed > 0
 	case t.hasCount && failed > t.count:
 		return true
-	case t.hasPercentage && len(m.items) > 0:
-		return float64(failed)*100/float64(len(m.items)) > t.percentage
+	case t.hasPercentage && m.total > 0:
+		return float64(failed)*100/float64(m.total) > t.percentage
 	default:
 		return false
 	}
 }
 
+// resourceParameters are what call is made with: its Parameters filled from
+// input, or its Arguments evaluated, a failure of which follows h.
+func (f *frame) resourceParameters(call *resourceCall, h *histCtx, input any) (any, error) {
+	switch {
+	case call.arguments != nil:
+		return f.query.value(h, call.arguments)
+	case call.parameters != nil:
+		return f.scope(input).template(call.parameters)
+	default:
+		return NewObject(), nil
+	}
+}
+
 // callReader makes the S3 call of an ItemReader with its parameters filled
 // from input.
-func (f *frame) callReader(call *resourceCall, input any) (any, error) {
-	params := any(NewObject())
-
-	if call.parameters != nil {
-		v, err := f.scope(input).template(call.parameters)
-		if err != nil {
-			return nil, err
-		}
-
-		params = v
+func (f *frame) callReader(call *resourceCall, h *histCtx, input any) (any, error) {
+	params, err := f.resourceParameters(call, h, input)
+	if err != nil {
+		return nil, err
 	}
 
 	return f.x.host.S3(call.action, params) //nolint:wrapcheck // the host's Python exception is the failure's cause.
@@ -457,6 +514,10 @@ func (f *frame) readItems(st *State, h *histCtx, input any) ([]any, error) {
 	maxItems := int64(maxItemsLimit)
 
 	if r.config != nil {
+		if r.config.refused != "" {
+			return nil, valueError("The field '" + r.config.refused + "' does not take a JSONata expression.")
+		}
+
 		n, err := f.maxItems(r.config, h, input)
 		if err != nil {
 			return nil, err
@@ -465,7 +526,7 @@ func (f *frame) readItems(st *State, h *histCtx, input any) ([]any, error) {
 		maxItems = n
 	}
 
-	out, err := f.callReader(r.call, input)
+	out, err := f.callReader(r.call, h, input)
 	if err != nil {
 		return nil, err
 	}
@@ -509,6 +570,15 @@ func (f *frame) readItems(st *State, h *histCtx, input any) ([]any, error) {
 // one: 0 and anything over maxItemsLimit are maxItemsLimit.
 func (f *frame) maxItems(c *readerConfig, h *histCtx, input any) (int64, error) {
 	n := c.maxItems
+
+	if c.queries != nil {
+		var err error
+
+		n, err = f.query.count(h, c.queries[fieldMaxItems])
+		if err != nil {
+			return 0, err
+		}
+	}
 
 	if c.maxItemsPath != "" {
 		v, err := f.scope(input).sample(c.maxItemsPath)
@@ -754,15 +824,9 @@ type manifestFiles struct {
 func (m *mapRun) writeResults() (any, error) {
 	w := m.st.ResultWriter
 
-	params := any(NewObject())
-
-	if w.parameters != nil {
-		v, err := m.f.scope(m.input).template(w.parameters)
-		if err != nil {
-			return nil, err
-		}
-
-		params = v
+	params, err := m.f.resourceParameters(w, m.tf, m.input)
+	if err != nil {
+		return nil, err
 	}
 
 	p, _ := params.(*Object)
@@ -794,7 +858,7 @@ func (m *mapRun) writeResults() (any, error) {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 
-	err := enc.Encode(manifest{
+	err = enc.Encode(manifest{
 		DestinationBucket: bucket, MapRunArn: arn,
 		ResultFiles: manifestFiles{Failed: []string{}, Pending: []string{}, Succeeded: []string{}},
 	})

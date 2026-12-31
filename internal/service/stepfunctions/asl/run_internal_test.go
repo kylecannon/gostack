@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/require"
 )
@@ -88,10 +89,12 @@ func startOn(t *testing.T, definition, input string, host Host) *Execution {
 
 	return Start(Config{
 		Program: prog, Host: host, ARN: "arn:aws:states:us-east-1:000000000000:execution:m:e",
-		Name: "e", MachineARN: "arn:aws:states:us-east-1:000000000000:stateMachine:m", MachineName: "m",
+		Name: "e", MachineARN: testMachine, MachineName: "m",
 		Input: mustJSON(t, input), Start: time.Now(),
 	})
 }
+
+const testMachine = "arn:aws:states:us-east-1:000000000000:stateMachine:m"
 
 func eventTypes(x *Execution) []string {
 	history := x.History()
@@ -191,6 +194,84 @@ func Test_timeout(t *testing.T) {
 		require.Equal(t, 5*time.Second, time.Since(start))
 		require.Equal(t, "ExecutionTimedOut", eventTypes(x)[len(eventTypes(x))-1])
 	})
+}
+
+// The error name of a failed expression is a custom name like any other in a
+// machine without JSONata: one that States raises, so a Parallel or a Map
+// refuses to hand it on.
+func Test_queryErrorNameInJSONPath(t *testing.T) {
+	const (
+		notArray = `{"StartAt":"M","States":{"M":{"Type":"Map","End":true,"ItemProcessor":{"StartAt":"I","States":{
+			"I":{"Type":"Pass","End":true}}}}}}`
+		failState = `{"StartAt":"F","States":{"F":{"Type":"Fail","Error":"States.QueryEvaluationError","Cause":"why"}}}`
+	)
+
+	parallel := func(branch string) string {
+		return `{"StartAt":"S","States":{"S":{"Type":"Parallel","End":true,"Branches":[` + branch + `]}}}`
+	}
+
+	iterated := func(processor string) string {
+		return `{"StartAt":"S","States":{"S":{"Type":"Map","ItemsPath":"$.items","End":true,"ItemProcessor":` +
+			processor + `}}}`
+	}
+
+	for name, definition := range map[string]string{
+		"a Map in a branch whose input is no array": parallel(notArray),
+		"a Map in a Map whose input is no array":    iterated(notArray),
+		"a Fail state in a branch":                  parallel(failState),
+		"a Fail state in a Map":                     iterated(failState),
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := run(t, definition, `{"items":[{}]}`, nil)
+			<-x.Done()
+
+			r := x.Result()
+			require.Equal(t, statesRuntime, *r.Error)
+			require.Contains(t, *r.Cause,
+				"Custom Error Names MUST NOT begin with the prefix 'States.', got 'States.QueryEvaluationError'.")
+		})
+	}
+}
+
+// A state of a type there is none of ends the execution in both languages.
+func Test_unknownStateType(t *testing.T) {
+	for _, language := range []string{JSONPath, JSONata} {
+		t.Run(language, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				x := run(t, `{"StartAt":"S","States":{"S":{"Type":"Nope","QueryLanguage":"`+language+`","End":true}}}`, `{}`, nil)
+				requireFailure(t, x, statesRuntime, "ValueError(Unknown state type 'Nope'.)")
+			})
+		})
+	}
+}
+
+// Finished executions are kept for DescribeExecution, without what only a
+// running one needs.
+func Test_endDropsTheFrames(t *testing.T) {
+	const waiting = `{"QueryLanguage":"JSONata","StartAt":"A","States":{
+		"A":{"Type":"Pass","Assign":{"v":"{% $states.input %}"},"Output":"{% $states.context.Execution.Input %}","Next":"W"},
+		"W":{"Type":"Wait","Seconds":60,"Output":"{% $v %}","End":true}}}`
+
+	synctest.Test(t, func(t *testing.T) {
+		done := run(t, waiting, `{"a":1}`, nil)
+		<-done.Done()
+		require.Equal(t, `{"a":1}`, Compact(done.Result().Output))
+
+		stopped := run(t, waiting, `{"a":1}`, nil)
+		synctest.Wait()
+		require.True(t, stopped.Stop(nil, nil, time.Now()))
+
+		for _, x := range []*Execution{done, stopped} {
+			require.Nil(t, x.root)
+			require.Empty(t, x.queries.constant)
+		}
+	})
+}
+
+// A State is read at every step of every execution: 768 bytes is a size class
+// of the allocator, and the next one is 896.
+func Test_stateSize(t *testing.T) {
+	require.LessOrEqual(t, unsafe.Sizeof(State{}), uintptr(768))
 }
 
 // A fault in the interpreter fails the execution, and never the goroutine a

@@ -7,8 +7,9 @@ import (
 
 // VariableReferences maps each state of a definition, nested ones included,
 // to the sorted names of the variables it reads: from a path field, a
-// payload template's ".$" field or an intrinsic function's arguments. It is
-// nil when no state reads one, and when the definition does not parse. A
+// payload template's ".$" field or an intrinsic function's arguments. What a
+// JSONata expression reads is left out, as AWS leaves it out. It is nil when
+// no state reads one, and when the definition does not parse. A
 // definition whose text cannot spell a reference is not parsed.
 func VariableReferences(definition string) map[string][]string {
 	if !maySpellReference(definition) {
@@ -54,7 +55,7 @@ func parsedReferences(definition string) map[string][]string {
 	}
 
 	refs := map[string][]string{}
-	statesReferences(root, refs)
+	references{top: languageOf(root, JSONPath), refs: refs}.states(root)
 
 	if len(refs) == 0 {
 		return nil
@@ -68,8 +69,16 @@ func parsedReferences(definition string) map[string][]string {
 	return refs
 }
 
-// statesReferences adds the references of the states of the program o.
-func statesReferences(o *Object, refs map[string][]string) {
+// references gathers the references of a definition whose states default to
+// the query language top.
+type references struct {
+	top  string
+	refs map[string][]string
+}
+
+// states adds the references of the states of the program o. AWS reports none
+// for a JSONata state, whose nested programs may still hold JSONPath ones.
+func (r references) states(o *Object) {
 	v, _ := o.Get("States")
 
 	states, _ := v.(*Object)
@@ -78,20 +87,27 @@ func statesReferences(o *Object, refs map[string][]string) {
 	}
 
 	for _, name := range states.Keys() {
-		st, _ := states.Get(name)
-		if so, ok := st.(*Object); ok {
-			valueReferences(name, "", so, refs)
+		so, ok := states.Value(name).(*Object)
+
+		switch {
+		case !ok:
+		case languageOf(so, r.top) == JSONata:
+			for _, k := range []string{fieldItemProcessor, fieldIterator, fieldBranches} {
+				r.value(name, k, so.Value(k))
+			}
+		default:
+			r.value(name, "", so)
 		}
 	}
 }
 
-// valueReferences adds the references v makes, found under key in the state
-// name. A program nested in the state has states of its own.
-func valueReferences(name, key string, v any, refs map[string][]string) {
+// value adds the references v makes, found under key in the state name. A
+// program nested in the state has states of its own.
+func (r references) value(name, key string, v any) {
 	switch t := v.(type) {
 	case *Object:
 		if key == fieldItemProcessor || key == fieldIterator {
-			statesReferences(t, refs)
+			r.states(t)
 
 			return
 		}
@@ -102,22 +118,22 @@ func valueReferences(name, key string, v any, refs map[string][]string) {
 			}
 
 			child, _ := t.Get(k)
-			valueReferences(name, k, child, refs)
+			r.value(name, k, child)
 		}
 	case []any:
 		for _, item := range t {
 			if bo, ok := item.(*Object); ok && key == fieldBranches {
-				statesReferences(bo, refs)
+				r.states(bo)
 
 				continue
 			}
 
-			valueReferences(name, key, item, refs)
+			r.value(name, key, item)
 		}
 	case string:
 		if strings.HasSuffix(key, ".$") || strings.HasSuffix(key, "Path") || key == "Variable" {
 			if names := referencedVariables(t); len(names) > 0 {
-				refs[name] = append(refs[name], names...)
+				r.refs[name] = append(r.refs[name], names...)
 			}
 		}
 	default:

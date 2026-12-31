@@ -2,6 +2,7 @@ package asl
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -26,7 +27,10 @@ type State struct {
 	Type     string
 	Language string
 	Next     string
-	End      bool
+
+	// HasResult is whether a Pass state has a Result, and Distributed whether
+	// a Map state's processor is. They stand beside End for the State's size.
+	End, HasResult, Distributed bool
 
 	InputPath  pathField
 	OutputPath pathField
@@ -35,7 +39,6 @@ type State struct {
 	Parameters     any
 	ResultSelector any
 	Result         any
-	HasResult      bool
 	Assign         *Object
 
 	// Choice.
@@ -56,12 +59,12 @@ type State struct {
 
 	// Map.
 	Processor          *Program
-	Distributed        bool
 	ItemsPath          pathField
 	ItemSelector       any
 	MaxConcurrency     int64
 	MaxConcurrencyPath string
 	ItemReader         *itemReader
+	ItemBatcher        *itemBatcher
 	ResultWriter       *resourceCall
 	Label              string
 	tolerance          toleranceDecl
@@ -79,8 +82,14 @@ type State struct {
 	Retry []*retrier
 	Catch []*catcher
 
-	// raw is the state as the definition wrote it.
-	raw *Object
+	// queries are the fields of a JSONata state that take expressions, nil
+	// for a JSONPath state. A JSONata state leaves these fields unset:
+	// InputPath, OutputPath, ResultPath, Parameters, ResultSelector, Assign,
+	// ItemsPath, ItemSelector, MaxConcurrency and MaxConcurrencyPath. Those of
+	// a Wait and a Fail, a Task's timeouts, Credentials and tolerance hold
+	// what the definition has; of them only whether Credentials and either
+	// threshold are there is read.
+	queries queryFields
 }
 
 // pathField is an InputPath, OutputPath, ResultPath or ItemsPath: unset, set
@@ -111,6 +120,8 @@ type choiceRule struct {
 	value    any
 	rules    []*choiceRule
 	assign   *Object
+	// queries are the fields of a JSONata state's rule.
+	queries queryFields
 }
 
 type retrier struct {
@@ -127,6 +138,8 @@ type catcher struct {
 	next       string
 	resultPath pathField
 	assign     *Object
+	// queries are the fields of a JSONata state's catcher.
+	queries queryFields
 }
 
 // errDefinition is a definition that cannot run.
@@ -145,15 +158,23 @@ func ParseProgram(definition string) (*Program, error) {
 		return nil, errDefinition
 	}
 
-	return readProgram(o, JSONPath)
+	return readProgram(o, languageOf(o, JSONPath))
 }
 
-func readProgram(o *Object, language string) (*Program, error) {
+// languageOf is the QueryLanguage o names, or orElse when it names none.
+func languageOf(o *Object, orElse string) string {
 	if l, ok := str(o, "QueryLanguage"); ok {
-		language = l
+		return l
 	}
 
-	p := &Program{States: map[string]*State{}, UsesJSONata: language == JSONata}
+	return orElse
+}
+
+// readProgram reads a state machine body whose states default to the query
+// language top, that of the whole machine: a Parallel or Map state that names
+// one of its own does not pass it on.
+func readProgram(o *Object, top string) (*Program, error) {
+	p := &Program{States: map[string]*State{}}
 	p.StartAt, _ = str(o, "StartAt")
 	p.Timeout, _ = integer(o, "TimeoutSeconds")
 
@@ -170,7 +191,7 @@ func readProgram(o *Object, language string) (*Program, error) {
 			return nil, errDefinition
 		}
 
-		st, err := readState(name, so, language)
+		st, err := readState(name, so, top)
 		if err != nil {
 			return nil, err
 		}
@@ -264,26 +285,33 @@ const (
 	fieldBranches      = "Branches"
 )
 
-func readState(name string, o *Object, language string) (*State, error) {
-	st := &State{Name: name, Language: language, raw: o}
-	st.Type, _ = str(o, "Type")
-
-	if l, ok := str(o, "QueryLanguage"); ok {
-		st.Language = l
-	}
-
-	st.Next, _ = str(o, "Next")
-	end, _ := o.Get("End")
-	st.End, _ = end.(bool)
+// readPaths reads the fields every JSONPath state may have.
+func (st *State) readPaths(o *Object) {
 	st.InputPath = path(o, "InputPath")
 	st.OutputPath = path(o, "OutputPath")
 	st.ResultPath = path(o, "ResultPath")
 	st.Parameters, _ = o.Get("Parameters")
 	st.ResultSelector, _ = o.Get("ResultSelector")
-	st.Result, st.HasResult = o.Get("Result")
 
 	if a, ok := o.Get("Assign"); ok {
 		st.Assign, _ = a.(*Object)
+	}
+}
+
+// readState reads the state o called name of a machine whose query language
+// is top.
+func readState(name string, o *Object, top string) (*State, error) {
+	st := &State{Name: name, Language: languageOf(o, top)}
+	st.Type, _ = str(o, "Type")
+	st.Next, _ = str(o, "Next")
+	end, _ := o.Get("End")
+	st.End, _ = end.(bool)
+	st.Result, st.HasResult = o.Get("Result")
+
+	if st.Language == JSONata {
+		st.queries = readQueries(o, "")
+	} else {
+		st.readPaths(o)
 	}
 
 	var err error
@@ -297,9 +325,9 @@ func readState(name string, o *Object, language string) (*State, error) {
 		st.Error, st.ErrorPath = strPtr(o, "Error"), strPtr(o, "ErrorPath")
 		st.Cause, st.CausePath = strPtr(o, "Cause"), strPtr(o, "CausePath")
 	case typeParallel:
-		err = st.readParallel(o)
+		err = st.readParallel(o, top)
 	case typeMap:
-		err = st.readMap(o)
+		err = st.readMap(o, top)
 	case typeTask:
 		st.readTask(o)
 	default:
@@ -310,21 +338,22 @@ func readState(name string, o *Object, language string) (*State, error) {
 	}
 
 	st.Retry = readList(o, "Retry", readRetrier)
-	st.Catch = readList(o, "Catch", readCatcher)
+	st.Catch = readList(o, "Catch", st.readCatcher)
 
 	return st, nil
 }
 
-// readList reads each object of the list o's field name holds with read.
-func readList[T any](o *Object, name string, read func(*Object) T) []T {
+// readList reads each object of the list o's field name holds with read,
+// which gets its place too.
+func readList[T any](o *Object, name string, read func(i int, o *Object) T) []T {
 	v, _ := o.Get(name)
 	list, _ := v.([]any)
 
 	var out []T
 
-	for _, x := range list {
+	for i, x := range list {
 		if xo, ok := x.(*Object); ok {
-			out = append(out, read(xo))
+			out = append(out, read(i, xo))
 		}
 	}
 
@@ -360,19 +389,24 @@ func (st *State) readChoice(o *Object) error {
 	choices, _ := o.Get("Choices")
 	list, _ := choices.([]any)
 
-	for _, c := range list {
+	for i, c := range list {
 		co, ok := c.(*Object)
 		if !ok {
 			return errDefinition
 		}
 
-		st.Choices = append(st.Choices, readRule(co))
+		rule := readRule(co)
+		if st.queries != nil {
+			rule.queries = readQueries(co, "Choices["+strconv.Itoa(i)+"]/")
+		}
+
+		st.Choices = append(st.Choices, rule)
 	}
 
 	return nil
 }
 
-func (st *State) readParallel(o *Object) error {
+func (st *State) readParallel(o *Object, top string) error {
 	branches, _ := o.Get("Branches")
 	list, _ := branches.([]any)
 
@@ -382,7 +416,7 @@ func (st *State) readParallel(o *Object) error {
 			return errDefinition
 		}
 
-		prog, err := readProgram(bo, st.Language)
+		prog, err := readProgram(bo, top)
 		if err != nil {
 			return err
 		}
@@ -393,7 +427,7 @@ func (st *State) readParallel(o *Object) error {
 	return nil
 }
 
-func (st *State) readMap(o *Object) error {
+func (st *State) readMap(o *Object, top string) error {
 	processor, ok := o.Get(fieldItemProcessor)
 	if !ok {
 		processor, _ = o.Get(fieldIterator)
@@ -404,7 +438,7 @@ func (st *State) readMap(o *Object) error {
 		return errDefinition
 	}
 
-	prog, err := readProgram(po, st.Language)
+	prog, err := readProgram(po, top)
 	if err != nil {
 		return err
 	}
@@ -417,24 +451,40 @@ func (st *State) readMap(o *Object) error {
 		st.Distributed = mode == "DISTRIBUTED"
 	}
 
-	st.ItemsPath = path(o, "ItemsPath")
-	st.ItemSelector, _ = o.Get("ItemSelector")
-	st.MaxConcurrency, _ = integer(o, "MaxConcurrency")
-	st.MaxConcurrencyPath, _ = str(o, "MaxConcurrencyPath")
 	st.Label, _ = str(o, "Label")
 	st.tolerance = readTolerance(o)
 
-	if r, ok := o.Get("ItemReader"); ok {
-		ro, _ := r.(*Object)
-		st.ItemReader = readItemReader(ro)
+	if st.queries == nil {
+		st.ItemsPath = path(o, "ItemsPath")
+		st.ItemSelector, _ = o.Get(fieldItemSelector)
+		st.MaxConcurrency, _ = integer(o, fieldMaxConcurrency)
+		st.MaxConcurrencyPath, _ = str(o, "MaxConcurrencyPath")
 	}
 
-	if w, ok := o.Get("ResultWriter"); ok {
-		wo, _ := w.(*Object)
-		st.ResultWriter = readResourceCall(wo)
-	}
+	st.readDataset(o)
 
 	return nil
+}
+
+// readDataset reads the fields that say where the items of a distributed Map
+// come from, how they are grouped and where their results go.
+func (st *State) readDataset(o *Object) {
+	const reader, writer, batcher = "ItemReader", "ResultWriter", "ItemBatcher"
+
+	if r, ok := o.Get(reader); ok {
+		ro, _ := r.(*Object)
+		st.ItemReader = st.readItemReader(ro, reader)
+	}
+
+	if w, ok := o.Get(writer); ok {
+		wo, _ := w.(*Object)
+		st.ResultWriter = st.readResourceCall(wo, writer)
+	}
+
+	if b, ok := o.Get(batcher); ok {
+		bo, _ := b.(*Object)
+		st.ItemBatcher = st.readItemBatcher(bo, batcher)
+	}
 }
 
 func errorNames(o *Object) []string {
@@ -458,7 +508,7 @@ const (
 	defaultBackoff     = 2.0
 )
 
-func readRetrier(o *Object) *retrier {
+func readRetrier(_ int, o *Object) *retrier {
 	r := &retrier{
 		errors: errorNames(o), interval: defaultInterval, maxAttempts: defaultMaxAttempts, backoff: defaultBackoff,
 		maxDelay: maxDelaySeconds,
@@ -491,9 +541,18 @@ func readRetrier(o *Object) *retrier {
 // maxDelaySeconds is MaxDelaySeconds when a retrier sets none.
 const maxDelaySeconds = 31622401
 
-func readCatcher(o *Object) *catcher {
-	c := &catcher{errors: errorNames(o), resultPath: path(o, "ResultPath")}
+// readCatcher reads the catcher o, the one at i of st's Catch.
+func (st *State) readCatcher(i int, o *Object) *catcher {
+	c := &catcher{errors: errorNames(o)}
 	c.next, _ = str(o, "Next")
+
+	if st.queries != nil {
+		c.queries = readQueries(o, "Catch["+strconv.Itoa(i)+"]/")
+
+		return c
+	}
+
+	c.resultPath = path(o, "ResultPath")
 
 	if a, ok := o.Get("Assign"); ok {
 		c.assign, _ = a.(*Object)

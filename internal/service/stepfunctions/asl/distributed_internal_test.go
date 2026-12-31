@@ -136,7 +136,7 @@ func Test_distributedMap(t *testing.T) {
 			name: "a tolerated item selector failure goes on to the next item",
 			definition: distributedMap(`"MaxConcurrency":1,"ToleratedFailureCount":5,"ItemSelector":{"v.$":"$.missing"},`,
 				passItem),
-			input: `[1,2]`, status: StatusSucceeded, output: `[null,null]`, events: ran,
+			input: oneTwo, status: StatusSucceeded, output: `[null,null]`, events: ran,
 			counts: MapRunCounts{Failed: 2, Total: 2},
 		},
 		{

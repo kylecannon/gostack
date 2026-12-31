@@ -1,6 +1,7 @@
 package asl
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 
@@ -25,8 +26,12 @@ type mapRun struct {
 	rec     *MapRun
 	done    func(any, error)
 	// tolerated is the failure threshold of a distributed Map state, its
-	// paths read.
+	// paths read, and total how many items its dataset has.
 	tolerated toleranceDecl
+	total     int64
+	// sizes are the numbers of items in the batches an ItemBatcher made of
+	// them, nil without one.
+	sizes []int64
 }
 
 type mapWorker struct {
@@ -120,8 +125,12 @@ func workerCount(items int, maxConcurrency int64) int {
 }
 
 // mapItems is the array a Map state iterates: its input, or what ItemsPath
-// finds in it.
+// finds in it, or the Items of a JSONata state.
 func (f *frame) mapItems(st *State, tf *histCtx, input any) ([]any, error) {
+	if st.queries != nil {
+		return f.query.items(tf, st)
+	}
+
 	v := input
 
 	if expr, ok := st.ItemsPath.expression(); ok && expr != "$" {
@@ -145,6 +154,10 @@ func (f *frame) mapItems(st *State, tf *histCtx, input any) ([]any, error) {
 // maxConcurrency is the MaxConcurrency of a Map state, read from its path
 // when it has one.
 func (f *frame) maxConcurrency(st *State, tf *histCtx, input any) (int64, error) {
+	if st.queries != nil {
+		return f.query.count(tf, st.queries[fieldMaxConcurrency])
+	}
+
 	if st.MaxConcurrencyPath == "" {
 		return st.MaxConcurrency, nil
 	}
@@ -271,28 +284,27 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	m.jobs[job] = struct{}{}
 	m.x.opened++
 
+	// An item of a distributed Map is an execution of its own: its events and
+	// its variables have their own limits.
 	if m.rec != nil {
 		job.hist.budget = &eventBudget{}
+		job.vars.stored = new(int)
 	}
 
 	m.x.addEvent(&job.hist, "MapIterationStarted", mapIterationDetails("MapIterationStarted", m.st.Name, idx), false)
 
 	if r := m.rec; r != nil {
-		r.Items.Total++
-		r.Items.Running++
+		r.Items.Total += m.itemsIn(idx)
+		r.Items.Running += m.itemsIn(idx)
 		r.Executions.Total++
 		r.Executions.Running++
 	}
 
-	job.ctx.Set("Map", obj("Item", obj("Index", int64(idx), "Value", clone(item))))
+	job.ctx.Set("Map", mapContext(idx, item))
 
-	selector := m.st.ItemSelector
-	if selector == nil {
-		selector = m.st.Parameters
-	}
-
-	if selector != nil {
-		v, err := job.scope(m.input).template(selector)
+	// The ItemSelector has been over the items of a batch already.
+	if m.sizes == nil {
+		v, err := m.itemInput(job.ctx, &job.hist, item)
 		if err != nil {
 			return job, err
 		}
@@ -301,6 +313,26 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	}
 
 	return job, nil
+}
+
+// itemInput is what the state's ItemSelector, or the older Parameters, makes
+// of item, whose context object is ctx, or item itself when it has neither. A
+// failed expression is recorded in h.
+func (m *mapRun) itemInput(ctx *Object, h *histCtx, item any) (any, error) {
+	if t := m.st.queries[fieldItemSelector]; t != nil {
+		return m.f.query.within(ctx).payload(h, fieldItemSelector, t)
+	}
+
+	selector := m.st.ItemSelector
+	if selector == nil {
+		selector = m.st.Parameters
+	}
+
+	if selector == nil {
+		return item, nil
+	}
+
+	return (&scope{input: m.input, ctx: ctx, vars: m.f.vars}).template(selector)
 }
 
 // end closes the job of item idx and reports whether worker w goes on.
@@ -359,12 +391,12 @@ func (m *mapRun) end(w *mapWorker, job *frame, idx int, err error) bool {
 // the stop of the execution. It is nil when the job succeeded.
 func (m *mapRun) failureOf(job *frame, err error) error {
 	switch {
-	case err != nil:
+	case err != nil && !errors.Is(err, errStopped):
 		return err
 	case job.status == frameFailed:
 		return customFailure(evMapIterationFailed, job, m.st.Name, job.hist.source)
 	case m.x.halt != haltNone:
-		return &Failure{Event: evMapIterationAborted, Name: new(evMapIterationAborted), state: m.st.Name}
+		return m.aborted()
 	default:
 		return nil
 	}

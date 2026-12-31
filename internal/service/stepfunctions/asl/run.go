@@ -144,10 +144,21 @@ type Execution struct {
 	cfg  Config
 	host Host
 
-	mu       sync.Mutex
-	queue    []func()
-	events   []*sfnapi.HistoryEvent
-	steps    int
+	// queries is what the JSONata states of the program need, nil when it has
+	// none.
+	queries *queryRun
+
+	// mu guards every field below. A turn holds it, but for the time an
+	// expression of a JSONata state runs.
+	mu     sync.Mutex
+	queue  []func()
+	events []*sfnapi.HistoryEvent
+	steps  int
+	// evaluated is the time expressions ran that steps does not count yet,
+	// under a millisecond.
+	evaluated time.Duration
+	// root is the frame of the state machine, nil once the execution has
+	// ended.
 	root     *frame
 	halt     halt
 	stopErr  *string
@@ -221,6 +232,10 @@ func newExecution(cfg Config) *Execution {
 		x.region = parts[arnRegion]
 	}
 
+	if cfg.Program.UsesJSONata {
+		x.queries = newQueryRun()
+	}
+
 	return x
 }
 
@@ -256,27 +271,56 @@ func (x *Execution) History() []*sfnapi.HistoryEvent {
 // Stop aborts a running execution with the error and cause given, and
 // reports whether it was running.
 func (x *Execution) Stop(errName, cause *string, at time.Time) bool {
-	stopped := false
+	req := &stopRequest{err: errName, cause: cause, at: at}
+	x.queries.interrupt(req)
+	x.turn(func() { x.applyStop(req) })
 
-	x.turn(func() {
-		if x.finished || x.halt != haltNone {
-			return
-		}
+	return req.applied
+}
 
-		stopped = true
-		x.halt = haltStopped
-		x.stopErr, x.stopWhy = errName, cause
-		x.stopDate = at
-		x.wakeAll()
-	})
+// stopRequest is a call of Stop. applied is whether it stopped the execution,
+// written in a turn before the one Stop waits for ends.
+type stopRequest struct {
+	err, cause *string
+	at         time.Time
+	applied    bool
+}
 
-	return stopped
+// applyStop halts a running execution as req asks.
+func (x *Execution) applyStop(req *stopRequest) {
+	if x.finished || x.halt != haltNone {
+		return
+	}
+
+	req.applied = true
+	x.halt = haltStopped
+	x.stopErr, x.stopWhy = req.err, req.cause
+	x.stopDate = req.at
+	x.wakeAll()
+}
+
+// lockTurn waits for the turn before to end. Without JSONata states mu alone
+// keeps turns apart; an expression gives mu up while it runs.
+func (x *Execution) lockTurn() {
+	if x.queries != nil {
+		x.queries.turn.Lock()
+	}
+
+	x.mu.Lock()
+}
+
+func (x *Execution) unlockTurn() {
+	x.mu.Unlock()
+
+	if x.queries != nil {
+		x.queries.turn.Unlock()
+	}
 }
 
 // turn runs fn and then the queued work under the lock, a budget of states
 // at a time, then delivers the events recorded.
 func (x *Execution) turn(fn func()) {
-	x.mu.Lock()
+	x.lockTurn()
 	x.steps = 0
 	x.contain(fn)
 
@@ -286,9 +330,9 @@ func (x *Execution) turn(fn func()) {
 		x.queue = x.queue[1:]
 
 		if x.steps >= stepBudget {
-			x.mu.Unlock()
+			x.unlockTurn()
 			x.deliver()
-			x.mu.Lock()
+			x.lockTurn()
 			x.steps = 0
 		}
 
@@ -298,7 +342,7 @@ func (x *Execution) turn(fn func()) {
 	// Work queued for frames of an execution that has ended never runs.
 	x.queue = nil
 	finished := x.finished
-	x.mu.Unlock()
+	x.unlockTurn()
 	x.deliver()
 
 	if finished {
@@ -452,16 +496,6 @@ func (x *Execution) begin() {
 		})
 	}
 
-	if cfg.Program.UsesJSONata {
-		f.fail(&Failure{
-			Event: evExecutionFailed, Name: new(statesRuntime),
-			Cause: new("JSONata state machines are not supported by this emulator."), States: true, runtime: true,
-		})
-		x.end()
-
-		return
-	}
-
 	x.resume(f)
 }
 
@@ -530,6 +564,15 @@ func (x *Execution) end() {
 
 	x.endMapRuns(now)
 	x.finished = true
+
+	// The service keeps an execution that has ended to describe it: the frames
+	// go, with their variables and what the engine converted.
+	x.root = nil
+
+	if x.queries != nil {
+		x.queries.cancel()
+		clear(x.queries.constant)
+	}
 }
 
 // endMapRuns ends the map runs still running as the execution ends: a run
@@ -575,6 +618,9 @@ type frame struct {
 
 	errName *string
 	cause   *string
+	// queryFailed is set when a failed expression of a JSONata state, here or
+	// in a frame under this one, ended the program.
+	queryFailed bool
 
 	// parked is set once the frame has waited, so that its end is reported
 	// through onDone rather than to the caller that drove it.
@@ -589,6 +635,9 @@ type frame struct {
 	// task is the task token of the Task state the frame is in, nil when the
 	// state waits for none.
 	task *Callback
+
+	// query is what the expressions of the JSONata state the frame is in read.
+	query *queryScope
 
 	// retries counts the attempts and keeps the backoff of each retrier of
 	// the state the frame is in.
@@ -621,6 +670,7 @@ func (f *frame) historyFull() bool {
 func (f *frame) fail(fl *Failure) {
 	f.status = frameFailed
 	f.errName, f.cause = fl.executionDetails()
+	f.queryFailed = fl.verbatim
 }
 
 // child opens a frame for prog under f, starting from the history context h,
@@ -650,6 +700,7 @@ func (f *frame) child(prog *Program, h *histCtx, input any) *frame {
 func (f *frame) cancel() {
 	f.cancelled = true
 	f.onDone = nil
+	f.vars.release()
 
 	if f.onCancel != nil {
 		f.onCancel()
@@ -723,8 +774,11 @@ func (x *Execution) run(f *frame, done func()) {
 	}
 }
 
-// detach removes f from its parent's frames once it has ended.
+// detach removes f from its parent's frames once it has ended, and its
+// variables with it.
 func (f *frame) detach() {
+	f.vars.release()
+
 	if p := f.parent; p != nil {
 		if i := slices.Index(p.children, f); i >= 0 {
 			p.children = slices.Delete(p.children, i, i+1)
@@ -737,13 +791,26 @@ func (f *frame) detach() {
 type varStore struct {
 	outer map[string]any
 	inner *Object
-	trace []string
+	// trace are the variables the state assigned, as JSON text.
+	trace map[string]string
+	// parent is the store outer was copied from. It does not change while v
+	// is in use: the frame it belongs to waits for v's.
+	parent *varStore
+	// queried are the variables of inner as the JSONata engine holds them,
+	// once an expression has read them.
+	queried map[string]any
+	// sizes are the bytes each variable of inner counts in stored, the bytes
+	// of all variables of the execution, which its stores share.
+	sizes  map[string]int
+	stored *int
 }
 
 func newVarStore(parent *varStore) *varStore {
-	v := &varStore{outer: map[string]any{}, inner: NewObject()}
+	v := &varStore{outer: map[string]any{}, inner: NewObject(), parent: parent, stored: new(int)}
 
 	if parent != nil {
+		v.stored = parent.stored
+
 		maps.Copy(v.outer, parent.outer)
 
 		for _, k := range parent.inner.Keys() {
@@ -764,6 +831,30 @@ func (v *varStore) get(name string) (any, bool) {
 	return x, ok
 }
 
+// query is get for the JSONata engine, in the form its values have.
+func (v *varStore) query(name string) (any, bool) {
+	x, ok := v.inner.Get(name)
+	if !ok {
+		if v.parent == nil {
+			return nil, false
+		}
+
+		return v.parent.query(name)
+	}
+
+	q, ok := v.queried[name]
+	if !ok {
+		if v.queried == nil {
+			v.queried = map[string]any{}
+		}
+
+		q = toQuery(x)
+		v.queried[name] = q
+	}
+
+	return q, true
+}
+
 // outerWriteError is an assignment to a variable of an enclosing scope.
 type outerWriteError struct {
 	name  string
@@ -775,39 +866,106 @@ func (e *outerWriteError) Error() string {
 		"' as it belongs to an outer scope."
 }
 
+// The most bytes one variable and the variables of one Assign come to, and all
+// variables of an execution together, as AWS documents them.
+const (
+	maxAssignBytes = 256 * 1024
+	maxStoredBytes = 10 * 1024 * 1024
+)
+
+// sizeLimitError is a value over one of AWS's limits: what is over it.
+type sizeLimitError struct {
+	what  string
+	limit int64
+}
+
+func (e *sizeLimitError) Error() string {
+	return "The size of " + e.what + " is over the maximum of " + itoa(e.limit) + " bytes."
+}
+
+// set assigns bindings, or none of them when they pass a limit. A variable is
+// measured as the output of a state is.
 func (v *varStore) set(bindings []binding) error {
-	for _, b := range bindings {
+	texts, sizes := make([]string, len(bindings)), make([]int, len(bindings))
+	total, stored := 0, *v.stored
+
+	for i, b := range bindings {
+		texts[i] = Compact(b.value)
+		sizes[i] = spacedLen(texts[i])
+		total += sizes[i]
+		stored += sizes[i] - v.sizes[b.name]
+
+		switch {
+		case sizes[i] > maxAssignBytes:
+			return &sizeLimitError{what: "the variable '" + b.name + "'", limit: maxAssignBytes}
+		case total > maxAssignBytes:
+			return &sizeLimitError{what: "the variables of one Assign", limit: maxAssignBytes}
+		}
+	}
+
+	if stored > maxStoredBytes {
+		return &sizeLimitError{what: "all variables of the execution", limit: maxStoredBytes}
+	}
+
+	for i, b := range bindings {
 		if _, ok := v.outer[b.name]; ok {
 			return &outerWriteError{name: b.name, value: b.value}
 		}
 
-		if !slices.Contains(v.trace, b.name) {
-			v.trace = append(v.trace, b.name)
-		}
-
-		v.inner.Set(b.name, b.value)
+		v.store(b, texts[i], sizes[i])
 	}
 
 	return nil
 }
 
+// store sets the variable b, whose JSON text and size are given.
+func (v *varStore) store(b binding, text string, size int) {
+	if v.trace == nil {
+		v.trace = map[string]string{}
+	}
+
+	if v.sizes == nil {
+		v.sizes = map[string]int{}
+	}
+
+	*v.stored += size - v.sizes[b.name]
+	v.sizes[b.name] = size
+	v.trace[b.name] = text
+
+	v.inner.Set(b.name, b.value)
+	delete(v.queried, b.name)
+}
+
+// release takes the variables of v out of the bytes the execution stores: the
+// frame they belong to has ended. A frame can end and be cancelled after, so
+// the second time does nothing.
+func (v *varStore) release() {
+	for _, size := range v.sizes {
+		*v.stored -= size
+	}
+
+	v.sizes = nil
+}
+
 // assigned is the variables the state assigned, as its exited event shows
 // them, and resets the trace.
 func (v *varStore) assigned() map[string]string {
-	if len(v.trace) == 0 {
-		return nil
-	}
-
-	out := make(map[string]string, len(v.trace))
-
-	for _, name := range v.trace {
-		x, _ := v.get(name)
-		out[name] = Compact(x)
-	}
-
+	out := v.trace
 	v.trace = nil
 
 	return out
+}
+
+// setVariables sets the variables that the state f is at assigns. AWS
+// documents the limits on them and not the error of an Assign that passes one:
+// it is the error of an output over 256 KiB.
+func (f *frame) setVariables(bindings []binding) error {
+	err := f.vars.set(bindings)
+	if over, ok := errors.AsType[*sizeLimitError](err); ok {
+		return f.newFailure(&f.hist, evTaskFailed, statesDataLimit, over.Error())
+	}
+
+	return err
 }
 
 // pyException is the Python exception an error stands for: its type name and

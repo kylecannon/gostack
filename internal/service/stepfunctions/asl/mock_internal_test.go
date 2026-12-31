@@ -28,7 +28,7 @@ func startMocked(t *testing.T, definition string, mc *MockCase) *Execution {
 
 	return Start(Config{
 		Program: prog, Host: host, ARN: "arn:aws:states:us-east-1:000000000000:execution:m:e",
-		Name: "e", MachineARN: "arn:aws:states:us-east-1:000000000000:stateMachine:m", MachineName: "m",
+		Name: "e", MachineARN: testMachine, MachineName: "m",
 		Input: mustJSON(t, `{}`), Start: time.Now(), Mock: mc,
 	})
 }

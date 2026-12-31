@@ -893,21 +893,30 @@ func javaInt(v any, what string) (int64, error) {
 	return 0, typeError("Expected integer value, but got: '" + pyStr(v) + "'.")
 }
 
-func hashOf(name string, data, algorithm any) (any, error) {
-	var h hash.Hash
-
-	switch algorithm {
+// newHash is a hash of the algorithm States.Hash and $hash know by name, nil
+// for a name that is none.
+func newHash(name string) hash.Hash {
+	switch name {
 	case "MD5":
-		h = md5.New() //nolint:gosec // States.Hash offers MD5 as AWS does.
+		return md5.New() //nolint:gosec // States.Hash offers MD5 as AWS does.
 	case "SHA-1":
-		h = sha1.New() //nolint:gosec // States.Hash offers SHA-1 as AWS does.
+		return sha1.New() //nolint:gosec // States.Hash offers SHA-1 as AWS does.
 	case "SHA-256":
-		h = sha256.New()
+		return sha256.New()
 	case "SHA-384":
-		h = sha512.New384()
+		return sha512.New384()
 	case "SHA-512":
-		h = sha512.New()
+		return sha512.New()
 	default:
+		return nil
+	}
+}
+
+func hashOf(name string, data, algorithm any) (any, error) {
+	hashName, _ := algorithm.(string)
+
+	h := newHash(hashName)
+	if h == nil {
 		return nil, valueError("Unknown hash function '" + pyStr(algorithm) + "'.")
 	}
 

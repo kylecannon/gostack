@@ -23,7 +23,8 @@ import (
 // is mocked with a result of 40 entries checked against its API shape in each
 // field validation mode, takes a context object and variables, a state named
 // inside a machine's Parallel branch, a mocked Map that records its inspection
-// data and a mocked Parallel, and a JSONata Pass with no expressions. At
+// data and a mocked Parallel, and in JSONata a Pass with no expressions, a
+// mocked Task and a mocked Map, whose expressions each call compiles. At
 // concurrency 16 one iteration is 16 simultaneous calls, so ns/op is per
 // sixteen. The slowest cell measured 4.2 ms on 10 cores.
 type testStateCell struct {
@@ -32,6 +33,10 @@ type testStateCell struct {
 	request obj
 	// status is the status the call answers with.
 	status string
+	// compiles is set when the state has expressions. 16 calls with the
+	// 16 KiB input took 9.1 to 13.0 ms in a container of 4 CPUs, over the 8 a
+	// cell may take, and are left out.
+	compiles bool
 }
 
 const (
@@ -97,7 +102,7 @@ func testStateCells() []testStateCell {
 		{name: "validation=PRESENT", status: statusOK, request: validated("PRESENT")},
 		{name: "validation=NONE", status: statusOK, request: validated("NONE")},
 		{name: "task-context-variables", status: statusOK, request: obj{
-			kDefinitn: mockedInvoke, kMock: obj{kResult: payloadX}, "variables": `{"a":1,"b":[1,2]}`,
+			kDefinitn: mockedInvoke, kMock: obj{kResult: payloadX}, kVariables: `{"a":1,"b":[1,2]}`,
 			kContext: `{"Execution":{"Id":"i","Name":"n"},"State":{"Name":"s","RetryCount":0}}`,
 		}},
 		{name: "nested-state", status: statusOK, request: obj{kDefinitn: nestedMachine, kStateName: "Inner"}},
@@ -107,6 +112,18 @@ func testStateCells() []testStateCell {
 		}},
 		{name: "jsonata-pass", status: statusOK, request: obj{
 			kDefinitn: `{"QueryLanguage":"JSONata","Type":"Pass","Output":{"a":1},"End":true}`,
+		}},
+		{name: "jsonata-task-mocked", status: statusOK, compiles: true, request: obj{
+			kDefinitn: `{"QueryLanguage":"JSONata","Type":"Task","Resource":"arn:aws:states:::lambda:invoke",` +
+				`"Arguments":{"FunctionName":"f","Payload":"{% $states.input %}"},` +
+				`"Output":"{% $states.result.Payload %}","End":true}`,
+			kMock: obj{kResult: payloadX}, kRoleArn: role,
+		}},
+		{name: "jsonata-map-mocked", status: statusOK, compiles: true, request: obj{
+			kDefinitn: `{"QueryLanguage":"JSONata","Type":"Map","Items":"{% $states.input.items %}",` +
+				`"ToleratedFailureCount":"{% $count($states.input.items) %}",` +
+				`"ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},"End":true}`,
+			kMock: obj{kResult: `[1,2,3]`},
 		}},
 	}
 }
@@ -118,6 +135,10 @@ func BenchmarkTestState(b *testing.B) {
 		for _, level := range []string{levelInfo, levelTrace} {
 			for _, in := range syncInputs {
 				for _, callers := range []int{1, 16} {
+					if s.compiles && callers > 1 && len(in.input) > 16<<10 {
+						continue
+					}
+
 					name := fmt.Sprintf("state=%s/level=%s/input=%s/concurrency=%d", s.name, level, in.name, callers)
 
 					b.Run(name, func(b *testing.B) { benchTestState(b, s, level, in.input, callers) })

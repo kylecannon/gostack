@@ -4,8 +4,10 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/kylecannon/gostack/internal/awserr"
 	"github.com/kylecannon/gostack/internal/service/stepfunctions/asl"
 )
 
@@ -61,18 +63,41 @@ type body struct {
 	Encryption *encryption `json:"encryption,omitzero"`
 	// RevisionID is "" until UpdateStateMachine first changes the machine.
 	RevisionID string `json:"revisionId,omitzero"`
-	// refs holds the variable references of Definition, read on the first
-	// describe and kept, so neither a create nor a restore parses the
-	// definition for them and a describe parses it once. A copy of the body
-	// shares it with the definition it belongs to; withDefinition and
-	// buildState give a body a new one.
+	// refs holds what is read from Definition once, on the first describe or
+	// start, so neither a create nor a restore parses the definition for it. A
+	// copy of the body shares it with the definition it belongs to;
+	// withDefinition and buildState give a body a new one.
 	refs *references
 }
 
-// references is asl.VariableReferences of one definition, read once.
+// references is what is read from one definition once: asl.VariableReferences,
+// and the program, when it has JSONata states. Compiling their expressions
+// costs the most of a start; a program without any is read at each start.
 type references struct {
-	once sync.Once
-	refs map[string][]string
+	once    sync.Once
+	refs    map[string][]string
+	program atomic.Pointer[asl.Program]
+}
+
+// program is b's definition ready to run. Safe for concurrent use: a program
+// is never written once read, so executions share it.
+func (b *body) program() (*asl.Program, error) {
+	if b.refs != nil {
+		if p := b.refs.program.Load(); p != nil {
+			return p, nil
+		}
+	}
+
+	p, err := asl.ParseProgram(b.Definition)
+	if err != nil {
+		return nil, awserr.Internal("parse the definition: " + err.Error())
+	}
+
+	if b.refs != nil && p.UsesJSONata {
+		b.refs.program.Store(p)
+	}
+
+	return p, nil
 }
 
 // withDefinition sets b's definition, with references not read yet.

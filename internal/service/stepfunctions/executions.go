@@ -258,6 +258,7 @@ func (p *Provider) StartExecution(
 		return nil, machineMissing(base)
 	}
 
+	//nolint:contextcheck // a function of an expression gets the context of its evaluation.
 	e, prog, err := p.newExecution(t, arn, in.Name, in.Input, in.TraceHeader)
 	if err != nil {
 		return nil, err
@@ -310,9 +311,9 @@ func (p *Provider) newExecution(t target, arn string, name, input, traceHeader *
 		}
 	}
 
-	prog, err := asl.ParseProgram(e.body.Definition)
+	prog, err := e.body.program()
 	if err != nil {
-		return nil, nil, awserr.Internal("parse the definition: " + err.Error())
+		return nil, nil, err
 	}
 
 	return e, prog, nil
@@ -386,6 +387,7 @@ func (p *Provider) StartSyncExecution(
 		return nil, errNotSupported
 	}
 
+	//nolint:contextcheck // a function of an expression gets the context of its evaluation.
 	e, prog, err := p.newExecution(t, arn, in.Name, in.Input, in.TraceHeader)
 	if err != nil {
 		return nil, err
