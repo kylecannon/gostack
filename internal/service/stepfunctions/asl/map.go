@@ -22,14 +22,13 @@ type mapRun struct {
 	next    int
 	closed  int
 	jobs    map[*frame]struct{}
-	over    bool
 	rec     *MapRun
 	done    func(any, error)
 	// limit is the MaxConcurrency, 0 for none. UpdateMapRun changes it.
 	limit int64
 	// started is set once the items are handed out: before that an ItemBatcher
-	// may still be making them.
-	started bool
+	// may still be making them. over is set once the run has ended.
+	started, over bool
 	// workers is how many workers hand out items, one that waits for its turn
 	// and holds no item included. It is right while an item is left to open:
 	// after that no worker is started or sent away, and nothing reads it.

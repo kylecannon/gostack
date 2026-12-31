@@ -49,9 +49,9 @@ type execution struct {
 	// whoever finds the execution in the State finds a run. One that is replaced
 	// has ended.
 	run atomic.Pointer[asl.Execution]
-	// redrives are the last redrives that a client token asked for, oldest
+	// tokens are the client tokens that redrove the execution, nil before the
 	// first, under the State's lock.
-	redrives []tokenRedrive
+	tokens *redriveTokens
 }
 
 func (e *execution) express() bool { return e.body.Type == typeExpress }

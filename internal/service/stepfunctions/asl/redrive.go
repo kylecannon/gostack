@@ -34,6 +34,22 @@ var ErrDistributedMap = errors.New("the execution ended in a distributed Map sta
 // was redriven already or has no room in its history.
 var errNothingLeft = errors.New("the execution kept nothing to go on from")
 
+// redriveState is what a run knows of the redrives of its execution.
+type redriveState struct {
+	// count is how many there were up to this run, and date when the last was.
+	// Neither changes.
+	count int
+	date  time.Time
+	// event is the ExecutionRedriven event the run began with, 0 before that
+	// and in the first run of an execution.
+	event int64
+	// left is what a run that ended short of its program keeps of its root
+	// frame for Redrive, and what the run Redrive makes of it starts from.
+	left *record
+	// distributed is set when the run ended in a distributed Map state.
+	distributed bool
+}
+
 // record is what an execution that ended short of its program keeps of a frame
 // whose program had not finished.
 type record struct {
@@ -282,9 +298,15 @@ func readsBackFrom(v any, depth int) bool {
 // keep keeps what a redrive needs of x, which has ended with the root frame f.
 // The frame has no program when the engine failed before it made one.
 func (x *Execution) keep(f *frame) {
-	if x.cfg.Redrivable && x.status != StatusSucceeded && len(x.events) < RedriveHistoryLimit && f.prog != nil {
-		x.left = f.record()
+	if !x.cfg.Redrivable || x.status == StatusSucceeded || len(x.events) >= RedriveHistoryLimit || f.prog == nil {
+		return
 	}
+
+	if x.redrive == nil {
+		x.redrive = &redriveState{}
+	}
+
+	x.redrive.left = f.record()
 }
 
 // record is what a redrive needs of f, whose program has not finished, and of
@@ -299,7 +321,7 @@ func (f *frame) record() *record {
 
 		st := f.prog.States[f.next]
 		if st != nil && st.Distributed && f.x.events[f.at-1].StateEnteredEventDetails != nil {
-			f.x.distributed = true
+			f.x.redrive.distributed = true
 		}
 	}
 
@@ -328,17 +350,17 @@ func (x *Execution) Redrive(at time.Time) (*Execution, error) {
 	defer x.mu.Unlock()
 
 	switch {
-	case x.left == nil:
+	case x.redrive == nil || x.redrive.left == nil:
 		return nil, errNothingLeft
-	case x.distributed:
+	case x.redrive.distributed:
 		return nil, ErrDistributedMap
 	}
 
 	n := newExecution(x.cfg)
-	n.left, x.left = x.left, nil
+	n.redrive = &redriveState{count: x.redrive.count + 1, date: at, left: x.redrive.left}
+	x.redrive.left = nil
 	n.events, n.mapRuns, n.opened, n.logged = x.events, x.mapRuns, x.opened, x.logged
 	maps.Copy(n.mockCalls, x.mockCalls)
-	n.redrives, n.redriveDate = x.redrives+1, at
 
 	go n.turn(n.goOn)
 
@@ -349,17 +371,18 @@ func (x *Execution) Redrive(at time.Time) (*Execution, error) {
 // goes on with what the run before left.
 func (x *Execution) goOn() {
 	f := x.open()
-	left := x.left
-	x.left = nil
+	r := x.redrive
+	left := r.left
+	r.left = nil
 
 	last := int64(len(x.events))
 	f.hist = histCtx{source: last, last: last}
 
 	x.addEvent(&f.hist, "ExecutionRedriven", func(ev *sfnapi.HistoryEvent) {
 		//nolint:gosec // G115: a history has room for fewer than 25,000 redrives.
-		ev.ExecutionRedrivenEventDetails = &sfnapi.ExecutionRedrivenEventDetails{RedriveCount: new(int32(x.redrives))}
+		ev.ExecutionRedrivenEventDetails = &sfnapi.ExecutionRedrivenEventDetails{RedriveCount: new(int32(r.count))}
 	}, false)
-	x.redriven = f.hist.last
+	r.event = f.hist.last
 
 	x.startTimeout()
 	f.restore(left)
@@ -409,7 +432,7 @@ func (f *frame) restoreInput(r *record) error {
 // state f is at does first after a redrive follows ExecutionRedriven, and the
 // state was entered before that.
 func (f *frame) follows(h *histCtx) int64 {
-	if f.x.redriven != 0 && h.source == f.x.redriven && f.at != 0 {
+	if r := f.x.redrive; r != nil && r.event != 0 && h.source == r.event && f.at != 0 {
 		return f.at
 	}
 

@@ -35,10 +35,42 @@ const (
 
 var clientTokenPattern = constraint.NewPattern("^(?:" + clientTokenCharset + ")$")
 
-// tokenRedrive is a redrive that a client token asked for.
+// redriveTokens are the last redrives of an execution that a client token asked
+// for, oldest first.
+type redriveTokens []tokenRedrive
+
 type tokenRedrive struct {
 	token string
 	at    time.Time
+}
+
+// dateOf is when token redrove the execution, the zero time when it did not or
+// did too long before now.
+func (t *redriveTokens) dateOf(token string, now time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+
+	i := slices.IndexFunc(*t, func(r tokenRedrive) bool { return r.token == token })
+	if i < 0 || now.Sub((*t)[i].at) >= clientTokenPeriod {
+		return time.Time{}
+	}
+
+	return (*t)[i].at
+}
+
+// with is t with a redrive that token asked for at the time given.
+func (t *redriveTokens) with(token string, at time.Time) *redriveTokens {
+	if t == nil {
+		return &redriveTokens{{token: token, at: at}}
+	}
+
+	last := slices.DeleteFunc(*t, func(r tokenRedrive) bool { return r.token == token })
+	if len(last) == maxClientTokens {
+		last = slices.Delete(last, 0, 1)
+	}
+
+	return new(append(last, tokenRedrive{token: token, at: at}))
 }
 
 func checkClientToken(token *string) error {
@@ -158,9 +190,8 @@ func (s *State) earlierRedrive(e *execution, run *asl.Execution, token string, n
 		return time.Time{}, executionMissing(e.arn)
 	}
 
-	if i := slices.IndexFunc(e.redrives, func(r tokenRedrive) bool { return r.token == token }); i >= 0 &&
-		now.Sub(e.redrives[i].at) < clientTokenPeriod {
-		return e.redrives[i].at, nil
+	if at := e.tokens.dateOf(token, now); !at.IsZero() {
+		return at, nil
 	}
 
 	r := run.Result()
@@ -209,12 +240,7 @@ func (p *Provider) redrive(s *State, e *execution, run *asl.Execution, token str
 	e.run.Store(next)
 
 	if token != "" {
-		e.redrives = slices.DeleteFunc(e.redrives, func(r tokenRedrive) bool { return r.token == token })
-		if len(e.redrives) == maxClientTokens {
-			e.redrives = slices.Delete(e.redrives, 0, 1)
-		}
-
-		e.redrives = append(e.redrives, tokenRedrive{token: token, at: now})
+		e.tokens = e.tokens.with(token, now)
 	}
 
 	return now, nil

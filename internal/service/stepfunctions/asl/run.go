@@ -117,7 +117,7 @@ type Config struct {
 }
 
 // halt is why an execution stopped before its program did.
-type halt int
+type halt uint8
 
 const (
 	haltNone halt = iota
@@ -143,6 +143,10 @@ const stepBudget = 64
 // Execution is one run of a state machine. Its program runs as queued work
 // under its lock: a turn runs until every frame has parked on a timer, a
 // child frame or a task, and no goroutine is left behind while it waits.
+//
+// An Execution fills an allocation size class of 512 bytes and a frame one of
+// 208. Fields that took both into the next class made 16 small executions side
+// by side 8% slower: each P caches a span per class, and the heap collects more.
 type Execution struct {
 	cfg  Config
 	host Host
@@ -163,7 +167,6 @@ type Execution struct {
 	// root is the frame of the state machine, nil once the execution has
 	// ended.
 	root     *frame
-	halt     halt
 	stopErr  *string
 	stopWhy  *string
 	stopDate time.Time
@@ -187,24 +190,16 @@ type Execution struct {
 	output   any
 	errName  *string
 	cause    *string
+	halt     halt
 	finished bool
 	// closing is set while end records the event the execution ends with,
 	// the one event historyLimit leaves room for.
 	closing bool
-	// distributed is set when the execution ended in a distributed Map state.
-	distributed bool
-	done        chan struct{}
+	done    chan struct{}
 
-	// left is what a run that ended short of its program keeps for Redrive,
-	// and what the run Redrive makes of it starts from.
-	left *record
-	// redriven is the ExecutionRedriven event the run began with, 0 for the
-	// first run of an execution.
-	redriven int64
-	// redrives counts the redrives of the execution up to this run, and
-	// redriveDate is when the last was. Neither changes.
-	redrives    int
-	redriveDate time.Time
+	// redrive is what the run knows of redrives, nil until there is something:
+	// in the first run of an execution, until it ends short of its program.
+	redrive *redriveState
 
 	logMu   sync.Mutex
 	logged  int
@@ -282,10 +277,16 @@ func (x *Execution) Result() Result {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 
-	return Result{
+	r := Result{
 		Status: x.status, Output: x.output, Error: x.errName, Cause: x.cause, StopDate: x.stopDate,
-		Events: len(x.events), Redrives: x.redrives, RedriveDate: x.redriveDate,
+		Events: len(x.events),
 	}
+
+	if x.redrive != nil {
+		r.Redrives, r.RedriveDate = x.redrive.count, x.redrive.date
+	}
+
+	return r
 }
 
 // Stop aborts a running execution with the error and cause given, and
@@ -487,9 +488,9 @@ func (x *Execution) open() *frame {
 		"StartTime", contextTime(cfg.Start),
 	)
 
-	if x.redrives > 0 {
-		execution.Set("RedriveCount", int64(x.redrives))
-		execution.Set("RedriveTime", contextTime(x.redriveDate))
+	if x.redrive != nil {
+		execution.Set("RedriveCount", int64(x.redrive.count))
+		execution.Set("RedriveTime", contextTime(x.redrive.date))
 	}
 
 	f.ctx = obj("Execution", execution, "StateMachine", obj("Id", cfg.MachineARN, "Name", cfg.MachineName))
@@ -642,7 +643,7 @@ func (x *Execution) endMapRuns(now time.Time) {
 }
 
 // frameStatus is where a frame's program is.
-type frameStatus int
+type frameStatus uint8
 
 const (
 	frameRunning frameStatus = iota
@@ -663,17 +664,10 @@ type frame struct {
 	vars   *varStore
 	input  any
 	ctx    *Object
-	status frameStatus
 
 	errName *string
 	cause   *string
-	// queryFailed is set when a failed expression of a JSONata state, here or
-	// in a frame under this one, ended the program.
-	queryFailed bool
 
-	// resumed is set after a redrive while the frame is at a state the run
-	// before had entered, which is not entered again.
-	resumed bool
 	// at is the event that holds input as text: the entered event of the state
 	// the frame is in, or the exited event of the state it left. It is 0 before
 	// the first, and in a distributed Map item, whose events are left out.
@@ -682,12 +676,19 @@ type frame struct {
 	// come, nil in any other state.
 	progress *progress
 
+	status    frameStatus
+	cancelled bool
+	// queryFailed is set when a failed expression of a JSONata state, here or
+	// in a frame under this one, ended the program.
+	queryFailed bool
+	// resumed is set after a redrive while the frame is at a state the run
+	// before had entered, which is not entered again.
+	resumed bool
 	// parked is set once the frame has waited, so that its end is reported
 	// through onDone rather than to the caller that drove it.
-	parked    bool
-	onDone    func()
-	cancelled bool
-	children  []*frame
+	parked   bool
+	onDone   func()
+	children []*frame
 	// onCancel runs when f is cancelled, for the distributed Map state f is
 	// in, whose run ends with it.
 	onCancel func()

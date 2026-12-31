@@ -671,7 +671,7 @@ func Test_redriveBeforeTheFirstState(t *testing.T) {
 
 		// The same as Redrive, but for the goroutine.
 		again := newExecution(failed.cfg)
-		again.events, again.left, again.redrives = failed.events, failed.left, 2
+		again.events, again.redrive = failed.events, &redriveState{count: 2, left: failed.redrive.left}
 		require.True(t, again.Stop(nil, nil, time.Now()))
 		again.turn(again.goOn)
 		require.Equal(t, StatusAborted, again.Result().Status)
@@ -863,7 +863,7 @@ func Test_redriveVariables(t *testing.T) {
 			require.Equal(t, map[string]string{"kept": `"k"`, "n": "1"},
 				x.History()[2].StateExitedEventDetails.AssignedVariables, "an event stays as it was")
 			require.Equal(t, StatusFailed, x.Result().Status)
-			require.Equal(t, map[string]string{"kept": `"k"`, "n": "2"}, x.left.vars.texts)
+			require.Equal(t, map[string]string{"kept": `"k"`, "n": "2"}, x.redrive.left.vars.texts)
 
 			x = redrive(t, x)
 		}
@@ -1016,7 +1016,7 @@ func Test_redriveKeepsTheInput(t *testing.T) {
 		<-x.Done()
 
 		require.Equal(t, statesDataLimit, *x.Result().Error)
-		require.Equal(t, x.cfg.Input, x.left.input)
+		require.Equal(t, x.cfg.Input, x.redrive.left.input)
 	})
 }
 
@@ -1291,12 +1291,12 @@ func Test_redriveKeepsWhatItNeeds(t *testing.T) {
 
 			x := Start(cfg)
 			<-x.Done()
-			require.Equal(t, tt.kept, x.left != nil, name)
+			require.Equal(t, tt.kept, x.redrive != nil, name)
 			require.Nil(t, x.root, name)
 
 			n, err := x.Redrive(time.Now())
 			require.Equal(t, tt.kept, err == nil, name)
-			require.Nil(t, x.left, name)
+			require.True(t, x.redrive == nil || x.redrive.left == nil, name)
 
 			if n != nil {
 				<-n.Done()
@@ -1315,10 +1315,10 @@ func Test_redriveSharesTheTexts(t *testing.T) {
 			"F":{"Type":"Fail"}}}`, `{}`, newWorkHost())
 		<-x.Done()
 
-		require.True(t, x.left.vars.shared)
-		require.Equal(t, x.History()[2].StateExitedEventDetails.AssignedVariables, x.left.vars.texts)
-		require.Nil(t, x.left.vars.values)
-		require.Nil(t, x.left.input)
+		require.True(t, x.redrive.left.vars.shared)
+		require.Equal(t, x.History()[2].StateExitedEventDetails.AssignedVariables, x.redrive.left.vars.texts)
+		require.Nil(t, x.redrive.left.vars.values)
+		require.Nil(t, x.redrive.left.input)
 	})
 }
 
