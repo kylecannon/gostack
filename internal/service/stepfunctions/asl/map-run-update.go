@@ -14,15 +14,15 @@ type MapRunUpdate struct {
 // or has failed when the failures it has pass a new tolerance.
 //
 // The change is made in a turn of x, so that nothing of x moves while it is
-// made: it takes the turn's lock, then x.mu, and waits for the turn before,
-// which an expression of a JSONata state can hold for a second. The turn can
-// end the execution, and then takes what Config.OnEnd takes, which for an
-// express execution is the lock of the State that holds it. So a caller holds
-// no lock of an execution and none of a State.
+// made: it takes the turn's lock, then x.mu, so a caller holds neither. It
+// waits for the turn before, which an expression of a JSONata state can hold
+// for a second, so a caller holds no lock of a State either: every other call
+// on that State would wait as long.
 //
 // A turn goes on with whatever the execution has queued, which may be the rest
-// of the run. It has a goroutine of its own, as Start's has, which ends when
-// the execution parks or stops; the caller waits for the change alone.
+// of the run, and can end the execution, whose Config.OnEnd takes the State's
+// lock for an express one. It has a goroutine of its own, as Start's has, which
+// ends when the execution parks or stops; the caller waits for the change alone.
 func (x *Execution) UpdateMapRun(arn string, u MapRunUpdate) bool {
 	var (
 		going   bool

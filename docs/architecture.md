@@ -4236,11 +4236,12 @@ executions under the `State`'s lock and releases it, finds the run by reading
 each execution under that execution's lock alone, and then takes one turn of the
 owner (the turn's lock, then the execution's), in which nothing else of the
 execution moves. No lock is held between these steps, so the turn looks again
-for the run and refuses it when it has ended meanwhile. It cannot hold the
-`State`'s lock: the turn may end the execution, and an express execution's end
-takes that lock to drop it. The turn has a goroutine of its own, because a turn
-goes on with the work the execution has queued, and the caller waits only for
-the change. An execution keeps its map runs that have not ended by ARN
+for the run and refuses it when it has ended meanwhile. The `State`'s lock is
+not held for the turn because a turn waits for the one before, up to a second
+for an expression, and every other call on that `State` would wait with it. The
+turn has a goroutine of its own: a turn goes on with the work the execution has
+queued, and may end the execution, which for an express one takes the `State`'s
+lock to drop it. The caller waits only for the change. An execution keeps its map runs that have not ended by ARN
 (`Execution.going`), and forgets each when it ends.
 
 A Map state hands its items to workers, each of which takes the next item when

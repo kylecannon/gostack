@@ -23,6 +23,18 @@ const (
 const mapOfPasses = `{"StartAt":"M","States":{"M":{"Type":"Map","MaxConcurrency":1,"End":true,
 	"ItemProcessor":{"StartAt":"I","States":{"I":{"Type":"Pass","End":true}}}}}}`
 
+// ended starts an execution of machine, which waits for nothing, with input and
+// returns its ARN once it has succeeded.
+func (l *local) ended(machine, input string) string {
+	l.t.Helper()
+
+	exec := l.start(machine, input, nil)
+	synctest.Wait()
+	require.Equal(l.t, statusDone, l.ok(opDescribeExec, obj{kExecutionArn: exec})[kStatus])
+
+	return exec
+}
+
 // pageOf is the ids of the events GetExecutionHistory answers for exec with the
 // other members of the request, and the token of the next page, "" for none.
 func (l *local) pageOf(exec string, request obj) ([]int, string) {
@@ -72,8 +84,7 @@ func TestGetExecutionHistoryPages(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		l := newLocal(t)
-		exec := l.start(l.machine("m", mapOfPasses, nil), `[1]`, nil)
-		l.awaitEnd(exec)
+		exec := l.ended(l.machine("m", mapOfPasses, nil), `[1]`)
 
 		for _, reverse := range []bool{false, true} {
 			want := ids(1, events)
@@ -116,8 +127,7 @@ func TestGetExecutionHistoryPageSize(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		l := newLocal(t)
-		exec := l.start(l.machine("m", mapOfPasses, nil), numbers(items), nil)
-		l.awaitEnd(exec)
+		exec := l.ended(l.machine("m", mapOfPasses, nil), numbers(items))
 
 		tests := []struct {
 			name     string
@@ -210,9 +220,7 @@ func TestGetExecutionHistoryPagingErrors(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLocal(t)
 		machine := l.machine("m", mapOfPasses, nil)
-		exec, other := l.start(machine, `[1]`, nil), l.start(machine, `[1]`, nil)
-		l.awaitEnd(exec)
-		l.awaitEnd(other)
+		exec, other := l.ended(machine, `[1]`), l.ended(machine, `[1]`)
 
 		_, token := l.pageOf(exec, obj{kMaxResults: 2})
 		_, back := l.pageOf(exec, obj{kMaxResults: 2, kReverseOrder: true})

@@ -505,8 +505,9 @@ func TestUpdateMapRunTakesEveryARN(t *testing.T) {
 }
 
 // TestUpdateMapRunEndsAnExpressExecution fails the map run of an EXPRESS
-// machine by an update, on whose goroutine the execution then ends and is
-// dropped under the State's lock: an update that held it would wait for itself.
+// machine by an update, whose turn then ends the execution and drops it under
+// the State's lock. An update that held that lock and ran the turn on its own
+// goroutine would wait for itself.
 func TestUpdateMapRunEndsAnExpressExecution(t *testing.T) {
 	const definition = `{"StartAt":"M","States":{"M":{"Type":"Map","ToleratedFailureCount":1,
 		"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"EXPRESS"},"StartAt":"C","States":{
