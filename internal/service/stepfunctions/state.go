@@ -197,8 +197,8 @@ type State struct {
 	// taskMu guards the task tokens and the activities. An execution takes
 	// it under its own lock, so nothing holding it calls into an execution.
 	taskMu sync.Mutex
-	// tokens are the task tokens of the executions here, and execTokens the
-	// tokens of each execution by its ARN, which forgetTokens drops.
+	// tokens are the task tokens of the executions here, and execTokens those of
+	// each execution that is dropped when it ends, by its ARN, for forgetTokens.
 	tokens     map[string]*asl.Callback
 	execTokens map[string][]string
 	// activities are the activities by ARN, and activityOrder their ARNs in

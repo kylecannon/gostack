@@ -256,6 +256,13 @@ func (tt anywhere) test(t *testing.T) {
 			require.Equal(t, events, countOnce(x))
 		}
 
+		// A stop can cut the Assign of a JSONata state short once its branches
+		// have succeeded: the redrive runs it again and records that again.
+		if !tt.failing && tt.language == JSONPath {
+			types := strings.Join(eventTypes(x), " ")
+			require.Equal(t, nestItems, strings.Count(types, "ParallelStateSucceeded"))
+		}
+
 		for i, ev := range x.History() {
 			require.Equal(t, int64(i+1), *ev.Id)
 			require.Less(t, *ev.PreviousEventId, *ev.Id)

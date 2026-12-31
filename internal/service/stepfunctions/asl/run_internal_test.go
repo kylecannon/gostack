@@ -2,6 +2,7 @@ package asl
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -191,6 +192,31 @@ func Test_stopWakesWait(t *testing.T) {
 		require.Equal(t, []string{"ExecutionStarted", "WaitStateEntered", "ExecutionAborted"}, eventTypes(x))
 		require.False(t, x.Stop(nil, nil, time.Now()), "a stopped execution stops once")
 	})
+}
+
+// A Parallel state that a stop or the machine's timeout cuts short has not
+// succeeded, though some of its branches have.
+func Test_haltedParallelDoesNotSucceed(t *testing.T) {
+	const parallel = `{"TimeoutSeconds":60,"StartAt":"S","States":{"S":{"Type":"Parallel","End":true,"Branches":[
+		{"StartAt":"A","States":{"A":{"Type":"Pass","End":true}}},
+		{"StartAt":"W","States":{"W":{"Type":"Wait","Seconds":3600,"End":true}}}]}}}`
+
+	for ended, halt := range map[string]func(*Execution){
+		"Aborted":  func(x *Execution) { x.Stop(nil, nil, time.Now()) },
+		"TimedOut": func(*Execution) {},
+	} {
+		t.Run(ended, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				x := run(t, parallel, `{}`, nil)
+				synctest.Wait()
+				halt(x)
+				<-x.Done()
+
+				require.Equal(t, "ExecutionStarted ParallelStateEntered ParallelStateStarted PassStateEntered PassStateExited "+
+					"WaitStateEntered Execution"+ended, strings.Join(eventTypes(x), " "))
+			})
+		})
+	}
 }
 
 func Test_timeout(t *testing.T) {
