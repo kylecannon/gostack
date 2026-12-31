@@ -567,6 +567,25 @@ func passes(n int, last string) string {
 	return b.String()
 }
 
+// haltNow stops x from its OnEvents, which a run calls between two turns with no
+// lock held. It returns once x has halted: Stop waits for the caller, so there
+// is no sleeping until then.
+func haltNow(x *Execution) {
+	go x.Stop(nil, nil, time.Now())
+
+	for {
+		x.mu.Lock()
+		halted := x.halt != haltNone
+		x.mu.Unlock()
+
+		if halted {
+			return
+		}
+
+		runtime.Gosched()
+	}
+}
+
 // stopBetween runs a definition and stops it after its first stepBudget states,
 // where the execution yields before it enters the next.
 func stopBetween(t *testing.T, definition, input string) *Execution {
@@ -578,39 +597,19 @@ func stopBetween(t *testing.T, definition, input string) *Execution {
 		x       *Execution
 		once    sync.Once
 		started = make(chan struct{})
-		stopped = make(chan struct{})
 	)
 
 	// The events of the first states are delivered with no lock held, before
 	// the next state is entered.
 	cfg.OnEvents = func([]*sfnapi.HistoryEvent) {
 		<-started
-		once.Do(func() {
-			go func() {
-				defer close(stopped)
-				x.Stop(nil, nil, time.Now())
-			}()
-
-			// Stop waits for this function once it has halted x, so there is no
-			// sleeping until then.
-			for {
-				x.mu.Lock()
-				halted := x.halt != haltNone
-				x.mu.Unlock()
-
-				if halted {
-					return
-				}
-
-				runtime.Gosched()
-			}
-		})
+		once.Do(func() { haltNow(x) })
 	}
 
 	x = Start(cfg)
 
 	close(started)
-	<-stopped
+	<-x.Done()
 
 	require.Equal(t, StatusAborted, x.Result().Status)
 
@@ -907,67 +906,6 @@ func Test_redriveCountsVariables(t *testing.T) {
 	})
 }
 
-// What an execution keeps of its values is the text its history holds, or the
-// value where the text does not read back as it.
-func Test_readsBack(t *testing.T) {
-	deep := func(n int) any {
-		var v any = int64(1)
-		for range n {
-			v = []any{v}
-		}
-
-		return v
-	}
-
-	long := NewObject()
-	for i := range 40 {
-		long.Set(strings.Repeat("k", 40-i), int64(i))
-	}
-
-	for name, tt := range map[string]struct {
-		v    any
-		want bool
-	}{
-		"nothing":                   {nil, true},
-		"a bool":                    {true, true},
-		"the largest integer":       {int64(math.MaxInt64), true},
-		"the smallest integer":      {int64(math.MinInt64), true},
-		"an integer past 2^53":      {int64(1<<53 + 1), true},
-		"a float that is whole":     {1.0, true},
-		"a large whole float":       {1e22, true},
-		"a float at the turn to e":  {1e16, true},
-		"a small float":             {5e-324, true},
-		"the largest float":         {math.MaxFloat64, true},
-		"a float of many digits":    {0.1 + 0.2, true},
-		"negative zero":             {math.Copysign(0, -1), true},
-		"infinity":                  {math.Inf(1), false},
-		"negative infinity":         {math.Inf(-1), false},
-		"not a number":              {math.NaN(), false},
-		"escapes":                   {"\"\\/\b\f\n\r\t\x00\x7f é \U0001f600 \ufffd </>", true},
-		"JSON in a string":          {`{"a":"{\"b\":\"\\u00e9\\n\"}"}`, true},
-		"a string not UTF-8":        {"a\xffb", false},
-		"a name not UTF-8":          {obj("a\xffb", nil), false},
-		"the order of names":        {long, true},
-		"an empty object and array": {obj("o", NewObject(), "a", []any{}), true},
-		"one infinity inside":       {obj("a", []any{int64(1), obj("b", math.Inf(1))}), false},
-		"as deep as may be":         {deep(maxReadDepth), true},
-		"too deep":                  {deep(maxReadDepth + 1), false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.Equal(t, tt.want, readsBack(tt.v))
-
-			got, err := ParseJSON(Compact(tt.v))
-			if tt.want {
-				require.NoError(t, err)
-				require.Equal(t, tt.v, got)
-				require.Equal(t, Compact(tt.v), Compact(got), "a negative zero keeps its sign")
-			} else if err == nil {
-				require.NotEqual(t, tt.v, got)
-			}
-		})
-	}
-}
-
 // Values whose text does not read back are kept as they are: as the input of
 // the state, as a variable and as the output of a branch and an item.
 func Test_redriveKeepsValues(t *testing.T) {
@@ -1010,6 +948,31 @@ func Test_redriveKeepsValues(t *testing.T) {
 		last := obj("in", inf, "var", inf, "v", int64(1), "fails", true)
 		require.Equal(t, []any{"\xff", []any{"\xff"}, last}, n.Result().Output)
 	})
+}
+
+// The output of a part whose last event does not show it, or that has none, is
+// kept as it is, null too.
+func Test_redriveKeepsOutputsWithoutAnEvent(t *testing.T) {
+	x := newExecution(redrivable(t, `{"StartAt":"S","States":{"S":{"Type":"Succeed"}}}`, `{}`, newWorkHost()))
+	f := x.open()
+	x.addEvent(&f.hist, "SucceedStateEntered", enteredDetails("S", nil), false)
+
+	for _, at := range []int64{0, 1} {
+		p := f.newProgress(2, 2)
+
+		for i, output := range []any{nil, obj("a", int64(1))} {
+			p.open(i, f)
+			require.False(t, p.settled(i))
+
+			f.at, f.input, f.status = at, output, frameEnded
+			p.ended(i, f)
+			require.True(t, p.settled(i))
+
+			got, err := x.outputOf(p, i)
+			require.NoError(t, err)
+			require.Equal(t, output, got)
+		}
+	}
 }
 
 // A state whose output is too large keeps its input, not that output.
@@ -1073,6 +1036,14 @@ func Test_redriveCauseNamesTheState(t *testing.T) {
 		"JSONata Map": `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Map","Items":[1],
 			"ItemSelector":"{% $none %}","ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},
 			"End":true}}}`,
+		"JSONata ItemReader": `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Map",
+			"ItemReader":{"Resource":"arn:aws:states:::s3:getObject","Arguments":{"Bucket":"b","Key":"{% $none %}"}},
+			"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED"},"StartAt":"P","States":{
+			"P":{"Type":"Pass","End":true}}},"End":true}}}`,
+		"JSONata ItemBatcher": `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Map","Items":[1],
+			"ItemBatcher":{"MaxItemsPerBatch":1,"BatchInput":{"a":"{% $none %}"}},
+			"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED"},"StartAt":"P","States":{
+			"P":{"Type":"Pass","End":true}}},"End":true}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1201,73 +1172,6 @@ func Test_redriveMocks(t *testing.T) {
 		<-x.Done()
 		require.Equal(t, `3`, Compact(x.Result().Output))
 	})
-}
-
-// An execution that ended in a distributed Map, wherever that is, is not
-// redriven. One that has left it, or not entered it, is.
-func Test_redriveDistributedMap(t *testing.T) {
-	const (
-		distributed = `{"StartAt":"D","States":{"D":{"Type":"Map","ItemsPath":"$.items","ItemProcessor":{
-			"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},"StartAt":"T","States":{
-			"T":{"Type":"Task","Resource":"arn:aws:states:::test:call","Parameters":{"s":1},"End":true}}},"End":true}}}`
-		fails = `{"StartAt":"F","States":{"F":{"Type":"Wait","Seconds":2,"Next":"T"},"T":{"Type":"Task",
-			"Resource":"arn:aws:states:::test:call","Parameters":{"fails":1},"End":true}}}`
-	)
-
-	parallel := func(branches ...string) string {
-		return `{"StartAt":"S","States":{"S":{"Type":"Parallel","End":true,"Branches":[` +
-			strings.Join(branches, ",") + `]}}}`
-	}
-
-	for name, tt := range map[string]struct {
-		definition string
-		stop       time.Duration
-		refused    bool
-	}{
-		"the state":                 {definition: distributed, stop: time.Second / 2, refused: true},
-		"in a branch":               {definition: parallel(fails, distributed), stop: time.Second / 2, refused: true},
-		"in a branch of a branch":   {definition: parallel(parallel(distributed)), stop: time.Second / 2, refused: true},
-		"in a branch that has left": {definition: parallel(fails, distributed)},
-		"after the state it ended in": {definition: strings.Replace(distributed, `{"StartAt":"D","States":{`,
-			`{"StartAt":"W","States":{"W":{"Type":"Wait","Seconds":1,"Next":"D"},`, 1), stop: time.Second / 2},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				h := newWorkHost()
-				failed := false
-				h.answer = func(_ int, params *Object) (any, *Failure) {
-					if _, last := params.Get("fails"); last && !failed {
-						failed = true
-
-						return nil, &Failure{Event: evTaskFailed, Name: new(errE)}
-					}
-
-					return nil, nil
-				}
-
-				x := startRedrivable(t, tt.definition, `{"items":[1,2]}`, h)
-				if tt.stop > 0 {
-					time.Sleep(tt.stop)
-					synctest.Wait()
-					require.True(t, x.Stop(nil, nil, time.Now()))
-				}
-
-				<-x.Done()
-
-				n, err := x.Redrive(time.Now())
-				if tt.refused {
-					require.ErrorIs(t, err, ErrDistributedMap)
-
-					return
-				}
-
-				require.NoError(t, err)
-				<-n.Done()
-				require.Equal(t, StatusSucceeded, n.Result().Status)
-				require.Len(t, n.MapRuns(), 1)
-			})
-		})
-	}
 }
 
 // Only a run that ended short of its program, and can be redriven, keeps

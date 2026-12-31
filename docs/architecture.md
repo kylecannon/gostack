@@ -4277,6 +4277,26 @@ whole new attempt, and so is the first one when the state had failed with
 `States.DataLimitExceeded` or a Map's items come to another number. The causes of
 failures name the event a state was entered at by the id its frame holds.
 
+The history has nothing of the children of a distributed Map, so what is kept of
+them is text made for it (`asl/map-run-redrive.go`). While the map run goes on it
+notes one byte for each child, what has become of it, and makes the record of a
+STANDARD child when that fails; a child that runs keeps in its frame what its
+record is made of. When the execution ends short of its program, the results of
+the children that succeeded become one JSON array, and so do the items an
+`ItemReader` read that are still to run. A record of a child holds its input and
+the output of each part inside it as text, where that of any other frame names an
+event. An EXPRESS child starts again, so nothing is kept of it. An execution that
+succeeds makes no other text than the records of the STANDARD children whose
+failure it tolerated.
+
+The redriven run finds its map run by its place among those of the execution and
+takes it over with the concurrency, threshold and counts it had. The `MapRun`
+structs are copied for each run, as the run before still answers whoever holds
+it, under its own lock. Batches of the state's input are made again, before
+anything is recorded, because a batch that holds other items than it did cannot
+take the result or the record of the one before: with other sizes the state runs
+whole.
+
 `execution.run` is an atomic pointer that is written under the `State`'s lock and
 read without it. `RedriveExecution` checks the execution under that lock, waits
 for the old run's `Done` holding none, because a run hands its last events to the

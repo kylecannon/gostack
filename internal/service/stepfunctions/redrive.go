@@ -2,7 +2,6 @@ package stepfunctions
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -236,11 +235,7 @@ func (p *Provider) redrive(s *State, e *execution, run *asl.Execution, token str
 	}
 
 	next, err := run.Redrive(now)
-
-	switch {
-	case errors.Is(err, asl.ErrDistributedMap):
-		return time.Time{}, awserr.NotImplemented("stepfunctions", "RedriveExecution of a distributed Map")
-	case err != nil:
+	if err != nil {
 		return time.Time{}, awserr.Internal(err.Error())
 	}
 

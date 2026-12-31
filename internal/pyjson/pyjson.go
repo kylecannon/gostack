@@ -200,6 +200,40 @@ func readObject(dec *jsontext.Decoder, depth int) (*Object, error) {
 	return o, nil
 }
 
+// ReadsBack reports whether Parse makes v again of the text Compact makes of it.
+// It does of all but a float with no JSON form, a string that is not UTF-8 and a
+// value nested deeper than MaxDepth.
+func ReadsBack(v any) bool { return readsBackFrom(v, 0) }
+
+// readsBackFrom is ReadsBack for a value at depth, as readValue counts it.
+func readsBackFrom(v any, depth int) bool {
+	if depth > MaxDepth {
+		return false
+	}
+
+	switch t := v.(type) {
+	case float64:
+		return !math.IsInf(t, 0) && !math.IsNaN(t)
+	case string:
+		return utf8.ValidString(t)
+	case []any:
+		for _, item := range t {
+			if !readsBackFrom(item, depth+1) {
+				return false
+			}
+		}
+	case *Object:
+		for _, k := range t.Keys() {
+			if !utf8.ValidString(k) || !readsBackFrom(t.Value(k), depth+1) {
+				return false
+			}
+		}
+	default:
+	}
+
+	return true
+}
+
 // ParseNumber reads a JSON number as Python does: an int when it has no
 // fraction or exponent, a float otherwise. An int too large for int64 is a
 // float.

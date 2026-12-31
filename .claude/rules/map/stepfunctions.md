@@ -1,15 +1,15 @@
 ---
 paths:
   - "internal/service/stepfunctions/**"
-verified-at: 0bf34eb3ed08051fed3004307c640b597f3062c1
+verified-at: 542caa9c4f48f18b38bed0aa63c0563cbb14a48f
 ---
 # Step Functions
 State machines, versions, aliases, tags, executions (JSONPath and JSONata), tasks, activities, TestState.
-- Entry points: `{doc,provider,state,machines,versions,aliases,tags,logging,snapshot,executions,tasks,activities,mock,teststate,maprun,redrive,timers}.go`; `asl/{validate,retry-parse,program,run,redrive,states,task,integrations,map,distributed,map-run-update,batch}.go`, `asl/{references,history,events,expr,jsonpath,choice,value,teststate}.go`, `asl/jsonata*.go`, `asl/mockshape*`.
+- Entry points: `{doc,provider,state,machines,versions,aliases,tags,logging,snapshot,executions,tasks,activities,mock,teststate,maprun,redrive,timers}.go`; `asl/{validate,retry-parse,program,run,redrive,states,task,integrations,map,distributed,map-run-{update,redrive},batch}.go`, `asl/{references,history,events,expr,jsonpath,choice,value,teststate}.go`, `asl/jsonata*.go`, `asl/mockshape*`.
 - How it works:
   - A State per account and region holds machines, versions, aliases and executions under `mu`; task tokens and activities under `taskMu`.
   - `asl.Start` runs an execution in continuation style under its own lock, 64 steps a turn. Wait, retry and timeouts park on `timers.go`. A panic or the 25,000th event fails it.
-  - RedriveExecution puts a new `asl.Execution` with the same history in `execution.run`, from the `record` a run that did not succeed keeps. 501 for a distributed Map.
+  - RedriveExecution puts a new `asl.Execution` with the same history in `execution.run`, from the `record` a run that did not succeed keeps; map runs go on.
   - JSONata: expressions compile with the program, kept in `body.refs`; a `queryScope` binds `$states` and variables for `internal/jsonata`, 1 s each.
   - Task: `asl.parseResource`, then a `serviceTasks` entry: lambda, sqs, dynamodb, sns, states (`.sync` polls every 500 ms), aws-sdk. The provider calls lambda and sqs by `serviceCalls`, the rest by `sdk/` through `internal/protocol/client`. Calls run on a goroutine and re-enter by `turn`. `.waitForTaskToken` and activity tasks wait on an `asl.Callback` that SendTask* find by token.
   - SFN_MOCK_CONFIG (`mock.go`) answers states for `<machine ARN>#<test case>`.

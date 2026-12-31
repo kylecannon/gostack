@@ -197,17 +197,23 @@ func (b *batcher) add(v any) {
 // flush ends the batch being filled.
 func (b *batcher) flush() {
 	if len(b.batch) > 0 {
-		// The batches share BatchInput: open copies the batch it runs.
-		o := NewObject()
-		for _, k := range b.empty.Keys() {
-			o.Set(k, b.empty.Value(k))
-		}
-
-		o.Set(fieldItems, b.batch)
-		b.batches, b.sizes = append(b.batches, o), append(b.sizes, int64(len(b.batch)))
+		b.batches, b.sizes = append(b.batches, batchLike(b.empty, b.batch)), append(b.sizes, int64(len(b.batch)))
 	}
 
 	b.batch, b.size = nil, b.overhead
+}
+
+// batchLike is a batch of items with the BatchInput of batch, which the two
+// share: open copies the batch it runs.
+func batchLike(batch *Object, items any) *Object {
+	o := NewObject()
+	for _, k := range batch.Keys() {
+		o.Set(k, batch.Value(k))
+	}
+
+	o.Set(fieldItems, items)
+
+	return o
 }
 
 // itemsIn is how many items of the dataset the item idx of m stands for.

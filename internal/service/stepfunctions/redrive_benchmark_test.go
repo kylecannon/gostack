@@ -18,7 +18,8 @@ const (
 	redriveItems    = 100
 	// redrivesPerRun is how many redrives an execution gets before the State is
 	// emptied and another takes its place, untimed: a history has room for
-	// 25,000 events, and one redrive adds up to 5.
+	// 25,000 events, and one redrive adds up to 5. A map run is redriven 1,000
+	// times at most.
 	redrivesPerRun = 1000
 )
 
@@ -35,14 +36,20 @@ var redriveMachines = []struct {
 		`"ItemProcessor":{"StartAt":"C","States":{"C":{"Type":"Choice","Default":"A","Choices":[` +
 		`{"Variable":"$","NumericEquals":` + strconv.Itoa(redriveItems) + `,"Next":"F"}]},` +
 		`"A":{"Type":"Pass","End":true},"F":{"Type":"Fail"}}}}}}`},
+	{"distributed100", `{"StartAt":"M","States":{"M":{"Type":"Map","ItemsPath":"$.items","MaxConcurrency":1,"End":true,` +
+		`"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},"StartAt":"C",` +
+		`"States":{"C":{"Type":"Choice","Default":"A","Choices":[` +
+		`{"Variable":"$","NumericEquals":` + strconv.Itoa(redriveItems) + `,"Next":"F"}]},` +
+		`"A":{"Type":"Pass","End":true},"F":{"Type":"Fail"}}}}}}`},
 }
 
 // BenchmarkRedriveExecution redrives an execution that failed, through the real
 // gateway handler (docs/standards.md, "Benchmarks"), and waits until it has
 // failed again. The machine axis is what a redrive has to put back: a Task whose
 // Lambda function fails, a Parallel state of 10 branches of which 9 succeeded
-// with their input as output, and a Map of 100 items of which 99 succeeded. The
-// input axis is the size of the execution input. For example
+// with their input as output, a Map of 100 items of which 99 succeeded, and a
+// distributed Map of the same items, whose map run goes on. The input axis is the
+// size of the execution input. For example
 //
 //	BenchmarkRedriveExecution/machine=map100/input=16KiB
 func BenchmarkRedriveExecution(b *testing.B) {

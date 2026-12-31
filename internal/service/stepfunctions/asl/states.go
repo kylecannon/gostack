@@ -74,11 +74,12 @@ func (x *Execution) evalState(f *frame) bool {
 }
 
 // enter records that f enters st. A state the run before a redrive had entered
-// is in the history already.
+// is in the history already, and in the context object.
 func (x *Execution) enter(f *frame, st *State) {
+	f.place = placeEntered
+
 	if f.resumed {
 		f.resumed = false
-		f.ctx.Set("State", obj("EnteredTime", isoNow(x.events[f.at-1].Timestamp.UTC()), "Name", st.Name))
 
 		return
 	}
@@ -960,7 +961,7 @@ func (f *frame) branches(st *State, tf *histCtx, input any) (branches []*frame, 
 	branches, results = make([]*frame, n), make([]any, n)
 
 	for i, b := range st.Branches {
-		if !f.progress.has(i) {
+		if !f.progress.settled(i) {
 			branches[i] = f.child(b, tf, clone(input))
 
 			continue
