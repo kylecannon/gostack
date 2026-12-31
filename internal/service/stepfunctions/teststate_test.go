@@ -37,6 +37,10 @@ const (
 	resultValue  = "result value"
 	kResultKey   = "resultKey"
 	kResult      = "result"
+	kMaxConc     = "maxConcurrency"
+	statusCaught = "CAUGHT_ERROR"
+
+	queryEvalError = "States.QueryEvaluationError"
 )
 
 func newTestStateLocal(t *testing.T) *local {
@@ -111,7 +115,7 @@ func TestTestState_NextStateOfAMachine(t *testing.T) {
 	require.Equal(t, obj{kInput: obj{"v": 1.0}}, inspected(t, out))
 
 	out = l.ok(opTestState, obj{kDefinitn: def, kStateName: "B", kInput: `{}`})
-	require.Equal(t, "FAILED", out[kStatus])
+	require.Equal(t, statusFailed, out[kStatus])
 	require.Equal(t, "E", out[kError])
 	require.Equal(t, "C", out["cause"])
 
@@ -152,7 +156,7 @@ func TestTestState_MockedTaskAndCatch(t *testing.T) {
 		kDefinitn: def, kInput: `{}`, kInspLevel: levelDebug,
 		kMock: obj{kErrorOutput: obj{kError: boom, kCause: "it broke"}},
 	})
-	require.Equal(t, "CAUGHT_ERROR", out[kStatus])
+	require.Equal(t, statusCaught, out[kStatus])
 	require.Equal(t, "Handle", out[kNextState])
 	require.Equal(t, boom, out[kError])
 	require.Equal(t, obj{kCatchIndex: 0.0}, member(t, inspected(t, out), "errorDetails"))
@@ -174,7 +178,7 @@ func TestTestState_RetryAndValidation(t *testing.T) {
 	out = l.ok(opTestState, obj{
 		kDefinitn: def, kInput: `{}`, kMock: mock, kStateConfig: obj{kRetryCount: 3},
 	})
-	require.Equal(t, "FAILED", out[kStatus])
+	require.Equal(t, statusFailed, out[kStatus])
 
 	l.fail(opTestState, obj{kDefinitn: passEnd, kMock: obj{kResult: `1`}}, "ValidationException",
 		"State type 'Pass' is not supported when a mock is specified")
@@ -213,7 +217,7 @@ func TestTestState_JSONataStateWithoutExpressions(t *testing.T) {
 		kDefinitn: retry, kInput: `{}`, kInspLevel: levelDebug, kStateConfig: obj{kRetryCount: 5},
 		kMock: obj{kErrorOutput: obj{kError: boom, kCause: "c"}},
 	})
-	require.Equal(t, "FAILED", out[kStatus])
+	require.Equal(t, statusFailed, out[kStatus])
 	require.Equal(t,
 		obj{kInput: obj{}, kAfterArgs: obj{"FunctionName": "f"}, "errorDetails": obj{kRetryIndex: 0.0}},
 		inspected(t, out))
@@ -248,7 +252,7 @@ func TestTestState_JSONataExpressions(t *testing.T) {
 	require.Equal(t, obj{kInput: obj{"v": 1.0}, kAfterArgs: arguments, kResult: obj{"Payload": "x"}}, inspected(t, out))
 
 	out = l.ok(opTestState, request(obj{kErrorOutput: obj{kError: boom, kCause: "c"}}))
-	require.Equal(t, "CAUGHT_ERROR", out[kStatus])
+	require.Equal(t, statusCaught, out[kStatus])
 	require.JSONEq(t, `"c"`, str(t, out[kOutput]))
 	require.Equal(t, obj{
 		kInput: obj{"v": 1.0}, kAfterArgs: arguments, "errorDetails": obj{kCatchIndex: 0.0},
@@ -256,8 +260,92 @@ func TestTestState_JSONataExpressions(t *testing.T) {
 
 	fails := `{"QueryLanguage":"JSONata","Type":"Pass","Output":"{% $nope %}","End":true}`
 	out = l.ok(opTestState, obj{kDefinitn: fails, kInput: `{}`})
-	require.Equal(t, "FAILED", out[kStatus])
-	require.Equal(t, "States.QueryEvaluationError", out[kError])
+	require.Equal(t, statusFailed, out[kStatus])
+	require.Equal(t, queryEvalError, out[kError])
+}
+
+// The execution of a tested state has its name last in its ARN.
+func TestTestState_ExecutionInTheContextObject(t *testing.T) {
+	l := newTestStateLocal(t)
+
+	for _, def := range []string{
+		`{"QueryLanguage":"JSONata","Type":"Pass","Output":"{% $states.context.Execution %}","End":true}`,
+		`{"Type":"Pass","Parameters":{"Id.$":"$$.Execution.Id","Name.$":"$$.Execution.Name"},"End":true}`,
+	} {
+		out := l.ok(opTestState, obj{kDefinitn: def})
+
+		var exec struct {
+			ID   string `json:"Id"`
+			Name string `json:"Name"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(str(t, out[kOutput])), &exec))
+		require.Regexp(t, `^arn:aws:states:us-east-1:000000000000:express:TestState-\w+:`+exec.Name+`$`, exec.ID)
+	}
+}
+
+func TestTestState_JSONataMap(t *testing.T) {
+	const caught = `,"Catch":[{"ErrorEquals":["States.ALL"],"Output":"{% $states.errorOutput.Error %}","Next":"C"}]`
+
+	l := newTestStateLocal(t)
+	request := func(fields string, failures int) obj {
+		return obj{
+			kDefinitn: `{"QueryLanguage":"JSONata","Type":"Map","ItemProcessor":{"StartAt":"P","States":{
+				"P":{"Type":"Pass","End":true}}},"End":true,` + fields + `}`,
+			kInput: `{"list":[1,2],"n":2}`, kInspLevel: levelTrace, kMock: obj{kResult: `[3,4]`},
+			kStateConfig: obj{"mapIterationFailureCount": failures},
+		}
+	}
+	input := obj{"list": []any{1.0, 2.0}, "n": 2.0}
+
+	out := l.ok(opTestState, request(`"Items":"{% $states.input.list %}","Output":"{% $sum($states.result) %}"`, 0))
+	require.Equal(t, statusOK, out[kStatus])
+	require.JSONEq(t, `7`, str(t, out[kOutput]))
+	require.Equal(t, obj{kInput: input, kMaxConc: 0.0}, inspected(t, out))
+
+	tolerant := `"Items":"{% $states.input.list %}","MaxConcurrency":"{% $states.input.n %}",` +
+		`"ToleratedFailureCount":"{% $states.input.n - 1 %}","ToleratedFailurePercentage":"{% 10 * 2.5 %}"` + caught
+	read := obj{
+		kInput: input, kMaxConc: 2.0, "toleratedFailureCount": 1.0, "toleratedFailurePercentage": 25.0,
+	}
+
+	out = l.ok(opTestState, request(tolerant, 1))
+	require.Equal(t, statusOK, out[kStatus])
+	require.JSONEq(t, `[3,4]`, str(t, out[kOutput]))
+	require.Equal(t, read, inspected(t, out))
+
+	out = l.ok(opTestState, request(tolerant, 2))
+	require.Equal(t, statusCaught, out[kStatus])
+	require.JSONEq(t, `"States.ExceedToleratedFailureThreshold"`, str(t, out[kOutput]))
+
+	read["errorDetails"] = obj{kCatchIndex: 0.0}
+	require.Equal(t, read, inspected(t, out))
+
+	out = l.ok(opTestState, request(`"Items":"{% $states.input.n %}"`, 0))
+	require.Equal(t, statusFailed, out[kStatus])
+	require.Equal(t, queryEvalError, out[kError])
+}
+
+// A Parallel state's Arguments are not in the inspection data, as AWS leaves
+// them out.
+func TestTestState_JSONataParallel(t *testing.T) {
+	l := newTestStateLocal(t)
+	parallel := func(arguments string) obj {
+		return obj{
+			kDefinitn: `{"QueryLanguage":"JSONata","Type":"Parallel","Arguments":"` + arguments + `",` +
+				`"Output":["{% $states.input.v %}","{% $states.result %}"],` +
+				`"Branches":[{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}}],"End":true}`,
+			kInput: inputV1, kInspLevel: levelTrace, kMock: obj{kResult: `[5]`},
+		}
+	}
+
+	out := l.ok(opTestState, parallel(`{% $states.input.v %}`))
+	require.Equal(t, statusOK, out[kStatus])
+	require.JSONEq(t, `[1,[5]]`, str(t, out[kOutput]))
+	require.Equal(t, obj{kInput: obj{"v": 1.0}}, inspected(t, out))
+
+	out = l.ok(opTestState, parallel(`{% $nope %}`))
+	require.Equal(t, statusFailed, out[kStatus])
+	require.Equal(t, queryEvalError, out[kError])
 }
 
 func TestTestState_FindsAStateInsideAParallelBranch(t *testing.T) {
@@ -304,7 +392,7 @@ func TestTestState_MockedMapRecordsWhatItRead(t *testing.T) {
 
 	data, ok := out[kInspection].(map[string]any)
 	require.True(t, ok)
-	require.InDelta(t, 3.0, data["maxConcurrency"], 0)
+	require.InDelta(t, 3.0, data[kMaxConc], 0)
 	require.InDelta(t, 2.0, data["toleratedFailureCount"], 0)
 	require.JSONEq(t, `["a","b"]`, str(t, data["afterItemsPath"]))
 }

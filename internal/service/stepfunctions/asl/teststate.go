@@ -539,7 +539,7 @@ func (t *tsState) answer() (any, error) {
 // would read first, and a request that says more iterations failed than it
 // tolerates fails it when it has a Retry or a Catch to take that.
 func (t *tsState) mocked(f *frame, st *State, input any) (any, error) {
-	if st.Type == typeMap && !t.jsonata {
+	if st.Type == typeMap {
 		count, err := t.mapInspection(f, st, input)
 		if err != nil {
 			return nil, err
@@ -590,7 +590,7 @@ func (t *tsState) givesState() bool {
 // concurrency and the failures it tolerates, and returns the count it
 // tolerates.
 func (t *tsState) mapInspection(f *frame, st *State, input any) (int64, error) {
-	if st.ItemsPath.set {
+	if st.ItemsPath.set || st.queries != nil && st.ItemReader == nil {
 		items, err := f.mapItems(st, &f.hist, input)
 		if err != nil {
 			return 0, err

@@ -53,6 +53,20 @@ func Test_VariableReferences(t *testing.T) {
 			definition: `{"StartAt":"P","States":{"P":{"Type":"Pass",
 				"Parameters":{"x.$":"$.a","y.$":"$$.Execution.Id"},"End":true}}}`,
 		},
+		{
+			name: "JSONata expressions and literals",
+			definition: `{"QueryLanguage":"JSONata","StartAt":"C","States":{"C":{"Type":"Choice","Choices":[
+				{"Condition":"{% $guess = $answer %}","Assign":{"x":"{% $guess %}"},"Next":"P"}],"Default":"P"},
+				"P":{"Type":"Pass","Output":{"a.$":"$x","InputPath":"$y"},"End":true}}}`,
+		},
+		{
+			name: "both languages",
+			definition: `{"StartAt":"A","States":{
+				"A":{"Type":"Pass","QueryLanguage":"JSONata","Output":{"a.$":"$x"},"Next":"M"},
+				"M":{"Type":"Map","QueryLanguage":"JSONata","Items":"{% $list %}","ItemProcessor":{
+					"StartAt":"I","States":{"I":{"Type":"Pass","InputPath":"$in","End":true}}},"End":true}}}`,
+			want: map[string][]string{"I": {"in"}},
+		},
 		{name: "not JSON", definition: `{`},
 	}
 
