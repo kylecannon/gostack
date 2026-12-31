@@ -380,6 +380,30 @@ func TestActivityTask(t *testing.T) {
 	})
 }
 
+// TestTokenAfterTheRun: SendTaskFailure takes the token of a STANDARD execution
+// that has ended, as LocalStack does, and the State lists no tokens to forget
+// with it.
+func TestTokenAfterTheRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := stepfunctions.New(nil)
+		l := &local{t: t, h: handlerFor(t, p, nil)}
+		l.ok("CreateActivity", obj{kName: activityWork})
+
+		exec := l.start(l.machine("act", activityTask(activityPrefix+activityWork), nil), `{"in":7}`, nil)
+		task := l.ok(opGetTask, obj{kActivityArn: activityPrefix + activityWork})
+		l.ok(opSendSuccess, obj{kTaskToken: task[kTaskToken], kOutput: taskAnswer})
+		require.Equal(t, statusDone, l.awaitEnd(exec)[kStatus])
+
+		tokens, executions := stepfunctions.RegisteredTokens(p, "000000000000", "us-east-1")
+		require.Equal(t, 1, tokens)
+		require.Zero(t, executions)
+
+		l.fail(opSendSuccess, obj{kTaskToken: task[kTaskToken], kOutput: taskAnswer}, codeInvalidToken, "")
+		l.ok(opSendFailure, obj{kTaskToken: task[kTaskToken]})
+		l.fail(opSendFailure, obj{kTaskToken: "never"}, codeInvalidToken, "")
+	})
+}
+
 func TestActivityTaskOfMissingActivity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newLocal(t)

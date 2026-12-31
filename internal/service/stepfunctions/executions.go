@@ -291,6 +291,14 @@ func (p *Provider) StartExecution(
 		return nil, sfnapi.NewExecutionAlreadyExists("Execution Already Exists: '" + old.arn + "'")
 	}
 
+	// None starts once Shutdown was called. Close calls it before it takes the
+	// lock of any State to stop the runs there are: a later one would run on.
+	select {
+	case <-p.stopping:
+		return nil, errStopping
+	default:
+	}
+
 	s.add(e)
 	e.run.Store(asl.Start(p.config(s, e, prog)))
 
@@ -336,8 +344,11 @@ func (p *Provider) newExecution(t target, arn string, name, input, traceHeader *
 
 // config is how the interpreter runs e, which s holds.
 func (p *Provider) config(s *State, e *execution, prog *asl.Program) asl.Config {
+	h := newHost(p, e.arn)
+	h.kept = !e.express()
+
 	cfg := asl.Config{
-		Program: prog, Host: newHost(p, e.arn), ARN: e.arn, Name: e.name, RoleARN: e.body.RoleARN,
+		Program: prog, Host: h, ARN: e.arn, Name: e.name, RoleARN: e.body.RoleARN,
 		MachineARN: e.instanceARN, MachineName: e.machineName, Input: e.input, Start: e.start, Mock: e.mock,
 		Redrivable: !e.express(),
 	}
@@ -360,6 +371,10 @@ type host struct {
 	account, region string
 	// execution is the execution's ARN, which its task tokens are kept by.
 	execution string
+	// kept is set for a STANDARD execution, which the State keeps with its task
+	// tokens when it ends: SendTaskFailure takes the token of one that has ended,
+	// as LocalStack does.
+	kept bool
 }
 
 func newHost(p *Provider, executionARN string) host {

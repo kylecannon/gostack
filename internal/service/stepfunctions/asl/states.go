@@ -976,8 +976,8 @@ func (f *frame) branches(st *State, tf *histCtx, input any) (branches []*frame, 
 }
 
 // branchResults takes back the history of every branch of a Parallel state
-// that succeeded, records ParallelStateSucceeded and returns results with their
-// outputs added to those it has.
+// that has ended, records ParallelStateSucceeded unless a halt of the execution
+// cut them short, and returns results with their outputs added to those it has.
 func (x *Execution) branchResults(tf *histCtx, branches []*frame, results []any) []any {
 	for i, b := range branches {
 		if b != nil {
@@ -986,7 +986,9 @@ func (x *Execution) branchResults(tf *histCtx, branches []*frame, results []any)
 		}
 	}
 
-	x.addEvent(tf, "ParallelStateSucceeded", nil, true)
+	if x.halt == haltNone {
+		x.addEvent(tf, "ParallelStateSucceeded", nil, true)
+	}
 
 	return results
 }
