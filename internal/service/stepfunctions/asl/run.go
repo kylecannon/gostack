@@ -157,7 +157,8 @@ type Execution struct {
 	// evaluated is the time expressions ran that steps does not count yet,
 	// under a millisecond.
 	evaluated time.Duration
-
+	// root is the frame of the state machine, nil once the execution has
+	// ended.
 	root     *frame
 	halt     halt
 	stopErr  *string
@@ -564,8 +565,13 @@ func (x *Execution) end() {
 	x.endMapRuns(now)
 	x.finished = true
 
+	// The service keeps an execution that has ended to describe it: the frames
+	// go, with their variables and what the engine converted.
+	x.root = nil
+
 	if x.queries != nil {
 		x.queries.cancel()
+		clear(x.queries.constant)
 	}
 }
 

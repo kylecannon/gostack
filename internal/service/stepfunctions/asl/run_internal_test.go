@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/require"
 )
@@ -193,6 +194,35 @@ func Test_timeout(t *testing.T) {
 		require.Equal(t, 5*time.Second, time.Since(start))
 		require.Equal(t, "ExecutionTimedOut", eventTypes(x)[len(eventTypes(x))-1])
 	})
+}
+
+// Finished executions are kept for DescribeExecution, without what only a
+// running one needs.
+func Test_endDropsTheFrames(t *testing.T) {
+	const waiting = `{"QueryLanguage":"JSONata","StartAt":"A","States":{
+		"A":{"Type":"Pass","Assign":{"v":"{% $states.input %}"},"Output":"{% $states.context.Execution.Input %}","Next":"W"},
+		"W":{"Type":"Wait","Seconds":60,"Output":"{% $v %}","End":true}}}`
+
+	synctest.Test(t, func(t *testing.T) {
+		done := run(t, waiting, `{"a":1}`, nil)
+		<-done.Done()
+		require.Equal(t, `{"a":1}`, Compact(done.Result().Output))
+
+		stopped := run(t, waiting, `{"a":1}`, nil)
+		synctest.Wait()
+		require.True(t, stopped.Stop(nil, nil, time.Now()))
+
+		for _, x := range []*Execution{done, stopped} {
+			require.Nil(t, x.root)
+			require.Empty(t, x.queries.constant)
+		}
+	})
+}
+
+// A State is read at every step of every execution: 768 bytes is a size class
+// of the allocator, and the next one is 896.
+func Test_stateSize(t *testing.T) {
+	require.LessOrEqual(t, unsafe.Sizeof(State{}), uintptr(768))
 }
 
 // A fault in the interpreter fails the execution, and never the goroutine a

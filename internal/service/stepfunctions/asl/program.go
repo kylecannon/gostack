@@ -27,7 +27,10 @@ type State struct {
 	Type     string
 	Language string
 	Next     string
-	End      bool
+
+	// HasResult is whether a Pass state has a Result, and Distributed whether
+	// a Map state's processor is. They stand beside End for the State's size.
+	End, HasResult, Distributed bool
 
 	InputPath  pathField
 	OutputPath pathField
@@ -36,7 +39,6 @@ type State struct {
 	Parameters     any
 	ResultSelector any
 	Result         any
-	HasResult      bool
 	Assign         *Object
 
 	// Choice.
@@ -57,7 +59,6 @@ type State struct {
 
 	// Map.
 	Processor          *Program
-	Distributed        bool
 	ItemsPath          pathField
 	ItemSelector       any
 	MaxConcurrency     int64
@@ -82,8 +83,12 @@ type State struct {
 	Catch []*catcher
 
 	// queries are the fields of a JSONata state that take expressions, nil
-	// for a JSONPath state. None of the fields above that a JSONPath state
-	// evaluates is set then.
+	// for a JSONPath state. A JSONata state leaves these fields unset:
+	// InputPath, OutputPath, ResultPath, Parameters, ResultSelector, Assign,
+	// ItemsPath, ItemSelector, MaxConcurrency and MaxConcurrencyPath. Those of
+	// a Wait and a Fail, a Task's timeouts, Credentials and tolerance hold
+	// what the definition has; of them only whether Credentials and either
+	// threshold are there is read.
 	queries queryFields
 }
 
