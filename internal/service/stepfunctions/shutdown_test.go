@@ -26,6 +26,23 @@ func TestCloseStopsExecutions(t *testing.T) {
 	})
 }
 
+// TestStartAfterClose refuses an execution started once Close has stopped those
+// there were: nothing would stop it.
+func TestStartAfterClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := stepfunctions.New(nil)
+		l := &local{t: t, h: handlerFor(t, p, nil)}
+		machine := l.machine("w", waitHour, nil)
+
+		p.Close(t.Context())
+
+		status, out := l.call(targetSFN, opStart, obj{kStateMachineArn: machine, kInput: `{}`})
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Equal(t, "the service is shutting down", out[kMessage])
+		require.Empty(t, list(t, l.ok(opListExec, obj{kStateMachineArn: machine}), kExecutions))
+	})
+}
+
 // TestStartSyncExecutionStops stops an EXPRESS run whose StartSyncExecution
 // gave up, whether its caller went away or the gateway began to shut down:
 // nothing could read the run's outcome afterwards. The run's log ends with

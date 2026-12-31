@@ -265,13 +265,15 @@ func serviceError(resp inproc.Response) *asl.ServiceError {
 }
 
 // Register makes c's token answer SendTask* calls in the execution's account
-// and region until the execution is forgotten.
+// and region until the execution is forgotten, which a STANDARD one is not.
 func (h host) Register(c *asl.Callback) func() {
 	s := h.p.states.Get(h.account, h.region)
 
 	s.taskMu.Lock()
 	s.tokens[c.Token] = c
-	s.execTokens[h.execution] = append(s.execTokens[h.execution], c.Token)
+	if !h.kept {
+		s.execTokens[h.execution] = append(s.execTokens[h.execution], c.Token)
+	}
 	s.taskMu.Unlock()
 
 	return func() {
