@@ -28,9 +28,10 @@ type State struct {
 	Language string
 	Next     string
 
-	// HasResult is whether a Pass state has a Result, and Distributed whether
-	// a Map state's processor is. They stand beside End for the State's size.
-	End, HasResult, Distributed bool
+	// HasResult is whether a Pass state has a Result, Distributed whether a Map
+	// state's processor is, and Express whether the child executions of that
+	// are of type EXPRESS. They stand beside End for the State's size.
+	End, HasResult, Distributed, Express bool
 
 	InputPath  pathField
 	OutputPath pathField
@@ -448,7 +449,8 @@ func (st *State) readMap(o *Object, top string) error {
 	cfg, _ := po.Get("ProcessorConfig")
 	if co, ok := cfg.(*Object); ok {
 		mode, _ := str(co, "Mode")
-		st.Distributed = mode == "DISTRIBUTED"
+		typ, _ := str(co, "ExecutionType")
+		st.Distributed, st.Express = mode == "DISTRIBUTED", typ == "EXPRESS"
 	}
 
 	st.Label, _ = str(o, "Label")

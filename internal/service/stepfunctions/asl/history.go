@@ -13,8 +13,10 @@ type histCtx struct {
 	source int64
 	last   int64
 	// mute drops the events recorded in the context: those of a distributed
-	// Map state's items, which the execution's history leaves out.
-	mute bool
+	// Map state's items, which the execution's history leaves out. forget is
+	// set in an item that is an EXPRESS execution, which a redrive starts again:
+	// nothing is kept of it.
+	mute, forget bool
 	// budget counts the muted events of one distributed Map item, which has
 	// a history limit of its own. It is nil outside such an item.
 	budget *eventBudget
@@ -22,12 +24,12 @@ type histCtx struct {
 
 // eventBudget is the count of the events a distributed Map item recorded.
 type eventBudget struct {
-	used int
+	used int32
 }
 
 // child is the context of a frame opened from h.
 func (h *histCtx) child() histCtx {
-	return histCtx{source: h.source, last: h.source, mute: h.mute, budget: h.budget}
+	return histCtx{source: h.source, last: h.source, mute: h.mute, forget: h.forget, budget: h.budget}
 }
 
 // integrate takes back what a frame opened from h recorded.
@@ -154,7 +156,7 @@ func DetailsOf(ev *sfnapi.HistoryEvent) any {
 		ev.LambdaFunctionScheduledEventDetails, ev.LambdaFunctionSucceededEventDetails,
 		ev.LambdaFunctionFailedEventDetails, ev.LambdaFunctionTimedOutEventDetails, ev.ActivityScheduledEventDetails,
 		ev.ActivityStartedEventDetails, ev.ActivitySucceededEventDetails, ev.ActivityFailedEventDetails,
-		ev.ActivityTimedOutEventDetails, ev.ExecutionRedrivenEventDetails,
+		ev.ActivityTimedOutEventDetails, ev.ExecutionRedrivenEventDetails, ev.MapRunRedrivenEventDetails,
 	} {
 		if !isNilPointer(d) {
 			return d
@@ -193,6 +195,8 @@ func isNilPointer(d any) bool {
 	case *sfnapi.MapRunStartedEventDetails:
 		return t == nil
 	case *sfnapi.MapRunFailedEventDetails:
+		return t == nil
+	case *sfnapi.MapRunRedrivenEventDetails:
 		return t == nil
 	default:
 		return isNilTaskPointer(d)

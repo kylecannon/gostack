@@ -77,6 +77,19 @@ func (p *Provider) DescribeMapRun(
 		out.StopDate = &protocol.Time{Time: r.Stop}
 	}
 
+	// The answer of AWS that LocalStack recorded for a run without a redrive
+	// leaves out everything about redrives.
+	if r.Redrives > 0 {
+		out.RedriveCount, out.RedriveDate = new(r.Redrives), &protocol.Time{Time: r.RedriveDate}
+		out.ItemCounts.PendingRedrive = new(r.Items.PendingRedrive)
+		out.ExecutionCounts.PendingRedrive = new(r.Executions.PendingRedrive)
+	}
+
+	if r.Redrives > 0 || r.Executions.FailuresNotRedrivable > 0 {
+		out.ItemCounts.FailuresNotRedrivable = new(r.Items.FailuresNotRedrivable)
+		out.ExecutionCounts.FailuresNotRedrivable = new(r.Executions.FailuresNotRedrivable)
+	}
+
 	return out, nil
 }
 
@@ -91,9 +104,9 @@ func (s *State) mapRunOf(arn string) (*asl.Execution, asl.MapRun, bool) {
 	for _, e := range executions {
 		x := e.run.Load()
 
-		runs := x.MapRuns()
-		if i := slices.IndexFunc(runs, func(r asl.MapRun) bool { return r.ARN == arn }); i >= 0 {
-			return x, runs[i], true
+		r, ok := x.MapRun(arn)
+		if ok {
+			return x, r, true
 		}
 	}
 

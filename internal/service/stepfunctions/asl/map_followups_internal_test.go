@@ -256,7 +256,9 @@ func Test_endMapRuns(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			live := &MapRun{Status: MapRunRunning, Items: running, Executions: running}
 			done := &MapRun{Status: MapRunSucceeded, Items: MapRunCounts{Succeeded: 2, Total: 2}}
-			x := &Execution{halt: tc.giveHalt, mapRuns: []*MapRun{live, done}}
+			x := &Execution{
+				halt: tc.giveHalt, mapRuns: []*MapRun{live, done}, going: map[string]*mapRun{"live": {rec: live}},
+			}
 
 			x.endMapRuns(now)
 

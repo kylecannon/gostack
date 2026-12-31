@@ -405,30 +405,6 @@ func TestRedriveExecutionClientToken(t *testing.T) {
 	})
 }
 
-// TestRedriveExecutionDistributedMap answers 501 for an execution that ended in
-// a distributed Map and leaves it as it was.
-func TestRedriveExecutionDistributedMap(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		l := newLocal(t)
-		exec := l.start(l.machine("m", `{"StartAt":"D","States":{"D":{"Type":"Map","ItemProcessor":{
-			"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},"StartAt":"F","States":{
-			"F":{"Type":"Fail"}}},"End":true}}}`, nil), `[1]`, nil)
-		synctest.Wait()
-
-		before := l.chain(exec)
-
-		status, out := l.call(targetSFN, opRedrive, obj{kExecutionArn: exec, kClientToken: tokenOne})
-		require.Equal(t, http.StatusNotImplemented, status)
-		require.Contains(t, out[kMessage], "RedriveExecution of a distributed Map")
-		require.Equal(t, before, l.chain(exec))
-
-		described := l.describe(exec)
-		require.Equal(t, statusFailed, described[kStatus])
-		require.InDelta(t, 0, described[kRedriveCount], 0)
-		require.Equal(t, redrivable, described[kRedriveStatus])
-	})
-}
-
 // TestRedriveExecutionMapRuns: the map run of a distributed Map that succeeded
 // before a redrive is the execution's after it, and is not run again. A redrive
 // leaves an execution where it was in the list.

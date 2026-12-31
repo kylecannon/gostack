@@ -25,7 +25,8 @@
 //
 // RedriveExecution goes on with a STANDARD execution that failed, timed out or
 // was stopped, in a new asl.Execution that takes the place of the one that ended
-// (redrive.go). An execution that ended in a distributed Map answers 501.
+// (redrive.go). A distributed Map goes on under the ARN of its map run, whose
+// child executions that did not succeed run again.
 //
 // A Task state calls Lambda's Invoke (arn:aws:states:::lambda:invoke or a
 // bare function ARN) or SQS's SendMessage through internal/inproc; each

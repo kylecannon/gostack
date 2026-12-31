@@ -963,11 +963,11 @@ func Test_redriveKeepsOutputsWithoutAnEvent(t *testing.T) {
 
 		for i, output := range []any{nil, obj("a", int64(1))} {
 			p.open(i, f)
-			require.False(t, p.has(i))
+			require.False(t, p.settled(i))
 
 			f.at, f.input, f.status = at, output, frameEnded
 			p.ended(i, f)
-			require.True(t, p.has(i))
+			require.True(t, p.settled(i))
 
 			got, err := x.outputOf(p, i)
 			require.NoError(t, err)
@@ -1037,6 +1037,14 @@ func Test_redriveCauseNamesTheState(t *testing.T) {
 		"JSONata Map": `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Map","Items":[1],
 			"ItemSelector":"{% $none %}","ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},
 			"End":true}}}`,
+		"JSONata ItemReader": `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Map",
+			"ItemReader":{"Resource":"arn:aws:states:::s3:getObject","Arguments":{"Bucket":"b","Key":"{% $none %}"}},
+			"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED"},"StartAt":"P","States":{
+			"P":{"Type":"Pass","End":true}}},"End":true}}}`,
+		"JSONata ItemBatcher": `{"QueryLanguage":"JSONata","StartAt":"S","States":{"S":{"Type":"Map","Items":[1],
+			"ItemBatcher":{"MaxItemsPerBatch":1,"BatchInput":{"a":"{% $none %}"}},
+			"ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED"},"StartAt":"P","States":{
+			"P":{"Type":"Pass","End":true}}},"End":true}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1165,73 +1173,6 @@ func Test_redriveMocks(t *testing.T) {
 		<-x.Done()
 		require.Equal(t, `3`, Compact(x.Result().Output))
 	})
-}
-
-// An execution that ended in a distributed Map, wherever that is, is not
-// redriven. One that has left it, or not entered it, is.
-func Test_redriveDistributedMap(t *testing.T) {
-	const (
-		distributed = `{"StartAt":"D","States":{"D":{"Type":"Map","ItemsPath":"$.items","ItemProcessor":{
-			"ProcessorConfig":{"Mode":"DISTRIBUTED","ExecutionType":"STANDARD"},"StartAt":"T","States":{
-			"T":{"Type":"Task","Resource":"arn:aws:states:::test:call","Parameters":{"s":1},"End":true}}},"End":true}}}`
-		fails = `{"StartAt":"F","States":{"F":{"Type":"Wait","Seconds":2,"Next":"T"},"T":{"Type":"Task",
-			"Resource":"arn:aws:states:::test:call","Parameters":{"fails":1},"End":true}}}`
-	)
-
-	parallel := func(branches ...string) string {
-		return `{"StartAt":"S","States":{"S":{"Type":"Parallel","End":true,"Branches":[` +
-			strings.Join(branches, ",") + `]}}}`
-	}
-
-	for name, tt := range map[string]struct {
-		definition string
-		stop       time.Duration
-		refused    bool
-	}{
-		"the state":                 {definition: distributed, stop: time.Second / 2, refused: true},
-		"in a branch":               {definition: parallel(fails, distributed), stop: time.Second / 2, refused: true},
-		"in a branch of a branch":   {definition: parallel(parallel(distributed)), stop: time.Second / 2, refused: true},
-		"in a branch that has left": {definition: parallel(fails, distributed)},
-		"after the state it ended in": {definition: strings.Replace(distributed, `{"StartAt":"D","States":{`,
-			`{"StartAt":"W","States":{"W":{"Type":"Wait","Seconds":1,"Next":"D"},`, 1), stop: time.Second / 2},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				h := newWorkHost()
-				failed := false
-				h.answer = func(_ int, params *Object) (any, *Failure) {
-					if _, last := params.Get("fails"); last && !failed {
-						failed = true
-
-						return nil, &Failure{Event: evTaskFailed, Name: new(errE)}
-					}
-
-					return nil, nil
-				}
-
-				x := startRedrivable(t, tt.definition, `{"items":[1,2]}`, h)
-				if tt.stop > 0 {
-					time.Sleep(tt.stop)
-					synctest.Wait()
-					require.True(t, x.Stop(nil, nil, time.Now()))
-				}
-
-				<-x.Done()
-
-				n, err := x.Redrive(time.Now())
-				if tt.refused {
-					require.ErrorIs(t, err, ErrDistributedMap)
-
-					return
-				}
-
-				require.NoError(t, err)
-				<-n.Done()
-				require.Equal(t, StatusSucceeded, n.Result().Status)
-				require.Len(t, n.MapRuns(), 1)
-			})
-		})
-	}
 }
 
 // Only a run that ended short of its program, and can be redriven, keeps

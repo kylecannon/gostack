@@ -21,9 +21,10 @@ type mapRun struct {
 	results []any
 	next    int
 	closed  int
-	jobs    map[*frame]struct{}
-	rec     *MapRun
-	done    func(any, error)
+	// jobs are the items that run, each by the frame that runs it.
+	jobs map[*frame]int
+	rec  *MapRun
+	done func(any, error)
 	// limit is the MaxConcurrency, 0 for none. UpdateMapRun changes it.
 	limit int64
 	// started is set once the items are handed out: before that an ItemBatcher
@@ -41,7 +42,7 @@ type mapRun struct {
 	// them, nil without one.
 	sizes []int64
 	// progress is how far the attempt has come, nil when nothing keeps it. The
-	// items that succeeded before a redrive are not opened again.
+	// items it says are settled are not opened.
 	progress *progress
 }
 
@@ -72,16 +73,21 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 		}
 	}
 
-	if !f.goesOn(len(items)) {
-		x.addEvent(tf, "MapStateStarted", func(ev *sfnapi.HistoryEvent) {
-			//nolint:gosec // G115: the items came from a state input under 256 KiB.
-			ev.MapStateStartedEventDetails = &sfnapi.MapStateStartedEventDetails{Length: new(int32(len(items)))}
-		}, false)
+	m := &mapRun{
+		x: x, f: f, st: st, tf: tf, input: input, items: items, jobs: map[*frame]int{}, done: done,
+		limit: maxConcurrency,
+	}
 
-		f.progress = nil
-		if !st.Distributed {
-			f.progress = f.newProgress(len(items), 0)
+	if f.goesOn(len(items)) {
+		m.progress = f.progress
+
+		if st.Distributed {
+			m.goOn()
+
+			return
 		}
+	} else {
+		m.stateStarted()
 	}
 
 	count, percentage, err := f.tolerance(st, &tol, input)
@@ -91,10 +97,7 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 		return
 	}
 
-	m := &mapRun{
-		x: x, f: f, st: st, tf: tf, input: input, items: items, jobs: map[*frame]struct{}{}, done: done,
-		tolerated: st.tolerance, limit: maxConcurrency, progress: f.progress,
-	}
+	m.tolerated = st.tolerance
 	m.tolerated.count, m.tolerated.percentage = count, percentage
 
 	switch {
@@ -107,40 +110,71 @@ func (x *Execution) mapState(f *frame, st *State, tf *histCtx, input any, done f
 	}
 }
 
+// stateStarted records the start of an attempt that no redrive goes on with,
+// and gives it a progress of its own. That of a distributed Map comes with its
+// map run.
+func (m *mapRun) stateStarted() {
+	m.x.addEvent(m.tf, "MapStateStarted", func(ev *sfnapi.HistoryEvent) {
+		//nolint:gosec // G115: the items came from a state input under 256 KiB.
+		ev.MapStateStartedEventDetails = &sfnapi.MapStateStartedEventDetails{Length: new(int32(len(m.items)))}
+	}, false)
+
+	if !m.st.Distributed {
+		m.progress = m.f.newProgress(len(m.items), 0)
+	}
+
+	m.f.progress = m.progress
+}
+
 // start hands m's items out to its workers.
 func (m *mapRun) start() {
 	m.started = true
+
+	err := m.takeResults()
+
+	switch {
+	case err != nil:
+		m.finish(err)
+	case m.rec != nil && m.intolerable():
+		// The children that failed for good before a redrive are too many.
+		m.finish(m.exceeded())
+	case m.closed == len(m.items):
+		m.finish(nil)
+	default:
+		m.skip()
+		m.fill()
+	}
+}
+
+// takeResults makes room for the results, with those the run before a redrive
+// left.
+func (m *mapRun) takeResults() error {
+	if c := m.progress.ofChildren(); c != nil {
+		return c.hand(m)
+	}
+
 	m.results = make([]any, len(m.items))
 
 	for i := range m.items {
-		if !m.progress.has(i) {
+		if !m.progress.settled(i) {
 			continue
 		}
 
 		out, err := m.x.outputOf(m.progress, i)
 		if err != nil {
-			m.finish(err)
-
-			return
+			return err
 		}
 
 		m.results[i] = out
 		m.closed++
 	}
 
-	if m.closed == len(m.items) {
-		m.finish(nil)
-
-		return
-	}
-
-	m.skip()
-	m.fill()
+	return nil
 }
 
-// skip moves on to the next item that has not succeeded.
+// skip moves on to the next item that is to run.
 func (m *mapRun) skip() {
-	for m.progress.has(m.next) {
+	for m.progress.settled(m.next) {
 		m.next++
 	}
 }
@@ -157,6 +191,7 @@ func (m *mapRun) fill() {
 		// An inline Map inside a distributed item keeps the mute it inherits.
 		if m.rec != nil {
 			w.hist.mute = true
+			w.hist.forget = w.hist.forget || m.st.Express
 		}
 
 		m.workers++
@@ -347,7 +382,7 @@ func (m *mapRun) live() bool {
 func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 	item := clone(m.items[idx])
 	job := m.f.child(m.st.Processor, &w.hist, item)
-	m.jobs[job] = struct{}{}
+	m.jobs[job] = idx
 	m.x.opened++
 
 	// An item of a distributed Map is an execution of its own: its events and
@@ -357,22 +392,22 @@ func (m *mapRun) open(w *mapWorker, idx int) (*frame, error) {
 		job.vars.stored = new(int)
 	}
 
-	left := m.progress.open(idx, job)
+	var left *record
+
+	if m.rec == nil {
+		left = m.progress.open(idx, job)
+	} else {
+		left = m.openChild(idx, job)
+	}
+
 	if left == nil {
 		m.x.addEvent(&job.hist, "MapIterationStarted", mapIterationDetails("MapIterationStarted", m.st.Name, idx), false)
 	}
 
-	if r := m.rec; r != nil {
-		r.Items.Total += m.itemsIn(idx)
-		r.Items.Running += m.itemsIn(idx)
-		r.Executions.Total++
-		r.Executions.Running++
-	}
-
 	job.ctx.Set("Map", mapContext(idx, item))
 
-	// An item that had entered a state has its input in the history. The
-	// ItemSelector failed on one that had not, or it was about to begin.
+	// An item that had entered a state has its input. The ItemSelector failed on
+	// one that had not, or it was about to begin.
 	if left != nil && left.place != placeStart {
 		job.restore(left)
 
@@ -494,23 +529,18 @@ func (m *mapRun) finish(err error) {
 
 	m.f.onCancel = nil
 
-	if r := m.rec; r != nil {
-		delete(m.x.going, r.ARN)
-
-		// The jobs just cancelled never end: their items count as aborted.
-		r.Items.Aborted += r.Items.Running
-		r.Items.Running = 0
-		r.Executions.Aborted += r.Executions.Running
-		r.Executions.Running = 0
-	}
-
 	out := any(m.results)
 
 	if m.rec != nil {
+		delete(m.x.going, m.rec.ARN)
+		// The jobs just cancelled never end.
+		m.settle()
 		m.runEnded(err)
+		m.progress.ofChildren().over(err)
 
 		if err == nil && m.st.ResultWriter != nil {
 			out, err = m.writeResults()
+			m.progress.ofChildren().written(err)
 		}
 	}
 

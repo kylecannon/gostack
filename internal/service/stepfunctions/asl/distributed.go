@@ -92,21 +92,70 @@ type MapRun struct {
 	ToleratedFailureCount      int64
 	ToleratedFailurePercentage float64
 	Items, Executions          MapRunCounts
+	// Redrives is how many times the run was redriven, and RedriveDate when it
+	// was last.
+	Redrives    int32
+	RedriveDate time.Time
+	// place is where the run is among those of its execution.
+	place int
 }
 
 // MapRunCounts counts the items or the child executions of a map run.
 type MapRunCounts struct {
 	Aborted, Failed, Pending, ResultsWritten, Running, Succeeded, TimedOut, Total int64
+	// PendingRedrive are those that did not succeed and wait to run again after
+	// a redrive, and FailuresNotRedrivable those of Failed that never will.
+	PendingRedrive, FailuresNotRedrivable int64
 }
 
-// stopped ends r as cut short with status: its items still running count as
-// aborted.
-func (r *MapRun) stopped(status string, now time.Time) {
-	r.Items.Aborted += r.Items.Running
-	r.Items.Running = 0
-	r.Executions.Aborted += r.Executions.Running
-	r.Executions.Running = 0
-	r.Status, r.Stop = status, now
+// opened counts n that start to run, or run again after a redrive when they
+// were anything but waiting.
+func (c *MapRunCounts) opened(n int64, was partState) {
+	if was == partWaiting {
+		c.Total += n
+	} else {
+		c.PendingRedrive -= n
+	}
+
+	c.Running += n
+}
+
+// ended counts n that ran and have ended in the state s.
+func (c *MapRunCounts) ended(n int64, s partState) {
+	c.Running -= n
+
+	switch s {
+	case partSucceeded:
+		c.Succeeded += n
+		c.ResultsWritten += n
+	case partAborted:
+		c.Aborted += n
+	case partLost:
+		c.Failed += n
+		c.FailuresNotRedrivable += n
+	default:
+		c.Failed += n
+	}
+}
+
+// stopped ends m's map run as cut short with status.
+func (m *mapRun) stopped(status string, now time.Time) {
+	m.settle()
+	m.rec.Status, m.rec.Stop = status, now
+}
+
+// MapRun returns the map run arn of x, and whether x has it.
+func (x *Execution) MapRun(arn string) (MapRun, bool) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+
+	for _, r := range x.mapRuns {
+		if r.ARN == arn {
+			return *r, true
+		}
+	}
+
+	return MapRun{}, false
 }
 
 // MapRuns returns the runs of the distributed Map states x has entered, in
@@ -313,6 +362,7 @@ func (x *Execution) newMapRun(label string, maxConcurrency, count int64, percent
 		ARN:        strings.ReplaceAll(machine, ":stateMachine:", ":mapRun:") + "/" + part + ":" + NewUUID(),
 		MachineARN: machine + "/" + part, ExecutionARN: x.cfg.ARN, Status: MapRunRunning, Start: x.host.Now(),
 		MaxConcurrency: maxConcurrency, ToleratedFailureCount: count, ToleratedFailurePercentage: percentage,
+		place: len(x.mapRuns),
 	}
 	x.mapRuns = append(x.mapRuns, r)
 
@@ -325,18 +375,35 @@ func (x *Execution) newMapRun(label string, maxConcurrency, count int64, percent
 func (m *mapRun) distribute() {
 	x := m.x
 	m.rec = x.newMapRun(m.st.Label, m.limit, m.tolerated.count, m.tolerated.percentage)
-	m.f.onCancel = m.cancelled
+	m.going()
 
-	if x.going == nil {
-		x.going = map[string]*mapRun{}
+	if m.f.kept() {
+		m.progress = &progress{size: len(m.items), children: &childProgress{run: m}}
+		m.f.progress = m.progress
 	}
-
-	x.going[m.rec.ARN] = m
 
 	x.addEvent(m.tf, "MapRunStarted", func(ev *sfnapi.HistoryEvent) {
 		ev.MapRunStartedEventDetails = &sfnapi.MapRunStartedEventDetails{MapRunArn: new(m.rec.ARN)}
 	}, false)
 
+	m.gather()
+}
+
+// going makes m the one that runs its map run, which UpdateMapRun, the end of
+// the execution and a cancel of the frame find it by.
+func (m *mapRun) going() {
+	m.f.onCancel = m.cancelled
+
+	if m.x.going == nil {
+		m.x.going = map[string]*mapRun{}
+	}
+
+	m.x.going[m.rec.ARN] = m
+}
+
+// gather reads the items of m when it has an ItemReader, puts them into batches
+// when it has an ItemBatcher, and starts m.
+func (m *mapRun) gather() {
 	if m.st.ItemReader != nil {
 		items, err := m.f.readItems(m.st, m.tf, m.input)
 		if err != nil {
@@ -381,7 +448,7 @@ func (m *mapRun) cancelled() {
 
 	m.over = true
 	delete(m.x.going, m.rec.ARN)
-	m.rec.stopped(MapRunAborted, m.x.host.Now())
+	m.stopped(MapRunAborted, m.x.host.Now())
 }
 
 // runEnded records the end of m's map run: err is why it failed, nil when it
@@ -424,33 +491,30 @@ func (m *mapRun) runEnded(err error) {
 // result, and reports whether its worker goes on. A failed item leaves a
 // null result and the run goes on.
 func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
-	x := m.x
-	rec, items := m.rec, m.itemsIn(idx)
-	rec.Items.Running -= items
-	rec.Executions.Running--
+	s := partSucceeded
 
 	switch {
-	case x.halt != haltNone:
-		rec.Items.Aborted += items
-		rec.Executions.Aborted++
+	case err == nil && job.status == frameEnded:
+		m.results[idx] = job.input
+	case m.x.halt != haltNone:
+		s = partAborted
+	default:
+		s = job.failedAs()
+	}
+
+	m.rec.Items.ended(m.itemsIn(idx), s)
+	m.rec.Executions.ended(1, s)
+	m.progress.ofChildren().ended(idx, job, s)
+
+	switch {
+	case m.x.halt != haltNone:
 		m.finish(m.aborted())
 
 		return false
-	case err != nil || job.status == frameFailed:
-		rec.Items.Failed += items
-		rec.Executions.Failed++
+	case s != partSucceeded && m.intolerable():
+		m.finish(m.exceeded())
 
-		if m.intolerable() {
-			m.finish(m.exceeded())
-
-			return false
-		}
-	default:
-		rec.Items.Succeeded += items
-		rec.Items.ResultsWritten += items
-		rec.Executions.Succeeded++
-		rec.Executions.ResultsWritten++
-		m.results[idx] = job.input
+		return false
 	}
 
 	m.closed++
@@ -469,8 +533,9 @@ func (m *mapRun) itemEnded(job *frame, idx int, err error) bool {
 // intolerable reports whether the failed items of m's map run pass its
 // threshold, as AWS documents it: more failed items than ToleratedFailureCount,
 // or a larger share of all items than ToleratedFailurePercentage, whichever
-// the state names; any failed item when it names neither. LocalStack records
-// the threshold and never applies it.
+// the state names; any failed item when it names neither. Those that wait to run
+// again after a redrive are not among them. LocalStack records the threshold and
+// never applies it.
 func (m *mapRun) intolerable() bool {
 	t, failed := m.tolerated, m.rec.Items.Failed
 

@@ -622,24 +622,19 @@ func (x *Execution) end() {
 	}
 }
 
-// endMapRuns ends the map runs still running as the execution ends: a run
-// whose Map state was cancelled never ends itself. Their Map states go, as the
-// frames do.
+// endMapRuns ends the map runs still running as the execution ends: after a
+// panic nothing else does.
 func (x *Execution) endMapRuns(now time.Time) {
-	x.going = nil
-
-	for _, r := range x.mapRuns {
-		if r.Status != MapRunRunning {
-			continue
-		}
-
-		status := MapRunFailed
-		if x.halt == haltStopped {
-			status = MapRunAborted
-		}
-
-		r.stopped(status, now)
+	status := MapRunFailed
+	if x.halt == haltStopped {
+		status = MapRunAborted
 	}
+
+	for _, m := range x.going {
+		m.stopped(status, now)
+	}
+
+	x.going = nil
 }
 
 // frameStatus is where a frame's program is.
@@ -672,8 +667,8 @@ type frame struct {
 	// the frame is in, or the exited event of the state it left. It is 0 before
 	// the first, and in a distributed Map item, whose events are left out.
 	at int64
-	// progress is how far the Parallel or inline Map state the frame is in has
-	// come, nil in any other state.
+	// progress is how far the Parallel or Map state the frame is in has come,
+	// nil in any other state.
 	progress *progress
 
 	status frameStatus
